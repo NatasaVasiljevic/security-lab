@@ -276,8 +276,12 @@ The namespace follows the folder (`Platform.Identity.Tests.Services.Mfa`).
 
 1. Use `git mv` in the terminal, in a commit that changes nothing else.
 2. Change the namespace and the content in a second commit.
-3. Check `git diff -M --stat --summary origin/main...HEAD`: the file must show as a rename (`R`), not as
-   delete + create.
+3. Check the first commit: `git show --stat -M <commit 1>` must show `rename ... (100%)` with
+   `0 insertions(+), 0 deletions(-)`, and `git log --follow -- <new path>` must reach the old commits of the file.
+   Do not check `git diff -M --stat --summary origin/main...HEAD` (or the PR's "Files changed" tab) for this. It
+   compares only the end states. If the next commit changes more than half of the file, it shows delete + create
+   even when the move was done right. That is fine: the rename is in commit 1 and a merge commit keeps it.
+4. The PR is merged with a merge commit, **not squash**. Squash merges both commits and loses the rename.
 
 VS Code and Visual Studio do not run `git mv` when you move a file in their explorer. JetBrains Rider does.
 
@@ -298,5 +302,5 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
       variants through `WithWebHostBuilder`, and no database access (section 5.1 exception).
 - [ ] Missing test data helper → added to `Helpers/`, not inlined.
 - [ ] New file is in `<Layer>/<Feature>/` and its namespace matches. Moved files were moved with `git mv` in a
-      separate commit.
+      separate commit, and `git show --stat -M <commit 1>` shows them as `rename ... (100%)`.
 - [ ] `dotnet test backend/Platform.Identity.Tests` passes.
