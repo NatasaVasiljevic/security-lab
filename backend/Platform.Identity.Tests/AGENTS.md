@@ -173,6 +173,31 @@ Why the exception exists:
 - Do not create data by calling another module's endpoints.
 - When an entity changes, only its helper changes.
 
+**Lifetime of a service from `GetService<TService>()`.** The base `[TearDown]` disposes the scope `GetService`
+opened, as a request does:
+
+- a **scoped** service (`PlatformIdentityDbContext`, a store, `ISessionManager`) is valid only in the test that
+  resolved it. Do not keep it in a field;
+- a **singleton** (`IOptions<T>`, `TimeProvider`, `IPasswordHasher`) is not disposed with the scope, so it may be
+  taken in `[OneTimeSetUp]` and kept for the whole class.
+
+### 5.2.1 `[OneTimeSetUp]` is for the class, not for data
+
+Respawn empties the database before **every** test, so a row created in `[OneTimeSetUp]` is gone before the
+second test runs. Use `[OneTimeSetUp]` only for things that belong to the whole class and survive Respawn:
+
+- a host variant through `Factory.WithWebHostBuilder(...)` and its client, disposed in `[OneTimeTearDown]`;
+- schema or role setup, such as `AuditPersistenceExtensions.MigrateAuditDatabaseAsync(...)` or
+  `AuditTestData.CreateRestrictedRuntimeAsync()`;
+- a value or a singleton from the host, for example the lockout threshold the host really runs with, instead of
+  `new IdentityLockoutOptions()`:
+
+  ```csharp
+  [OneTimeSetUp]
+  public void ReadLockoutThreshold() =>
+      _maxAttempts = GetService<IOptions<IdentityLockoutOptions>>().Value.MaxFailedAccessAttempts;
+  ```
+
 ### 5.3 Replace what you do not test, with Moq
 
 - Services of other modules that your test only passes through (Audit writer, correlation context) are replaced
@@ -267,7 +292,8 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
   - inherit `IntegrationTestBase`;
   - use `Factory` / `Client` / `GetService` / `<Entity>TestData`;
   - no `new WebApplicationFactory`, no own container;
-  - host variants go through `Factory.WithWebHostBuilder`.
+  - host variants go through `Factory.WithWebHostBuilder`;
+  - a scoped service from `GetService` is not kept between tests; `[OneTimeSetUp]` creates no data (section 5.2.1).
 - [ ] Host test without a database outside `Integration/`: its own `new CustomWebApplicationFactory<Program>()`,
       variants through `WithWebHostBuilder`, and no database access (section 5.1 exception).
 - [ ] Missing test data helper → added to `Helpers/`, not inlined.
