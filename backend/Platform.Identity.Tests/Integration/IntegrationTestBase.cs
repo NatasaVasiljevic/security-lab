@@ -22,7 +22,6 @@ public abstract class IntegrationTestBase
     // service (PlatformIdentityDbContext above all) is disposed when its test ends, as it is after a request.
     private static readonly List<AsyncServiceScope> TestScopes = [];
     private static readonly Lock TestScopesLock = new();
-    private static bool _insideTest;
 
     [OneTimeSetUp]
     public void BaseClassSetup()
@@ -45,13 +44,11 @@ public abstract class IntegrationTestBase
         await TestDatabaseFixture.ResetDatabaseAsync();
         // Skida kolac iy header-a pre svakog testa
         Client.DefaultRequestHeaders.Remove("Cookie");
-        _insideTest = true;
     }
 
     [TearDown]
     public async Task BaseTearDown()
     {
-        _insideTest = false;
         AsyncServiceScope[] scopes;
         lock (TestScopesLock)
         {
@@ -81,17 +78,13 @@ public abstract class IntegrationTestBase
         return entity;
     }
     /// <summary>
-    /// A service from the running app, resolved in a scope that lives until the end of the current test. Call it
-    /// from a test or from [SetUp] / [TearDown], never from [OneTimeSetUp]: a scoped service kept for the whole
-    /// class would be disposed after the first test.
+    /// A service from the running app, resolved in a scope that the base [TearDown] disposes at the end of the
+    /// current test. A singleton (options, TimeProvider, IPasswordHasher) is not disposed with the scope, so it may
+    /// be taken in [OneTimeSetUp] and kept for the class. A scoped service (PlatformIdentityDbContext, a store) is
+    /// valid only until the end of the test that resolved it.
     /// </summary>
     protected static TService GetService<TService>() where TService : notnull
     {
-        if (!_insideTest)
-            throw new InvalidOperationException(
-                "GetService works only inside a test, [SetUp] or [TearDown]. In [OneTimeSetUp] open your own scope " +
-                "with 'await using var scope = Factory.Services.CreateAsyncScope();'.");
-
         var scope = Factory.Services.CreateAsyncScope();
         lock (TestScopesLock)
             TestScopes.Add(scope);
