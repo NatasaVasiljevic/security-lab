@@ -17,7 +17,13 @@ public abstract class IntegrationTestBase
     protected static CustomWebApplicationFactory<Program> Factory { get; private set; } = null!;
     protected static HttpClient Client { get; private set; } = null!;
     #endregion
-    
+
+    // Scopes opened by GetService during the current test. The base [TearDown] disposes them, so every scoped
+    // service (PlatformIdentityDbContext above all) is disposed when its test ends, as it is after a request.
+    private static readonly List<AsyncServiceScope> TestScopes = [];
+    private static readonly Lock TestScopesLock = new();
+    private static bool _insideTest;
+
     [OneTimeSetUp]
     public void BaseClassSetup()
     {
@@ -39,6 +45,22 @@ public abstract class IntegrationTestBase
         await TestDatabaseFixture.ResetDatabaseAsync();
         // Skida kolac iy header-a pre svakog testa
         Client.DefaultRequestHeaders.Remove("Cookie");
+        _insideTest = true;
+    }
+
+    [TearDown]
+    public async Task BaseTearDown()
+    {
+        _insideTest = false;
+        AsyncServiceScope[] scopes;
+        lock (TestScopesLock)
+        {
+            scopes = [.. TestScopes];
+            TestScopes.Clear();
+        }
+
+        foreach (var scope in scopes)
+            await scope.DisposeAsync();
     }
 
     #region Helper methods
@@ -58,10 +80,21 @@ public abstract class IntegrationTestBase
         var entity = await db.Set<TEntity>().FindAsync(id);
         return entity;
     }
-    // Izvlacenje servisa iz applikacije
+    /// <summary>
+    /// A service from the running app, resolved in a scope that lives until the end of the current test. Call it
+    /// from a test or from [SetUp] / [TearDown], never from [OneTimeSetUp]: a scoped service kept for the whole
+    /// class would be disposed after the first test.
+    /// </summary>
     protected static TService GetService<TService>() where TService : notnull
     {
-        var scope = Factory.Services.CreateScope();
+        if (!_insideTest)
+            throw new InvalidOperationException(
+                "GetService works only inside a test, [SetUp] or [TearDown]. In [OneTimeSetUp] open your own scope " +
+                "with 'await using var scope = Factory.Services.CreateAsyncScope();'.");
+
+        var scope = Factory.Services.CreateAsyncScope();
+        lock (TestScopesLock)
+            TestScopes.Add(scope);
         return scope.ServiceProvider.GetRequiredService<TService>();
     }
 

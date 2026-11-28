@@ -167,8 +167,34 @@ Why the exception exists:
 | read a row by id | `GetAsync<TEntity>(id)` |
 | create test data for an entity | `Helpers/<Entity>TestData` (`UserTestData.AddAsync`, `SessionTestData.CreateAsync`, `MfaTestData...`, `AuditTestData...`) |
 
+- A service from `GetService<TService>()` lives until the end of the current test. The base `[TearDown]` disposes
+  its scope, so a `PlatformIdentityDbContext` or a store is disposed after the test, as it is after a request.
+  Call it in a test, `[SetUp]` or `[TearDown]`, and do not keep the result in a field.
 - If the helper you need does not exist, **add it**: a generic one to `IntegrationTestBase`, an entity-specific
   one to `Helpers/<Entity>TestData`.
+
+### 5.2.1 `[OneTimeSetUp]` is for the class, not for data
+
+Respawn empties the database before **every** test, so a row created in `[OneTimeSetUp]` is gone before the
+second test runs. Use `[OneTimeSetUp]` only for things that are expensive, belong to the whole class and survive
+Respawn:
+
+- a host variant through `Factory.WithWebHostBuilder(...)` and its client, disposed in `[OneTimeTearDown]`;
+- schema or role setup, such as `AuditPersistenceExtensions.MigrateAuditDatabaseAsync(...)` or
+  `AuditTestData.CreateRestrictedRuntimeAsync()`.
+
+`GetService` throws in `[OneTimeSetUp]`, because a scoped service kept for the whole class would be disposed
+after the first test. If you need the app's services there, open your own scope and close it in the same method:
+
+```csharp
+[OneTimeSetUp]
+public async Task Prepare()
+{
+    await using var scope = Factory.Services.CreateAsyncScope();
+    var options = scope.ServiceProvider.GetRequiredService<IOptions<IdentityLockoutOptions>>().Value;
+    _maxAttempts = options.MaxFailedAccessAttempts; // keep values, not services
+}
+```
 - Do not write raw SQL or `db.Set<T>().Add(...)` in the test body.
 - Do not create data by calling another module's endpoints.
 - When an entity changes, only its helper changes.
@@ -267,7 +293,8 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
   - inherit `IntegrationTestBase`;
   - use `Factory` / `Client` / `GetService` / `<Entity>TestData`;
   - no `new WebApplicationFactory`, no own container;
-  - host variants go through `Factory.WithWebHostBuilder`.
+  - host variants go through `Factory.WithWebHostBuilder`;
+  - `GetService` only in a test, `[SetUp]` or `[TearDown]`; `[OneTimeSetUp]` creates no data (section 5.2.1).
 - [ ] Host test without a database outside `Integration/`: its own `new CustomWebApplicationFactory<Program>()`,
       variants through `WithWebHostBuilder`, and no database access (section 5.1 exception).
 - [ ] Missing test data helper → added to `Helpers/`, not inlined.
