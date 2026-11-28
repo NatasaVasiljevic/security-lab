@@ -1,12 +1,8 @@
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Platform.Api.Development;
-using Platform.Api.Models.Identity;
-using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
@@ -14,6 +10,10 @@ using Platform.Identity.Services;
 
 namespace Platform.Identity.Tests.Development;
 
+/// <summary>
+/// OPS-01: the seed account definitions and the checks that refuse to seed before touching the database. Seeding
+/// itself runs against PostgreSQL in <c>Integration/Development/DevelopmentAccountSeederIntegrationTests</c>.
+/// </summary>
 [TestFixture]
 [Category("OPS-01")]
 public sealed class DevelopmentAccountSeederTests
@@ -115,9 +115,7 @@ public sealed class DevelopmentAccountSeederTests
     public async Task SeedAsync_OutsideDevelopment_ShouldThrow_BeforeTouchingTheDatabase(string environmentName)
     {
         // Arrange
-        using var provider = BuildProvider();
-        using var scope = provider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
 
         // Act & Assert
@@ -131,9 +129,7 @@ public sealed class DevelopmentAccountSeederTests
     public async Task SeedAsync_BlankPassword_ShouldThrow_BeforeTouchingTheDatabase()
     {
         // Arrange
-        using var provider = BuildProvider();
-        using var scope = provider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
 
         // Act & Assert
@@ -147,9 +143,7 @@ public sealed class DevelopmentAccountSeederTests
     public async Task SeedAsync_PasswordLongerThanLoginAllows_ShouldThrow_BeforeTouchingTheDatabase()
     {
         // Arrange
-        using var provider = BuildProvider();
-        using var scope = provider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
         var password = new string('x', CredentialVerifier.MaxPasswordLength + 1);
 
@@ -160,176 +154,14 @@ public sealed class DevelopmentAccountSeederTests
         hasher.VerifyNoOtherCalls();
     }
 
-    [Test]
-    public async Task SeedAsync_EmptyDatabase_ShouldAddAllFourAccounts_WithExpectedRoleAndStatus()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-
-        // Act
-        var result = await SeedAsync(context);
-
-        // Assert
-        Assert.That(result.Added, Is.EqualTo(4));
-        Assert.That(result.Updated, Is.Zero);
-        var accounts = await context.Accounts.AsNoTracking().ToListAsync();
-        Assert.That(accounts, Has.Count.EqualTo(4));
-        foreach (var expected in DevelopmentAccountSeeder.All)
-        {
-            var actual = accounts.Single(account => account.Email == expected.Email);
-            Assert.That(actual.Id, Is.EqualTo(expected.Id));
-            Assert.That(actual.Role, Is.EqualTo(expected.Role));
-            Assert.That(actual.Status, Is.EqualTo(expected.Status));
-        }
-    }
-
-    [Test]
-    public async Task SeedAsync_SecondRun_ShouldAddNothing_AndKeepTheHashes()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-        var first = await SeedAsync(context);
-        var hashes = await context.Accounts.AsNoTracking()
-            .ToDictionaryAsync(account => account.Email, account => account.PasswordHash);
-
-        // Act
-        var second = await SeedAsync(context);
-
-        // Assert
-        Assert.That(first.Added, Is.EqualTo(4));
-        Assert.That(second.Added, Is.Zero);
-        Assert.That(second.Updated, Is.Zero);
-        Assert.That(second.PasswordsSet, Is.Zero);
-        Assert.That(
-            await context.Accounts.AsNoTracking().ToDictionaryAsync(account => account.Email, account => account.PasswordHash),
-            Is.EqualTo(hashes));
-    }
-
-    [Test]
-    public async Task SeedAsync_ChangedPassword_ShouldReplaceTheHashesOfSeedAccounts()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-        await SeedAsync(context);
-
-        // Act
-        var result = await DevelopmentAccountSeeder.SeedWithoutMigrationCheckAsync(
-            context, TestHasher(), "changed-seed-password", EnvironmentNamed(Environments.Development));
-
-        // Assert
-        Assert.That(result.Added, Is.Zero);
-        Assert.That(result.PasswordsSet, Is.EqualTo(4));
-        Assert.That(
-            await context.Accounts.AsNoTracking().Select(account => account.PasswordHash).ToListAsync(),
-            Has.All.EqualTo("test-hash:changed-seed-password"));
-    }
-
-    [Test]
-    public async Task SeedAsync_BCryptHasher_ShouldStoreOnlyAHash_NotThePassword()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-        const string password = "seed-password-for-test";
-
-        // Act
-        await DevelopmentAccountSeeder.SeedWithoutMigrationCheckAsync(
-            context, new BCryptPasswordHasher(), password, EnvironmentNamed(Environments.Development));
-
-        // Assert
-        var accounts = await context.Accounts.AsNoTracking().ToListAsync();
-        Assert.That(accounts, Has.Count.EqualTo(4));
-        Assert.That(accounts, Has.All.Matches<UserAccount>(account =>
-            account?.PasswordHash is not null &&
-            account.PasswordHash != password &&
-            new BCryptPasswordHasher().Verify(password, account.PasswordHash)));
-    }
-
-    [Test]
-    public async Task SeedAsync_SeedAccountsWithChangedStatusAndRole_ShouldRestoreThem_AndKeepTheHashes()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-        await SeedAsync(context);
-        var blocked = await context.Accounts.SingleAsync(account => account.Email == "blocked@example.com");
-        var teacher = await context.Accounts.SingleAsync(account => account.Email == "teacher@example.com");
-        var hashes = new[] { blocked.PasswordHash, teacher.PasswordHash };
-        blocked.Status = AccountStatus.Active;
-        teacher.Role = AccountRole.Student;
-        await context.SaveChangesAsync();
-
-        // Act
-        var result = await SeedAsync(context);
-
-        // Assert
-        Assert.That(result.Added, Is.Zero);
-        Assert.That(result.Updated, Is.EqualTo(2));
-        Assert.That(blocked.Status, Is.EqualTo(AccountStatus.Blocked));
-        Assert.That(teacher.Role, Is.EqualTo(AccountRole.Teacher));
-        Assert.That(new[] { blocked.PasswordHash, teacher.PasswordHash }, Is.EqualTo(hashes));
-    }
-
-    [Test]
-    public async Task SeedAsync_ExistingNonSeedAccount_ShouldLeaveItUnchanged()
-    {
-        // Arrange
-        await using var context = InMemoryContext();
-        var other = new UserAccount(
-            Guid.Parse("33333333-3333-3333-3333-333333333333"),
-            "other@example.com",
-            AccountStatus.Archived,
-            AccountRole.Teacher);
-        other.SetPasswordHash("existing-hash");
-        context.Accounts.Add(other);
-        await context.SaveChangesAsync();
-
-        // Act
-        var result = await SeedAsync(context);
-
-        // Assert
-        Assert.That(result.Added, Is.EqualTo(4));
-        Assert.That(result.Updated, Is.Zero);
-        var saved = await context.Accounts.AsNoTracking().SingleAsync(account => account.Id == other.Id);
-        Assert.That(saved.Status, Is.EqualTo(AccountStatus.Archived));
-        Assert.That(saved.Role, Is.EqualTo(AccountRole.Teacher));
-        Assert.That(saved.PasswordHash, Is.EqualTo("existing-hash"));
-    }
-
-    private static Task<SeedResult> SeedAsync(PlatformIdentityDbContext context) =>
-        DevelopmentAccountSeeder.SeedWithoutMigrationCheckAsync(
-            context, TestHasher(), "seed-password-for-test", EnvironmentNamed(Environments.Development));
-
-    private static PlatformIdentityDbContext InMemoryContext()
-    {
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        return new PlatformIdentityDbContext(options);
-    }
-
     // IsDevelopment() is an extension method that reads only EnvironmentName.
     private static IHostEnvironment EnvironmentNamed(string name) =>
         Mock.Of<IHostEnvironment>(environment => environment.EnvironmentName == name);
 
-    // A readable, deterministic hash, so the tests can tell which password a stored hash belongs to.
-    private static IPasswordHasher TestHasher()
-    {
-        var hasher = new Mock<IPasswordHasher>();
-        hasher.Setup(h => h.Hash(It.IsAny<string>()))
-            .Returns((string password) => $"test-hash:{password}");
-        hasher.Setup(h => h.Verify(It.IsAny<string>(), It.IsAny<string?>()))
-            .Returns((string password, string? passwordHash) => passwordHash == $"test-hash:{password}");
-        return hasher.Object;
-    }
-
-    private static ServiceProvider BuildProvider()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [$"ConnectionStrings:{IdentityModule.ConnectionStringName}"] = "Host=localhost;Database=model_only"
-            })
-            .Build();
-
-        return new ServiceCollection().AddIdentityModule(configuration).BuildServiceProvider();
-    }
+    // Npgsql context for a database that is never reached: every test that uses it expects the seeder to refuse
+    // before the first query. If the seeder opened a connection, the test would fail with a connection error.
+    private static PlatformIdentityDbContext ModelOnlyContext() =>
+        new(new DbContextOptionsBuilder<PlatformIdentityDbContext>()
+            .UseNpgsql("Host=localhost;Database=model_only")
+            .Options);
 }
