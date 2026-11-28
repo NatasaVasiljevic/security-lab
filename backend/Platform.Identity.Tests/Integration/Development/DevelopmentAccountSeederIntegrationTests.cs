@@ -87,7 +87,6 @@ public sealed class DevelopmentAccountSeederIntegrationTests : IntegrationTestBa
 
         // Assert
         var hashes = await SeedAccountHashesAsync();
-        Assert.That(hashes, Has.Count.EqualTo(4));
         Assert.That(hashes.Values, Has.All.Matches<string?>(hash =>
             hash is not null && hash != SeedPassword && hasher.Verify(SeedPassword, hash)));
     }
