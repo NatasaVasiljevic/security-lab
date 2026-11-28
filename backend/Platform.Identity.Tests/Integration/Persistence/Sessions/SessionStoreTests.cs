@@ -1,146 +1,211 @@
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Persistence;
+using Platform.Identity.Interfaces;
 using Platform.Identity.Services;
+using Platform.Identity.Tests.Helpers;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Integration.Persistence.Sessions;
 
+/// <summary>
+/// IDN-02: <see cref="SessionStore"/> over the real identity.sessions table (PostgreSQL, Testcontainers): a new
+/// session stores only the token hash, and a revoke is saved once, never for an expired session, and never over
+/// a revoke that another request committed first (<c>RevokedAt</c> is a concurrency token).
+/// The class host replaces only the clock, with a Moq mock, so a test can move time.
+/// </summary>
 [TestFixture]
-public class SessionStoreTests
+[NonParallelizable]
+[Category("IDN-02")]
+public sealed class SessionStoreTests : IntegrationTestBase
 {
+    private const string Password = "Str0ng-Password!2026";
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
+    private static readonly DateTimeOffset Start = new(2026, 11, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private DbContextOptions<PlatformIdentityDbContext> _options = null!;
-    private MovableClock _clock = null!;
-    private PlatformIdentityDbContext _db = null!;
-    private SessionStore _store = null!;
+    private readonly Mock<TimeProvider> _clockMock = new() { CallBase = true };
+    private WebApplicationFactory<Program> _host = null!;
+    private DateTimeOffset _now;
+
+    [OneTimeSetUp]
+    public void CreateClockHost()
+    {
+        _host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton(_clockMock.Object);
+        }));
+    }
+
+    [OneTimeTearDown]
+    public async Task DisposeClockHost() => await _host.DisposeAsync();
 
     [SetUp]
-    public void SetUp()
-    {
-        _options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        _clock = new MovableClock();
-        _db = new PlatformIdentityDbContext(_options);
-        _store = new SessionStore(_db, _clock);
-    }
-
-    [TearDown]
-    public void TearDown() => _db.Dispose();
+    public void ResetClock() => SetNow(Start);
 
     [Test]
-    public async Task Create_ReturnsNewTokenEveryTime_AndStoresOnlyItsHash()
+    public async Task CreateAsync_SameUserTwice_ShouldReturnNewTokens_AndStoreOnlyTheirHashes()
     {
-        var userId = Guid.NewGuid();
+        // Arrange
+        var userId = await AddUserAsync();
+        using var scope = _host.Services.CreateScope();
+        var store = StoreIn(scope);
 
-        var (first, session) = await _store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
-        var (second, _) = await _store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
+        // Act
+        var (first, firstSession) = await store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
+        var (second, secondSession) = await store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
 
+        // Assert
         Assert.That(first, Is.Not.EqualTo(second));
-        Assert.That(session.TokenHash, Is.EqualTo(SessionTokenGenerator.Hash(first)));
-        Assert.That(session.TokenHash, Is.Not.EqualTo(System.Text.Encoding.UTF8.GetBytes(first)));
+        var saved = await ReadSavedAsync(firstSession.Id);
+        Assert.That(saved.TokenHash, Is.EqualTo(SessionTokenGenerator.Hash(first)));
+        Assert.That(saved.TokenHash, Is.Not.EqualTo(System.Text.Encoding.UTF8.GetBytes(first)));
+        Assert.That((await ReadSavedAsync(secondSession.Id)).TokenHash, Is.EqualTo(SessionTokenGenerator.Hash(second)));
     }
 
     [Test]
-    public async Task RevokeByToken_SavesRevokedAt_AndReturnsTheSession()
+    public async Task RevokeByTokenAsync_ActiveSession_ShouldReturnTheSession_AndSaveRevokedAt()
     {
-        var (token, session) = await _store.CreateAsync(Guid.NewGuid(), AuthLevel.Active, Lifetime, CancellationToken.None);
+        // Arrange
+        var (token, session) = await CreateSessionAsync(AuthLevel.Active);
 
-        var revoked = await _store.RevokeByTokenAsync(token, CancellationToken.None);
+        // Act
+        var revoked = await RevokeAsync(token);
 
-        Assert.That(revoked!.Id, Is.EqualTo(session.Id));
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.EqualTo(_clock.GetUtcNow()));
+        // Assert
+        Assert.That(revoked?.Id, Is.EqualTo(session.Id));
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Start));
     }
 
     [Test]
-    public async Task RevokeByToken_Twice_ReturnsNull_AndKeepsTheFirstTime()
+    public async Task RevokeByTokenAsync_MfaPendingSession_ShouldReturnTheSession_AndSaveRevokedAt()
     {
-        var (token, session) = await _store.CreateAsync(Guid.NewGuid(), AuthLevel.Active, Lifetime, CancellationToken.None);
-        await _store.RevokeByTokenAsync(token, CancellationToken.None);
-        var firstTime = ReadSaved(session.Id).RevokedAt;
-        _clock.Advance(TimeSpan.FromMinutes(1));
+        // Arrange
+        var (token, session) = await CreateSessionAsync(AuthLevel.MfaPending);
 
-        var second = await _store.RevokeByTokenAsync(token, CancellationToken.None);
+        // Act
+        var revoked = await RevokeAsync(token);
 
+        // Assert
+        Assert.That(revoked?.Id, Is.EqualTo(session.Id));
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Start));
+    }
+
+    [Test]
+    public async Task RevokeByTokenAsync_SecondCall_ShouldReturnNull_AndKeepTheFirstTime()
+    {
+        // Arrange
+        var (token, session) = await CreateSessionAsync(AuthLevel.Active);
+        await RevokeAsync(token);
+        Advance(TimeSpan.FromMinutes(1));
+
+        // Act
+        var second = await RevokeAsync(token);
+
+        // Assert
         Assert.That(second, Is.Null);
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.EqualTo(firstTime));
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Start));
     }
 
     [Test]
-    public async Task RevokeByToken_AlreadyRevokedByAnotherRequest_ReturnsNull_AndKeepsTheirTime()
+    public async Task RevokeByTokenAsync_RevokedByAnotherRequestMeanwhile_ShouldReturnNull_AndKeepTheirTime()
     {
-        var (token, session) = await _store.CreateAsync(Guid.NewGuid(), AuthLevel.Active, Lifetime, CancellationToken.None);
+        // Arrange
+        // This request's context created the session, so it still tracks the row as not revoked.
+        var userId = await AddUserAsync();
+        using var scope = _host.Services.CreateScope();
+        var store = StoreIn(scope);
+        var (token, session) = await store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
+        // Then another request, with its own context, revokes it first and commits.
+        await RevokeAsync(token);
+        Advance(TimeSpan.FromMinutes(1));
 
-        // This request has already read the session as not revoked. Then the other request wins.
-        var otherTime = _clock.GetUtcNow();
-        using (var other = new PlatformIdentityDbContext(_options))
-        {
-            await new SessionStore(other, _clock).RevokeByTokenAsync(token, CancellationToken.None);
-        }
-        _clock.Advance(TimeSpan.FromMinutes(1));
+        // Act
+        var revoked = await store.RevokeByTokenAsync(token, CancellationToken.None);
 
-        var revoked = await _store.RevokeByTokenAsync(token, CancellationToken.None);
-
+        // Assert
         Assert.That(revoked, Is.Null);
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.EqualTo(otherTime));
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Start));
     }
 
     [Test]
-    public async Task RevokeByToken_ExpiredSession_ReturnsNull_AndChangesNothing()
+    public async Task RevokeByTokenAsync_ExpiredSession_ShouldReturnNull_AndChangeNothing()
     {
-        var (token, session) = await _store.CreateAsync(Guid.NewGuid(), AuthLevel.Active, Lifetime, CancellationToken.None);
-        _clock.Advance(Lifetime);
+        // Arrange
+        var (token, session) = await CreateSessionAsync(AuthLevel.Active);
+        Advance(Lifetime);
 
-        var revoked = await _store.RevokeByTokenAsync(token, CancellationToken.None);
+        // Act
+        var revoked = await RevokeAsync(token);
 
+        // Assert
         Assert.That(revoked, Is.Null);
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.Null);
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.Null);
     }
 
     [TestCase("unknown-token")]
     [TestCase("")]
     [TestCase("   ")]
-    public async Task RevokeByToken_UnknownOrEmptyToken_ReturnsNull(string token)
+    public async Task RevokeByTokenAsync_UnknownOrBlankToken_ShouldReturnNull(string token)
     {
-        Assert.That(await _store.RevokeByTokenAsync(token, CancellationToken.None), Is.Null);
+        // Act
+        var revoked = await RevokeAsync(token);
+
+        // Assert
+        Assert.That(revoked, Is.Null);
     }
 
     [Test]
-    public async Task RevokeByToken_LeavesOtherSessionsOfTheUserValid()
+    public async Task RevokeByTokenAsync_UserWithTwoSessions_ShouldLeaveTheOtherSessionValid()
     {
-        var userId = Guid.NewGuid();
-        var (token, _) = await _store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
-        var (_, other) = await _store.CreateAsync(userId, AuthLevel.Active, Lifetime, CancellationToken.None);
+        // Arrange
+        var userId = await AddUserAsync();
+        var (token, _) = await CreateSessionAsync(userId, AuthLevel.Active);
+        var (_, other) = await CreateSessionAsync(userId, AuthLevel.Active);
 
-        await _store.RevokeByTokenAsync(token, CancellationToken.None);
+        // Act
+        await RevokeAsync(token);
 
-        Assert.That(ReadSaved(other.Id).RevokedAt, Is.Null);
+        // Assert
+        Assert.That((await ReadSavedAsync(other.Id)).RevokedAt, Is.Null);
     }
 
-    [Test]
-    public async Task RevokeByToken_WorksForMfaPendingSession()
+    private void SetNow(DateTimeOffset now)
     {
-        var (token, session) = await _store.CreateAsync(Guid.NewGuid(), AuthLevel.MfaPending, Lifetime, CancellationToken.None);
+        _now = now;
+        _clockMock.Setup(t => t.GetUtcNow()).Returns(now);
+    }
 
-        Assert.That(await _store.RevokeByTokenAsync(token, CancellationToken.None), Is.Not.Null);
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.Not.Null);
+    private void Advance(TimeSpan by) => SetNow(_now + by);
+
+    private static ISessionStore StoreIn(IServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<ISessionStore>();
+
+    // identity.sessions has a foreign key to identity.accounts, so every session needs an existing account.
+    private static async Task<Guid> AddUserAsync() =>
+        (await UserTestData.AddAsync(Factory, $"{Guid.NewGuid():N}@example.com", Password)).Id;
+
+    private async Task<(string RawToken, Session Session)> CreateSessionAsync(AuthLevel level) =>
+        await CreateSessionAsync(await AddUserAsync(), level);
+
+    // Each call is its own request: a new scope, so a new DbContext.
+    private async Task<(string RawToken, Session Session)> CreateSessionAsync(Guid userId, AuthLevel level)
+    {
+        using var scope = _host.Services.CreateScope();
+        return await StoreIn(scope).CreateAsync(userId, level, Lifetime, CancellationToken.None);
+    }
+
+    private async Task<Session?> RevokeAsync(string token)
+    {
+        using var scope = _host.Services.CreateScope();
+        return await StoreIn(scope).RevokeByTokenAsync(token, CancellationToken.None);
     }
 
     // Reads through a new context, so the test sees what was saved and not a tracked object.
-    private Session ReadSaved(Guid id)
-    {
-        using var fresh = new PlatformIdentityDbContext(_options);
-        return fresh.Sessions.AsNoTracking().Single(s => s.Id == id);
-    }
-
-    private sealed class MovableClock : TimeProvider
-    {
-        private DateTimeOffset _now = new(2026, 11, 1, 12, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan by) => _now += by;
-    }
+    private static async Task<Session> ReadSavedAsync(Guid id) =>
+        await SessionTestData.GetAsync(Factory, id)
+        ?? throw new InvalidOperationException($"Session {id} is missing.");
 }
