@@ -30,7 +30,11 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyConsumedStep(TotpHelpers.Verify(code, secret).timeStepMatched);
         _work.Verify(work => work.TryReplaceWithActiveSessionAsync(
-            UserId, _sessionId, StoreSessionCreator.Lifetime, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()),
+            UserId,
+            _sessionId,
+            TimeSpan.FromMinutes(_sessionOptions.Value.AbsoluteLifetimeMinutes),
+            It.IsAny<DateTimeOffset>(),
+            It.IsAny<CancellationToken>()),
             Times.Once);
         Assert.That(session, Is.Not.Null);
         Assert.That(session!.Token, Is.EqualTo(NewToken));

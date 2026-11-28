@@ -8,7 +8,6 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
-using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Services;
 
@@ -25,7 +24,12 @@ public class StoreSessionCreatorTests
     public void SetUp()
     {
         _store = new FakeStore();
-        _options = SessionOptionsTestDefaults.Create();
+        _options = Microsoft.Extensions.Options.Options.Create(new SessionOptions
+        {
+            AbsoluteLifetimeMinutes = 60,
+            ActivityTimeoutMinutes = 45,
+            MfaPendingTimeoutMinutes = 5
+        });
         _creator = new StoreSessionCreator(_store, _options, NullLogger<StoreSessionCreator>.Instance);
     }
 

@@ -287,7 +287,7 @@ Cookie: SecurityLab.Session=<mfa-pending-session>
 - **Replay:** korak koji nije noviji od `last_totp_time_step` se odbija (isti i stariji).
 - **Uspeh:** jedna transakcija: provera sesije i naloga pod lock-om (4.1), `UPDATE` koji upisuje korak samo ako je noviji i nalog nije zaključan
   (i briše brojač i lockout), opoziv `MfaPending` sesije (neopozvane, neistekle), nova `Active` sesija sa novim
-  tokenom i handle-om (`StoreSessionCreator.Lifetime`) i audit zapis. Odgovor postavlja cookie nove sesije, pa
+  tokenom i handle-om i rokom iz `Session:AbsoluteLifetimeMinutes`, i audit zapis. Odgovor postavlja cookie nove sesije, pa
   cookie iz vremena pre drugog faktora posle toga dobija `401` (IDN-11, zaštita od session fixation).
   CSRF token je vezan za sesiju (US-15, `CsrfSessionBinding`), pa odgovor izdaje i novi token za novu sesiju,
   kao login. Token `MfaPending` sesije posle toga dobija `403 csrf_invalid`
@@ -368,5 +368,6 @@ ne prolazi drugi faktor. Izlaz iz tog stanja su recovery kodovi (US-31) i admini
 koji nisu deo US-17. Step-up sa lozinkom, uz brojanje pogrešne lozinke u lockout (IDN-05) i novi razlog u
 Audit katalogu, opisan je u #252.
 
-Rok `MfaPending` sesije nije deo US-18: ovde je isti kao za `Active` sesiju (`StoreSessionCreator.Lifetime`).
-Poseban, kraći rok za `MfaPending` je kriterijum US-14 (#224).
+`MfaPending` sesija koristi `Session:MfaPendingTimeoutMinutes` (5 minuta podrazumevano). Kada MFA verifikacija
+uspe, nova `Active` sesija koristi `Session:AbsoluteLifetimeMinutes` (480 minuta podrazumevano), isto kao
+`Active` sesija bez MFA; obe vrednosti su konfigurisane i validirane u okviru US-14.

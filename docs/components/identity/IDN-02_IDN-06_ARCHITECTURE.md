@@ -78,7 +78,7 @@ flowchart LR
   Audit --> AuditDB[("PostgreSQL: audit.audit_events")]
 ```
 
-`SessionCookie` centralizes cookie name and options: HttpOnly, Secure, SameSite Strict, path `/`, and the session expiration. `StoreSessionCreator` currently issues sessions with a configurable absolute lifetime (by default 8 hours). Active sessions expire after 45 minutes of inactivity; `MfaPending` sessions expire after 5 minutes. Validation lazily revokes an inactive session. `SessionStore` generates a new token and stores its SHA-256 hash with the session. `SessionCheckMiddleware` reads the cookie, bypasses endpoints marked `AllowAnonymous`, and otherwise calls `ISessionManager.ValidateAsync`.
+`SessionCookie` centralizes cookie name and options: HttpOnly, Secure, SameSite Strict, path `/`, and the session expiration. `StoreSessionCreator` issues `Active` sessions with the configured absolute lifetime (8 hours by default) and `MfaPending` sessions with the configured pending timeout (5 minutes by default). Successful MFA verification replaces the pending session with a new `Active` session using the same configured absolute lifetime. Active sessions expire after 45 minutes of inactivity; `MfaPending` sessions expire after 5 minutes. Validation lazily revokes an inactive session. `SessionStore` generates a new token and stores its SHA-256 hash with the session. `SessionCheckMiddleware` reads the cookie, bypasses endpoints marked `AllowAnonymous`, and otherwise calls `ISessionManager.ValidateAsync`.
 
 The middleware places a `ValidateSession` in `HttpContext.Items`; `SessionIdentityContext` maps it to `CallerIdentity`. `IsAuthenticated` is true only for `Active`. Middleware accepts a valid `MfaPending` session as a validated session and does not apply endpoint-specific MFA policy.
 
@@ -114,7 +114,6 @@ The cookie token and its hash, passwords, and password hashes are not included i
 - IDN-06 mandatory MFA for selected groups (US-19) is not implemented: MFA is opt-in.
 - `SessionCheckMiddleware` validates the session but does not enforce authentication level itself; endpoint authorization is the central ACC-05 middleware (`RequireAccess`).
 - CSRF (SEC-03) is in US-15: every state-changing request needs a token bound to the session, see [`IDN-02_CSRF.md`](./IDN-02_CSRF.md).
-- The session lifetime is currently an eight-hour absolute lifetime; configurable lifetime and inactivity expiration are not implemented.
 - `ISessionManager.RevokeAllForUser` accepts `reason` but currently does not use or audit it.
 
 ## Test evidence and local verification

@@ -155,13 +155,10 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   | Caller has no user identifier | `401`; session manager is not called | `CallerWithoutUserId_Returns401` |
   | User has no sessions | `200` with an empty list | `ActiveCaller_WithNoSessions_ReturnsEmptyList` |
   | User requests their sessions | manager receives the caller's `UserId` and cancellation token | `ActiveCaller_ReturnsOwnSessions` |
-  These are accepted change accordingly
   | Revoked session belongs to the user | `Session.IsActiveAt` rejects it | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
   | Expired session belongs to the user | `Session.IsActiveAt` rejects it | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
   | Session is inactive | shared activity-timeout rule filters it from the list; validation lazily revokes it | `ListForUser_ExcludesSessionsPastTheirActivityTimeout`, `MfaPendingSession_ExceedingItsTimeout_IsRejected`, `MfaPendingSession_Timeout_Accepted`, `MfaPendingSession_Timeout_Rejected_Border`, `ActiveSession_ExceedingItsInactivityTimeout_IsRejected` |
-  | Revoked session belongs to the user | `RevokedAt == null` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
-  | Expired session belongs to the user | `ExpiresAt > now` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
-  | `MfaPending` session belongs to the user (IDN-06) | `AuthLevel == Active` filter | `ListForUser_LeavesOutMfaPendingSessions` |
+  | Active `MfaPending` session belongs to the user (IDN-06) | Currently included; `ListForUser` does not filter by `AuthLevel` | `ListForUser_IncludesActiveMfaPendingSessions`, `ListForUser_ExcludesSessionsPastTheirActivityTimeout` |
   | Active session belongs to another user | `UserId == userId` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
   | Response contains credential material | `SessionInfo` has no token, hash, or cookie property | `SessionInfo_ExposesNoTokenOrHash`, `ListSessions_ReturnsOnlyTheCallersActiveSessions_WithoutCredentialMaterial` |
   | Request without a session cookie | `401 session_invalid`, no cookie to clear | `ProtectedRoute_WithoutCookie_Returns401SessionInvalid_AndHasNoCookieToClear` |
@@ -221,7 +218,7 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
 
   - The integration tests cover the routes of this component (`/api/auth/*`) and the IDN-03 admin route. Routes guarded by the ACC-05 `[RequireAccess]` middleware (for example REV-05 revision approval) resolve the caller through `RevisionSessionSubjectProvider`, which calls the same `ISessionManager.ValidateAsync`. Their 401 and 403 behavior is covered by `ReviewAuthorizationTests` (REV-05), which uses a test session manager, so it was run but not changed here.
 
-- Decision on `MfaPending` sessions (IDN-06):
+- Open decision on `MfaPending` sessions (IDN-06):
 
-  - The list shows only `Active` sessions. The user story asks for the sessions the user currently has access from, and an `MfaPending` session (password accepted, TOTP code not yet given) has no access to any protected route. `SessionInfo` and the frontend stay unchanged.
-  - Such a session is not listed and cannot be revoked from the list. It ends when it expires, when the user completes the second factor (it becomes `Active` and is listed), or when the MFA lockout revokes it after too many wrong codes.
+  - Current behavior: `ListForUser` includes any unrevoked, unexpired session that is within its inactivity timeout, including `MfaPending`. A pending session has not completed the second factor and has no access to protected routes, but the owner can see and revoke it from the list when using another valid `Active` session.
+  - Whether the list should include `MfaPending` sessions remains a product decision. Until that is decided, keep the current behavior and do not describe the list as `Active`-only. If the decision is to exclude them, add an `AuthLevel == Active` filter and retain a focused test for that behavior.

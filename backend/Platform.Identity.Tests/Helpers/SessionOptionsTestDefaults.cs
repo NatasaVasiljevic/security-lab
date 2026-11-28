@@ -6,7 +6,7 @@ namespace Platform.Identity.Tests.Helpers;
 public static class SessionOptionsTestDefaults
 {
     public static IOptions<SessionOptions> Create() =>
-        Options.Create(new SessionOptions
+        Microsoft.Extensions.Options.Options.Create(new SessionOptions
         {
             AbsoluteLifetimeMinutes = 480,
             ActivityTimeoutMinutes = 45,

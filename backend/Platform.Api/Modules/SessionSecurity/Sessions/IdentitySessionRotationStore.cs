@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.SessionSecurity.Contracts;
+using SessionOptions = Platform.Api.Modules.Identity.SessionExpiry.SessionOptions;
 
 // IDN-11 TIM 09
 namespace Platform.Api.Modules.SessionSecurity.Sessions;
@@ -41,8 +43,12 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// answer for both; only the audit reason code differs.
 /// </para>
 /// </remarks>
-internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db) : ISessionRotationStore
+internal sealed class IdentitySessionRotationStore(
+    PlatformIdentityDbContext db,
+    IOptions<SessionOptions> sessionOptions) : ISessionRotationStore
 {
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
+
     public async ValueTask<RotatableSession?> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default)
@@ -116,7 +122,10 @@ internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db)
             .SingleOrDefaultAsync(candidate => candidate.TokenHash == hash, cancellationToken);
 
         // D5: the Team 1 activity rule decides, so a later change of it applies here as well.
-        return session is not null && session.IsActiveAt(now);
+        return session is not null && session.IsActiveAt(
+            now,
+            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
+            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
     }
 
     public async ValueTask<int> RevokeChainAsync(

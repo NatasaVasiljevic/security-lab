@@ -11,6 +11,7 @@ using Platform.Identity.Helpers;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity;
+using SessionOptions = Platform.Api.Modules.Identity.SessionExpiry.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 
@@ -27,6 +28,7 @@ public sealed class MfaService(
     TimeProvider clock,
     ITotpSecretProtector secretProtector,
     IOptions<MfaLockoutOptions> lockout,
+    IOptions<SessionOptions> sessionOptions,
     ILogger<MfaService> logger) : IMfaService
 {
     private const int SecretKeyVersion = 1;
@@ -38,6 +40,7 @@ public sealed class MfaService(
     private readonly TimeProvider _clock = clock;
     private readonly ITotpSecretProtector _secretProtector = secretProtector;
     private readonly MfaLockoutOptions _lockout = lockout.Value;
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
     private readonly ILogger<MfaService> _logger = logger;
 
     public async Task<(MfaOutcome Outcome, string? Uri)> EnrollAsync(
@@ -183,7 +186,7 @@ public sealed class MfaService(
             return (MfaOutcome.Unauthorized, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !session.IsActiveAt(_clock.GetUtcNow()) || session.AuthLevel != AuthLevel.MfaPending)
+        if (session is null || session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -255,7 +258,12 @@ public sealed class MfaService(
             {
                 (refusal, refusalOutcome) = ("replayed_code", MfaOutcome.InvalidCode);
             }
-            else if (await work.TryReplaceWithActiveSessionAsync(userId, session.Id, StoreSessionCreator.Lifetime, now, ct)
+            else if (await work.TryReplaceWithActiveSessionAsync(
+                         userId,
+                         session.Id,
+                         TimeSpan.FromMinutes(_sessionOptions.AbsoluteLifetimeMinutes),
+                         now,
+                         ct)
                      is not { } active)
             {
                 // Revoked or expired in the meantime: leaving without a commit also gives the step back.
@@ -292,9 +300,13 @@ public sealed class MfaService(
         credentials.LastTotpTimeStep is { } last && timeStep <= last;
 
     private bool IsActiveSession(Session session) =>
-        session.RevokedAt is null
-        && session.AuthLevel == AuthLevel.Active
-        && session.ExpiresAt > _clock.GetUtcNow();
+        session.AuthLevel == AuthLevel.Active && IsSessionActiveAt(session, _clock.GetUtcNow());
+
+    private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
+        session.IsActiveAt(
+            now,
+            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
+            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
 
     /// <summary>A refused confirmation changes nothing, so a failed Audit write does not change the answer.</summary>
     private async Task<MfaOutcome> RefuseEnableAsync(

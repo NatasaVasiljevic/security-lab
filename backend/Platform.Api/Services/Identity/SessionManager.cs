@@ -131,7 +131,24 @@ public sealed class SessionManager(PlatformIdentityDbContext db,IOptions<Session
         if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
 
         var now = clock.GetUtcNow();
-        return null;
+        
+        var activityTimeout = TimeSpan.FromMinutes(options.ActivityTimeoutMinutes);
+        var mfaPendingTimeout = TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
+        var candidates = await db.Sessions
+            .Where(session =>
+                session.UserId == userId &&
+                session.RevokedAt == null &&
+                session.ExpiresAt > now)
+            .ToListAsync(ct);
+
+        return candidates
+            .Where(session => session.IsActiveAt(now, activityTimeout, mfaPendingTimeout))
+            .Select(session => new SessionInfo(
+                session.SessionHandle,
+                session.CreatedAt,
+                session.LastActivityAt,
+                session.ExpiresAt))
+            .ToList();
         // return await db.Sessions
         //     .Where(session =>
         //         session.UserId == userId && 

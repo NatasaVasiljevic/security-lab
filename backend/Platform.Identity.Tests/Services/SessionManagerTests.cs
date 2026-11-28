@@ -192,31 +192,29 @@ public class SessionManagerTests
             Is.EquivalentTo(new[] { activeSession.SessionHandle, activeMfaPendingSession.SessionHandle }));
     }
     [Category("IDN-06")]
-    public async Task ListForUser_LeavesOutMfaPendingSessions()
+    public async Task ListForUser_IncludesActiveMfaPendingSessions()
     {
         // Arrange
         var userId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
 
-        // Signed in with both factors: the user has access from this session.
         var active = new Session(
             Guid.NewGuid(),
             userId,
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-1),
+            now.AddMinutes(-1),
             now.AddHours(7));
 
-        // Password accepted, TOTP code not yet: no access from this session.
         var mfaPending = new Session(
             Guid.NewGuid(),
             userId,
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.MfaPending,
-            now.AddMinutes(-5),
-            now.AddHours(8));
+            now.AddMinutes(-1),
+            now.AddMinutes(4));
 
         var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -226,14 +224,15 @@ public class SessionManagerTests
 
         db.Sessions.AddRange(active, mfaPending);
         await db.SaveChangesAsync();
-
-        //var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act
-        //var result = await manager.ListForUser(userId);
+        var result = await manager.ListForUser(userId);
 
         // Assert
-        //Assert.That(result.Select(session => session.Handle), Is.EqualTo(new[] { active.SessionHandle }));
+        Assert.That(
+            result.Select(session => session.Handle),
+            Is.EquivalentTo(new[] { active.SessionHandle, mfaPending.SessionHandle }));
     }
 
     [Test]

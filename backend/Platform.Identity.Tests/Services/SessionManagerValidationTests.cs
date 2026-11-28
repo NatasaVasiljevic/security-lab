@@ -124,7 +124,7 @@ public class SessionManagerValidationTests
     {
         var userId = Guid.NewGuid();
         var (_, session) = await CreateSessionAsync(userId);
-        var optionsWithoutEarlierInactivityExpiry = Options.Create(new SessionOptions
+        var optionsWithoutEarlierInactivityExpiry = Microsoft.Extensions.Options.Options.Create(new SessionOptions
         {
             AbsoluteLifetimeMinutes = _optionsTime.Value.AbsoluteLifetimeMinutes,
             ActivityTimeoutMinutes = (int)_lifetime.TotalMinutes + 1,
