@@ -23,8 +23,8 @@ const rateLimited = (seconds: string) => new Response(
   JSON.stringify({ code: 'rate_limited', message: 'Previse pokusaja. Pokusajte ponovo kasnije.' }),
   { status: 429, headers: { 'Retry-After': seconds, 'Content-Type': 'application/json' } })
 
-async function renderForm(onSuccess = () => true) {
-  render(<AuthProvider><LoginForm onSuccess={onSuccess} /></AuthProvider>)
+async function renderForm(onSuccess = () => true, onMfaRequired = () => {}) {
+  render(<AuthProvider><LoginForm onSuccess={onSuccess} onMfaRequired={onMfaRequired} /></AuthProvider>)
   await act(async () => {})
 }
 
@@ -83,11 +83,40 @@ describe('LoginForm (IDN-05 UI)', () => {
   })
 
   it('uspesna prijava poziva onSuccess', async () => {
-    backend(() => new Response(JSON.stringify({ userId: '00000000-0000-0000-0000-000000000001' }), { status: 200 }))
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: false
+    }), { status: 200 }))
     const onSuccess = vi.fn(() => true)
     await renderForm(onSuccess)
     await submit()
     expect(onSuccess).toHaveBeenCalledOnce()
+  })
+
+  it('MFA zahtev ne poziva onSuccess pre nego sto MFA bude zavrsen', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: true
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired)
+    await submit()
+    expect(onMfaRequired).toHaveBeenCalledOnce()
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('neispravan login odgovor ne oznacava prijavu kao uspesnu', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001'
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired)
+    await submit()
+    expect(screen.getByRole('alert').textContent).toBe('Login could not be verified. Please try again.')
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onMfaRequired).not.toHaveBeenCalled()
   })
 
   // US-15: 403 csrf_invalid comes before the password is read; csrfFetch has already retried once with a new token.

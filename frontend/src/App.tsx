@@ -26,18 +26,26 @@ function LoginRoute() {
   const location = useLocation()
   const { refreshUser } = useAuth()
   const [error, setError] = useState('')
+  const [mfaPending, setMfaPending] = useState(false)
 
   return <>
-    <LoginPage onSuccess={() => {
-      setError('')
-      void refreshUser()
-        .then(() => {
-          const from: unknown = location.state?.from
-          navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
-        })
-        .catch(() => setError('Login succeeded, but the session could not be verified. Please try again.'))
-      return true
-    }} />
+    <LoginPage
+      mfaPending={mfaPending}
+      onMfaRequired={() => {
+        setError('')
+        setMfaPending(true)
+      }}
+      onSuccess={() => {
+        setError('')
+        void refreshUser()
+          .then(() => {
+            const from: unknown = location.state?.from
+            navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
+          })
+          .catch(() => setError('Login succeeded, but the session could not be verified. Please try again.'))
+        return true
+      }}
+    />
     {error && <p className="login-error" role="alert">{error}</p>}
   </>
 }
