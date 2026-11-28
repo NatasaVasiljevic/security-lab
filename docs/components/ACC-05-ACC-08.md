@@ -4,7 +4,7 @@
 |---|---|
 | Tim | Tim 3 |
 | Zahtevi | ACC-05, ACC-08 |
-| Status | ACC-05 implementirano; nedostupni ili nevažeći audit zapisi ostaju fail-closed i aktiviraju bezbedan alarm |
+| Status | ACC-05 implementirano; ACC-08 u fazi implementacije|
 | Projekat | `backend/Platform.Access` |
 | Studenti | PR 1/2023 Živanović Jovana<br>PR 16/2023 Musli Danijel<br>PR 18/2023 Spasić Veljko<br>PR 30/2023 Pavlović Sara<br>PR 32/2023 Stanković Pavle<br>PR 53/2023 Matić Željana<br>PR 60/2023 Todorović Nikolina |
 
@@ -22,13 +22,14 @@ ValueTask<AccessDecision> DecideAsync(
 
 Ugovor trenutno obuhvata:
 
-- `SubjectRef` — identitet i stanje naloga;
+- `SubjectRef` — identitet, stanje naloga i serverski utvrđena sistemska uloga;
 - `ResourceRef` — tip i identifikator resursa;
 - `AccessRequest` — subjekt, akcija, resurs i korelacioni ID;
 - `AccessDecision` — ishod, razlog, politika, verzija i korelacioni ID;
 - `IActionCatalog` i `IAccessPolicyRegistry` — granice katalog/registar;
   `IAccessAuditWriter` — ugovor za Access audit adapter.
-- `IResourceOwnershipResolver` — server-side granica za potvrdu vlasništva resursa.
+- `IMembershipReader`, `IResourceDescriptorResolver` i `IResourceOwnershipResolver` — server-side izvori za G6.
+- `IResourceAttributeResolver`, `IElevatedGrantReader` i `TimeProvider` — izvori resursa, grantova i vremena za snapshot.
 - `IAccessSubjectProvider` — server-side izvor subjekta za ASP.NET middleware.
 
 `IActionCatalog` izlaže tipizovane `ActionDefinition` zapise.
@@ -92,9 +93,10 @@ akcija ili politika preko konkretnih runtime registry-ja nije podržana.
 API host zahteva potpunu pokrivenost politika za sve akcije koje se mogu
 koristiti. Jedine izuzetke eksplicitno navodi `ActionsWithoutPolicy`; oni ostaju
 bez politike i zato se i dalje odbijaju (`NoPolicy`). Trenutni izuzeci su
-`public.catalog.read`, `account.status.change`, `system.config.manage`,
-`results.sensitive.read` i `evaluation.task.process`. Izuzetak nije dozvola;
-`public.info.read` nije izuzetak i ima registrovanu politiku.
+`public.catalog.read`, `system.config.manage`, `results.sensitive.read` i
+`evaluation.task.process`. Za `account.status.change` Identity registruje
+`AccountStatusChangePolicy`. `public.info.read` takođe ima registrovanu politiku.
+[API izuzeci](../../backend/Platform.Api/Program.cs) · [Identity registracija](../../backend/Platform.Api/Security/IdentityAccess/IdentitySessionAccessRegistration.cs)
 `ActionScope.Unknown` i nevažeći resource type odbacuju se prilikom validacije.
 Resource type je case-sensitive ASCII obrazac `[a-z][a-z0-9-]{0,63}`; isti
 validator koriste katalog i ASP.NET endpoint metadata.
@@ -148,17 +150,13 @@ vlasnika stvarnog `IMembershipReader` adaptera.
 
 ## Implementacija
 
-Registracija zavisnosti je deo `Platform.Access/Composition`. `Program.cs`
-poziva `AddAccessControl()`; identitetske, Authoring i Revision akcije/politike
-registruje kroz javni composition API pre `Build()`. `AccessControlMiddleware`
-se izvršava pre `SessionCheckMiddleware`. Access subject provider je
-`IdentitySessionSubjectProvider` za session-bound akcije, dok
-`RevisionSessionSubjectProvider` dodatno validira sesiju i status naloga na
-revision rutama. Ostale akcije koriste unutrašnji provider, podrazumevano
-`AnonymousAccessSubjectProvider`; Authoring rute koriste
-`AuthoringAccessSubjectProvider` i validiranu sesiju. `SessionCheckMiddleware`
-ponovo proverava sesiju pre endpoint-a gde se primenjuje. Razvojni header nije
-izvor Access identiteta.
+Host registruje akcije, politike i kontekstualna pravila pre `AddAccessControl()`.
+`UseRouting()` i postavljanje korelacije prethode Access middleware-u. CSRF
+provera i sesijske provere za Identity, Catalog i Authoring mogu završiti
+zahtev pre Access-a. Za druge rute na kojima je registrovana, sesijska
+provera može se izvršiti kasnije. Access subjekt dolazi iz lanca server-side
+providera opisanog u DFD-u 2.
+[API kompozicija i pipeline](../../backend/Platform.Api/Program.cs)
 
 Auth login/logout i health su eksplicitno javne rute. `/api/auth/me` je javna
 samo za centralni Access sloj, ali i dalje zahteva validnu sesiju kroz
@@ -168,16 +166,19 @@ dozvoljava prolaz; rute sa markerom, bez zahteva ili sa više/konfliktnim
 zahtevima se odbijaju. Odbijanja pre evaluacije politike se takođe šalju na
 audit.
 
-Fail-closed tok:
+Engine prvo proverava akciju iz kataloga, scope i tip resursa, zatim subjekt
+i stanje naloga za sve akcije osim `Public`. Nedostajuća politika daje
+`NoPolicy`. Bool odbijanje daje `PolicyDenied`, a strukturisana politika
+može davati konkretnije razloge kao što su `MissingAttribute`,
+`ContextMismatch` i `NotPermitted`. Neodređen ishod postaje Deny. Nevažeći
+ishod, kvar ili timeout evaluacije daju `PolicyError`. Samo eksplicitni
+permit daje `Allow`.
 
-1. nema subjekta → `Unauthenticated`;
-2. nalog nije aktivan → `AccountNotActive`;
-3. akcija nije validna ili registrovana → `UnknownAction`;
-4. politika ne postoji → `NoPolicy`;
-5. politika odbije zahtev → `PolicyDenied`;
-6. greška, izuzetak ili timeout u politici → `PolicyError`;
-7. neusklađen scope ili tip resursa → `PolicyError`;
-8. samo uspešna politika može vratiti `Allow`.
+Ugrađene kursne akcije prvo prolaze proveru uloge (G6), zatim učitavanje
+snapshota i proveru opsega i vlasništva (G7). Ako je skup kontekstualnih
+pravila registrovan, sledi G8. Bez skupa se vraća rezultat G7. Zbog toga
+host mora da registruje G8 pravila za svaku akciju kojoj su potrebna.
+Startup provera pokrivenosti politika ne proverava da li su ti skupovi prisutni.
 
 API šalje Access odbijanja kroz `CentralAccessAuditWriter` do
 `ITrustedAuditWriter`. Audit koristi `AccessDecision.CorrelationId`, uključujući
@@ -190,20 +191,16 @@ Audit u engine-u i pre-decision middleware denial-u koristi nezavisan
 `CancellationTokenSource` sa istim `AccessDecisionOptions.AuditTimeout`; token
 nije povezan sa `HttpContext.RequestAborted`. Timeout token se prosleđuje kroz
 Access adapter, `ITrustedAuditWriter`, `AuditWriter` i PostgreSQL store, koji ga
-prosleđuje EF Core komandi. Timeout ili neuspešan/nepotpun zapis ne menja
-HTTP denial: odbijeni zahtev ostaje 403. Jedan neuspešan zapis emituje tačno
-jedan `LogError` sa stabilnim EventId `access.audit.lost`; sadržaj obuhvata
-samo tip događaja, status i correlation ID, nikada exception, identitet
-subjekta, akciju ili rejection detalje. Kada je klijent prekinuo zahtev,
+prosleđuje EF Core komandi. Timeout ili neuspešan zapis ne menja odluku niti izbor 401 ili 403.
+Alarm `access.audit.lost` sadrži tip događaja, status i correlation ID.
+To je zaseban log od dijagnostike grešaka pri evaluaciji ili određivanju subjekta. Kada je klijent prekinuo zahtev,
 Audit operacija se i dalje može izvršavati do nezavisnog timeout-a.
 
-Prema D6, svaki obavezni `access.denied` događaj se šalje pojedinačno; nema
-agregacije ni uzorkovanja. Kapacitet baze i održiva stopa upisa nisu potvrđeni
-ovom izmenom: produkciono opterećenje nije testirano i nema tvrdnje o
-performansama. Potrebna je koordinacija Tima 3 i Tima 12 (Audit/skladište) za
-reprezentativnu proveru opterećenja i kapaciteta pre takve tvrdnje. Eventualna
-promena koja odbacuje ili agregira obavezne događaje zahteva zasebnu odluku
-vlasnika D6.
+Svaki obavezni `access.denied` događaj šalje se pojedinačno, bez agregacije
+ili uzorkovanja. Kapacitet baze i održivu stopu upisa treba proveriti u
+reprezentativnom okruženju zajedno sa vlasnicima Audit skladišta. Promene
+u načinu evidentiranja obaveznih događaja zahtevaju dogovor sa vlasnicima
+Audit ugovora.
 
 Uspešne Access odluke se trenutno ne upisuju kao Access audit događaj: Audit
 katalog prihvata `AccessDenied`, ali nema odgovarajući događaj za odluku
@@ -219,8 +216,10 @@ da domenski adapteri nisu registrovani; ne predstavljaju placeholder poslovnu
 logiku i ne mogu odobriti zahtev.
 
 `AddAccessControl()` registruje katalog, policy registry i decision engine kao
-singleton komponente. API host registruje `CentralAccessAuditWriter` kao
-`IAccessAuditWriter`; minimalni hostovi zadržavaju logger fallback. Politike i membership/resource readere
+singleton komponente. API host registruje `DecisionTraceAccessAuditWriter`
+kao `IAccessAuditWriter` koji obavija `CentralAccessAuditWriter`. Dekorator
+beleži privilegovani Allow u host loggeru. Engine trenutno poziva overload
+bez traga odluke. Minimalni hostovi zadržavaju logger fallback. Politike i membership/resource readere
 moraju biti singleton-safe. DI kreirani katalog/registar se zamrzavaju pre
 prvog zahteva; moduli koriste isključivo `AddAccessAction`/`AddAccessPolicy`
 pre `Build()`.
@@ -228,7 +227,7 @@ Audit loggers koriste host
 logger kada je dostupan, a `NullLogger` fallback u minimalnim kontejnerima; modul
 ne konfiguriše globalni logging hosta.
 
-Za `attempt.read` i `attempt.submit` politika zahteva server-side potvrdu vlasništva.
+Za `assignment.read.own`, `attempt.read` i `attempt.submit` politika zahteva server-side potvrdu vlasništva.
 Ako resolver vlasništva nije dostupan ili ne potvrdi vlasnika, pristup se odbija.
 Ownership adapter je pripremljen kroz `IResourceOwnershipResolver`; konkretni domenski
 moduli treba da ga obezbede kroz dogovorenu integraciju.
@@ -236,65 +235,28 @@ moduli treba da ga obezbede kroz dogovorenu integraciju.
 ## Dijagram arhitekture
 
 ```mermaid
-flowchart TB
-  CLIENT["Klijent"] --> ROUTING["HTTP rutiranje"]
-  ROUTING --> ACM["AccessControlMiddleware"]
-  ENDPOINT_META["Endpoint metapodaci<br/>RequireAccess action/resurs"] --> ACM
-  ACM -->|"endpoint nije pronađen"| NEXT["Nastavak pipeline-a bez Access odluke"]
-
-  subgraph IDENTITY["Identifikacija subjekta"]
-    ACM --> SUBJECT_PROVIDER["IAccessSubjectProvider"]
-    SUBJECT_PROVIDER --> SUBJECT["SubjectRef ili null"]
-  end
-  ACM --> REQUEST["AccessRequest"]
-  SUBJECT --> REQUEST
-
-  subgraph DECISION_FLOW["Odluka o pristupu"]
-    REQUEST --> DECISION["DefaultDenyAccessDecision"]
-    DECISION --> CATALOG["IActionCatalog"]
-    CATALOG --> DECISION
-    DECISION --> REGISTRY["IAccessPolicyRegistry"]
-    REGISTRY --> POLICY["IAccessPolicy"]
-    POLICY --> RESOLVERS["Membership / resource resolvers"]
-    RESOLVERS --> POLICY
-    POLICY --> DECISION
-  end
-
-  subgraph CONFIGURATION["Konfiguracija i startup"]
-    ACTIONS["Centralne i dodatno registrovane akcije"] --> CATALOG
-    POLICIES["Ugrađene i dodatno registrovane politike"] --> REGISTRY
-    CATALOG --> STARTUP["Startup konfiguraciona validacija"]
-    REGISTRY --> STARTUP
-  end
-  DECISION --> ACM
-
-  subgraph AUDIT_FLOW["Audit odbijanja"]
-    DECISION --> AUDIT_ADAPTER["IAccessAuditWriter"]
-    ACM -->|"odbijanja pre evaluacije"| AUDIT_ADAPTER
-    AUDIT_ADAPTER --> WRITER_BINDING["Audit writer registrovan u hostu"]
-    WRITER_BINDING -->|"API host"| CENTRAL_AUDIT["CentralAccessAuditWriter"]
-    CENTRAL_AUDIT -->|"samo Deny"| TRUSTED_AUDIT["ITrustedAuditWriter"]
-    WRITER_BINDING -->|"logger fallback host"| LOGGER_WRITER["LoggerAccessAuditWriter"]
-    LOGGER_WRITER --> LOG["Host logger"]
-  end
-
-  subgraph RESPONSE_FLOW["Nastavak zahteva i odgovor"]
-    NEXT --> SESSION
-    ACM -->|"Allow"| SESSION["SessionCheckMiddleware<br/>gde je registrovan"]
-    SESSION --> ENDPOINT["Endpoint"]
-    ACM -->|"Deny"| RESPONSE["Access ProblemDetails<br/>401/403"]
-    SESSION -->|"nevažeća sesija"| SESSION_FAILURE["401 status<br/>bez Access ProblemDetails"]
-    RESPONSE --> CLIENT
-    SESSION_FAILURE --> CLIENT
-    ENDPOINT --> CLIENT
-  end
+flowchart LR
+  CLIENT["HTTP klijent"] -->|"GP-1"| HTTP["Rutiranje i provere hosta"]
+  HTTP --> ACM["AccessControlMiddleware"]
+  ACM --> SUBJECT["Server-side provider subjekta"]
+  SUBJECT --> ACM
+  ACM -->|"AccessRequest"| ENGINE["DefaultDenyAccessDecision"]
+  CONFIG["Konfiguracija hosta"] -->|"GP-2"| REG["Katalog i registar"]
+  REG --> ENGINE
+  ENGINE --> POLICY["Registrovana politika"]
+  POLICY <-->|"GP-3"| SOURCES["Server-side izvori konteksta"]
+  POLICY --> ENGINE
+  ENGINE -->|"AccessDecision"| ACM
+  ACM -->|"Allow"| NEXT["Nastavak pipeline-a i handler"]
+  ACM -->|"HTTP odbijanje, GP-5"| CLIENT
+  ENGINE --> AUDIT["Access audit adapter"]
+  ACM -->|"Rano odbijanje"| AUDIT
+  AUDIT -->|"GP-4"| SINK["Centralni Audit ili host logger"]
 ```
 
-Definicije kataloga se validiraju pri njegovoj izgradnji. Pri pokretanju se
-katalog i registar zamrzavaju, a zatim se proveravaju pokrivenost politika i
-izuzeci; konfiguraciona greška prekida pokretanje. U API hostu audit adapter je
-centralni; drugi hostovi mogu koristiti logger fallback. Session middleware je
-posle Access middleware-a u API pipeline-u.
+Katalog i registar se zamrzavaju pri sastavljanju kompozicije. Startup provera
+ponovo poziva zamrzavanje i validira pokrivenost politika. Dijagrami ispod
+prikazuju redosled, podatke i kontrole na granicama GP-1 do GP-5.
 
 ## Dijagrami toka podataka
 
@@ -302,137 +264,175 @@ posle Access middleware-a u API pipeline-u.
 
 ```mermaid
 flowchart TB
-  ACTION_DEFS["AccessActions.All<br/>dodatne ActionDefinition"] --> CATALOG_VALIDATION["Validacija ID-a, scope-a,<br/>resource type-a, duplikata<br/>i obaveznih akcija"]
-  CATALOG_VALIDATION --> CATALOG["InMemoryActionCatalog"]
-  POLICY_DEFS["CourseRolePolicies.All<br/>AddAccessPolicy registracije"] --> REGISTRY["InMemoryAccessPolicyRegistry"]
-  ADD_ACTION["AddAccessAction registracije"] --> CATALOG_VALIDATION
-  ADD_ACTION --> REGISTRY
-  CONFIG["AccessConfigurationOptions"] --> STARTUP["AccessConfigurationStartupCheck"]
-  CATALOG --> STARTUP
-  REGISTRY --> STARTUP
-  STARTUP --> FREEZE["Zamrzavanje registra i kataloga"]
-  FREEZE --> VALIDATE["AccessConfigurationValidator.Validate"]
-  VALIDATE -->|"validno"| READY["Katalog/registar spremni"]
-  VALIDATE -->|"konfiguracija ne prolazi validaciju"| CONFIG_ERROR["Greška pri pokretanju"]
-  READY -->|"akcija bez politike, uz eksplicitni izuzetak"| NO_POLICY["Runtime odluka: NoPolicy"]
+  subgraph HOST["Host i moduli"]
+    DEFS["AccessActions i dodatne ActionDefinition"]
+    POLICIES["CourseRolePolicies i dodatne politike"]
+    RULES["AddDefaultContextualRules / AddContextualRules"]
+    OPTIONS["AccessConfigurationOptions i eksplicitni izuzeci"]
+    ADAPTERS["Registrovani server-side adapteri"]
+  end
+  subgraph ACCESS["Platform.Access"]
+    CATALOG["Validiran i zamrznut katalog"]
+    REG["Zamrznut registar sa G6/G7 i opcionim G8"]
+    LOADER["Snapshot loader i mapa resolvera po tipu"]
+    CHECK["Startup freeze i validacija pokrivenosti politika"]
+    READY["Kompozicija spremna"]
+    ERROR["Greška pri pokretanju"]
+  end
+  DEFS -->|"GP-2 · definicije i validacija"| CATALOG
+  POLICIES -->|"GP-2 · politike"| REG
+  RULES -->|"GP-2 · skupovi pravila"| REG
+  OPTIONS -->|"GP-2 · kriterijumi pokrivenosti"| CHECK
+  ADAPTERS -->|"GP-2 · instalacija izvora"| LOADER
+  LOADER --> REG
+  CATALOG --> CHECK
+  REG --> CHECK
+  CHECK -->|"Validno"| READY
+  CHECK -->|"Nevalidno"| ERROR
 ```
+
+Identitet akcije, tip resursa, duplikati, registracija i lifetime politike
+proveravaju se tokom kompozicije. Snapshot loader odbija duple resolvere za
+isti tip. Startup validira pokrivenost politikama i izuzetke. Pokrivenost
+obaveznim G8 pravilima i dostupnost domenskih podataka ostaju otvorene provere.
+[Kompozicija](../../backend/Platform.Access/Composition/AccessServiceCollectionExtensions.cs) · [Startup provera](../../backend/Platform.Access/Composition/AccessConfigurationStartupCheck.cs)
 
 ### 2. HTTP zahtev i AccessRequest
 
 ```mermaid
 flowchart TB
-  CLIENT["Klijent"] -->|"HTTP zahtev + mogući session cookie"| ROUTING["UseRouting"]
-  ROUTING -->|"HttpContext sa endpoint-om i route vrednostima"| ACM["AccessControlMiddleware"]
-  ACM --> META_CHECK["Provera Access metapodataka"]
-  META_CHECK -->|"tačno jedan RequireAccess;<br/>nije public/delegated"| SUBJECT_LOOKUP["IAccessSubjectProvider.GetSubjectAsync"]
-  META_CHECK -->|"nedostaje/više zahteva,<br/>public ili delegated"| EARLY_DENY["Pre-decision Deny"]
-  SUBJECT_LOOKUP --> AUTHORING_PROVIDER["AuthoringAccessSubjectProvider"]
-  AUTHORING_PROVIDER -->|"Authoring akcija"| AUTHORING_RESOLVER["AuthoringSession resolver"]
-  AUTHORING_RESOLVER -->|"validirana sesija ili null"| SUBJECT_RESULT
-  AUTHORING_PROVIDER -->|"ostale rute"| REVISION_PROVIDER["RevisionSessionSubjectProvider<br/>dekorator"]
-  REVISION_PROVIDER -->|"revision ruta: session cookie"| SESSION_MANAGER["ISessionManager.ValidateAsync"]
-  SESSION_MANAGER -->|"validna aktivna sesija"| ACCOUNT_READER["IAccountStatusReader.FindAsync"]
-  ACCOUNT_READER -->|"nalog Active + validan user ID"| SUBJECT["SubjectRef(user ID, Active)"]
-  SESSION_MANAGER -->|"nema/nevažeća/neaktivna sesija"| NO_SUBJECT["null subject"]
-  ACCOUNT_READER -->|"nalog nedostaje ili nije Active"| NO_SUBJECT
-  REVISION_PROVIDER -->|"ostale rute"| IDENTITY_PROVIDER["IdentitySessionSubjectProvider"]
-  IDENTITY_PROVIDER -->|"session-bound akcija"| SESSION_MANAGER
-  IDENTITY_PROVIDER -->|"ostale akcije: inner provider"| INNER["AnonymousAccessSubjectProvider"]
-  INNER -->|"SubjectRef ili null"| SUBJECT_RESULT["Subject provider rezultat"]
-  SUBJECT --> SUBJECT_RESULT
-  NO_SUBJECT --> SUBJECT_RESULT
-  SUBJECT_RESULT -->|"SubjectRef ili null"| ACM
-  ACM --> ACTION_CHECK["Validacija ActionId"]
-  SUBJECT_LOOKUP -->|"izuzetak"| EARLY_DENY
-  ACTION_CHECK -->|"nevažeći action ID"| EARLY_DENY
-  ACTION_CHECK -->|"validno"| RESOURCE_CHECK["Izgradnja ResourceRef"]
-  RESOURCE_CHECK -->|"resource type + ID iz route parametra;<br/>provera i normalizacija"| RESOURCE["ResourceRef ili null"]
-  RESOURCE_CHECK -->|"loš metadata/route ID"| EARLY_DENY
-  RESOURCE --> REQUEST["AccessRequest<br/>subject, action, resource, correlationId"]
-  ACM -->|"SubjectRef ili null"| REQUEST
-  ACTION_CHECK -->|"action"| REQUEST
-  ACM -->|"TraceIdentifier"| REQUEST
-  EARLY_DENY -->|"middleware pravi AccessRequest<br/>sa dostupnim podacima"| EARLY_REQUEST["AccessRequest (može biti nepotpun)"]
-  EARLY_DENY -->|"Deny: PolicyError"| EARLY_DECISION["AccessDecision"]
+  CLIENT["HTTP klijent"] -->|"GP-1 · zahtev, ruta i mogući session cookie"| ROUTE["Rutiranje i ranije provere hosta"]
+  ROUTE --> META["Access: provera endpoint metapodataka"]
+  META -->|"Endpoint nije pronađen"| NEXT["Nastavak pipeline-a"]
+  META -->|"Nedostaje / više zahteva ili legacy marker"| EARLY["Rano odbijanje i audit"]
+  META -->|"Tačno jedan prihvatljiv RequireAccess"| SUBJECT["IAccessSubjectProvider"]
+  SUBJECT --> ROLE["SystemRoleSubjectProvider"]
+  ROLE --> DECOR["Dekoratori za odgovarajuće rute"]
+  DECOR -->|"Sesijski izvori, uključujući keyed AuthoringSession"| SESSION["Validacija sesije / naloga"]
+  DECOR -->|"Dalji unutrašnji provider"| BASE["ResolverAccessSubjectProvider i IRequestSubjectResolver"]
+  SESSION --> RESULT["SubjectRef ili null"]
+  BASE --> RESULT
+  RESULT -->|"Obogaćivanje sistemskom ulogom iz direktorijuma"| ACTION["Validacija akcije i route ID-ja"]
+  SUBJECT -->|"Greška providera"| EARLY
+  ACTION -->|"Neispravni podaci"| EARLY
+  ACTION -->|"Akcija, ResourceRef ili null, SubjectRef i TraceIdentifier"| REQUEST["AccessRequest"]
 ```
+
+Spoljašnji `SystemRoleSubjectProvider` obogaćuje rezultat unutrašnjeg lanca.
+Host registruje Identity, Revision i Authoring dekoratore, kao i dodatne
+providere prema modulima i konfiguraciji. Authoring koristi keyed
+`AuthoringSession`. Ostale grane koriste svoj sesijski izvor ili prosleđuju
+zahtev unutrašnjem provideru. Baza lanca je `ResolverAccessSubjectProvider`
+nad `IRequestSubjectResolver`. Klijentski route ID je selektor resursa.
+Membership, vlasnik, stanje i vreme određuju se iz server-side izvora.
+[Redosled u hostu](../../backend/Platform.Api/Program.cs) · [Authoring provider](../../backend/Platform.Api/Services/Identity/AuthoringAccessSubjectProvider.cs) · [Sistemska uloga](../../backend/Platform.Api/Security/IdentityAccess/SystemRoleSubjectProvider.cs) · [Izgradnja zahteva](../../backend/Platform.Access/AspNet/AccessControlMiddleware.cs)
 
 ### 3. Podaci odluke i politike
 
 ```mermaid
 flowchart TB
-  REQUEST["AccessRequest<br/>subject, action, resource, correlationId"] --> ENGINE["DefaultDenyAccessDecision"]
-  ENGINE -->|"action ID"| CATALOG["IActionCatalog"]
-  CATALOG -->|"nema akcije"| UNKNOWN["Deny: UnknownAction"]
-  CATALOG -->|"startup-validirana ActionDefinition"| CHECKS["Provera scope/resursa/subjekta"]
-  REQUEST --> CHECKS
-  CHECKS -->|"nevažeći scope ili resource type"| INVALID["Deny: PolicyError"]
-  CHECKS -->|"osim Public: subject null/neaktivan"| UNAUTH["Deny: Unauthenticated / AccountNotActive"]
-  CHECKS -->|"validno"| REGISTRY["IAccessPolicyRegistry"]
-  REGISTRY -->|"nema politike"| NO_POLICY["Deny: NoPolicy"]
-  REGISTRY -->|"politika postoji"| POLICY_CHECK["Provera policy Id/version"]
-  POLICY_CHECK -->|"nedostaje Id/version"| INVALID
-  POLICY_CHECK -->|"validna politika + AccessRequest"| POLICY["IAccessPolicy<br/>npr. CourseRoleAccessPolicy"]
-  POLICY -->|"ResourceRef"| RESOLVER["IResourceDescriptorResolver<br/>(mora i IResourceOwnershipResolver<br/>kad se traži vlasništvo)"]
-  RESOLVER -->|"course ID / owner ID"| POLICY
-  POLICY -->|"account ID + course ID"| MEMBERSHIP["IMembershipReader"]
-  MEMBERSHIP -->|"account/course ID, Active status,<br/>role i delegated actions"| POLICY
-  POLICY -->|"true"| ALLOW["Allow"]
-  POLICY -->|"false"| DENY["Deny: PolicyDenied"]
-  POLICY -->|"izuzetak/PolicyTimeout 2 s"| INVALID
-  ENGINE -->|"greška evaluacije, policy timeout ili cancellation<br/>(PolicyError; middleware token nakon 3 s)"| INVALID
-  UNKNOWN --> RESULT["AccessDecision<br/>outcome, reason, policyId/version,<br/>correlationId"]
-  INVALID --> RESULT
-  UNAUTH --> RESULT
-  NO_POLICY --> RESULT
-  ALLOW --> RESULT
-  DENY --> RESULT
+  REQUEST["AccessRequest"] --> ENGINE["DefaultDenyAccessDecision"]
+  ENGINE --> CHECK["Katalog, tip resursa, subjekt i politika"]
+  CHECK -->|"UnknownAction, NoPolicy ili druga greška"| DENY["Deny"]
+  CHECK -->|"Druga registrovana politika"| OTHER["IAccessPolicy ili IOutcomeAccessPolicy"]
+  CHECK -->|"Ugrađena kursna politika"| ROLE["G6 · CourseRoleAccessPolicy"]
+  ROLE <-->|"GP-3 · kurs, vlasnik po potrebi i prvo čitanje članstva"| LEGACY["Descriptor resolver i membership reader"]
+  ROLE -->|"Odbijanje"| DENY
+  ROLE -->|"Permit"| LOAD["EvaluationSnapshotLoader"]
+  LOAD <-->|"GP-3 · opis, status i atributi resursa"| RESOURCE["IResourceAttributeResolver"]
+  LOAD <-->|"GP-3 · grantovi po nosiocu i akciji"| GRANTS["IElevatedGrantReader"]
+  LOAD <-->|"GP-3 · drugo čitanje članstva za utvrđeni kurs"| MEMBER["IMembershipReader"]
+  CLOCK["TimeProvider hosta"] -->|"Serversko UTC vreme"| LOAD
+  LOAD --> GUARD["G7 · OwnershipScopeGuard"]
+  GUARD -->|"Deny / nedostaje podatak"| DENY
+  GUARD -->|"Permit i registrovana pravila"| RULESET["G8 · zahtevi i zabrane"]
+  GUARD -->|"Permit i skup pravila nije registrovan"| OUTCOME["PolicyResult"]
+  RULESET --> OUTCOME
+  OTHER -->|"Bool ili PolicyResult"| MAP["Mapiranje ishoda u AccessDecision"]
+  OUTCOME --> MAP
+  MAP -->|"true ili Permit bez razloga odbijanja"| ALLOW["Allow"]
+  MAP -->|"false, Deny, Indeterminate ili nevažeći ishod"| DENY
+  ENGINE -->|"Kvar evaluacije, timeout ili otkazivanje"| DENY
 ```
+
+Provera uloge prethodi snapshotu. Resolver opisa i čitač grantova pokreću se
+paralelno. Drugo čitanje članstva sledi po dobijanju kursa iz opisa. Descriptor
+resolver u G6 mora podržati i `IResourceOwnershipResolver` kada je potrebno
+vlasništvo. Snapshot proverava tip i ID opisa i vezu članstva sa nalogom i
+kursom. Politika `results.sensitive.read` koristi grantove u izolaciji.
+Trenutna API kompozicija drži tu akciju u `ActionsWithoutPolicy`.
+[Kompozicija politike](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs) · [Snapshot loader](../../backend/Platform.Access/Application/Snapshots/EvaluationSnapshotLoader.cs) · [Engine](../../backend/Platform.Access/Application/Services/DefaultDenyAccessDecision.cs)
 
 ### 4. Audit podaci
 
 ```mermaid
 flowchart TB
-  ENGINE["Decision engine"] -->|"AccessRequest + AccessDecision<br/>za svaki ishod"| AUDIT["IAccessAuditWriter"]
-  EARLY["Middleware denial pre decision-a"] -->|"AccessRequest + Deny"| AUDIT
-  AUDIT -->|"Allow"| IGNORE["Central adapter ga ignoriše"]
-  AUDIT -->|"Deny"| CENTRAL["CentralAccessAuditWriter"]
-  CENTRAL --> MAPPER["AccessDeniedAuditMapper"]
-  MAPPER -->|"draft: denialReason, valid action/policy/version;<br/>context: actor + decision.CorrelationId; bez ResourceRef"| TRUSTED["ITrustedAuditWriter"]
-  TRUSTED -->|"nije zabeležen"| LOST["LogError: access.audit.lost<br/>tip događaja, status, correlation ID"]
-  CENTRAL -->|"greška"| CALLER["Pozivalac"]
-  CALLER -->|"engine i middleware pre-decision audit:<br/>AccessDecisionOptions.AuditTimeout"| LOG["ILogger; odluka ostaje Deny"]
-  AUDIT -->|"samo kada je fallback registrovan"| FALLBACK["LoggerAccessAuditWriter"]
-  FALLBACK -->|"loguje samo Deny"| LOG
+  ENGINE["Decision engine"] -->|"AccessRequest + AccessDecision, bez trace-a"| WRITER["IAccessAuditWriter"]
+  EARLY["Rano middleware odbijanje"] -->|"AccessRequest + Deny"| WRITER
+  WRITER -->|"API host"| DECOR["DecisionTraceAccessAuditWriter"]
+  WRITER -->|"Minimalni host"| FALLBACK["LoggerAccessAuditWriter"]
+  DECOR -->|"Privilegovani Allow, trace=none"| LOG["Host logger"]
+  DECOR -->|"Prosleđuje svaki ishod"| CENTRAL["CentralAccessAuditWriter"]
+  CENTRAL -->|"Deny"| MAPPER["AccessDeniedAuditMapper"]
+  CENTRAL -->|"Allow"| DONE["Bez centralnog Access događaja"]
+  MAPPER -->|"GP-4 · validirani detalji i kontekst aktera"| TRUSTED["ITrustedAuditWriter"]
+  TRUSTED --> STORE["Audit skladište"]
+  TRUSTED -->|"Zapis nedostupan ili odbijen"| ALARM["access.audit.lost"]
+  WRITER -->|"Izuzetak ili timeout upisa, odluka ostaje ista"| ALARM
+  FALLBACK -->|"Deny"| LOG
+  ALARM --> LOG
 ```
+
+Dekorator ima overload za trag odluke. Engine ga trenutno ne poziva.
+Privilegovani `Allow` ima strukturisani dijagnostički log. Centralni Audit
+skladišti `access.denied` kada je upis uspešan. Audit ima nezavisan timeout.
+Nestanak zapisa i kašnjenje baze ostaju operativni rizici.
+[Registracija adaptera](../../backend/Platform.Api/Security/AccessAudit/AccessAuditRegistration.cs) · [Trace dekorator](../../backend/Platform.Access/Infrastructure/Auditing/DecisionTraceAccessAuditWriter.cs) · [Centralni upis](../../backend/Platform.Api/Security/AccessAudit/CentralAccessAuditWriter.cs)
 
 ### 5. Rezultat HTTP obrade
 
 ```mermaid
 flowchart TB
-  ACM["AccessControlMiddleware"] -->|"decision Allow"| NEXT["_next"]
-  NEXT --> SESSION["SessionCheckMiddleware"]
-  SESSION -->|"sesija validna / AllowAnonymous /<br/>Development bypass rute"| ENDPOINT["Endpoint"]
-  SESSION -->|"sesija nedostaje ili nevažeća"| SESSION_401["401 status"]
-  ACM -->|"metadata gate rejection /<br/>subject-provider exception"| FORBIDDEN["403 ProblemDetails"]
-  ACM --> STATUS["Status za action/resource grešku<br/>ili Access Deny"]
-  STATUS -->|"subject null ili Unauthenticated"| UNAUTH["401 ProblemDetails"]
-  STATUS -->|"subject postoji i drugi Deny razlog"| FORBIDDEN
-  UNAUTH --> RESPONSE["correlationId; bez razloga/resursa"]
-  FORBIDDEN --> RESPONSE
-  RESPONSE --> CLIENT["HTTP odgovor"]
-  SESSION_401 --> CLIENT
+  ROUTE["Rutiranje i korelacija"] --> PRE["CSRF i ranije provere za odgovarajuće rute"]
+  PRE -->|"Nastavak"| ACM["AccessControlMiddleware"]
+  PRE -->|"Raniji odgovor hosta"| CLIENT["HTTP klijent"]
+  ACM -->|"Allow ili nema odabranog endpoint-a"| NEXT["Nastavak pipeline-a"]
+  NEXT --> SESSION["Dodatna provera sesije gde je uključena"]
+  SESSION -->|"Nastavak"| ENDPOINT["Endpoint ili dalji pipeline"]
+  SESSION -->|"Sesija nedostaje ili ne važi"| S401["401 iz session middleware-a"]
+  ACM -->|"Neispravna metadata ili greška subject providera"| F403["403 ProblemDetails"]
+  ACM -->|"Ostalo odbijanje / greška"| STATUS["Provera odsutnog subjekta ili Unauthenticated"]
+  STATUS -->|"Neautentifikovan"| U401["401 ProblemDetails"]
+  STATUS -->|"Drugo odbijanje"| F403
+  U401 -->|"GP-5 · javni odgovor"| CLIENT
+  F403 -->|"GP-5 · javni odgovor"| CLIENT
+  S401 --> CLIENT
   ENDPOINT --> CLIENT
 ```
 
-`AccessProblemDetailsWriter` vraća 401 za neautentifikovanog subjekta, a inače
-403, sa `correlationId` bez detalja odluke. `SessionCheckMiddleware` može
-postaviti 401 nakon dozvoljene Access odluke; taj odgovor nije ProblemDetails
-koji formira Access middleware.
+Access `ProblemDetails` sadrži generički status, `correlationId` i
+`Cache-Control: no-store`. Handler se ne izvršava nakon Access odbijanja.
+Host ima posebne rute sa proverom sesije pre Access-a i dodatnu proveru tamo
+gde je registrovana posle Access-a. Odgovori tih provera pripadaju hostu.
+[API pipeline](../../backend/Platform.Api/Program.cs) · [Access odgovor](../../backend/Platform.Access/AspNet/AccessProblemDetailsWriter.cs)
 
+### Granice poverenja
+
+| Granica | Podaci koji prelaze granicu | Kontrola i preostali uslov |
+|---|---|---|
+| GP-1 · HTTP klijent → API | Sesijski cookie i route vrednosti | Host validira sesiju. Tip resursa i akcija dolaze iz endpoint metapodataka. Access normalizuje ID. Autoritativni subjekt potiče iz server-side providera. |
+| GP-2 · Kompozicija hosta → Access | Definicije, politike, pravila, izuzeci i DI izvori | Validacija, zamrzavanje i jedan singleton za politiku. Host mora obezbediti potrebne G8 skupove i odgovarajuće izvore. |
+| GP-3 · Vlasnici podataka → politika | Status, atributi, članstvo, delegacije, kurs, vlasnik, grantovi i serversko vreme | Vezivanje opisa za traženi tip i ID, članstva za subjekt i kurs, grantova za akciju i nosioca. Autoritativnost, svežina i usklađenost više čitanja zavise od adaptera. |
+| GP-4 · Access/API → Audit i logger | Ishod, validirani detalji politike i korelacija, identitet aktera gde je predviđen | Audit mapiranje i filtriranje, nezavisan timeout i alarm pri gubitku. Dostupnost, trajnost i kapacitet zavise od hosta i Audit skladišta. |
+| GP-5 · Access → HTTP klijent | Status, generički odgovor i korelacija | Interni razlog i trag ostaju izvan Access HTTP odgovora. Direktna provera ekvivalentnosti odgovora za tuđi i nepostojeći resurs još nedostaje. |
 
 ## Bezbednosna analiza i negativni testovi
 
-Pregled pokriva garancije ACC-05 i ACC-08 iz specifikacije i scenarije iz plana Faze 2. Zasnovan je na kodu na reviziji `227cfaf` sa grane `feature/ACC-08-access-context-policy`. Testovi nisu pokretani. **Nema odgovarajućeg testa** označava da u `Platform.Access.Tests` nije pronađen direktan negativni test na nivou navedenom u redu.
+Ovo poglavlje opisuje bezbednosne kontrole modula i testove koji ih proveravaju.
+**Nema odgovarajućeg testa** označava da za opisani scenario nema direktne
+provere na navedenom nivou. Jedinični testovi proveravaju ponašanje pojedinačnih
+komponenti. Za registraciju politika, izbor izvora podataka i ponašanje kroz
+HTTP potrebni su integracioni testovi sa odgovarajućom kompozicijom hosta.
 
 ### ACC-05 — podrazumevano odbijanje i HTTP granica
 
@@ -469,8 +469,8 @@ Pregled pokriva garancije ACC-05 i ACC-08 iz specifikacije i scenarije iz plana 
 | Zabrana nadjačava ispunjene uslove. Redosled pravila ne menja ishod, a dodavanje pravila ne pretvara odbijanje u permit. | [`RuleSet`](../../backend/Platform.Access/Application/Rules/RuleSet.cs), [`RuleEvaluation`](../../backend/Platform.Access/Application/Rules/RuleEvaluation.cs) | [`ACC08_ProhibitionTrue_OverridesAllRequirements`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L28), [`ACC08_RuleOrder_NeverChangesVerdictReasonOrRuleId`](../../backend/Platform.Access.Tests/Rules/RulePropertyTests.cs#L46), [`ACC08_AddingAnyRule_NeverTurnsNonPermitIntoPermit`](../../backend/Platform.Access.Tests/Rules/RulePropertyTests.cs#L65) |
 | Prazan skup obaveznih pravila, dupli ID-jevi ili preveliko stablo pravila se odbijaju. Skup pravila se kopira. | [`RuleSet`](../../backend/Platform.Access/Application/Rules/RuleSet.cs), [`RuleLimits`](../../backend/Platform.Access/Application/Rules/RuleLimits.cs) | [`ACC08_NoRequirements_Rejected_BecauseItWouldPermitEverything`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L120), [`ACC08_DuplicateRuleIds_RejectedAcrossRequirementsAndProhibitions`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L128), [`ACC08_DepthAtLimit_AcceptedAndOneOver_Rejected`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L184), [`ACC08_NodeCountAtLimit_AcceptedAndOneOver_Rejected`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L198), [`ACC08_TooManyRules_Rejected`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L226), [`ACC08_CallerCannotMutateRulesAfterConstruction`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L259) |
 | Serversko vreme na samom roku i posle njega odbija zahtev koji traži `NowBefore`. Dostizanje limita pokušaja i arhivirani kurs odbijaju se u testovima pravila. | [`SnapshotConditions`](../../backend/Platform.Access/Application/Rules/SnapshotConditions.cs), [`RuleSet`](../../backend/Platform.Access/Application/Rules/RuleSet.cs) | [`ACC08_Pipeline_DeadlineBoundary_UsesServerClock`](../../backend/Platform.Access.Tests/Snapshots/ContextualPipelineTests.cs#L128), [`ACC08_LessThan_BetweenAttributes_StrictAndFailClosed`](../../backend/Platform.Access.Tests/Rules/SnapshotConditionTests.cs#L211), [`ACC08_ComposedRules_ArchivedCourse_ProhibitionDenies`](../../backend/Platform.Access.Tests/Rules/SnapshotConditionTests.cs#L274) |
-| Stvarni skup pravila za `attempt.create` odbija neaktivnu dodelu, dostignut limit, istekao rok i arhiviran kurs kroz registrovanu kompoziciju. Prethodni red proverava pojedinačne uslove ili ručno sastavljena pravila. | [`ContextualAccessRules`](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs), [`Program`](../../backend/Platform.Api/Program.cs) | **Nema odgovarajućeg testa** |
-| Stvarni skupovi pravila za `attempt.submit`, `attempt.read.course` i `attempt.review` odbijaju zahtev pri pogrešnom ili nedostajućem statusu. Generički test `StatusIn` i provera imena pravila daju parcijalni dokaz. | [`ContextualAccessRules`](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs), [`ContextualAccessPolicy`](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs) | **Nema odgovarajućeg testa** |
+| Potrebno je kroz registrovanu kompoziciju dokazati da `attempt.create` odbija neaktivnu dodelu, dostignut limit, istekao rok i arhivirani kurs ili laboratoriju. | [`ContextualAccessRules`](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs), [`Program`](../../backend/Platform.Api/Program.cs) | **Nema odgovarajućeg testa** |
+| Potrebno je kroz registrovanu kompoziciju proveriti pogrešan ili nedostajući status za `attempt.submit`, `attempt.read.course` i `attempt.review`. Generički test `StatusIn` i provera imena pravila daju parcijalni dokaz. | [`ContextualAccessRules`](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs), [`ContextualAccessPolicy`](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs) | **Nema odgovarajućeg testa** |
 | Atributi koji bi zadovoljili sva pravila ne mogu da prebace odluku preko odbijanja vlasništva. Matrica i guard pipeline dokazuju odbijanje u guard-u, a poseban test punog toka sa takvim atributima nedostaje. | [`ContextualAccessPolicy`](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs), [`OwnershipScopeGuard`](../../backend/Platform.Access/Infrastructure/Guards/OwnershipScopeGuard.cs) | **Nema odgovarajućeg testa** |
 
 ### Privilegovani pristup i audit
@@ -489,9 +489,46 @@ Pregled pokriva garancije ACC-05 i ACC-08 iz specifikacije i scenarije iz plana 
 
 - **Registracija kontekstualnih pravila.** API poziva `AddDefaultContextualRules()` pre `AddAccessControl()`. Kada provere uloge i vlasništva daju Permit, politika bez registrovanog skupa pravila vraća taj ishod. Primena roka, limita i statusa zato zavisi od registracije u hostu. **Nema odgovarajućeg testa** koji simulira izostavljenu registraciju za akciju kojoj su ta pravila potrebna. [Kompozicija](../../backend/Platform.Access/Composition/AccessServiceCollectionExtensions.cs) · [Kontekstualna politika](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs)
 - **Status laboratorije.** Kontekstualna pravila postoje za četiri akcije navedene u tabeli. Provera pristupa nacrtu kroz `lab.read` nije definisana u tom skupu. **Nema odgovarajućeg testa** za to kontekstualno ograničenje. [Katalog pravila](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs)
-- **Granica između modula.** Access veruje registrovanim server-side izvorima i eksplicitnim politikama drugih modula. Tačnost izvora, izdavanje grantova i ponovna provera pri promeni podataka između odluke i izvršenja pripadaju vlasnicima operacija. Snapshot izoluje učitane podatke za jednu odluku. **Nema odgovarajućeg testa** za atomarnost operacije i autorizacije ili čuvanje istorijskih rezultata nakon promene vlasništva. [Učitavanje snapshot-a](../../backend/Platform.Access/Application/Snapshots/EvaluationSnapshotLoader.cs)
+- **Granica između modula.** Access veruje registrovanim server-side izvorima i eksplicitnim politikama drugih modula. Tačnost izvora, izdavanje grantova i ponovna provera pri promeni podataka između odluke i izvršenja pripadaju vlasnicima operacija. Snapshot kopira mapu atributa i listu grantova. Skup delegacija ostaje deo objekta koji vrati čitač članstva. **Nema odgovarajućeg testa** za atomarnost operacije i autorizacije ili čuvanje istorijskih rezultata nakon promene vlasništva. [Učitavanje snapshot-a](../../backend/Platform.Access/Application/Snapshots/EvaluationSnapshotLoader.cs)
 - **Servisni identitet.** API trenutno navodi `evaluation.task.process` među akcijama bez politike. Opšte odbijanje akcija bez politike je pokriveno. **Nema odgovarajućeg testa** za matricu akcija konkretnog servisnog identiteta. [API kompozicija](../../backend/Platform.Api/Program.cs)
 - **Audit i operativna ograničenja.** Testovi proveravaju sanitizaciju pojedinačnih polja, vremensko ograničenje i očuvanje odluke pri kvaru. **Nema odgovarajućeg testa** za skeniranje Git istorije i produkcionih zapisa na tajne, kapacitet trajnog upisa ili propagaciju timeout-a do stvarne PostgreSQL komande. Timeout ograničava čekanje. Izvršavanje u adapteru koji ignoriše token može da se nastavi. [Engine](../../backend/Platform.Access/Application/Services/DefaultDenyAccessDecision.cs)
+
+### Model pretnji
+
+Tabela povezuje svaku pretnju sa kontrolom, testom i njegovim ograničenjem.
+Detaljne tabele iznad navode dodatne negativne slučajeve i asercije.
+
+| ID | Rizik i kontrola | Dokaz i ograničenje |
+|---|---|---|
+| T1 | Akcija bez politike se odbija | [`ACC05_KnownActionWithoutPolicy_DeniedAsNoPolicy`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L157) proverava razlog `NoPolicy`. |
+| T2 | Endpoint bez deklaracije se odbija | [`ACC05_Route_without_metadata_is_fallback_denied`](../../backend/Platform.Access.Tests/AccessControlMiddlewareTests.cs#L254) proverava fallback odbijanje. Kombinacija važećeg zahteva i legacy markera još nema direktan test. |
+| T3 | Izuzetak, otkazivanje ili timeout evaluacije daju Deny | [`ACC05_PolicyIgnoringCancellation_StillReturnsDenyWithinTimeout`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L396) proverava čekanje engine-a. Zaustavljanje stvarne operacije adaptera ostaje nepotvrđeno. |
+| T4 | Manipulacija ID-jem akcije ne menja politiku | [`ACC05_RandomActionStrings_NeverAllowedUnlessExactlyRegistered`](../../backend/Platform.Access.Tests/ActionIdFuzzTests.cs#L38) koristi fiksni seed. [`ACC05_InvalidOrUnknownAction_DeniedAsUnknownAction`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L77) proverava razlog odbijanja. |
+| T5 | Drugi resurs ili vlasnik ne daju dozvolu | [`ACC08_Load_DescriptorForDifferentResource_Rejected`](../../backend/Platform.Access.Tests/Snapshots/EvaluationSnapshotLoaderTests.cs#L355) proverava vezu opisa i zahteva. [`ACC08_OwnershipActionWithAnotherOwner_Denies`](../../backend/Platform.Access.Tests/OwnershipScopeGuardTests.cs#L142) proverava G7. Direktan HTTP slučaj sa stvarnom kompozicijom još nedostaje. |
+| T6 | Autoritativni podaci dolaze iz hosta | [`ACC05_Client_supplied_identity_role_course_and_correlation_are_ignored`](../../backend/Platform.Access.Tests/AccessControlMiddlewareTests.cs#L421) proverava HTTP granicu. Kombinovana provera kontekstualnih podataka kroz stvarnu politiku još nedostaje. |
+| T7 | Odluka koristi serverski sat | [`ACC08_Pipeline_DeadlineBoundary_UsesServerClock`](../../backend/Platform.Access.Tests/Snapshots/ContextualPipelineTests.cs#L128) proverava −1/0/+1 s u testnoj politici. Stvarni `attempt.create` i ugovor efektivnog roka sa Assignments nisu potvrđeni tim testom. |
+| T8 | Nova odluka ponovo čita izvor | [`ACC08_GuardPipeline_MembershipRevokedBetweenDecisions_DenyNext`](../../backend/Platform.Access.Tests/Snapshots/GuardPipelineTests.cs#L98) proverava sledeću odluku nakon opoziva članstva. |
+| T9 | Snapshot ograničava promene podataka tokom odluke | [`ACC08_Load_AttributesAreCopied_LaterSourceChangeDoesNotAffectSnapshot`](../../backend/Platform.Access.Tests/Snapshots/EvaluationSnapshotLoaderTests.cs#L406) proverava kopiju mape atributa. Imutabilnost delegacija i atomarnost odluke sa upisom zahtevaju zasebnu proveru. |
+| T10 | Odbijanje ne otkriva podatke o resursu | [`ACC05_Deny_does_not_call_handler_and_returns_generic_403`](../../backend/Platform.Access.Tests/AccessControlMiddlewareTests.cs#L211) proverava generički odgovor i izostanak izvršenja handlera. Ekvivalentnost javnih polja za tuđi i nepostojeći resurs ostaje neproverena. |
+| T11 | Dijagnostika filtrira nedozvoljene vrednosti | [`PlatformApi_AuditOmitsCrLfAndLogsOnlySafeFailureFields`](../../backend/Platform.Access.Tests/Auditing/AccessAuditHostIntegrationTests.cs#L103) i [`UntrustedValues_AreNeverWrittenToTheLog`](../../backend/Platform.Access.Tests/Auditing/DecisionTraceAccessAuditWriterTests.cs#L146) proveravaju konkretne izlaze. Potpuna provera dnevnika i istorije nije obavljena. |
+| T12 | Administratorski pristup zahteva odgovarajući grant | [`Engine_DeniesAdministratorWithoutGrant`](../../backend/Platform.Access.Tests/Grants/ResultsSensitiveReadPolicyTests.cs#L219) i [`ExpiredGrant_IsRejectedExactlyAtExpiry`](../../backend/Platform.Access.Tests/Grants/ElevatedGrantValidatorTests.cs#L60) potvrđuju izolovanu politiku i validator. Akcija u API-ju ostaje bez politike. |
+| T13 | Servisni subjekt može koristiti samo predviđene akcije | Opšti [`ACC05_NoActionInCatalogWithoutPolicyIsEverAllowed_AllSubjectStates`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L169) potvrđuje fallback. Matrica konkretnih servisnih dozvola za `evaluation.task.process` još nedostaje. |
+| T14 | Paralelni ugovori mogu imati različita pravila | [`ACC05_Every_real_route_has_exactly_one_access_requirement`](../../backend/Platform.Access.Tests/ApiEndpointCoverageTests.cs#L16) proverava metapodatke u testnom hostu. Obaveze izvan tog pipeline-a i usklađenost svih domenskih adaptera ostaju na vlasnicima. |
+| T15 | Evaluacija i audit imaju vremenske i strukturne granice | [`ACC08_NodeCountAtLimit_AcceptedAndOneOver_Rejected`](../../backend/Platform.Access.Tests/Rules/RuleSetTests.cs#L198) i [`ACC05_AuditTimeoutCancelsWriterOperationAndPreservesDenial`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L491) proveravaju granicu i očuvanje odluke. Kapacitet skladišta i operativna latencija ostaju nepotvrđeni. |
+| T16 | Seed izvori se ograničavaju na Development | [`ACC08_ProductionHost_UsesEmptySourcesEvenWithFlag`](../../backend/Platform.Access.Tests/DevelopmentSourcesTests.cs#L84) pokriva ograničenje u izolovanom hostu. Pozitivna API kompozicija sa flagom ostaje blokirana konfliktom izvora. |
+| T17 | Politike su nepromenljive posle kompozicije i audit nosi verziju | [`ACC05_Startup_FreezesActionAndPolicyRegistration`](../../backend/Platform.Access.Tests/ConfigurationValidationTests.cs#L399) i [`Deny_BecomesAccessDeniedWithCatalogDetails`](../../backend/Platform.Access.Tests/Auditing/AccessDeniedAuditMapperTests.cs#L30) proveravaju zamrzavanje i mapiranje verzije. Trajan zapis i dalje zavisi od Audit skladišta. |
+
+### Preduslovi i ograničenja integracije
+
+| Oblast | Ponašanje i obaveze integratora |
+|---|---|
+| Metapodaci laboratorije | Rute koriste `lab.draft.manage`. Host obezbeđuje članstvo i opis resursa za G6, kao i odgovarajući `IResourceAttributeResolver` za G7. Kada nedostaje snapshot opis, zahtev se odbija iako su podaci za G6 dostupni. [Deklaracija rute](../../backend/Platform.Api/Modules/Laboratories/Api/LaboratoryMetadataEndpoints.cs) · [Učitavanje konteksta](../../backend/Platform.Access/Application/Snapshots/EvaluationSnapshotLoader.cs) |
+| Obavezni G8 skup | [Kontekstualna politika](../../backend/Platform.Access/Infrastructure/Policies/ContextualAccessPolicy.cs) vraća G7 Permit bez skupa pravila. [`ACC08_AddContextualRules_AfterAddAccessControl_IsRejected`](../../backend/Platform.Access.Tests/Composition/ContextualPolicyRegistrationTests.cs#L68) proverava redosled registracije. Izostavljen obavezni skup nije obuhvaćen. |
+| Pravila i seed | [Katalog pravila](../../backend/Platform.Access/Domain/Constants/ContextualAccessRules.cs) ima četiri skupa. `attempt.create` traži `AssignmentActive`, `Deadline` i `CourseArchived`, a [seed](../../backend/Platform.Access/Infrastructure/Development/AccessDevelopmentSeed.cs) koristi druga polja. Pravilo nema zabranu arhivirane laboratorije. `lab.read` i `lab.draft.manage` nemaju G8 skup za planirane provere stanja. `lab.revision.publish` i `assignment.manage` takođe nemaju G8 provere stanja u Access-u. Provere vlasničkih modula zahtevaju odvojeni dokaz. [`ACC08_AttemptCreate_UsesKnownSnapshotAttributes`](../../backend/Platform.Access.Tests/Rules/ContextualAccessRulesTests.cs#L64) proverava ID-jeve pravila. |
+| Development izvori | [Program](../../backend/Platform.Api/Program.cs) dodaje Laboratories pre seed izvora. [LaboratoriesModule](../../backend/Platform.Api/Modules/Laboratories/LaboratoriesModule.cs) već registruje legacy resolver u Development-u, pa [zaštita od konflikta](../../backend/Platform.Access/Composition/AccessDevelopmentServiceCollectionExtensions.cs) odbija uključen flag. Izolovani testovi Development registracije ne dokazuju da se API sa flagom pokreće. |
+| Osetljivi rezultati | API drži `results.sensitive.read` u `ActionsWithoutPolicy`, pa centralni engine za tu akciju vraća `NoPolicy`. Aktiviranje politike zahteva pouzdane izvore grantova i podataka o resursu, registraciju politike i uklanjanje izuzetka. [Registracija hosta](../../backend/Platform.Api/Program.cs) |
+| Prenos traga u audit | [`DeniedDecisionWithTrace_LogsTheTraceForTheCorrelation`](../../backend/Platform.Access.Tests/Auditing/DecisionTraceAccessAuditWriterTests.cs#L78) neposredno prosleđuje trace dekoratoru. [Engine](../../backend/Platform.Access/Application/Services/DefaultDenyAccessDecision.cs) izdvoji javni `AccessDecision` i zove overload bez trace-a. Nedostaje dokaz stvarnog prenosa od odluke do audit writer-a. Trajan upis privilegovanog `Allow` zahteva događaj u centralnom Audit ugovoru. |
+| Snapshot i rad adaptera | Loader kopira mapu atributa i listu grantova. `CourseMembership.DelegatedActions` dolazi iz adaptera. Ugrađeni in-memory čitač zamrzava skup. Za druge izvore stabilnost tog skupa treba dokazati. Obična odluka koja prođe G6/G7 može čitati članstvo dva puta i pozvati čitač grantova. Latencija, konzistentnost između čitanja i kapacitet skladišta zavise od konkretnih adaptera i okruženja. [Loader](../../backend/Platform.Access/Application/Snapshots/EvaluationSnapshotLoader.cs) |
 
 ## Demonstracija
 
@@ -527,4 +564,13 @@ if (app.Environment.IsDevelopment())
 
 Ako se API pokrene bez `ASPNETCORE_ENVIRONMENT=Development`, `/api/health` će raditi, ali će `/api/access/demo-deny` vratiti `404 Not Found`. To znači da ruta nije registrovana, a ne da je autorizacija odbila zahtev.
 
-Ovim se proveravaju pokretanje API-ja i početni ACC-05 tok. Demo ruta je samo razvojna i namerno nije dostupna u produkciji.
+Ovo je ACC-05 dijagnostika. Handler za `/api/access/demo-deny` vraća HTTP 200
+sa internom odlukom za namensku nepoznatu akciju. Zaštićeni resursi koriste
+generički middleware odgovor opisan u DFD-u 5. [Demo endpoint](../../backend/Platform.Api/Program.cs)
+
+Za demonstraciju ACC-08 host mora da obezbedi usklađene izvore konteksta
+i registraciju politika. Demonstracija obuhvata uspešan kursni zahtev i
+odbijanje zahteva za drugi opseg ili resurs u istoj kompoziciji. U API hostu
+flag `Access__DevelopmentSources=true` ulazi u konflikt sa ranije registrovanim
+Laboratory resolverom. `scripts/access-demo.ps1` pokreće KT1 demonstraciju.
+[Kompatibilna KT1 skripta](../../scripts/access-demo.ps1)
