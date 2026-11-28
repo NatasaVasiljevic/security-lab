@@ -48,7 +48,18 @@ public static class MembershipServiceCollectionExtensions
             services.AddSingleton<ICourseReader, UnavailableCourseReader>();
         }
         services.AddScoped<IMembershipService, MembershipService>();
-        services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+
+        // Ranije (u svim okruzenjima):
+        // services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        //
+        // Provera pristupa cita clanstvo iz nase baze samo van Development-a.
+        // U Development-u ostaju lokalni demo citaci drugih modula (npr. laboratorije), kao na main-u,
+        // dok se timovi ne dogovore oko zajednickih probnih podataka. Bez ijednog citaca Access odbija (ACC-05).
+        if (!environment.IsDevelopment())
+        {
+            services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        }
+
         return services;
     }
 }
