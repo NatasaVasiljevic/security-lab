@@ -256,6 +256,38 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         Assert.That(me.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
+    [Test]
+    [Category("US-19")]
+    public async Task Teacher_WithoutMfa_LogsIn_EnrollsThenVerifies_AndGetsActiveSession()
+    {
+        const string email = "teacher-forced-mfa@platform.com";
+        await UserTestData.AddAsync(Factory, email, Password, role: AccountRole.Teacher);
+
+        var login = await LoginAsync(email);
+        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var loginBody = await login.Content.ReadFromJsonAsync<LoginResponse>();
+        Assert.That(loginBody!.MfaRequired, Is.True);
+        Assert.That(loginBody.MfaEnrollmentRequired, Is.True);
+        SetSessionCookie(login);
+
+        Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        var enroll = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+        Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var uri = (await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri;
+        var secret = HttpUtility.ParseQueryString(new Uri(uri).Query)["secret"]!;
+
+        var confirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+        Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var verify = await Client.PostAsJsonAsync("/api/auth/mfa/verify", new { Code = MfaTestData.NextCode(secret) });
+        Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        SetSessionCookie(verify);
+
+        Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
     // The URI the user got is the enrollment that is stored, so the code from the app can confirm it.
     private static async Task AssertStoredSecretMatchesTheReturnedUriAsync(Guid userId, HttpResponseMessage[] responses)
     {
