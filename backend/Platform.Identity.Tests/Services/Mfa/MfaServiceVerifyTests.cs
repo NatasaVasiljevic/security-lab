@@ -1,7 +1,6 @@
 using Moq;
 using OtpNet;
 using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;

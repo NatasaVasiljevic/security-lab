@@ -22,7 +22,6 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Tests.Helpers;
 using Testcontainers.PostgreSql;
-using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 
 namespace Platform.Identity.Tests.Integration.Audit;

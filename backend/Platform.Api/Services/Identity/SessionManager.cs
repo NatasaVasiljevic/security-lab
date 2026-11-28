@@ -149,18 +149,5 @@ public sealed class SessionManager(PlatformIdentityDbContext db,IOptions<Session
                 session.LastActivityAt,
                 session.ExpiresAt))
             .ToList();
-        // return await db.Sessions
-        //     .Where(session =>
-        //         session.UserId == userId && 
-        //         session.RevokedAt == null &&
-        //             session.ExpiresAt > now)     // TODO: Once the MFA/session state model is finalized (IDN-06 / TYP-05),
-        //                                          // consider whether only fully authenticated sessions (AuthLevel.Active)
-        //                                          // should be included in this list
-        //     .Select(session => new SessionInfo(
-        //         session.SessionHandle,
-        //         session.CreatedAt,
-        //         session.LastActivityAt,
-        //         session.ExpiresAt))
-        //     .ToList();
     }
 }
