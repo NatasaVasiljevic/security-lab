@@ -44,20 +44,24 @@ function parseEnum<T extends string>(value: unknown, allowed: readonly T[]): T |
 }
 
 function parseMissing(raw: unknown): MissingPrerequisite | null {
-  if (typeof raw === 'string') return { id: raw, title: '' }
+  if (typeof raw === 'string') return raw ? { id: raw, title: '' } : null
   if (!raw || typeof raw !== 'object') return null
   const m = raw as Record<string, unknown>
-  if (typeof m.id !== 'string') return null
+  if (typeof m.id !== 'string' || !m.id) return null
   return { id: m.id, title: typeof m.title === 'string' ? m.title : '' }
 }
 
 function parseAccess(raw: unknown): LabAccess {
   if (!raw || typeof raw !== 'object') return unavailableAccess()
   const a = raw as Record<string, unknown>
-  if (typeof a.isUnlocked !== 'boolean') return unavailableAccess()
-  const missing = Array.isArray(a.missingPrerequisites)
-    ? a.missingPrerequisites.map(parseMissing).filter((m): m is MissingPrerequisite => m !== null)
-    : []
+  if (typeof a.isUnlocked !== 'boolean' || !Array.isArray(a.missingPrerequisites)) return unavailableAccess()
+
+  const parsed = a.missingPrerequisites.map(parseMissing)
+  if (parsed.some(m => m === null)) return unavailableAccess()
+  const missing = parsed as MissingPrerequisite[]
+
+  if (a.isUnlocked && missing.length > 0) return unavailableAccess()
+
   return { isUnlocked: a.isUnlocked, missingPrerequisites: missing, unavailable: false }
 }
 

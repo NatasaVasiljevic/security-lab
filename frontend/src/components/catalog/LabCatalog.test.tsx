@@ -246,3 +246,20 @@ describe('fetchCatalogFromServer', () => {
     expect(await fetchCatalogFromServer()).toEqual({ ok: false, message: 'Katalog trenutno nije moguće učitati.' })
   })
 })
+
+describe('stroga provera odgovora za stanje', () => {
+  const lab = (access: unknown) => ({ id: 'x', title: 'X', objective: 'C', type: 'AccessControl', difficulty: 'Easy', tags: [], access })
+
+  it('odgovor bez missingPrerequisites daje nepoznato stanje', () => {
+    expect(parseCatalog([lab({ isUnlocked: false })])![0].access.unavailable).toBe(true)
+  })
+
+  it('neispravna stavka u missingPrerequisites daje nepoznato stanje', () => {
+    expect(parseCatalog([lab({ isUnlocked: false, missingPrerequisites: ['a', 42] })])![0].access.unavailable).toBe(true)
+  })
+
+  it('otključano uz navedene preduslove je kontradiktorno i daje nepoznato stanje', () => {
+    expect(parseCatalog([lab({ isUnlocked: true, missingPrerequisites: ['a'] })])![0].access)
+      .toEqual({ isUnlocked: false, missingPrerequisites: [], unavailable: true })
+  })
+})
