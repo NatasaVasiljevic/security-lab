@@ -47,7 +47,12 @@ public static class MembershipServiceCollectionExtensions
         {
             services.AddSingleton<ICourseReader, UnavailableCourseReader>();
         }
+
         services.AddScoped<IMembershipService, MembershipService>();
+
+        // ACC-07-4: servis za dodelu delegacija.
+        services.AddScoped<GrantDelegationService>();
+
         services.AddSingleton<IMembershipReader, StoreMembershipReader>();
         return services;
     }
