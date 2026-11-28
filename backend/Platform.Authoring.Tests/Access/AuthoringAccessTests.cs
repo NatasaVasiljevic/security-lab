@@ -86,7 +86,7 @@ public class AuthoringAccessTests
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraft, null), Is.True);
 
         // Not exposed yet: they stay denied until the draft endpoints bring their own ownership check.
-        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.EditDraft, anyId), Is.False);
+        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.EditDraft, anyId), Is.True);
         Assert.That(access.IsAllowed(TestHost.Author, (AuthoringAction)99, null), Is.False);
     }
 
@@ -200,6 +200,6 @@ public class AuthoringAccessTests
         }
 
         // Deny by default: an action nobody registered is unknown to the catalog.
-        Assert.That(catalog.Contains("authoring.draft.edit"), Is.False);
+        Assert.That(catalog.Contains("authoring.draft.unknown"), Is.False);
     }
 }

@@ -14,4 +14,7 @@ public interface IDraftRepository
     /// otherwise throws CONFLICT so a stale write never overwrites newer work.
     /// </summary>
     Task SaveAsync(LabDraft draft, int previousVersion, CancellationToken ct = default);
+
+    //returns drafts belonging to the specified owner
+    Task<IReadOnlyList<LabDraft>> ListByOwnerAsync(Guid ownerId, CancellationToken ct = default);
 }

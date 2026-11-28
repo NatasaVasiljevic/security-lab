@@ -17,6 +17,13 @@ public sealed class InMemoryDraftRepository : IDraftRepository
 
     public Task<LabDraft?> GetAsync(Guid id, CancellationToken ct = default) => Task.FromResult(Peek(id));
 
+    public Task<IReadOnlyList<LabDraft>> ListByOwnerAsync(Guid ownerId, CancellationToken ct = default)
+    {
+        var drafts = _store.Values.Where(draft => draft.OwnerId == ownerId).OrderBy(draft => draft.Id).Select(Copy).ToList();
+
+        return Task.FromResult<IReadOnlyList<LabDraft>>(drafts);
+    }
+
     public Task AddAsync(LabDraft draft, CancellationToken ct = default)
     {
         if (_store.ContainsKey(draft.Id)) throw new DomainRuleException(AuthoringErrorCodes.Conflict);

@@ -49,6 +49,8 @@ public static class AuthoringEndpoints
         app.MapPost("/api/authoring/templates/{templateId:guid}/drafts", CopyTemplateAsync).RequireAccess(AuthoringActions.TemplateCopy, AuthoringActions.TemplateResourceType, "templateId");
         app.MapPost("/api/authoring/drafts", CreateDraftAsync).RequireAccess(AuthoringActions.DraftCreate);
         app.MapGet("/api/authoring/drafts/{draftId:guid}", GetDraftAsync).RequireAccess(AuthoringActions.DraftRead, AuthoringActions.DraftResourceType, "draftId");
+        app.MapGet("/api/authoring/drafts", ListDraftAsync).RequireAccess(AuthoringActions.DraftList);
+        app.MapPut("/api/authoring/drafts/{draftId:guid}", UpdateDraftAsync).RequireAccess(AuthoringActions.DraftEdit, AuthoringActions.DraftResourceType, "draftId");
         return app;
     }
 
@@ -109,6 +111,66 @@ public static class AuthoringEndpoints
                 return Error(StatusCodes.Status404NotFound, "draft_not_found", correlationId);
             }
 
+            return MapError(ex, correlationId);
+        }
+    }
+
+    public static async Task<IResult> UpdateDraftAsync(Guid draftId, [FromBody] UpdateDraftRequest? request, HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
+                                                        AuthoringAccessDecision accessDecision, [FromServices] DraftService drafts, CancellationToken cancellationToken)
+    {
+        var correlationId = context.TraceIdentifier;
+
+        var(denied, actorId) = await AuthorizeAsync(context, subjectResolver, accessDecision, AuthoringActions.DraftEdit, new ResourceRef(AuthoringActions.DraftResourceType, draftId.ToString("D")), correlationId, cancellationToken);
+
+        if(denied is not null) return denied;
+
+        //a valid update includes content and the version the author last loaded
+        if(request is null || request.ExpectedVersion < 1 || !Enum.TryParse<LabType>(request.Type, out var type) || !Enum.IsDefined(type))
+        {
+            return Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId);
+        }
+
+        try
+        {
+            var content = LabContent.Create(request.Title, request.Goal, type);
+
+            //the service checks ownership, draft status and version
+            var draft = await drafts.EditDraftAsync(actorId, draftId, request.ExpectedVersion, content, cancellationToken);
+            return Results.Ok(ToResponse(draft, correlationId));
+        }
+        catch(DomainRuleException ex)
+        {
+            if(ex.Code == AuthoringErrorCodes.NotFound)
+            {
+                return Error(StatusCodes.Status404NotFound, "draft_not_found", correlationId);
+            }
+
+            if(ex.Code == AuthoringErrorCodes.DraftNotEditable)
+            {
+                return Error(StatusCodes.Status409Conflict, "draft_not_editable", correlationId);
+            }
+
+            return MapError(ex, correlationId);
+        }
+    }
+
+    public static async Task<IResult> ListDraftAsync(HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
+                                                        AuthoringAccessDecision accessDecision, [FromServices] DraftService drafts, CancellationToken cancellationToken)
+    {
+        var correlationId = context.TraceIdentifier;
+
+        var(denied, actorId) = await AuthorizeAsync(context, subjectResolver, accessDecision, AuthoringActions.DraftList, null, correlationId, cancellationToken);
+
+        if(denied is not null) return denied;
+
+        try
+        {
+            //the service selects drafts using the authenticated author's ID
+            var items = await drafts.ListDraftAsync(actorId, cancellationToken);
+            return Results.Ok(new DraftListResponse(items.Select(draft => ToResponse(draft, correlationId)).ToList(), correlationId));
+        }
+        catch(DomainRuleException ex)
+        {
             return MapError(ex, correlationId);
         }
     }

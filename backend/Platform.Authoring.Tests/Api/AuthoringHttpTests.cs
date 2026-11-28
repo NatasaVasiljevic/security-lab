@@ -184,6 +184,61 @@ public sealed class AuthoringHttpRequests
         Assert.That(repository.Count, Is.EqualTo(draftExists ? 1 : 0));
     }
 
+    [TestCase(0)]
+    [TestCase(2)]
+    public async Task Author_ListsDrafts_ReturnsOnlyOwnDrafts(int ownDraftCount)
+    {
+        var authorId = Guid.NewGuid();
+        var otherAuthorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        var expectedIds = new List<Guid>();
+
+        //a foreign draft must never appear in the author's list
+        await repository.AddAsync(LabDraft.Create(Guid.NewGuid(), otherAuthorId, LabContent.Create("Foreign draft", "", LabType.AccessControl)));
+
+        for(var index = 0; index < ownDraftCount; index++)
+        {
+            var draftId = Guid.NewGuid();
+            expectedIds.Add(draftId);
+            await repository.AddAsync(LabDraft.Create(draftId, authorId, LabContent.Create($"My draft {index + 1}", "Practice access control", LabType.AccessControl)));
+        }
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.GetAsync($"/api/authoring/drafts");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var items = body.RootElement.GetProperty("drafts");
+        Assert.That(items.ValueKind, Is.EqualTo(JsonValueKind.Array));
+
+        var returnedIds = items.EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToList();
+        //the response contains exactly this author's drafts
+        Assert.That(returnedIds, Is.EquivalentTo(expectedIds));
+        Assert.That(items.EnumerateArray().All(item => item.GetProperty("ownerId").GetGuid() == authorId), Is.True);
+    }
+
     [TestCase("", "AccessControl")]
     [TestCase("   ", "AccessControl")]
     [TestCase("Laboratory", "UnknownType")]
@@ -281,7 +336,7 @@ public sealed class AuthoringHttpRequests
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
-                    ["Authroing:AuthorAccountIds:0"] = authorId.ToString("D")
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
                 });
             });
 
@@ -499,6 +554,136 @@ public sealed class AuthoringHttpRequests
         Assert.That(storedDraft, Is.Not.Null);
         Assert.That(storedDraft!.OwnerId, Is.EqualTo(assistantId));
     }
+
+    [TestCase(2, HttpStatusCode.OK)]
+    [TestCase(1, HttpStatusCode.Conflict)]
+    [TestCase(0, HttpStatusCode.BadRequest)]
+    public async Task Author_UpdatesOwnDraft_ChecksVersionAndSavedContent(int expectedVersion, HttpStatusCode expectedStatus)
+    {
+        var authorId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var templateId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        var draft = LabDraft.Create(draftId, authorId, LabContent.Create("Initial title", "", LabType.AccessControl), sourceTemplateId: templateId);
+
+        //prepare a draft whose current saved version is 2
+        draft.Edit(LabContent.Create("Current saved title", "", LabType.AccessControl), expectedVersion: 1);
+        await repository.AddAsync(draft);
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.PutAsJsonAsync($"/api/authoring/drafts/{draftId}", new{title = "Updated title", goal = "Updated goal", type = "LogAnalysis", expectedVersion});
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+
+        var stored = await repository.GetAsync(draftId);
+        Assert.That(stored, Is.Not.Null);
+
+        //successful updates advance the version; reject updated preserve content
+        var updateSucceeded = expectedStatus == HttpStatusCode.OK;
+        Assert.That(stored!.Content.Title, Is.EqualTo(updateSucceeded ? "Updated title" : "Current saved title"));
+        Assert.That(stored.Content.Goal, Is.EqualTo(updateSucceeded ? "Updated goal" : ""));
+        Assert.That(stored.Content.Type, Is.EqualTo(updateSucceeded ? LabType.LogAnalysis : LabType.AccessControl));
+        Assert.That(stored.Version, Is.EqualTo(updateSucceeded ? 3 : 2));
+
+        //editing preserves ownership, identity and template origin
+        Assert.That(stored.Id, Is.EqualTo(draftId));
+        Assert.That(stored.OwnerId, Is.EqualTo(authorId));
+        Assert.That(stored.SourceTemplateId, Is.EqualTo(templateId));
+
+        if(updateSucceeded)
+        {
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+            Assert.That(body.RootElement.GetProperty("version").GetInt32(), Is.EqualTo(3));
+            Assert.That(body.RootElement.GetProperty("title").GetString(), Is.EqualTo("Updated title"));
+        }
+    }
+
+    [TestCase(false, true, DraftStatus.Draft, HttpStatusCode.NotFound)]
+    [TestCase(true, false, DraftStatus.Draft, HttpStatusCode.NotFound)]
+    [TestCase(true, true, DraftStatus.InReview, HttpStatusCode.Conflict)]
+    public async Task DraftUpdate_UnavailableOrNonEditableDraft_IsRejected(bool draftExists, bool isOwner, DraftStatus status, HttpStatusCode expectedStatus)
+    {
+        var authorId = Guid.NewGuid();
+        var ownerId = isOwner ? authorId : Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        var originalContent = LabContent.Create("Saved title", "Saved goal", LabType.AccessControl);
+
+        if(draftExists)
+        {
+            //rehydrate allows the test to prepare a draft already in preview
+            var draft = LabDraft.Rehydrate(draftId, ownerId, null, status, originalContent, 1);
+            await repository.AddAsync(draft);
+        }
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.PutAsJsonAsync($"/api/authoring/drafts/{draftId}", new{title = "Attempted change", goal = "Attempted goal", type = "LogAnalysis", expectedVersion = 1});
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var expectedError = expectedStatus == HttpStatusCode.NotFound ? "draft_not_found" : "draft_not_editable";
+
+        Assert.That(body.RootElement.GetProperty("error").GetString(), Is.EqualTo(expectedError));
+        Assert.That(repository.Count, Is.EqualTo(draftExists ? 1 : 0));
+
+        //a rejected update preserves all previously saved data
+        if(draftExists)
+        {
+            var stored = await repository.GetAsync(draftId);
+            Assert.That(stored, Is.Not.Null);
+            Assert.That(stored!.Content, Is.EqualTo(originalContent));
+            Assert.That(stored.OwnerId, Is.EqualTo(ownerId));
+            Assert.That(stored.Status, Is.EqualTo(status));
+            Assert.That(stored.Version, Is.EqualTo(1));
+        }
+    }
+
+
 
     private sealed class DenyingAccessDecision : IAccessDecision
     {

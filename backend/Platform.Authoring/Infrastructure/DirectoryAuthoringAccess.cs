@@ -22,6 +22,9 @@ public sealed class DirectoryAuthoringAccess(IAuthorDirectory authors) : IAuthor
             AuthoringAction.CreateDraft => authors.IsAuthor(actorId),
             //DraftService additionally checks ownership before returning the draft
             AuthoringAction.ReadDraft => authors.IsAuthor(actorId),
+            AuthoringAction.ListDrafts => authors.IsAuthor(actorId),
+            //DraftService checks ownership before allowing the edit
+            AuthoringAction.EditDraft => authors.IsAuthor(actorId),
             _ => false,
         };
     }

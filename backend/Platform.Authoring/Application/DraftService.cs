@@ -18,7 +18,6 @@ public sealed class DraftService(
     public async Task<LabDraft> CreateDraftAsync(Guid actorId, LabContent content, CancellationToken ct = default)
     {
         Authorize(actorId, AuthoringAction.CreateDraft, null);
-
         var draft = LabDraft.Create(_newId(), actorId, content);
         await drafts.AddAsync(draft, ct);
         return draft;
@@ -35,6 +34,14 @@ public sealed class DraftService(
         return draft;
     }
 
+    //returns drafts belonging to the authenticated author
+    public async Task<IReadOnlyList<LabDraft>> ListDraftAsync(Guid actorId, CancellationToken ct = default)
+    {
+        Authorize(actorId, AuthoringAction.ListDrafts, null);
+        //the owner filter comes from the authenticated caller
+        return await drafts.ListByOwnerAsync(actorId, ct);
+    }
+
     /// <summary>
     /// Edits a draft. <paramref name="expectedVersion"/> is the version the caller last saw.
     /// A draft the actor may not edit gives FORBIDDEN whether or not it exists.
@@ -45,7 +52,16 @@ public sealed class DraftService(
         Authorize(actorId, AuthoringAction.EditDraft, draftId);
 
         var draft = await drafts.GetAsync(draftId, ct) ?? throw new DomainRuleException(AuthoringErrorCodes.NotFound);
+
+        //an author can only edit their own draft
+        if(draft.OwnerId != actorId)
+        {
+            throw new DomainRuleException(AuthoringErrorCodes.NotFound);
+        }
+
         var previousVersion = draft.Version;
+
+        //existing domain rules check the status and expected version
         if (draft.Edit(content, expectedVersion))
             await drafts.SaveAsync(draft, previousVersion, ct);
         return draft;

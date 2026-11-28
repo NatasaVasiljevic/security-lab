@@ -41,7 +41,7 @@ public static class AuthoringServiceCollectionExtensions
             //reading a draft and copying a template target a concrete resource
             var resourceType = action switch
             {
-                AuthoringActions.TemplateCopy => AuthoringActions.TemplateResourceType, AuthoringActions.DraftRead => AuthoringActions.DraftResourceType, _ => null
+                AuthoringActions.TemplateCopy => AuthoringActions.TemplateResourceType, AuthoringActions.DraftRead or AuthoringActions.DraftResourceType => AuthoringActions.DraftResourceType, _ => null
             };
 
             services.AddAccessAction<AuthoringAuthorPolicy>(new ActionDefinition(action, resourceType is null ? ActionScope.Authenticated : ActionScope.Course, resourceType, false));

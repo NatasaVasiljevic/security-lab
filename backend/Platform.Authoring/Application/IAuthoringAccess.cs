@@ -7,6 +7,7 @@ public enum AuthoringAction
     CreateDraftFromTemplate = 3,
     ListTemplates = 4,
     ReadDraft = 5,
+    ListDrafts = 6,
 }
 
 /// <summary>
