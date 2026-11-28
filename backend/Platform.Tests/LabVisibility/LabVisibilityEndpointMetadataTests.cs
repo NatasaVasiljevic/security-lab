@@ -17,6 +17,7 @@ public sealed class LabVisibilityEndpointMetadataTests
 {
     [TestCase("api/labs/{id:guid}/student-view")]
     [TestCase("api/labs/{id:guid}/preview")]
+    [TestCase("api/labs/{id:guid}/evaluator-key")]
     public void LabRoute_HasExactlyOneEntryRequirement_WithoutMigrationMarkers(string route)
     {
         using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

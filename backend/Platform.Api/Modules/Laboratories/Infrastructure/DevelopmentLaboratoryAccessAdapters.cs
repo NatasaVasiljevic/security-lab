@@ -1,3 +1,4 @@
+using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -13,7 +14,7 @@ namespace Platform.Api.Modules.Laboratories.Infrastructure;
 /// Bridges the Development-only LAB visibility membership seed to the central Access contract.
 /// Production continues to use the configured central membership reader.
 /// </summary>
-public sealed class DevelopmentLaboratoryMembershipReader(ICourseMembership memberships) : IMembershipReader
+public sealed class DevelopmentLaboratoryMembershipReader(InMemoryCourseMembership memberships) : IMembershipReader
 {
     public async ValueTask<CourseMembership?> GetAsync(
         Guid accountId,
