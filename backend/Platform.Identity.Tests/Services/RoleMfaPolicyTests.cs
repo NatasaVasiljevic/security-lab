@@ -67,7 +67,7 @@ public class RoleMfaPolicyTests
     }
 
     private static RoleMfaPolicy PolicyFor(params string[] roles) =>
-        new(Options.Create(new MfaPolicyOptions { RequiredForRoles = [.. roles] }));
+        new(Microsoft.Extensions.Options.Options.Create(new MfaPolicyOptions { RequiredForRoles = [.. roles] }));
 
     private static ValidateOptionsResult Validate(params string[] roles) =>
         new MfaPolicyOptionsValidator().Validate(null, new MfaPolicyOptions { RequiredForRoles = [.. roles] });

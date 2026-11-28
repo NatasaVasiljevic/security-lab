@@ -32,14 +32,12 @@ using Platform.Api.Endpoints.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
-using Platform.Api.Modules.Laboratories.Application;
-using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Services.Identity;
 using Platform.Api.Services.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
+using Platform.Identity.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
 using Platform.Identity;
@@ -50,13 +48,13 @@ using Platform.Identity.Services;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.Api.Modules.Membership;
 using Platform.LabVisibility.Infrastructure.Policies;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 
-// Oba modula imaju IAccessDecision, zato koristimo alias.
-using IdentityAccessDecision = Platform.Api.Interfaces.Identity.IAccessDecision;
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 
@@ -75,6 +73,8 @@ if (builder.Environment.IsDevelopment())
 }
 
 // Access module
+// ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
+builder.Services.AddMembership(builder.Environment);
 
 var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
 builder.Services.AddCentralAccessAudit();
@@ -96,6 +96,8 @@ builder.Services.AddIdentityModule();
 
 // IDN-02: prijava, odjava i sesije
 builder.Services.AddIdentityModule(builder.Configuration);
+// IDN-06: trajan i sertifikatom šifrovan key ring za TOTP tajne; van Development-a start pada bez njega.
+builder.Services.AddMfaKeyRing(builder.Configuration, builder.Environment);
 
 if (builder.Environment.IsDevelopment())
 {
@@ -170,7 +172,7 @@ builder.Services.AddLabVisibilityAccess();
 builder.Services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
 builder.Services.AddScoped<ISessionManager, SessionManager>();
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
-builder.Services.AddSingleton<IdentityAccessDecision, AdminOnlyAccessDecision>();
+builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
 builder.Services.AddScoped<ChangeAccountStatus>();
 // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
 builder.Services.AddScoped<UnlockAccount>();
@@ -215,6 +217,16 @@ else
     builder.Services.AddSingleton<ILaboratoryRepository, UnavailableLaboratoryRepository>();
     builder.Services.AddSingleton<IPrerequisiteRepository, UnavailablePrerequisiteRepository>();
 }
+
+// LAB-06: prerequisite access service
+builder.Services.AddScoped<
+    IPrerequisiteAccessService,
+    PrerequisiteAccessService>();
+
+// LAB-06: fail-closed provider until real completion data is integrated
+builder.Services.AddSingleton<
+    ICompletedLaboratories,
+    NoCompletedLaboratories>();
 
 // LAB-07: lokalizacija laboratorija
 builder.Services.AddLabLocalizationModule();
@@ -268,6 +280,7 @@ if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministration
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+
 app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
@@ -307,6 +320,9 @@ if (kt1Enabled)
 // IDN-01: politike i endpoint za kreiranje naloga
 app.MapAccountEndpoints();
 
+
+// ACC-02: upis studenta u kurs
+await app.MapMembershipAsync();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
 app.MapAuthoringEndpoints();
 
