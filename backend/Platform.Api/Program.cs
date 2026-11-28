@@ -150,6 +150,21 @@ builder.Services
             ActionScope.Authenticated,
             null,
             false))
+    //AUT-01: only an authenticated author can create a draft
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftRead,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftCreate,
+            ActionScope.Authenticated,
+            null,
+            false))
     .AddAccessAction<AuthoringAuthorPolicy>(
         new ActionDefinition(
             AuthoringActions.TemplateList,

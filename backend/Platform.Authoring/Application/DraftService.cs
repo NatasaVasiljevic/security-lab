@@ -24,6 +24,17 @@ public sealed class DraftService(
         return draft;
     }
 
+    //returns a draft only to its autnorized owner
+    public async Task<LabDraft> GetDraftAsync(Guid actorId, Guid draftId, CancellationToken ct = default)
+    {
+        Authorize(actorId, AuthoringAction.ReadDraft, draftId);
+        var draft = await drafts.GetAsync(draftId, ct) ?? throw new DomainRuleException(AuthoringErrorCodes.NotFound);
+
+        //foreign and missing drafts produce the same result
+        if(draft.OwnerId != actorId) throw new DomainRuleException(AuthoringErrorCodes.NotFound);
+        return draft;
+    }
+
     /// <summary>
     /// Edits a draft. <paramref name="expectedVersion"/> is the version the caller last saw.
     /// A draft the actor may not edit gives FORBIDDEN whether or not it exists.

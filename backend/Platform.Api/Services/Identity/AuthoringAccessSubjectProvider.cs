@@ -10,7 +10,7 @@ internal sealed class AuthoringAccessSubjectProvider(IAccessSubjectProvider prev
     public static bool AppliesTo(HttpContext context)
     {
         var action = context.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action;
-        return action is AuthoringActions.TemplateList or AuthoringActions.TemplateCopy;
+        return action is AuthoringActions.TemplateList or AuthoringActions.TemplateCopy or AuthoringActions.DraftCreate or AuthoringActions.DraftRead;
     }
 
     public ValueTask<SubjectRef?> GetSubjectAsync(HttpContext context, CancellationToken cancellationToken = default)

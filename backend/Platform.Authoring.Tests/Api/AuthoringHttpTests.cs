@@ -22,11 +22,187 @@ using ISessionManager = Platform.Api.Interfaces.Identity.ISessionManager;
 using Platform.Identity.Entities;
 using Platform.Identity.Testing;
 
+using System.Net.Http.Json;
+using Platform.Api.Modules.Laboratories.Domain;
+
 namespace Platform.Authoring.Tests.Api;
 
 [TestFixture]
 public sealed class AuthoringHttpRequests
 {
+    [Test]
+    public async Task Author_CreatesDraft_Returns201AndStoresContent()
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                //the session belongs to an account with authoring rights
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                //use an isolated repository so we can inspect the saved draft
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        //the client supplies content, the server determines identity and ID
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "My new Laboratory", goal = "Practice access control", type = "AccessControl"});
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var draft = body.RootElement;
+        var draftId = draft.GetProperty("id").GetGuid();
+        var storedDraft = await repository.GetAsync(draftId);
+
+        Assert.That(storedDraft, Is.Not.Null);
+
+        Assert.That(draftId, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(draft.GetProperty("ownerId").GetGuid(), Is.EqualTo(authorId));
+        Assert.That(draft.GetProperty("status").GetString(), Is.EqualTo("Draft"));
+        Assert.That(draft.GetProperty("version").GetInt32(), Is.EqualTo(1));
+
+        Assert.That(repository.Count, Is.EqualTo(1));
+        Assert.That(storedDraft!.OwnerId, Is.EqualTo(authorId));
+        Assert.That(storedDraft.SourceTemplateId, Is.Null);
+        Assert.That(storedDraft.Content.Title, Is.EqualTo("My new Laboratory"));
+        Assert.That(storedDraft.Content.Goal, Is.EqualTo("Practice access control"));
+        Assert.That(storedDraft.Content.Type.ToString(), Is.EqualTo("AccessControl"));
+    }
+
+    [TestCase("", "AccessControl")]
+    [TestCase("   ", "AccessControl")]
+    [TestCase("Laboratory", "UnknownType")]
+    [TestCase("Laboratory", "999")]
+    [TestCase("Laboratory", null)]
+    public async Task Author_CreatesDraftWithInvalidContent_Returns400AndStoresNothing(string title, string? type)
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        //each test case supplies an invalid title or laboratory type
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title, goal = "Practice access control", type});
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+
+        //rejected content must NOT create a draft
+        Assert.That(repository.Count, Is.Zero);
+    }
+
+    [TestCase(false, HttpStatusCode.Unauthorized)]
+    [TestCase(true, HttpStatusCode.Forbidden)]
+    public async Task DraftCreation_WithoutAuthorAccess_IsRejected(bool sendSession, HttpStatusCode expectedStatus)
+    {
+        var authorId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                //the session user and the authorized author are different accounts
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = studentId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+
+        //one case has no session. the other has a valid non-author session
+        if(sendSession)
+        {
+            client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+        }
+
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory", goal = "Practice access control", type = "AccessControl"});
+
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+        Assert.That(repository.Count, Is.Zero);
+    }
+
+    [Test]
+    public async Task Author_CreatesDraftWithoutCsrf_Returns403AndStoresNothing()
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authroing:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        //a regular client sends the session cookie without obtaining a CSRF token
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory", goal = "Practice access control", type = "AccessControl"});
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(repository.Count, Is.Zero);
+    }
+
     [Test]
     public async Task Assistant_CreatesDraftFromExistingTemplate()
     {

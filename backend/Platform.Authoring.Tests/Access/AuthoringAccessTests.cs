@@ -83,9 +83,9 @@ public class AuthoringAccessTests
 
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.ListTemplates, null), Is.True);
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraftFromTemplate, anyId), Is.True);
+        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraft, null), Is.True);
 
         // Not exposed yet: they stay denied until the draft endpoints bring their own ownership check.
-        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraft, null), Is.False);
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.EditDraft, anyId), Is.False);
         Assert.That(access.IsAllowed(TestHost.Author, (AuthoringAction)99, null), Is.False);
     }

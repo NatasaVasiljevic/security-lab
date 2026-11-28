@@ -27,6 +27,15 @@ public sealed record DraftResponse(
 
 public sealed record AuthoringErrorResponse(string Error, string CorrelationId);
 
+//the server assigns the identifiers, owner, status and initial version
+public sealed record CreateDraftRequest(string? Title, string? Goal, string? Type);
+
+//ExpectedVersion identifies the draft version the author last loaded
+public sealed record UpdateDraftRequest(string? Title, string? Goal, string? Type, int ExpectedVersion);
+
+//each item uses the existing draft response shared with AUT-06
+public sealed record DraftListResponse(IReadOnlyList<DraftResponse> Drafts, string CorrelationId);
+
 /// <summary>
 /// AUT-06 endpoints: list the laboratory templates and create a draft from one.
 /// Every request is decided by the platform access module first (the caller comes from the server-side
@@ -38,7 +47,70 @@ public static class AuthoringEndpoints
     {
         app.MapGet("/api/authoring/templates", ListTemplatesAsync).RequireAccess(AuthoringActions.TemplateList);
         app.MapPost("/api/authoring/templates/{templateId:guid}/drafts", CopyTemplateAsync).RequireAccess(AuthoringActions.TemplateCopy, AuthoringActions.TemplateResourceType, "templateId");
+        app.MapPost("/api/authoring/drafts", CreateDraftAsync).RequireAccess(AuthoringActions.DraftCreate);
+        app.MapPost("/api/authoring/drafts/{draftId:guid}", GetDraftAsync).RequireAccess(AuthoringActions.DraftRead, AuthoringActions.DraftResourceType, "draftId");
         return app;
+    }
+
+    public static async Task<IResult> CreateDraftAsync([FromBody] CreateDraftRequest? request, HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
+                                                        AuthoringAccessDecision accessDecision, [FromServices] DraftService drafts, CancellationToken cancellationToken)
+    {
+        var correlationId = context.TraceIdentifier;
+
+        //resolve the author from the validated session and check access
+        var(denied, actorId) = await AuthorizeAsync(context, subjectResolver, accessDecision, AuthoringActions.DraftCreate, null, correlationId, cancellationToken);
+
+        if(denied is not null) return denied;
+
+        //reject missing body or an unsupported laboratory type
+        if(request is null || !Enum.TryParse<LabType>(request.Type, out var type) || !Enum.IsDefined(type))
+        {
+            return Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId);
+        }
+
+        try
+        {
+            //existing domain rules validate the title and goal
+            var content = LabContent.Create(request.Title, request.Goal, type);
+
+            //the service assigns the draft ID and stores the authenticated owner
+            var draft = await drafts.CreateDraftAsync(actorId, content, cancellationToken);
+
+            return Results.Json(ToResponse(draft, correlationId), statusCode: StatusCodes.Status201Created);
+        }
+        catch(DomainRuleException ex)
+        {
+            return MapError(ex, correlationId);
+        }
+    }
+
+    public static async Task<IResult> GetDraftAsync(Guid draftId, HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
+                                                        AuthoringAccessDecision accessDecision, [FromServices] DraftService drafts, CancellationToken cancellationToken)
+    {
+        var correlationId = context.TraceIdentifier;
+
+        //check authoring access for the requested draft
+        var(denied, actorId) = await AuthorizeAsync(context, subjectResolver, accessDecision, AuthoringActions.DraftRead, new ResourceRef(AuthoringActions.DraftResourceType, draftId.ToString("D")), correlationId, cancellationToken);
+
+        if(denied is not null) return denied;
+
+        try
+        {
+            //the service checks ownership before returning the draft
+            var draft = await drafts.GetDraftAsync(actorId, draftId, cancellationToken);
+
+            return Results.Ok(ToResponse(draft, correlationId));
+        }
+        catch(DomainRuleException ex)
+        {
+            //foreign and missing drafts have the same public response
+            if(ex.Code == AuthoringErrorCodes.NotFound)
+            {
+                return Error(StatusCodes.Status404NotFound, "draft_not_found", correlationId);
+            }
+
+            return MapError(ex, correlationId);
+        }
     }
 
     public static async Task<IResult> ListTemplatesAsync(
