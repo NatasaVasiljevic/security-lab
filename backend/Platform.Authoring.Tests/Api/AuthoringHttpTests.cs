@@ -25,6 +25,8 @@ using Platform.Identity.Testing;
 using System.Net.Http.Json;
 using Platform.Api.Modules.Laboratories.Domain;
 
+using Platform.Authoring.Domain;
+
 namespace Platform.Authoring.Tests.Api;
 
 [TestFixture]
@@ -83,6 +85,103 @@ public sealed class AuthoringHttpRequests
         Assert.That(storedDraft.Content.Title, Is.EqualTo("My new Laboratory"));
         Assert.That(storedDraft.Content.Goal, Is.EqualTo("Practice access control"));
         Assert.That(storedDraft.Content.Type.ToString(), Is.EqualTo("AccessControl"));
+    }
+
+    [Test]
+    public async Task Author_ReadsOwnDraft_Returns200AndSavedContent()
+    {
+        var authorId = Guid.NewGuid();
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+        });
+
+        using var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        //create the draft through the normal API before reading it
+        using var createResponse = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory to reopen", goal = "Practice access control", type = "AccessControl"});
+
+        Assert.That(createResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+
+        using var createdBody = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync());
+        var draftId = createdBody.RootElement.GetProperty("id").GetGuid();
+
+        //the same authenticated author opens the saved draft
+        using var response = await client.GetAsync($"/api/authoring/drafts/{draftId}");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var draft = body.RootElement;
+
+        Assert.That(draft.GetProperty("id").GetGuid(), Is.EqualTo(draftId));
+        Assert.That(draft.GetProperty("ownerId").GetGuid(), Is.EqualTo(authorId));
+        Assert.That(draft.GetProperty("title").GetString(), Is.EqualTo("Laboratory to reopen"));
+        Assert.That(draft.GetProperty("goal").GetString(), Is.EqualTo("Practice access control"));
+        Assert.That(draft.GetProperty("type").GetString(), Is.EqualTo("AccessControl"));
+        Assert.That(draft.GetProperty("status").GetString(), Is.EqualTo("Draft"));
+        Assert.That(draft.GetProperty("version").GetInt32(), Is.EqualTo(1));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Author_ReadsForeignOrMissingDraft_Returns404(bool draftExists)
+    {
+        var authorId = Guid.NewGuid();
+        var otherAuthorId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+
+        //in one case the draft belongs to another author, in the other the requested ID doesn't exist
+        if(draftExists)
+        {
+            var content = LabContent.Create("Private draft", "Private goal", LabType.AccessControl);
+            await repository.AddAsync(LabDraft.Create(draftId, otherAuthorId, content));
+        }
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.GetAsync($"/api/authoring/drafts/{draftId}");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        //both cases return the same error and expose no draft content
+        Assert.That(body.RootElement.GetProperty("error").GetString(), Is.EqualTo("draft_not_found"));
+
+        Assert.That(body.RootElement.TryGetProperty("title", out _), Is.False);
+        Assert.That(body.RootElement.TryGetProperty("goal", out _), Is.False);
+        Assert.That(repository.Count, Is.EqualTo(draftExists ? 1 : 0));
     }
 
     [TestCase("", "AccessControl")]

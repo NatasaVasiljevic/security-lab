@@ -48,7 +48,7 @@ public static class AuthoringEndpoints
         app.MapGet("/api/authoring/templates", ListTemplatesAsync).RequireAccess(AuthoringActions.TemplateList);
         app.MapPost("/api/authoring/templates/{templateId:guid}/drafts", CopyTemplateAsync).RequireAccess(AuthoringActions.TemplateCopy, AuthoringActions.TemplateResourceType, "templateId");
         app.MapPost("/api/authoring/drafts", CreateDraftAsync).RequireAccess(AuthoringActions.DraftCreate);
-        app.MapPost("/api/authoring/drafts/{draftId:guid}", GetDraftAsync).RequireAccess(AuthoringActions.DraftRead, AuthoringActions.DraftResourceType, "draftId");
+        app.MapGet("/api/authoring/drafts/{draftId:guid}", GetDraftAsync).RequireAccess(AuthoringActions.DraftRead, AuthoringActions.DraftResourceType, "draftId");
         return app;
     }
 
