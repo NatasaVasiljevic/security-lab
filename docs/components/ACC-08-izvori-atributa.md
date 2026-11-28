@@ -52,12 +52,12 @@ Isprekidane linije su pravi izvori koji još ne postoje; do tada podatke daje se
 
 | # | Činjenica | Gde se traži (ugovor) | Pravi izvor (vlasnik) | Stanje | Dok ne stigne |
 |---|---|---|---|---|---|
-| S1 | Članstvo u kursu (uloga, status) | `IMembershipReader.GetAsync(accountId, courseId)` | `StoreMembershipReader` u `Platform.Membership` (tim ACC-02) | Postoji samo na grani `feature/ACC-02-membership`, nije spojen. Klasa je `internal`, čita PostgreSQL. | Seed (`InMemoryMembershipReader`) |
-| S2 | Delegirane radnje saradnika | `CourseMembership.DelegatedActions` | Tim ACC-07 (`CourseDelegation`, grana `feature/ACC-07-delegation`) | `StoreMembershipReader` vraća prazan skup | Prazan skup: saradnik dobija `Deny` |
+| S1 | Članstvo u kursu (uloga, status) | `IMembershipReader.GetAsync(accountId, courseId)` | `StoreMembershipReader` u `Platform.Membership` (tim ACC-02) | Implementiran u PR #172, čeka review/spajanje. Registruje se preko `AddMembership(...)` pre `AddAccessControl()`. Vraća članstvo samo za `Active`; za `Left`, `Suspended` i neupisanog korisnika vraća `null`. Greška baze propagira izuzetak, dok `SharedMembershipAdapter` vraća Offline i zatim Deny. | Seed (`InMemoryMembershipReader`) |
+| S2 | Delegirane radnje saradnika | `CourseMembership.DelegatedActions` | Tim ACC-07 (`CourseDelegation`, grane `acc07/zadatak-*`) | Implementacija je u izradi i spaja se posle ACC-02. `StoreMembershipReader` vraća samo važeće i neopozvane delegacije po serverskom vremenu, bez keša. U `CourseMembership.DelegatedActions` se pune: `lab.read`, `attempt.read.course`, `attempt.review`, `audit.events.read`; ostale uloge imaju prazan skup. Rok potvrđen 01.12.2026. | Prazan skup: saradnik dobija `Deny` |
 | S3 | Kurs kome resurs pripada | `ResourceDescriptor.CourseId` (`IResourceAttributeResolver`); za kapiju G6 i `IResourceDescriptorResolver` | laboratory: `LabRevision.CourseId` (Laboratories); assignment: `Assignment.CourseId` (Tim 15); attempt: nema modula | Neutralan metod čitanja laboratorije po ID-u nije potvrđen. Dodele nemaju produkcionu implementaciju `IAssignmentRepository`. | Seed |
 | S4 | Vlasnik resursa | `ResourceDescriptor.OwnerId`; za kapiju G6 i `IResourceOwnershipResolver` | attempt: ATT modul (ne postoji). KT1 `AttemptSnapshot.OwnerId` je samo Development simulator. | Nema produkcionog izvora | Seed |
 | S5 | Status kursa | atribut `CourseStatus` | Team21, `CourseStatus` | `ICourseService` je scoped, vezan za trenutnog korisnika i sam proverava dozvolu. Nema neutralnog čitača. | `Missing` → `Deny` (ili seed) |
-| S6 | Dostupnost dodele i rok | atributi `Availability`, `DueAtUtc`, `AvailableFromUtc`, `AllowStartAfterDeadline` | Tim 15, `Assignment.GetAvailability(now, individualDue)` | Metod postoji u domenu. Repozitorijum dodela nema produkcionu implementaciju. Istek je `now > rok` (odluka P1). | Seed; inače `Missing` → `Deny` |
+| S6 | Dostupnost dodele i rok | atributi `Availability`, `DueAtUtc`, `AvailableFromUtc`, `AllowStartAfterDeadline` | Tim 15, `Assignment.GetAvailability(now, individualDue)` | Metod postoji u domenu. Tim 15 predlaže uključiv rok (`now <= EffectiveDueAtUtc`); konačna potvrda asistenta i razjasnjenje da li pravilo važi i za predaju su otvoreni. Produkciona implementacija čitača još nije dostupna. | Seed; inače `Missing` → `Deny` |
 | S7 | Broj pokušaja | atributi `MaxAttempts`, `AttemptsUsed` | Tim 15 | `Assignment.MaxAttempts` postoji. `IAttemptStore` iz Assignments nudi samo `TryStartAsync`, bez čitanja broja pokušaja. | Seed |
 | S8 | Status pokušaja | `ResourceDescriptor.Status` | ATT modul (ne postoji); KT1 `AttemptState` je simulator | Nema produkcionog izvora. Podrazumevano samo `InProgress` (odluka P2). | Seed |
 
@@ -77,7 +77,7 @@ Ugovor v2 (`IResourceAttributeResolver`, `ResourceDescriptor`) je isporučen. Im
 | Vlasnik | Šta se traži | Interfejs / mesto |
 |---|---|---|
 | Tim ACC-02 | Spajanje grane ACC-02 u `main`; potvrda da čitač ostaje `IMembershipReader`; ponašanje za člana sa statusom `Left`/`Suspended` i kad baza nije dostupna | `StoreMembershipReader`, `AddMembership(...)` |
-| Tim ACC-07 | Čitač vraća samo trenutno važeće delegacije (istekle i opozvane ne), kao ID-jeve radnji iz kataloga | `CourseMembership.DelegatedActions` |
+| Tim ACC-07 | Čitač vraća samo trenutno važeće delegacije (`RevokedAt == null && ExpiresAt > now`) kao ID-jeve radnji iz kataloga: `lab.read`, `attempt.read.course`, `attempt.review`, `audit.events.read` | `CourseMembership.DelegatedActions` |
 | Team21 | Neutralan način čitanja statusa kursa bez korisničkog konteksta | `CourseStatus` |
 | Tim 15 | Produkciona implementacija repozitorijuma dodela, izvor broja iskorišćenih pokušaja, potvrda granice roka (P1) | `IAssignmentRepository`, `Assignment.GetAvailability` |
 | Laboratories | Neutralno čitanje kursa laboratorije po ID-u | `LabRevision.CourseId` |
