@@ -131,22 +131,19 @@ public sealed class SessionManager(PlatformIdentityDbContext db,IOptions<Session
         if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
 
         var now = clock.GetUtcNow();
-        var activityTimeout = TimeSpan.FromMinutes(options.ActivityTimeoutMinutes);
-        var mfaPendingTimeout = TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
-        var candidates = await db.Sessions
-            .Where(session =>
-                session.UserId == userId &&
-                session.RevokedAt == null &&
-                session.ExpiresAt > now)
-            .ToListAsync(ct);
-
-        return candidates
-            .Where(session => session.IsActiveAt(now, activityTimeout, mfaPendingTimeout))
-            .Select(session => new SessionInfo(
-                session.SessionHandle,
-                session.CreatedAt,
-                session.LastActivityAt,
-                session.ExpiresAt))
-            .ToList();
+        return null;
+        // return await db.Sessions
+        //     .Where(session =>
+        //         session.UserId == userId && 
+        //         session.RevokedAt == null &&
+        //             session.ExpiresAt > now)     // TODO: Once the MFA/session state model is finalized (IDN-06 / TYP-05),
+        //                                          // consider whether only fully authenticated sessions (AuthLevel.Active)
+        //                                          // should be included in this list
+        //     .Select(session => new SessionInfo(
+        //         session.SessionHandle,
+        //         session.CreatedAt,
+        //         session.LastActivityAt,
+        //         session.ExpiresAt))
+        //     .ToList();
     }
 }
