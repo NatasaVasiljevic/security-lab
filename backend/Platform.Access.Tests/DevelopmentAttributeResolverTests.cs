@@ -236,6 +236,97 @@ public sealed class DevelopmentSeedGuardTests
             await Guard(AccessDevelopmentSeed.StudentB, "attempt.read", AccessDevelopmentSeed.AttemptA),
             Is.EqualTo(PolicyOutcome.Deny));
 
+    [TestCase(MembershipStatus.Left)]
+    [TestCase(MembershipStatus.Suspended)]
+    public async Task ACC08_MembershipWithInactiveStatus_Deny(MembershipStatus status)
+    {
+        var membershipReader = new InMemoryMembershipReader();
+        membershipReader.Set(new CourseMembership(
+            AccessDevelopmentSeed.StudentA,
+            AccessDevelopmentSeed.CourseA,
+            CourseRole.Student,
+            status,
+            System.Collections.Frozen.FrozenSet<string>.Empty));
+
+        var snapshot = EvaluationSnapshotBuilder.Default()
+            .WithSubject(new SubjectRef(
+                AccessDevelopmentSeed.StudentA.ToString("D"),
+                AccountState.Active))
+            .WithMembership(await membershipReader.GetAsync(
+                AccessDevelopmentSeed.StudentA,
+                AccessDevelopmentSeed.CourseA,
+                CancellationToken.None))
+            .WithResource(await Resolve(AccessDevelopmentSeed.AttemptA))
+            .Build();
+
+        Assert.That(
+            new OwnershipScopeGuard().Evaluate(snapshot, "attempt.read").Outcome,
+            Is.EqualTo(PolicyOutcome.Deny));
+    }
+
+    [TestCase("lab.read")]
+    [TestCase("attempt.read.course")]
+    [TestCase("attempt.review")]
+    public async Task ACC08_AssistantOnlyAllowedExplicitDelegatedActions(string action)
+    {
+        var membershipReader = new InMemoryMembershipReader();
+        membershipReader.Set(new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseA,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal) { action }));
+
+        var snapshot = EvaluationSnapshotBuilder.Default()
+            .WithSubject(new SubjectRef(
+                AccessDevelopmentSeed.AssistantA.ToString("D"),
+                AccountState.Active))
+            .WithMembership(await membershipReader.GetAsync(
+                AccessDevelopmentSeed.AssistantA,
+                AccessDevelopmentSeed.CourseA,
+                CancellationToken.None))
+            .WithResource(await Resolve(action.StartsWith("lab.", StringComparison.Ordinal)
+                ? AccessDevelopmentSeed.LabA
+                : AccessDevelopmentSeed.AttemptA))
+            .Build();
+
+        var definition = CourseRolePolicies.All
+            .SingleOrDefault(value => value.Action.Id == action);
+
+        Assert.That(snapshot.Resource, Is.Not.Null);
+        Assert.That(definition, Is.Not.Null);
+        Assert.That(
+            new OwnershipScopeGuard().Evaluate(snapshot, action).Outcome,
+            Is.EqualTo(PolicyOutcome.Permit));
+    }
+
+    [Test]
+    public async Task ACC08_AssistantUndelegatedAction_Deny()
+    {
+        var membershipReader = new InMemoryMembershipReader();
+        membershipReader.Set(new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseA,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            System.Collections.Frozen.FrozenSet<string>.Empty));
+
+        var snapshot = EvaluationSnapshotBuilder.Default()
+            .WithSubject(new SubjectRef(
+                AccessDevelopmentSeed.AssistantA.ToString("D"),
+                AccountState.Active))
+            .WithMembership(await membershipReader.GetAsync(
+                AccessDevelopmentSeed.AssistantA,
+                AccessDevelopmentSeed.CourseA,
+                CancellationToken.None))
+            .WithResource(await Resolve(AccessDevelopmentSeed.AttemptA))
+            .Build();
+
+        Assert.That(
+            new OwnershipScopeGuard().Evaluate(snapshot, "attempt.read.course").Outcome,
+            Is.EqualTo(PolicyOutcome.Deny));
+    }
+
     private async Task<ResourceDescriptor?> Resolve(ResourceRef resource)
     {
         var resolver = resolvers.SingleOrDefault(
