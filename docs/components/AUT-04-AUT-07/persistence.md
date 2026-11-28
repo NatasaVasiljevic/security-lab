@@ -240,14 +240,15 @@ dotnet build backend/SecurityLab.slnx --configuration Release
 powershell -ExecutionPolicy Bypass -File scripts/test-labvisibility-postgres.ps1 -NoBuild
 ```
 
-**Ponovljiv seed.** `scripts/labvisibility-reset.ps1` jednom komandom vraća lokalnu bazu na demo stanje. Redosled je namerno takav da se ništa ne briše dok sve ostalo nije provereno:
+**Ponovljiv seed.** `scripts/labvisibility-reset.ps1` jednom komandom vraća lokalnu bazu na demo stanje, a stari podaci se ne gube ni kad nešto pođe naopako:
 
-1. Provere bez ikakve izmene: `.env`, `db` servis je `healthy`, build prolazi (ili postoji DLL uz `-NoBuild`), API port je slobodan, i probno brisanje u transakciji koja se odmah poništava (`BEGIN … ROLLBACK`). Ako bilo šta od toga padne, skripta staje i baza ostaje netaknuta.
-2. Brisanje: četiri tabele šeme `lab_visibility` i prazna šema, sa `RESTRICT` (nikad `CASCADE`) u jednoj transakciji. Ako bilo šta van `lab_visibility` zavisi od tih tabela, ili šema sadrži objekat koji skripta ne poznaje, PostgreSQL odbija i ne briše se ništa.
+1. Provere bez ikakve izmene: `.env`; `db` servis je `healthy`; prava prijava preko TCP-a, istim korisnikom, bazom i lozinkom koje dobija API (iz privremenog kontejnera na compose mreži; `exec … psql` ide preko lokalnog socket-a i lozinku ne proverava); build (ili postojeći DLL uz `-NoBuild`); slobodan API port; da ne postoji zaostala rezervna kopija; probno brisanje sa `RESTRICT` u transakciji koja se poništava. Ako bilo šta padne, skripta staje i ništa nije promenjeno.
+2. Šema `lab_visibility` se ne briše, nego preimenuje u `lab_visibility_reset_backup`.
 3. API se jednom pokrene u Development režimu; pravi kod primenjuje migraciju i seed (sadržaj i ključ svake laboratorije u jednoj transakciji).
 4. Provera: 2 laboratorije, 3 zadatka, 3 reda ključa, odgovor samo u `lab_evaluator_key`.
+5. Tek tada se rezervna kopija briše: četiri poznate tabele pa prazna šema, sa `RESTRICT` (nikad `CASCADE`) u jednoj transakciji.
 
-Sve u šemi `lab_visibility` su demo podaci koje seed ponovo pravi. Ako API ne krene posle koraka 2, šema ostaje prazna dok se reset ne pokrene ponovo. Connection string postoji samo za taj proces. `-CheckOnly` izvrši sve provere i probno brisanje, a ne briše ništa.
+Ako korak 3 ili 4 padne (API ne krene, pogrešna lozinka, neočekivan seed), nova šema se uklanja, a rezervna kopija se vraća pod staro ime: stari podaci ostaju. `-CheckOnly` izvrši sve provere iz koraka 1 i ne menja ništa. `-SimulateStartupFailureForTest` (samo za proveru) namerno padne posle koraka 2, da se vidi da se stari podaci vraćaju. Connection string postoji samo za taj proces.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1 -CheckOnly

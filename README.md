@@ -68,7 +68,7 @@ Locally, the API applies the identity migrations and seeds the development accou
 
 ### 5. Reset the LabVisibility demo data (AUT-04/AUT-07)
 
-One command brings the student view and preview demo back to a known state. It first checks everything it needs (the `db` service, the build, a free API port) and does a dry run of the drop; only then does it drop the four `lab_visibility` tables and the empty schema with `RESTRICT` in one transaction, start the API once in Development to apply the `InitialLabVisibility` migration and the demo seed, and check the result. `RESTRICT` means PostgreSQL refuses, and nothing is deleted, if anything outside `lab_visibility` depends on those tables or the schema holds an object the script does not know. Everything in `lab_visibility` is demo data that the seed recreates. `-CheckOnly` runs every check and the dry run without deleting anything.
+One command brings the student view and preview demo back to a known state without losing data. It first checks everything it needs (the `db` service, a real login over TCP with the user and password from `.env`, the build, a free API port) and does a dry run of the drop. It then renames the current `lab_visibility` schema to `lab_visibility_reset_backup` instead of dropping it, starts the API once in Development to apply the `InitialLabVisibility` migration and the demo seed, and checks the result. Only then is the backup dropped (`RESTRICT`, never `CASCADE`); if anything fails, the new schema is removed and the backup is renamed back. `-CheckOnly` runs every check without changing anything.
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
