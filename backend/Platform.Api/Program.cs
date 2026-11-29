@@ -55,10 +55,6 @@ using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
-using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Persistence.Accounts;
-using Platform.Identity.Services.Accounts;
-using Platform.Identity.Services.Sessions;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;

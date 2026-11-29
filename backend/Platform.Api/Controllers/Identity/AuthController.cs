@@ -9,7 +9,6 @@ using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Services.Identity;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
-using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 

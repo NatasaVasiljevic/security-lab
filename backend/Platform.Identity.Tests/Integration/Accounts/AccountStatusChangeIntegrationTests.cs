@@ -23,7 +23,6 @@ using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Persistence.Accounts;
-using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Accounts;

@@ -9,7 +9,6 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Moq;
 using Platform.Identity.Interfaces;
-using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
