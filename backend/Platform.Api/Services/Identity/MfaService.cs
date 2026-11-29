@@ -78,6 +78,13 @@ public sealed class MfaService(
             return (MfaOutcome.Unavailable, null);
         }
 
+        if (check.IsValid && check.AccountId != session.UserId)
+        {
+            // The e-mail read for the session's account led the verifier to another account. That should never
+            // happen, so it is logged apart from ordinary wrong passwords; no e-mail or ids in the message.
+            _logger.LogWarning("MFA enrollment step-up: the verified account does not match the session.");
+        }
+
         if (!check.IsValid || check.AccountId != session.UserId)
         {
             // Same answer as every other refusal; only the audit tells a wrong password from a locked account.
