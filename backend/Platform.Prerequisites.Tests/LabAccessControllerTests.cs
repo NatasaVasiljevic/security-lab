@@ -4,7 +4,6 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
@@ -173,7 +172,7 @@ public class LabAccessControllerTests
     }
 
     private static CallerIdentity ActiveIdentity() =>
-        new(true, UserId, AuthenticationLevel.Active, Guid.NewGuid());
+        new(true, UserId, AuthLevel.Active, Guid.NewGuid());
 
     private static LabPublicContent Lab(LabVisibilityState state) =>
         LabPublicContent.Create(LabId, CourseId, Guid.NewGuid(), state, "Naslov", "Cilj", Array.Empty<PublicTask>());
