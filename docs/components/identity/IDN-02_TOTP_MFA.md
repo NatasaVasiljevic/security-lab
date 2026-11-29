@@ -76,7 +76,9 @@ lozinku naloga iz sesije.
   `Identity:Lockout`), isto kao login. Step-up zato nije neograničeno pogađanje lozinke za onoga ko ima cookie.
   Zaključan nalog odbija i tačnu lozinku, i na enrollment-u i na login-u.
 - Tačna lozinka briše brojač neuspešnih prijava, kao i uspešan login.
-- Lozinka se ne upisuje u log, audit ni odgovor.
+- Lozinka se ne upisuje u log, audit ni odgovor. MVC na Trace nivou loguje argumente akcije kroz `ToString()`,
+  pa `MfaEnrollRequest` prepisuje generisani `ToString()` record-a (`MfaEnrollRequest { *** }`), isto kao
+  `LoginRequest` i `MfaVerifyRequest` (AUD-03, SEC-02).
 - Potvrda (odeljak 4) ne traži lozinku ponovo: potvrđuje samo pending enrollment, a njega može da napravi samo
   enrollment koji je prošao step-up.
 
