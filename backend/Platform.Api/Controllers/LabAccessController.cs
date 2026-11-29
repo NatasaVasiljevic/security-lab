@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
+using Platform.Api.Services.Identity;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
@@ -16,13 +16,13 @@ public sealed class LabAccessController(
     IPrerequisiteAccessService accessService,
     ILabPublicContentReader contentReader,
     ICourseMembership membership,
-    IRequestSubjectResolver subjectResolver,
+    LabCaller labCaller,
     IPrerequisiteRepository repository) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get(Guid laboratoryId, CancellationToken cancellationToken)
     {
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is not { State: AccountState.Active } ||
             !Guid.TryParse(subject.Id, out var userId) ||
