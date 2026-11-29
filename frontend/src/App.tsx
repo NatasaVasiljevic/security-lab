@@ -21,12 +21,16 @@ import CompetenciesPage from './pages/CompetenciesPage'
 import SessionsPage from './pages/SessionsPage'
 import LoginHistoryPage from './pages/LoginHistoryPage'
 
-function LoginRoute() {
+type LoginRouteProps = {
+  mfaPending: boolean
+  setMfaPending: (pending: boolean) => void
+}
+
+function LoginRoute({ mfaPending, setMfaPending }: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { refreshUser } = useAuth()
+  const { refreshUser, logout } = useAuth()
   const [error, setError] = useState('')
-  const [mfaPending, setMfaPending] = useState(false)
 
   return <>
     <LoginPage
@@ -35,8 +39,15 @@ function LoginRoute() {
         setError('')
         setMfaPending(true)
       }}
+      onRestart={() => {
+        setError('')
+        void logout()
+          .then(() => setMfaPending(false))
+          .catch(() => setError('Could not restart sign-in. Please try again.'))
+      }}
       onSuccess={() => {
         setError('')
+        setMfaPending(false)
         void refreshUser()
           .then(() => {
             const from: unknown = location.state?.from
@@ -100,6 +111,8 @@ function RevisionsSection() {
 }
 
 export default function App() {
+  const [mfaPending, setMfaPending] = useState(false)
+
   return <AuthProvider>
     <Routes>
       <Route element={<AppShell />}>
@@ -116,7 +129,7 @@ export default function App() {
         </>} />
         <Route path="teacher/labs/new" element={<TeacherMetadataPage />} />
         <Route path="teacher/labs/:labId/edit" element={<TeacherMetadataPage />} />
-        <Route path="login" element={<LoginRoute />} />
+        <Route path="login" element={<LoginRoute mfaPending={mfaPending} setMfaPending={setMfaPending} />} />
         <Route element={<ProtectedRoute />}>
           <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
           <Route path="account/sessions" element={<SessionsPage />} />

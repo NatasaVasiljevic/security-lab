@@ -16,6 +16,12 @@
 
 Cookie `SecurityLab.Session`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, expires with the session. The session token is **never** in the response body. A successful login also sets a new readable CSRF token `__Host-SecurityLab.CsrfToken` for the new session, because the CSRF token is bound to the session (US-15). Responses carry `Cache-Control: no-store`.
 
+## Frontend MFA flow (US-21)
+
+When login returns `mfaRequired: true`, the frontend keeps the user on `/login` and displays the six-digit authenticator-code form instead of treating the password step as a completed sign-in. It sends the code to `POST /api/auth/mfa/verify`; only after a successful response does it refresh `/api/auth/me` and navigate to the requested protected page. The code is held only in the form state and is not persisted.
+
+The verification endpoint deliberately returns the same `401 invalid_mfa` for an invalid code and an exceeded-attempt lockout. The UI therefore gives a generic message that explains the verification may have expired or reached its attempt limit, and lets the user restart sign-in. A route guard is only a navigation aid; protected API actions must continue enforcing authorization on the server.
+
 ```
 curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: application/json" -d "{\"email\":\"student@example.com\",\"password\":\"<password>\"}"
 ```

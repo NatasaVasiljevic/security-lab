@@ -1,0 +1,192 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AuthProvider } from '../auth/AuthContext'
+import MfaVerificationForm from './MfaVerificationForm'
+
+const originalClipboard = navigator.clipboard
+
+function setup(response: () => Response | Promise<Response>) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/auth/me') return new Response(null, { status: 401 })
+    if (url === '/api/auth/mfa/verify') return response()
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const onSuccess = vi.fn(() => true)
+  render(<AuthProvider><MfaVerificationForm onSuccess={onSuccess} /></AuthProvider>)
+  return { fetchMock, onSuccess }
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard })
+})
+
+describe('MfaVerificationForm', () => {
+  it('submits a six-digit code to the MFA endpoint and completes login on success', async () => {
+    const { fetchMock, onSuccess } = setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    const input = screen.getByLabelText('Authenticator code digit 1 of 6')
+    expect(input.getAttribute('inputmode')).toBe('numeric')
+    expect(input.getAttribute('autocomplete')).toBe('one-time-code')
+    expect((screen.getByRole('button', { name: 'Verify code' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(input, { target: { value: '123456' } })
+    expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ }).map(element => (element as HTMLInputElement).value).join('')).toBe('123456')
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    await act(async () => {})
+    expect(onSuccess).toHaveBeenCalledOnce()
+    const verifyCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/auth/mfa/verify')
+    expect(verifyCall?.[1]?.method).toBe('POST')
+    expect(JSON.parse(String(verifyCall?.[1]?.body))).toEqual({ code: '123456' })
+  })
+
+  it('distributes a keyboard paste across the six fields', async () => {
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    fireEvent.paste(screen.getByLabelText('Authenticator code digit 1 of 6'), {
+      clipboardData: { getData: () => '12-34 56' }
+    })
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+        .map(element => (element as HTMLInputElement).value).join('')).toBe('123456')
+    })
+  })
+
+  it('reads the clipboard only after clicking the paste button', async () => {
+    const readText = vi.fn().mockResolvedValue('45 67 89')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    expect(readText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+    await waitFor(() => {
+      expect(readText).toHaveBeenCalledOnce()
+      expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+        .map(element => (element as HTMLInputElement).value).join('')).toBe('456789')
+    })
+  })
+
+  it.each(['12345', '1234567'])('marks a clipboard value with a non-six-digit code as invalid: %s', async clipboardText => {
+    const readText = vi.fn().mockResolvedValue(clipboardText)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+    const pasteButton = await screen.findByRole('button', {
+      name: 'Clipboard does not contain a six-digit code. Click to check again.'
+    })
+    expect(pasteButton.classList.contains('clipboard-invalid')).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+      .map(element => (element as HTMLInputElement).value).join('')).toBe('')
+  })
+
+  it('allows checking the clipboard again after an invalid value', async () => {
+    const readText = vi.fn()
+      .mockResolvedValueOnce('12345')
+      .mockResolvedValueOnce('123456')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+    const invalidButton = await screen.findByRole('button', {
+      name: 'Clipboard does not contain a six-digit code. Click to check again.'
+    })
+    fireEvent.click(invalidButton)
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+        .map(element => (element as HTMLInputElement).value).join('')).toBe('123456')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('clears the focused digit and moves backward without losing later digits', async () => {
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    const inputs = screen.getAllByRole('textbox', { name: /Authenticator code digit/ }) as HTMLInputElement[]
+
+    fireEvent.paste(inputs[0], { clipboardData: { getData: () => '123456' } })
+    await waitFor(() => expect(inputs.map(input => input.value).join('')).toBe('123456'))
+
+    inputs[3].focus()
+    fireEvent.keyDown(inputs[3], { key: 'Backspace' })
+    expect(inputs[3].value).toBe('')
+    expect(document.activeElement).toBe(inputs[2])
+
+    fireEvent.keyDown(inputs[2], { key: 'Backspace' })
+    expect(inputs[2].value).toBe('')
+    expect(document.activeElement).toBe(inputs[1])
+
+    inputs[5].focus()
+    fireEvent.keyDown(inputs[5], { key: 'Backspace' })
+    expect(inputs[5].value).toBe('')
+    expect(document.activeElement).toBe(inputs[4])
+  })
+
+  it('moves focus backward when a digit is cleared by an input event', async () => {
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    const inputs = screen.getAllByRole('textbox', { name: /Authenticator code digit/ }) as HTMLInputElement[]
+    fireEvent.paste(inputs[0], { clipboardData: { getData: () => '123456' } })
+    await waitFor(() => expect(inputs.map(input => input.value).join('')).toBe('123456'))
+
+    inputs[3].focus()
+    fireEvent.change(inputs[3], { target: { value: '' } })
+
+    expect(document.activeElement).toBe(inputs[2])
+    expect(inputs[5].value).toBe('6')
+  })
+
+  it('reports clipboard access denial and still permits manual input', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: vi.fn().mockRejectedValue(new Error('permission denied')) }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Paste the code into a digit field')
+    expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+  })
+
+  it('shows a safe invalid-code and attempt-limit message after a 401', async () => {
+    const { onSuccess } = setup(() => new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 }))
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('attempt limit')
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('shows a temporary-service message for server errors', async () => {
+    setup(() => new Response(JSON.stringify({ code: 'mfa_unavailable' }), { status: 503 }))
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
+  })
+})
