@@ -74,6 +74,11 @@ public sealed class AuthoringHttpRequests
 
         Assert.That(storedDraft, Is.Not.Null);
 
+        //the API returns the laboratory identity assigned to the stored draft
+        var labId = draft.GetProperty("labId").GetGuid();
+        Assert.That(labId, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(labId, Is.EqualTo(storedDraft!.LabId));
+
         Assert.That(draftId, Is.Not.EqualTo(Guid.Empty));
         Assert.That(draft.GetProperty("ownerId").GetGuid(), Is.EqualTo(authorId));
         Assert.That(draft.GetProperty("status").GetString(), Is.EqualTo("Draft"));
@@ -280,9 +285,15 @@ public sealed class AuthoringHttpRequests
         Assert.That(repository.Count, Is.Zero);
     }
 
-    [TestCase(false, HttpStatusCode.Unauthorized)]
-    [TestCase(true, HttpStatusCode.Forbidden)]
-    public async Task DraftCreation_WithoutAuthorAccess_IsRejected(bool sendSession, HttpStatusCode expectedStatus)
+    [TestCase("POST", "", false, HttpStatusCode.Unauthorized)]
+    [TestCase("POST", "", true, HttpStatusCode.Forbidden)]
+    [TestCase("GET", "", false, HttpStatusCode.Unauthorized)]
+    [TestCase("GET", "", true, HttpStatusCode.Forbidden)]
+    [TestCase("GET", "/11111111-1111-4111-8111-111111111111", false, HttpStatusCode.Unauthorized)]
+    [TestCase("GET", "/11111111-1111-4111-8111-111111111111", true, HttpStatusCode.Forbidden)]
+    [TestCase("PUT", "/11111111-1111-4111-8111-111111111111", false, HttpStatusCode.Unauthorized)]
+    [TestCase("PUT", "/11111111-1111-4111-8111-111111111111", true, HttpStatusCode.Forbidden)]
+    public async Task DraftEndpoints_WithoutAuthorAccess_AreRejected(string method, string suffix, bool sendSession, HttpStatusCode expectedStatus)
     {
         var authorId = Guid.NewGuid();
         var studentId = Guid.NewGuid();
@@ -316,7 +327,15 @@ public sealed class AuthoringHttpRequests
             client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
         }
 
-        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory", goal = "Practice access control", type = "AccessControl"});
+        //use valid content and CSRF protection so the test checks access denial
+        using var request = new HttpRequestMessage(new HttpMethod(method), "/api/authoring/drafts" + suffix);
+
+        if(method == "POST" || method == "PUT")
+        {
+            request.Content = JsonContent.Create(new{title = "Laboratory", goal = "Practice access control", type = "AccessControl", expectedVersion = 1});
+        }
+
+        using var response = await client.SendAsync(request);
 
         Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
         Assert.That(repository.Count, Is.Zero);
@@ -399,6 +418,11 @@ public sealed class AuthoringHttpRequests
             Assert.That(draft.GetProperty("ownerId").GetGuid(), Is.EqualTo(assistantId));
             Assert.That(draft.GetProperty("title").GetString(), Is.EqualTo("Access control and ownership"));
             Assert.That(storedDraft, Is.Not.Null);
+
+            //a template copy returns the laboratory identity of the stored draft
+            var labId = draft.GetProperty("labId").GetGuid();
+            Assert.That(labId, Is.Not.EqualTo(Guid.Empty));
+            Assert.That(labId, Is.EqualTo(storedDraft!.LabId));
         });
     }
 
@@ -610,6 +634,8 @@ public sealed class AuthoringHttpRequests
         Assert.That(stored.Id, Is.EqualTo(draftId));
         Assert.That(stored.OwnerId, Is.EqualTo(authorId));
         Assert.That(stored.SourceTemplateId, Is.EqualTo(templateId));
+        //successful and rejected updates preserve the laboratory identity
+        Assert.That(stored.LabId, Is.EqualTo(draft.LabId));
 
         if(updateSucceeded)
         {
@@ -617,6 +643,7 @@ public sealed class AuthoringHttpRequests
 
             Assert.That(body.RootElement.GetProperty("version").GetInt32(), Is.EqualTo(3));
             Assert.That(body.RootElement.GetProperty("title").GetString(), Is.EqualTo("Updated title"));
+            Assert.That(body.RootElement.GetProperty("labId").GetGuid(), Is.EqualTo(draft.LabId));
         }
     }
 
@@ -681,6 +708,56 @@ public sealed class AuthoringHttpRequests
             Assert.That(stored.Status, Is.EqualTo(status));
             Assert.That(stored.Version, Is.EqualTo(1));
         }
+    }
+
+    [TestCase(false, "Updated draft", "AccessControl", HttpStatusCode.Forbidden)]
+    [TestCase(true, "", "AccessControl", HttpStatusCode.BadRequest)]
+    [TestCase(true, "Updated draft", "UnknownType", HttpStatusCode.BadRequest)]
+    public async Task DraftUpdate_InvalidRequest_PreservesStoredDraft(bool sendCsrf, string title, string type, HttpStatusCode expectedStatus)
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        var originalContent = LabContent.Create("Original draft", "Original goal", LabType.AccessControl);
+
+        var original = LabDraft.Create(Guid.NewGuid(), authorId, originalContent);
+        await repository.AddAsync(original);
+
+        using var baseFactory = new AuthoringHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+            });
+        });
+
+        //only the CSRF case omits the token. other cases test input validation
+        using var client = sendCsrf ? factory.CreateCsrfClient() : factory.CreateClient();
+
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+
+        using var response = await client.PutAsJsonAsync($"/api/authoring/drafts/{original.Id}", new{title, goal = "Updated goal", type, expectedVersion = 1});
+
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+        //a rejected request must preserve content, ownership and identifiers
+        var stored = await repository.GetAsync(original.Id);
+        Assert.That(stored, Is.Not.Null);
+        Assert.That(repository.Count, Is.EqualTo(1));
+        Assert.That(stored!.Content, Is.EqualTo(originalContent));
+        Assert.That(stored.Version, Is.EqualTo(1));
+        Assert.That(stored.OwnerId, Is.EqualTo(authorId));
+        Assert.That(stored.LabId, Is.EqualTo(original.LabId));
+        Assert.That(stored.Status, Is.EqualTo(DraftStatus.Draft));
     }
 
 

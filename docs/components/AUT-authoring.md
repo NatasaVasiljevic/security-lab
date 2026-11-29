@@ -10,7 +10,7 @@
 
 - **Processes and user scenarios:**
   - A teacher lists the built-in laboratory templates and creates a draft from one; the copy gets a new ID and the template is never changed (AUT-06, exposed over HTTP).
-  - A teacher creates and edits a draft while it is in the *Draft* state (AUT-01: domain and use cases are implemented and tested; the HTTP endpoints for it are not exposed yet).
+  - An authorized author creates, lists, reads and edits their own drafts through HTTP endpoints (AUT-01). Editing is allowed only in the Draft state and requires the expected version.
   - Part of UC-03 (teacher publishes a laboratory): this component owns the editable working copy that later validation and publication read.
 - **Contracts with other modules:**
   - `IAccessDecision`, `IActionCatalog`, `IAccessPolicyRegistry` (Platform.Access): every endpoint asks the platform for a decision first. Actions `authoring.template.list` and `authoring.template.copy` are registered at start-up with one policy; anything unregistered is denied by default.
@@ -158,3 +158,101 @@ Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-2222222222
   - AUT-01 backend: draft read/edit endpoints and the owner policy.
   - Revisions (REV): consumer of draft content.
 - **Next steps:** agree the laboratory identifier (`LabId`) with LAB, REV and LabVisibility; return `LabId` from the draft endpoints; audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
+
+## AUT-01 HTTP API update — 2026-11-29
+
+### Implemented endpoints
+
+All endpoints require a valid session and authoring rights.
+POST and PUT requests also require session-bound CSRF protection.
+
+| Method and path | Successful response |
+| --- | --- |
+| `POST /api/authoring/drafts` | `201` with the created draft |
+| `GET /api/authoring/drafts` | `200` with `{ drafts, correlationId }`; only the caller's drafts |
+| `GET /api/authoring/drafts/{draftId}` | `200` with the caller's draft |
+| `PUT /api/authoring/drafts/{draftId}` | `200` with the updated draft |
+
+Create request:
+
+```json
+{
+  "title": "Access control laboratory",
+  "goal": "Practice ownership checks",
+  "type": "AccessControl"
+}
+```
+
+Update request:
+
+```json
+{
+  "title": "Updated laboratory",
+  "goal": "Practice ownership and authorization",
+  "type": "AccessControl",
+  "expectedVersion": 1
+}
+```
+
+Draft responses contain:
+`id`, `labId`, `sourceTemplateId`, `ownerId`, `status`, `version`,
+`title`, `goal`, `type` and `correlationId`.
+
+The shared draft response also includes labId when copying a template.
+LabId is assigned at creation and remains unchanged through edits.
+Ownership comes from the validated session. Identifiers, ownership,
+status and version cannot be assigned through these request models.
+
+### Validation and errors
+
+- Title is required, limited to 120 characters and cannot contain control characters.
+- Goal is limited to 2000 characters and follows the existing domain validation.
+- Type must be a defined LabType.
+- ExpectedVersion must be at least 1 and match the stored version.
+- Only drafts in the Draft state can be edited.
+- Updates with identical content do not increment the version.
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid content, type or expected version |
+| `401` | Missing or invalid session |
+| `403` | Missing authoring rights or invalid/missing CSRF protection |
+| `404 draft_not_found` | Missing draft or a draft owned by another author |
+| `409 conflict` | Version or repository conflict |
+| `409 draft_not_editable` | Draft is not in the Draft state |
+
+Authoring endpoint errors use `{ error, correlationId }`.
+Central authorization and other middleware may use their own error format.
+
+### Architecture and security
+
+HTTP endpoint → central authorization → DraftService → IDraftRepository.
+
+ListByOwnerAsync filters drafts by the authenticated caller.
+The service checks ownership before returning or editing an individual
+draft. PostgreSQL saves check the previous version atomically.
+
+HTTP tests cover successful operations, lists containing only the owner's
+drafts, missing sessions, non-author access, foreign and missing drafts,
+invalid input, stale versions, non-editable drafts and missing CSRF tokens.
+Rejected updates are checked for unchanged stored content and identity.
+Tests also verify labId in creation, template-copy and update responses.
+
+HTTP tests using the isolated in-memory repository do not replace the
+PostgreSQL persistence tests described above.
+
+### Verification
+
+Run the Authoring tests:
+
+```powershell
+dotnet test backend/Platform.Authoring.Tests/Platform.Authoring.Tests.csproj --configuration Release
+```
+
+Run the backend solution tests:
+
+```powershell
+dotnet test backend/SecurityLab.slnx --configuration Release
+```
+
+Record the final test results after running these commands.

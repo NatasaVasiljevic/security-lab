@@ -16,6 +16,7 @@ public sealed record TemplateListResponse(IReadOnlyList<TemplateResponse> Templa
 
 public sealed record DraftResponse(
     Guid Id,
+    Guid LabId,
     Guid? SourceTemplateId,
     Guid OwnerId,
     string Status,
@@ -279,6 +280,6 @@ public static class AuthoringEndpoints
         new(t.Id, t.Name, t.Content.Title, t.Content.Goal, t.Content.Type.ToString());
 
     private static DraftResponse ToResponse(LabDraft d, string correlationId) =>
-        new(d.Id, d.SourceTemplateId, d.OwnerId, d.Status.ToString(), d.Version,
+        new(d.Id, d.LabId, d.SourceTemplateId, d.OwnerId, d.Status.ToString(), d.Version,
             d.Content.Title, d.Content.Goal, d.Content.Type.ToString(), correlationId);
 }
