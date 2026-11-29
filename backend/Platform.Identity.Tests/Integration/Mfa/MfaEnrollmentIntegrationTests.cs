@@ -11,16 +11,21 @@ using Platform.Identity.Tests.Helpers;
 namespace Platform.Identity.Tests.Integration.Mfa;
 
 /// <summary>IDN-06 US-17: enrollment (POST /api/auth/mfa/enroll) and its confirmation (/enroll/confirm), including parallel requests.</summary>
+[TestFixture]
 [NonParallelizable]
+[Category("IDN-06")]
 public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
 {
     [Test]
     public async Task Enroll_ActiveSession_ReturnsEnrollmentUri()
     {
+        // Arrange
         await LoginAsAsync("mfa-enroll@platform.com");
 
+        // Act
         var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
         Assert.That(body, Is.Not.Null);
@@ -37,60 +42,78 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
     [Test]
     public async Task Enroll_WithoutSession_ReturnsUnauthorized()
     {
+        // Arrange
+        ClearSessionCookie();
+
+        // Act
         var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
     public async Task Enroll_AlreadyEnabled_ReturnsConflict()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-enabled@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
         SetSessionCookie(session.RawToken);
 
+        // Act
         var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
     }
 
     [Test]
     public async Task Enroll_MfaPendingSession_ReturnsUnauthorized()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-pending@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
         await LoginExistingAsync("mfa-enroll-pending@platform.com");
 
+        // Act
         var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
     public async Task Enroll_RepeatedBeforeConfirmation_ReturnsConflict()
     {
+        // Arrange
         await LoginAsAsync("mfa-enroll-repeat@platform.com");
         var first = await EnrollAsync();
 
+        // Act
         var second = await EnrollAsync();
 
+        // Assert
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
     }
 
     [Test]
     [Category("US-17")]
-    public async Task Enroll_TwoParallelFirstEnrollments_OneSucceeds_OneConflicts_NoServerError()
+    public async Task Enroll_TwoParallelFirstEnrollments_OneSucceeds_AndOneConflicts_AndNoServerError()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-parallel@platform.com", Password);
         var first = await SessionTestData.CreateAsync(Factory, user.Id);
         var second = await SessionTestData.CreateAsync(Factory, user.Id);
 
+        // Act
+        // The two requests race on purpose, so the act is the parallel pair, not one call.
         var responses = await Task.WhenAll(
             PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { Password }),
             PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { Password }));
 
+        // Assert
         Assert.That(responses.Select(r => r.StatusCode),
             Is.EquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
         await AssertStoredSecretMatchesTheReturnedUriAsync(user.Id, responses);
@@ -98,18 +121,22 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
 
     [Test]
     [Category("US-17")]
-    public async Task Enroll_TwoParallelEnrollmentsOverAnExpiredOne_OneSucceeds_OneConflicts()
+    public async Task Enroll_TwoParallelEnrollmentsOverAnExpiredOne_OneSucceeds_AndOneConflicts()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-parallel-expired@platform.com", Password);
         await MfaTestData.AddPendingAsync(
             Factory, user.Id, TotpHelpers.GenerateSecret(), DateTimeOffset.UtcNow.AddMinutes(-1));
         var first = await SessionTestData.CreateAsync(Factory, user.Id);
         var second = await SessionTestData.CreateAsync(Factory, user.Id);
 
+        // Act
+        // The two requests race on purpose, so the act is the parallel pair, not one call.
         var responses = await Task.WhenAll(
             PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { Password }),
             PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { Password }));
 
+        // Assert
         Assert.That(responses.Select(r => r.StatusCode),
             Is.EquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
         await AssertStoredSecretMatchesTheReturnedUriAsync(user.Id, responses);
