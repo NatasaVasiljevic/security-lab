@@ -64,8 +64,11 @@ Testovi:
 - `PasswordAndCredentialTests.VerifyAsync_ValidPassword_ReturnsTheRoleOfTheAccount`
 - `MfaServiceEnrollTests`: `EnrollRequired_*` (uloga traži MFA, uloga ne traži, MFA već uključen,
   `Active` sesija se odbija) i `Enroll_WithMfaPendingSession_IsUnauthorized` (stari put ostaje samo `Active`)
-- `MfaServiceConfirmTests.ConfirmRequired_WhenRoleRequiresMfa_EnablesMfa`
-- `MfaEnrollmentIntegrationTests.EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri`
+- `MfaServiceConfirmTests`: `ConfirmRequired_WhenRoleRequiresMfa_EnablesMfa`, `ConfirmRequired_WithWrongCode_DoesNotEnableMfa`,
+  odbijanja zbog uloge i već uključenog MFA
+- `MfaServiceAuditTests.ConfirmRequired_WhenAuditIsUnavailable_DoesNotCommit_AndReturnsUnavailable`: nema audit zapisa, nema MFA
+- `MfaEnrollmentIntegrationTests.EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri` i odbijanja na `/required` i
+  `/required/confirm` (uloga ne traži MFA, MFA već uključen; tajna i stanje se ne menjaju)
 - `MfaEnrollmentIntegrationTests.Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession`: ceo tok kroz
   pravu prijavu i pravu konfiguraciju (prijava, uključivanje, potvrda, kod, `Active`)
 - `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na četiri zaštićene adrese i na admin adresi (nalog `Administrator`);

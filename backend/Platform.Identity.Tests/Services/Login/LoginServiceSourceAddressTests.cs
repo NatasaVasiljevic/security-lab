@@ -176,7 +176,7 @@ public sealed class LoginServiceSourceAddressTests
 
     private void SetupActiveAccountWithSession()
     {
-        SetupCredentials(new CredentialResult(true, UserId, AccountStatus.Active));
+        SetupCredentials(new CredentialResult(true, AccountRole.Student, UserId, AccountStatus.Active));
         _mfaCredentials.Setup(m => m.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
         _sessions.Setup(s => s.CreateAsync(UserId, AuthenticationLevel.Active, It.IsAny<CancellationToken>()))

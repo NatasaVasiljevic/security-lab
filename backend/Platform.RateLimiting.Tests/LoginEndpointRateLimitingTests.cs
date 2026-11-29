@@ -425,7 +425,7 @@ internal sealed class FakeCredentialVerifier : ICredentialVerifier
     {
         Interlocked.Increment(ref _calls);
         var valid = CredentialVerifier.NormalizeEmail(email) == ValidEmail && password == ValidPassword;
-        return Task.FromResult(valid ? new CredentialResult(true, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
+        return Task.FromResult(valid ? new CredentialResult(true, AccountRole.Student, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
     }
 }
 

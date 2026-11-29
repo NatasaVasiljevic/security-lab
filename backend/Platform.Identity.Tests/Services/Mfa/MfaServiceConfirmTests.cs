@@ -68,6 +68,26 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
 
     [Test]
     [Category("US-19")]
+    public async Task ConfirmRequired_WithWrongCode_DoesNotEnableMfa()
+    {
+        // Arrange
+        SetupSession(AuthLevel.MfaPending);
+        SetupPendingCredentials(_protector.Protect(TotpHelpers.GenerateSecret()));
+        _credentials.Setup(store => store.GetRoleAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccountRole.Teacher);
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
+
+        // Act
+        var result = await _service.ConfirmEnrollRequiredAsync(Token, "000000", "corr-required-wrong-code", CancellationToken.None);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
+        VerifyConfirm(Times.Never());
+        VerifyAuditDoesNotContainSecret("invalid_code");
+    }
+
+    [Test]
+    [Category("US-19")]
     public async Task ConfirmRequired_WhenRoleDoesNotRequireMfa_IsUnauthorized()
     {
         // Arrange

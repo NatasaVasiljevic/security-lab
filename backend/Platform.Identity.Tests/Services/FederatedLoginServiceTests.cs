@@ -227,6 +227,26 @@ public class FederatedLoginServiceTests
     }
 
     [Test]
+    [Category("US-19")]
+    public async Task Login_MfaStateUnreadable_ReturnsUnavailable_AndCreatesNoSession()
+    {
+        // Arrange
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
+        _mfaCredentials.Setup(store => store.GetAsync(AccountId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException("database unavailable"));
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa-down");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Unavailable));
+        Assert.That(result.Session, Is.Null);
+        _sessions.Verify(store => store.CreateAsync(
+            It.IsAny<Guid>(), It.IsAny<AuthenticationLevel>(), It.IsAny<CancellationToken>()), Times.Never());
+        AssertFailureAudit("mfa_unavailable", expectedActor: AccountId);
+    }
+
+    [Test]
     public async Task SuccessThatCannotBeAudited_RevokesTheNewSession()
     {
         var session = new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8));
