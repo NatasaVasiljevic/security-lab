@@ -57,7 +57,17 @@ public static class MembershipServiceCollectionExtensions
         // ACC-07-4: servis za dodelu delegacija.
         services.AddScoped<GrantDelegationService>();
 
-        services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        // Ranije (u svim okruzenjima):
+        // services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        //
+        // Provera pristupa cita clanstvo iz nase baze samo van Development-a.
+        // U Development-u ostaju lokalni demo citaci drugih modula (npr. laboratorije), kao na main-u,
+        // dok se timovi ne dogovore oko zajednickih probnih podataka. Bez ijednog citaca Access odbija (ACC-05).
+        if (!environment.IsDevelopment())
+        {
+            services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        }
+
         return services;
     }
 }
