@@ -145,69 +145,36 @@ public sealed class Acc08DevelopmentEndpointTests
         Assert.That( Acc08DevelopmentEndpoints.Enabled(new FakeEnvironment("Production"), configuration), Is.False);
     }
 
-    [Test]
-    public void ACC08_DemoRoutes_AreNotMappedOutsideDevelopmentOrWithoutFlag()
+    [TestCase(true, typeof(InMemoryMembershipReader), typeof(InMemoryResourceDescriptorResolver))]
+    [TestCase(false, typeof(DevelopmentLaboratoryMembershipReader), typeof(DevelopmentLaboratoryResourceDescriptorResolver))]
+    public void ACC08_DemoHost_SelectsSourcesAndRoutesForFlag(
+        bool enabled,
+        Type membershipReaderType,
+        Type descriptorResolverType)
     {
-        Assert.That(
-            Acc08DevelopmentEndpoints.Enabled(
-                new FakeEnvironment("Production"),
-                new ConfigurationBuilder()
-                    .AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
-                    })
-                    .Build()),
-            Is.False);
-
-        using var noFlag = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "false"
-                    }));
-            });
-
-        Assert.That(
-            noFlag.Services.GetRequiredService<IMembershipReader>(),
-            Is.InstanceOf<DevelopmentLaboratoryMembershipReader>());
-        Assert.That(
-            noFlag.Services.GetRequiredService<IResourceDescriptorResolver>(),
-            Is.InstanceOf<DevelopmentLaboratoryResourceDescriptorResolver>());
-
-        var noFlagRoutes = noFlag.Services
-            .GetServices<EndpointDataSource>()
-            .SelectMany(source => source.Endpoints)
-            .OfType<RouteEndpoint>()
-            .Select(endpoint => endpoint.RoutePattern.RawText)
-            .Where(route => route?.StartsWith("/api/acc08-demo/", StringComparison.Ordinal) == true)
-            .ToArray();
-
-        Assert.That(noFlagRoutes, Is.Empty);
-    }
-
-    [Test]
-    public void ACC08_DemoHostKeepsItsMembershipAndResourceRegistrations()
-    {
+        var flag = enabled ? "true" : "false";
         using var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
-                    }));
+                builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, flag);
             });
 
-        Assert.That(
-            factory.Services.GetRequiredService<IMembershipReader>(),
-            Is.InstanceOf<DevelopmentLaboratoryMembershipReader>());
-        Assert.That(
-            factory.Services.GetRequiredService<IResourceDescriptorResolver>(),
-            Is.InstanceOf<DevelopmentLaboratoryResourceDescriptorResolver>());
+        var services = factory.Services;
+        var demoRoutes = services
+            .GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<Acc08DevelopmentEndpointMetadata>() is not null)
+            .ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(services.GetRequiredService<IConfiguration>()[Acc08DevelopmentEndpoints.DevelopmentSourcesKey],
+                Is.EqualTo(flag));
+            Assert.That(services.GetRequiredService<IMembershipReader>(), Is.InstanceOf(membershipReaderType));
+            Assert.That(services.GetRequiredService<IResourceDescriptorResolver>(), Is.InstanceOf(descriptorResolverType));
+            Assert.That(demoRoutes.Length > 0, Is.EqualTo(enabled));
+        });
     }
 
     [Test]
@@ -217,11 +184,7 @@ public sealed class Acc08DevelopmentEndpointTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
-                    }));
+                builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, "true");
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<ISessionManager>();

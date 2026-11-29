@@ -4,19 +4,17 @@ namespace Platform.Access.Application.Rules;
 
 public sealed class AllOfCondition<TContext> : ICondition<TContext>
 {
-    private readonly ICondition<TContext>[] children;
-
     public AllOfCondition(IEnumerable<ICondition<TContext>> children)
     {
-        this.children = ConditionChildren.Copy(children, nameof(AllOfCondition<TContext>));
+        Children = ConditionChildren.Copy(children, nameof(AllOfCondition<TContext>));
     }
 
-    public IReadOnlyList<ICondition<TContext>> Children => children;
+    public IReadOnlyList<ICondition<TContext>> Children { get; }
 
     public Tri Evaluate(TContext context)
     {
         var unknown = false;
-        foreach (var child in children)
+        foreach (var child in Children)
         {
             var result = TriLogic.Normalize(child.Evaluate(context));
             if (result == Tri.False)
@@ -33,19 +31,17 @@ public sealed class AllOfCondition<TContext> : ICondition<TContext>
 
 public sealed class AnyOfCondition<TContext> : ICondition<TContext>
 {
-    private readonly ICondition<TContext>[] children;
-
     public AnyOfCondition(IEnumerable<ICondition<TContext>> children)
     {
-        this.children = ConditionChildren.Copy(children, nameof(AnyOfCondition<TContext>));
+        Children = ConditionChildren.Copy(children, nameof(AnyOfCondition<TContext>));
     }
 
-    public IReadOnlyList<ICondition<TContext>> Children => children;
+    public IReadOnlyList<ICondition<TContext>> Children { get; }
 
     public Tri Evaluate(TContext context)
     {
         var unknown = false;
-        foreach (var child in children)
+        foreach (var child in Children)
         {
             var result = TriLogic.Normalize(child.Evaluate(context));
             if (result == Tri.True)
@@ -89,7 +85,7 @@ public static class Conditions
 
 internal static class ConditionChildren
 {
-    public static ICondition<TContext>[] Copy<TContext>(IEnumerable<ICondition<TContext>> children, string owner)
+    public static IReadOnlyList<ICondition<TContext>> Copy<TContext>(IEnumerable<ICondition<TContext>> children, string owner)
     {
         ArgumentNullException.ThrowIfNull(children);
 
@@ -104,6 +100,6 @@ internal static class ConditionChildren
             throw new AccessConfigurationException($"{owner} must not contain a null condition.");
         }
 
-        return copy;
+        return Array.AsReadOnly(copy);
     }
 }

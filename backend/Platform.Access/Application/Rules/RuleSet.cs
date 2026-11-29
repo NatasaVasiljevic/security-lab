@@ -47,11 +47,14 @@ public sealed class RuleSet<TContext>
         {
             Measure(rule.Condition, depth: 1, ref nodes, limits);
         }
+
+        Requirements = Array.AsReadOnly(this.requirements);
+        Prohibitions = Array.AsReadOnly(this.prohibitions);
     }
 
-    public IReadOnlyList<Rule<TContext>> Requirements => requirements;
+    public IReadOnlyList<Rule<TContext>> Requirements { get; }
 
-    public IReadOnlyList<Rule<TContext>> Prohibitions => prohibitions;
+    public IReadOnlyList<Rule<TContext>> Prohibitions { get; }
 
     public RuleEvaluation Evaluate(TContext context)
     {

@@ -265,4 +265,18 @@ public class RuleSetTests
 
         Assert.That(set.Evaluate(0).IsPermit, Is.True);
     }
+
+    [Test]
+    public void ACC08_PublicRuleCollectionsRejectReplacement()
+    {
+        var set = Set([Rule("r1", Tri.True)], Rule("p1", Tri.False));
+        var requirements = (IList<Rule<int>>)set.Requirements;
+        var prohibitions = (IList<Rule<int>>)set.Prohibitions;
+
+        Assert.That(() => { requirements[0] = Rule("r1", Tri.False); },
+            Throws.TypeOf<NotSupportedException>());
+        Assert.That(() => { prohibitions[0] = Rule("p1", Tri.True); },
+            Throws.TypeOf<NotSupportedException>());
+        Assert.That(set.Evaluate(0).IsPermit, Is.True);
+    }
 }

@@ -83,4 +83,17 @@ public class ConditionCombinatorTests
 
         Assert.That(condition.Evaluate(0), Is.EqualTo(Tri.True));
     }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ACC08_CombinatorPublicChildrenRejectReplacement(bool allOf)
+    {
+        var condition = allOf
+            ? Conditions.AllOf(True())
+            : Conditions.AnyOf(True());
+        var children = (IList<ICondition<int>>)condition.Children;
+
+        Assert.That(() => { children[0] = False(); }, Throws.TypeOf<NotSupportedException>());
+        Assert.That(condition.Evaluate(0), Is.EqualTo(Tri.True));
+    }
 }
