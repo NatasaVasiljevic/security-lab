@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
@@ -244,7 +243,7 @@ public class LabAccessHttpTests
                     ? new ValidateSession(
                         Guid.NewGuid(),
                         subjectId!.Value,
-                        AuthenticationLevel.Active)
+                        AuthLevel.Active)
                     : null);
         }
 
