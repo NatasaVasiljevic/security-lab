@@ -77,6 +77,7 @@ public class SnapshotConditionTests
         Assert.That(() => SnapshotConditions.AttrEquals(name, 1), Throws.InstanceOf<AccessConfigurationException>());
         Assert.That(() => SnapshotConditions.AttributePresent(name), Throws.InstanceOf<AccessConfigurationException>());
         Assert.That(() => SnapshotConditions.NowBefore(name), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(() => SnapshotConditions.NowAtOrBefore(name), Throws.InstanceOf<AccessConfigurationException>());
     }
 
     [Test]
@@ -168,6 +169,18 @@ public class SnapshotConditionTests
     }
 
     [Test]
+    public void ACC08_NowAtOrBefore_AllowsAtDeadlineOnly()
+    {
+        var deadline = Attrs(("Deadline", Now));
+        var condition = SnapshotConditions.NowAtOrBefore("Deadline");
+
+        Assert.That(condition.Evaluate(Snapshot(deadline, now: Now.AddSeconds(-1))), Is.EqualTo(Tri.True));
+        Assert.That(condition.Evaluate(Snapshot(deadline, now: Now)), Is.EqualTo(Tri.True));
+        Assert.That(condition.Evaluate(Snapshot(deadline, now: Now.AddSeconds(1))), Is.EqualTo(Tri.False));
+        Assert.That(condition.Evaluate(Snapshot(Attrs())), Is.EqualTo(Tri.Unknown));
+    }
+
+    [Test]
     public void ACC08_NowAfter_IsInclusiveComplementOfNowBefore()
     {
         var deadline = Attrs(("Deadline", Now));
@@ -186,7 +199,12 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_NowConditions_MissingOrNonTimeAttribute_AreUnknown()
     {
-        foreach (var condition in new[] { SnapshotConditions.NowBefore("Deadline"), SnapshotConditions.NowAfter("Deadline") })
+        foreach (var condition in new[]
+                 {
+                     SnapshotConditions.NowBefore("Deadline"),
+                     SnapshotConditions.NowAtOrBefore("Deadline"),
+                     SnapshotConditions.NowAfter("Deadline")
+                 })
         {
             Assert.That(condition.Evaluate(Snapshot(Attrs())), Is.EqualTo(Tri.Unknown));
             Assert.That(condition.Evaluate(Snapshot(Attrs(("Deadline", "2026-11-20")))), Is.EqualTo(Tri.Unknown));

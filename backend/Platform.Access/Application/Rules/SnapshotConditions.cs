@@ -141,6 +141,18 @@ public sealed class NowBeforeCondition : ICondition<EvaluationSnapshot>
             : Tri.Unknown;
 }
 
+public sealed class NowAtOrBeforeCondition : ICondition<EvaluationSnapshot>
+{
+    private readonly string name;
+
+    public NowAtOrBeforeCondition(string attribute) => name = SnapshotAttributes.RequireName(attribute);
+
+    public Tri Evaluate(EvaluationSnapshot context) =>
+        SnapshotAttributes.Read(context, name) is DateTimeOffset limit
+            ? ValueComparison.IsAtOrBefore(context.Now, limit)
+            : Tri.Unknown;
+}
+
 public sealed class NowAfterCondition : ICondition<EvaluationSnapshot>
 {
     private readonly string name;
@@ -201,6 +213,9 @@ public static class SnapshotConditions
 
     public static ICondition<EvaluationSnapshot> NowBefore(string attribute) =>
         new NowBeforeCondition(attribute);
+
+    public static ICondition<EvaluationSnapshot> NowAtOrBefore(string attribute) =>
+        new NowAtOrBeforeCondition(attribute);
 
     public static ICondition<EvaluationSnapshot> NowAfter(string attribute) =>
         new NowAfterCondition(attribute);

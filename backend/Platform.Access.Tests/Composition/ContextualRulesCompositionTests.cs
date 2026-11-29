@@ -19,6 +19,15 @@ public sealed class ContextualRulesCompositionTests
     private static readonly DateTimeOffset Now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
     private static readonly Guid ReviewAttemptId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
     private static readonly ResourceRef ReviewAttempt = new("attempt", ReviewAttemptId.ToString("D"));
+    private static readonly ResourceRef StatuslessSubmitAttempt = new(
+        "attempt",
+        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
+    private static readonly ResourceRef StatuslessCourseReadAttempt = new(
+        "attempt",
+        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3");
+    private static readonly ResourceRef StatuslessReviewAttempt = new(
+        "attempt",
+        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4");
 
     [Test]
     public async Task ACC08_ComposedAttemptCreate_UsesAvailableAssignmentAndCourseAttributes()
@@ -49,24 +58,42 @@ public sealed class ContextualRulesCompositionTests
     }
 
     [Test]
-    public async Task ACC08_ComposedAttemptCreate_DeniesAtDeadlineAndAttemptLimit()
+    public async Task ACC08_ComposedAttemptCreate_AllowsInclusiveDeadlineAndDeniesAfterAndAtLimit()
     {
         using var harness = CreateHarness();
+        var beforeDeadline = AccessDevelopmentSeed.AssignmentA with
+        {
+            Id = "10000000-0000-0000-0000-0000000000d0"
+        };
         var atDeadline = AccessDevelopmentSeed.AssignmentA with
         {
             Id = "10000000-0000-0000-0000-0000000000d1"
+        };
+        var afterDeadline = AccessDevelopmentSeed.AssignmentA with
+        {
+            Id = "10000000-0000-0000-0000-0000000000d4"
         };
         var atLimit = AccessDevelopmentSeed.AssignmentA with
         {
             Id = "10000000-0000-0000-0000-0000000000d2"
         };
+        harness.SetAssignment(beforeDeadline, deadline: Now.AddSeconds(1), attemptsUsed: 1, maxAttempts: 3);
         harness.SetAssignment(atDeadline, deadline: Now, attemptsUsed: 1, maxAttempts: 3);
+        harness.SetAssignment(afterDeadline, deadline: Now.AddSeconds(-1), attemptsUsed: 1, maxAttempts: 3);
         harness.SetAssignment(atLimit, deadline: Now.AddHours(1), attemptsUsed: 3, maxAttempts: 3);
 
+        var beforeDeadlineDecision = await harness.Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptCreate.Id,
+            beforeDeadline);
         var deadlineDecision = await harness.Decide(
             AccessDevelopmentSeed.StudentA,
             AccessActions.AttemptCreate.Id,
             atDeadline);
+        var afterDeadlineDecision = await harness.Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptCreate.Id,
+            afterDeadline);
         var limitDecision = await harness.Decide(
             AccessDevelopmentSeed.StudentA,
             AccessActions.AttemptCreate.Id,
@@ -74,8 +101,10 @@ public sealed class ContextualRulesCompositionTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(deadlineDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-            Assert.That(deadlineDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(beforeDeadlineDecision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(deadlineDecision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(afterDeadlineDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(afterDeadlineDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
             Assert.That(limitDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
             Assert.That(limitDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
         });
@@ -146,6 +175,52 @@ public sealed class ContextualRulesCompositionTests
         var decision = await harness.Decide(
             AccessDevelopmentSeed.AssistantA,
             AccessActions.AttemptReview.Id,
+            AccessDevelopmentSeed.AttemptA);
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+    }
+
+    [Test]
+    public async Task ACC08_ComposedSubmitCourseReadAndReview_DenyWhenStatusIsMissing()
+    {
+        using var harness = CreateHarness();
+        harness.SetAttempt(StatuslessSubmitAttempt, status: null);
+        harness.SetAttempt(StatuslessCourseReadAttempt, status: null);
+        harness.SetAttempt(StatuslessReviewAttempt, status: null);
+
+        var submit = await harness.Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptSubmit.Id,
+            StatuslessSubmitAttempt);
+        var courseRead = await harness.Decide(
+            AccessDevelopmentSeed.TeacherA,
+            AccessActions.AttemptReadCourse.Id,
+            StatuslessCourseReadAttempt);
+        var review = await harness.Decide(
+            AccessDevelopmentSeed.AssistantA,
+            AccessActions.AttemptReview.Id,
+            StatuslessReviewAttempt);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(submit.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(submit.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
+            Assert.That(courseRead.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(courseRead.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
+            Assert.That(review.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(review.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
+        });
+    }
+
+    [Test]
+    public async Task ACC08_ComposedCourseRead_DeniesWrongAttemptStatus()
+    {
+        using var harness = CreateHarness();
+
+        var decision = await harness.Decide(
+            AccessDevelopmentSeed.TeacherA,
+            AccessActions.AttemptReadCourse.Id,
             AccessDevelopmentSeed.AttemptA);
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
@@ -232,6 +307,23 @@ public sealed class ContextualRulesCompositionTests
                 AccessDevelopmentSeed.CourseA,
                 AccessDevelopmentSeed.StudentA,
                 ResourceAttributeKeys.AttemptStatuses.AwaitingManualReview,
+                new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+                {
+                    [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
+                        ResourceAttributeKeys.CourseStatuses.Active)
+                }));
+        }
+
+        public void SetAttempt(ResourceRef resource, string? status)
+        {
+            resources.SetCourse(resource, AccessDevelopmentSeed.CourseA);
+            resources.SetOwner(resource, AccessDevelopmentSeed.StudentA);
+            attempts.Set(new ResourceDescriptor(
+                resource.Type,
+                resource.Id,
+                AccessDevelopmentSeed.CourseA,
+                AccessDevelopmentSeed.StudentA,
+                status,
                 new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
                 {
                     [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(

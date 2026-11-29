@@ -121,6 +121,16 @@ public class ValueComparisonTests
     }
 
     [Test]
+    public void ACC08_IsAtOrBefore_IncludesDeadline()
+    {
+        Assert.That(ValueComparison.IsAtOrBefore(Deadline.AddSeconds(-1), Deadline), Is.EqualTo(Tri.True));
+        Assert.That(ValueComparison.IsAtOrBefore(Deadline, Deadline), Is.EqualTo(Tri.True));
+        Assert.That(ValueComparison.IsAtOrBefore(Deadline.AddSeconds(1), Deadline), Is.EqualTo(Tri.False));
+        Assert.That(ValueComparison.IsAtOrBefore(null, Deadline), Is.EqualTo(Tri.Unknown));
+        Assert.That(ValueComparison.IsAtOrBefore(Deadline, null), Is.EqualTo(Tri.Unknown));
+    }
+
+    [Test]
     public void ACC08_IsAtOrAfter_BoundaryMinusPlusOneSecond()
     {
         Assert.That(ValueComparison.IsAtOrAfter(Deadline.AddSeconds(-1), Deadline), Is.EqualTo(Tri.False));

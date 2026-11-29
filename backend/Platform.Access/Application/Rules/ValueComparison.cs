@@ -70,6 +70,9 @@ public static class ValueComparison
     public static Tri IsBefore(DateTimeOffset? now, DateTimeOffset? limit) =>
         now is null || limit is null ? Tri.Unknown : FromBool(now.Value < limit.Value);
 
+    public static Tri IsAtOrBefore(DateTimeOffset? now, DateTimeOffset? limit) =>
+        now is null || limit is null ? Tri.Unknown : FromBool(now.Value <= limit.Value);
+
     public static Tri IsAtOrAfter(DateTimeOffset? now, DateTimeOffset? limit) =>
         now is null || limit is null ? Tri.Unknown : FromBool(now.Value >= limit.Value);
 

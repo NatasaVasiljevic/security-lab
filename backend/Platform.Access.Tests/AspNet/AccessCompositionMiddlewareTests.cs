@@ -15,6 +15,7 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
+using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests.AspNet;
 
@@ -28,6 +29,8 @@ public sealed class AccessCompositionMiddlewareTests
     private static readonly Guid OwnerAttemptId = Guid.Parse("44444444-4444-4444-4444-444444444444");
     private static readonly Guid ForeignAttemptId = Guid.Parse("55555555-5555-5555-5555-555555555555");
     private static readonly Guid G7AttemptId = Guid.Parse("66666666-6666-6666-6666-666666666666");
+    private static readonly Guid AssignmentId = Guid.Parse("77777777-7777-7777-7777-777777777777");
+    private static readonly DateTimeOffset Now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
 
     private sealed class TestMembershipReader : IMembershipReader
     {
@@ -99,9 +102,28 @@ public sealed class AccessCompositionMiddlewareTests
     {
         var resources = new InMemoryResourceDescriptorResolver();
         var attributes = new InMemoryResourceAttributeResolver("attempt");
+        var assignmentAttributes = new InMemoryResourceAttributeResolver("assignment");
         AddAttempt(OwnerAttemptId, AccountId, "InProgress");
         AddAttempt(ForeignAttemptId, OtherOwnerId, "InProgress");
         AddAttempt(G7AttemptId, AccountId, "AwaitingManualReview");
+        var assignment = new ResourceRef("assignment", AssignmentId.ToString("D"));
+        resources.SetCourse(assignment, CourseId);
+        assignmentAttributes.Set(new ResourceDescriptor(
+            assignment.Type,
+            assignment.Id,
+            CourseId,
+            AccountId,
+            ResourceAttributeKeys.AssignmentStatuses.Active,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.CourseStatuses.Active),
+                [ResourceAttributeKeys.Availability] = AttributeValue.Of(
+                    ResourceAttributeKeys.AssignmentAvailabilities.Available),
+                [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(1)),
+                [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(1),
+                [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(3)
+            }));
         var audit = new RecordingAuditWriter();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -112,6 +134,8 @@ public sealed class AccessCompositionMiddlewareTests
         builder.Services.AddSingleton<IResourceDescriptorResolver>(resources);
         builder.Services.AddSingleton<IResourceOwnershipResolver>(resources);
         builder.Services.AddSingleton<IResourceAttributeResolver>(attributes);
+        builder.Services.AddSingleton<IResourceAttributeResolver>(assignmentAttributes);
+        builder.Services.AddSingleton<TimeProvider>(new ManualTimeProvider(Now));
         builder.Services.AddSingleton<IAccessSubjectProvider, FixedSubjectProvider>();
         builder.Services.AddSingleton<IAccessAuditWriter>(audit);
         builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
@@ -132,6 +156,11 @@ public sealed class AccessCompositionMiddlewareTests
             handlerCalls++;
             return Results.Ok("handled");
         }).RequireAccess(AccessActions.AttemptReview.Id, "attempt", "id");
+        app.MapPost("/assignments/{id}", () =>
+        {
+            handlerCalls++;
+            return Results.Ok("handled");
+        }).RequireAccess(AccessActions.AttemptCreate.Id, "assignment", "id");
 #pragma warning disable CS0618
         app.MapPost("/legacy-public/{id}", () =>
         {
@@ -160,7 +189,9 @@ public sealed class AccessCompositionMiddlewareTests
             var g7Denied = await client.GetAsync($"/attempt-reviews/{G7AttemptId:D}");
             var ownerRequest = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"/attempts/{OwnerAttemptId:D}?userId=attacker&role=administrator&correlationId=client");
+                $"/attempts/{OwnerAttemptId:D}?userId=attacker&role=administrator&correlationId=client" +
+                $"&courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}&status=Submitted" +
+                "&dueAtUtc=2000-01-01T00:00:00Z&now=2099-01-01T00:00:00Z");
             ownerRequest.Headers.Add("X-Role", "Administrator");
             ownerRequest.Headers.Add("X-User-Id", "attacker");
             var ownerAllowed = await client.SendAsync(ownerRequest);
@@ -174,6 +205,11 @@ public sealed class AccessCompositionMiddlewareTests
                 null);
             var legacyPublicMetadataDenied = await client.GetAsync(
                 $"/legacy-public-metadata/{OwnerAttemptId:D}?userId=attacker&role=administrator");
+            var assignmentWithConflictingInputs = await client.PostAsync(
+                $"/assignments/{AssignmentId:D}?courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}" +
+                "&status=Archived&availability=Expired&dueAtUtc=2000-01-01T00:00:00Z" +
+                "&now=2099-01-01T00:00:00Z&attemptsUsed=3&maxAttempts=3",
+                null);
 
             var foreignBody = await NormalizeCorrelationAsync(foreignDenied);
             var missingBody = await NormalizeCorrelationAsync(missingDenied);
@@ -193,8 +229,9 @@ public sealed class AccessCompositionMiddlewareTests
                 Assert.That(legacyPublicDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
                 Assert.That(legacyDelegatedDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
                 Assert.That(legacyPublicMetadataDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(handlerCalls, Is.EqualTo(1));
-                Assert.That(requestAudits, Has.Length.EqualTo(7));
+                Assert.That(assignmentWithConflictingInputs.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+                Assert.That(handlerCalls, Is.EqualTo(2));
+                Assert.That(requestAudits, Has.Length.EqualTo(8));
                 Assert.That(requestAudits[0].Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
                 Assert.That(requestAudits[1].Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
                 Assert.That(requestAudits[2].Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
@@ -204,6 +241,8 @@ public sealed class AccessCompositionMiddlewareTests
                 Assert.That(requestAudits[6].Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
                 Assert.That(requestAudits[1].Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
                 Assert.That(requestAudits[1].Request.CorrelationId, Does.Not.Contain("client"));
+                Assert.That(requestAudits[7].Request.Action, Is.EqualTo(AccessActions.AttemptCreate.Id));
+                Assert.That(requestAudits[7].Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
             });
         }
         finally

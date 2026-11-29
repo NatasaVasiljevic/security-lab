@@ -189,7 +189,29 @@ public sealed class Acc08DevelopmentEndpointTests
     }
 
     [Test]
-    public async Task ACC08_DemoRoutes_UseCentralAuthorizationForAllowAndDeny()
+    public void ACC08_DemoHostKeepsItsMembershipAndResourceRegistrations()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
+                    }));
+            });
+
+        Assert.That(
+            factory.Services.GetRequiredService<IMembershipReader>(),
+            Is.InstanceOf<DevelopmentLaboratoryMembershipReader>());
+        Assert.That(
+            factory.Services.GetRequiredService<IResourceDescriptorResolver>(),
+            Is.InstanceOf<DevelopmentLaboratoryResourceDescriptorResolver>());
+    }
+
+    [Test]
+    public async Task ACC08_DemoRoutes_UseCentralAuthorizationWithIsolatedTestSources()
     {
         using var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>

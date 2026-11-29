@@ -37,7 +37,7 @@ public static class ContextualAccessRules
 
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.deadline",
-                        SnapshotConditions.NowBefore(ResourceAttributeKeys.DueAtUtc)),
+                        SnapshotConditions.NowAtOrBefore(ResourceAttributeKeys.DueAtUtc)),
 
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.attempts-remaining",
