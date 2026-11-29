@@ -75,6 +75,9 @@ lozinku naloga iz sesije.
 - `CredentialVerifier` naplaćuje pokušaj pre hash-a i broji pogrešnu lozinku u lockout naloga (IDN-05,
   `Identity:Lockout`), isto kao login. Step-up zato nije neograničeno pogađanje lozinke za onoga ko ima cookie.
   Zaključan nalog odbija i tačnu lozinku, i na enrollment-u i na login-u.
+- Provera lozinke radi sa `CancellationToken.None`, a ne sa tokenom zahteva. Pokušaj je naplaćen pre hash-a, pa
+  klijent koji prekine vezu tokom provere ne sme da preskoči lockout ni zapis o odbijanju (CONTRACTS.md, obaveza
+  proizvođača 3).
 - Audit razlikuje razloge odbijanja, a odgovor ne. Pokušaj koji dostigne prag `CredentialVerifier` već vraća kao
   `LockedOut`, pa se beleži kao `account_locked`, ne kao `invalid_password`. Sa pragom `MaxFailedAccessAttempts`
   (podrazumevano 5) niz pogrešnih lozinki zato daje `MaxFailedAccessAttempts - 1` puta `invalid_password` i jednom

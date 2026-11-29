@@ -376,6 +376,32 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         VerifyPasswordChecked(Times.Never());
     }
 
+    // CONTRACTS.md, producer obligation 3: the attempt is charged before the hash, so a client that disconnects
+    // during the check must not lose the lockout update or the refusal record.
+    [Test]
+    public async Task Enroll_WhenRequestIsCancelledDuringThePasswordCheck_IsUnauthorized_AndStillAuditsTheRefusal()
+    {
+        // Arrange
+        SetupSession();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        // Like EF after a disconnect: with the request's cancelled token the verifier's lockout update throws.
+        _verifier.Setup(verifier => verifier.VerifyAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.Is<CancellationToken>(token => token.IsCancellationRequested)))
+            .ThrowsAsync(new OperationCanceledException());
+        _verifier.Setup(verifier => verifier.VerifyAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.Is<CancellationToken>(token => !token.IsCancellationRequested)))
+            .ReturnsAsync(CredentialResult.Invalid);
+
+        // Act
+        var result = await _service.EnrollAsync(Token, "wrong-password", "corr-cancelled", cancelled.Token);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        _verifier.Verify(verifier => verifier.VerifyAsync(Email, "wrong-password", CancellationToken.None), Times.Once);
+        VerifyAuditDoesNotContainSecret("invalid_password", AuditEventTypes.AuthMfaEnrollmentStarted);
+    }
+
     [Test]
     public async Task Enroll_WhenThePasswordCheckDatabaseFails_IsUnavailable_AndStoresNothing()
     {

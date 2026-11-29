@@ -69,10 +69,12 @@ public sealed class MfaService(
         // IDN-06 (#252) step-up: a session cookie alone must not bind a new authenticator. The password is checked
         // before any MFA state is read or written, so a wrong one never stores a pending enrollment. CredentialVerifier
         // charges the IDN-05 account lockout, so the cookie holder cannot guess passwords here without limit.
+        // The check runs without the request's token: the attempt is charged before the hash, so a client that
+        // disconnects during it must not skip the lockout update or the refusal record (CONTRACTS.md, obligation 3).
         CredentialResult check;
         try
         {
-            check = await _credentials.VerifyAsync(email, password, ct);
+            check = await _credentials.VerifyAsync(email, password, CancellationToken.None);
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException)
         {
