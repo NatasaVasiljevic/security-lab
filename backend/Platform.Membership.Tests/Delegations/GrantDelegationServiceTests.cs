@@ -1,0 +1,272 @@
+
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
+using Platform.Audit.Contracts;
+using Platform.Membership.Application;
+using Platform.Membership.Domain;
+using Platform.Membership.Infrastructure.Courses;
+using Platform.Membership.Tests.Testing;
+
+namespace Platform.Membership.Tests.Delegations;
+
+// ACC-07-4: pravila dodele delegacije.
+[TestFixture]
+public sealed class GrantDelegationServiceTests
+{
+    private static readonly Guid Course = DevelopmentCourses.SecurityLab;
+
+    private static readonly Guid Teacher =
+        Guid.Parse("44444444-4444-4444-4444-444444444444");
+
+    private static readonly Guid Assistant =
+        Guid.Parse("66666666-6666-6666-6666-666666666666");
+
+    private static readonly Guid Student =
+        Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private static readonly DateTimeOffset Now =
+        new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
+
+    private InMemoryMembershipStore members = null!;
+    private InMemoryDelegationStore delegations = null!;
+    private FakeAccountStatusReader accounts = null!;
+
+    [SetUp]
+    public void Seed()
+    {
+        members = new InMemoryMembershipStore();
+
+        members.Seed(Course, Teacher, MemberRole.Teacher);
+        members.Seed(Course, Assistant, MemberRole.Assistant);
+        members.Seed(Course, Student, MemberRole.Student);
+
+        delegations = new InMemoryDelegationStore();
+
+        accounts = new FakeAccountStatusReader()
+            .With(Assistant, AccountState.Active)
+            .With(Student, AccountState.Active);
+    }
+
+    [Test]
+    public async Task Teacher_grants_a_delegable_action_to_an_assistant()
+    {
+        var result = await Grant(
+            Assistant, "attempt.review", Now.AddDays(7));
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.Granted));
+
+        var delegation = delegations.All.Single();
+
+        Assert.That(delegation.GranteeId, Is.EqualTo(Assistant));
+        Assert.That(delegation.Action, Is.EqualTo("attempt.review"));
+        Assert.That(delegation.GrantedBy, Is.EqualTo(Teacher));
+        Assert.That(delegation.GrantedAt, Is.EqualTo(Now));
+        Assert.That(delegation.ExpiresAt, Is.EqualTo(Now.AddDays(7)));
+    }
+
+    [Test]
+    public async Task Grant_is_audited_with_the_server_side_actor_and_correlation_id()
+    {
+        await Grant(Assistant, "lab.read", Now.AddDays(1));
+
+        var audit = delegations.Audits.Single();
+
+        Assert.That(audit.EventType,
+            Is.EqualTo(AuditEventTypes.CourseDelegationGranted));
+
+        Assert.That(audit.Context.Actor,
+            Is.EqualTo(AuditActor.ForUser(Teacher)));
+
+        Assert.That(audit.Context.CorrelationId, Is.EqualTo("corr"));
+    }
+
+    [Test]
+    public async Task Without_an_audit_record_nothing_is_granted()
+    {
+        delegations.SimulateAuditFailure = true;
+
+        var result = await Grant(
+            Assistant, "lab.read", Now.AddDays(1));
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.Unavailable));
+
+        Assert.That(delegations.All, Is.Empty);
+    }
+
+    [TestCase("course.member.enroll")]
+    [TestCase("course.delegation.grant")]
+    [TestCase("")]
+    [TestCase(null)]
+    public async Task Action_that_cannot_be_delegated_is_rejected(
+        string? action)
+    {
+        var result = await Grant(
+            Assistant, action, Now.AddDays(1));
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+
+        Assert.That(delegations.All, Is.Empty);
+    }
+
+    [Test]
+    public async Task Expiry_in_the_past_or_too_far_is_rejected()
+    {
+        var past = await Grant(
+            Assistant, "lab.read", Now.AddMinutes(-1));
+
+        var now = await Grant(
+            Assistant, "lab.read", Now);
+
+        var tooLate =
+            Now + DelegationActions.MaxDuration
+            + TimeSpan.FromSeconds(1);
+
+        var tooFar = await Grant(
+            Assistant, "lab.read", tooLate);
+
+        var missing = await Grant(
+            Assistant, "lab.read", null);
+
+        Assert.That(past.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+
+        Assert.That(now.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+
+        Assert.That(tooFar.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+
+        Assert.That(missing.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+    }
+
+    [Test]
+    public async Task Teacher_cannot_delegate_to_self()
+    {
+        var result = await Grant(
+            Teacher, "lab.read", Now.AddDays(1));
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.InvalidInput));
+    }
+
+    [Test]
+    public async Task Student_or_outsider_cannot_receive_a_delegation()
+    {
+        var student = await Grant(
+            Student, "lab.read", Now.AddDays(1));
+
+        var outsider = await Grant(
+            Guid.NewGuid(), "lab.read", Now.AddDays(1));
+
+        Assert.That(student.Outcome,
+            Is.EqualTo(DelegationOutcome.GranteeNotEligible));
+
+        Assert.That(outsider.Outcome,
+            Is.EqualTo(DelegationOutcome.GranteeNotEligible));
+    }
+
+    [Test]
+    public async Task Blocked_assistant_cannot_receive_a_delegation()
+    {
+        accounts.With(Assistant, AccountState.Blocked);
+
+        var result = await Grant(
+            Assistant, "lab.read", Now.AddDays(1));
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.GranteeNotEligible));
+    }
+
+    [Test]
+    public async Task Archived_or_unknown_course_is_rejected()
+    {
+        members.Seed(
+            DevelopmentCourses.ArchivedCourse,
+            Assistant,
+            MemberRole.Assistant);
+
+        var archived = await Grant(
+            Assistant,
+            "lab.read",
+            Now.AddDays(1),
+            DevelopmentCourses.ArchivedCourse);
+
+        var unknown = await Grant(
+            Assistant,
+            "lab.read",
+            Now.AddDays(1),
+            Guid.NewGuid());
+
+        Assert.That(archived.Outcome,
+            Is.EqualTo(DelegationOutcome.CourseArchived));
+
+        Assert.That(unknown.Outcome,
+            Is.EqualTo(DelegationOutcome.CourseNotFound));
+    }
+
+    [Test]
+    public async Task Without_policy_everyone_is_denied_and_nothing_is_stored()
+    {
+        var service = new GrantDelegationService(
+            TestAccess.WithEnrollPolicy(null),
+            new DevelopmentCourseReader(),
+            accounts,
+            members,
+            delegations,
+            new FixedTimeProvider(Now));
+
+        var result = await service.GrantAsync(
+            TestAccess.Subject(Teacher),
+            Course,
+            Assistant,
+            "lab.read",
+            Now.AddDays(1),
+            "corr");
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.Forbidden));
+
+        Assert.That(delegations.All, Is.Empty);
+    }
+
+    [Test]
+    public async Task Unauthenticated_caller_is_rejected()
+    {
+        var result = await Service().GrantAsync(
+            null,
+            Course,
+            Assistant,
+            "lab.read",
+            Now.AddDays(1),
+            "corr");
+
+        Assert.That(result.Outcome,
+            Is.EqualTo(DelegationOutcome.Unauthenticated));
+    }
+
+    private ValueTask<DelegationResult> Grant(
+        Guid grantee,
+        string? action,
+        DateTimeOffset? expiresAt,
+        Guid? course = null) =>
+        Service().GrantAsync(
+            TestAccess.Subject(Teacher),
+            course ?? Course,
+            grantee,
+            action,
+            expiresAt,
+            "corr");
+
+    private GrantDelegationService Service() =>
+        new(
+            DelegationTestAccess.AllowAll(DelegationActions.Grant),
+            new DevelopmentCourseReader(),
+            accounts,
+            members,
+            delegations,
+            new FixedTimeProvider(Now));
+}

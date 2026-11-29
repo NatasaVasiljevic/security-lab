@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Audit.Contracts;
 using Platform.LabVisibility.Application.EvaluatorKeys;
 using Platform.LabVisibility.Application.Preview;
 using Platform.LabVisibility.Application.StudentView;
@@ -11,6 +12,7 @@ using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Policies;
+using Platform.LabVisibility.Infrastructure.Publication;
 
 namespace Platform.LabVisibility.Composition;
 
@@ -57,13 +59,27 @@ public static class LabVisibilityServiceCollectionExtensions
             sp => sp.GetRequiredService<InMemoryCourseMembership>());
 
         services.AddLogging();
-        services.AddSingleton<ILabVisibilityAudit, LoggerLabVisibilityAudit>();
+        // KT2 (kartica 2): trajni audit kroz AUD modul kada ga host registruje (AddAudit),
+        // inače zapis u log (testovi i alati bez AUD modula).
+        services.AddSingleton<LoggerLabVisibilityAudit>();
+        services.AddSingleton<AuditWriterLabVisibilityAudit>();
+        services.AddSingleton<ILabVisibilityAudit>(sp =>
+            sp.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ITrustedAuditWriter))
+                ? sp.GetRequiredService<AuditWriterLabVisibilityAudit>()
+                : sp.GetRequiredService<LoggerLabVisibilityAudit>());
         services.AddSingleton<EvaluatorKeyReader>();
 
         services.AddScoped<GetStudentLabView>();
 
         // AUT-07: pregled pre objave (Cvetojević)
         services.AddScoped<PreviewStudentView>();
+
+        // KT2 ugovori (docs/contracts/LabVisibility-KT2.md):
+        // upis ključa (Gajić, kartica 5) i stanje objave od AUT-01/REV (stub do njihovog adaptera).
+        services.AddScoped<ISaveEvaluatorKey, SaveEvaluatorKey>();
+        services.AddSingleton<StubLabPublicationSource>();
+        services.AddSingleton<ILabPublicationSource>(
+            sp => sp.GetRequiredService<StubLabPublicationSource>());
 
         return services;
     }
@@ -105,6 +121,14 @@ public static class LabVisibilityServiceCollectionExtensions
                 "lab",
                 true));
 
+        // KT2: upis evaluator ključa (Gajić, kartica 5). Do tada politika odbija sve.
+        services.AddAccessAction<EvaluatorKeyWritePolicy>(
+            new ActionDefinition(
+                LabVisibilityActions.KeyWrite,
+                ActionScope.Course,
+                "lab",
+                true));
+
         return services;
     }
-}
+}
