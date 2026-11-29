@@ -1,6 +1,6 @@
 using Platform.Api.Contracts.Identity;
 
-namespace Platform.Identity.Tests.Contracts;
+namespace Platform.Identity.Tests.Contracts.Mfa;
 
 /// <summary>
 /// IDN-06 (#252): MVC logs action arguments with <c>ToString()</c> at Trace level, so the step-up request must not
