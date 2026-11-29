@@ -66,6 +66,16 @@ The database listens on `127.0.0.1:5432` only. Stop it with `docker compose down
 
 Locally, the API applies the identity migrations and seeds the development accounts when it starts. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for configuration, migrations, and the database reset.
 
+### 5. Reset the LabVisibility demo data (AUT-04/AUT-07)
+
+One command brings the student view and preview demo back to a known state without losing data. It first checks everything it needs (the `db` service, a real login over TCP with the user and password from `.env`, the build, a free API port) and does a dry run of the drop. It then renames the current `lab_visibility` schema to `lab_visibility_reset_backup` instead of dropping it, starts the API once in Development to apply the `InitialLabVisibility` migration and the demo seed, and checks the result. Only then is the backup dropped (`RESTRICT`, never `CASCADE`); if anything fails, the new schema is removed and the backup is renamed back. `-CheckOnly` runs every check without changing anything.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
+```
+
+It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
@@ -81,6 +91,25 @@ npm run build
 CI builds and tests the whole backend through the solution file `backend/SecurityLab.slnx`. The first run downloads the NUnit packages, so it needs an internet connection. All tests should pass. To run only the authoring tests, use `dotnet test backend/Platform.Authoring.Tests/Platform.Authoring.Tests.csproj --configuration Release`.
 
 If you add a backend module or a test project, add it to the solution so that CI picks it up: `dotnet sln backend/SecurityLab.slnx add backend/<Project>/<Project>.csproj`.
+
+## ACC-08 Development demo
+
+Set both Development environment and seed sources before starting the API:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT="Development"
+$env:Access__DevelopmentSources="true"
+cd backend/Platform.Api
+dotnet run --urls http://localhost:5080
+```
+
+In another terminal:
+
+```powershell
+.\scripts\acc08-demo.ps1
+```
+
+Available personas: `student-a`, `student-b`, `teacher-a`, `teacher-b`, `assistant-a`, `former-student-a`. Demo routes use synthetic GUIDs under `/api/acc08-demo/{persona}` and are mapped only in Development. They are not available outside Development.
 
 ## Trying the authoring API
 

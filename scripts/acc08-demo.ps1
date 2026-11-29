@@ -11,15 +11,15 @@ function Check([string]$Name, [string]$Method, [string]$Path, [int]$Expected)
     }
     catch
     {
-        throw "$Name request failed: $($_.Exception.Message)"
+        throw "${Name} request failed: $($_.Exception.Message)"
     }
 
     if ($status -ne $Expected)
     {
-        throw "$Name: expected HTTP $Expected, got HTTP $status"
+        throw "${Name}: expected HTTP $Expected, got HTTP $status"
     }
 
-    Write-Host "PASS $Name : HTTP $status"
+    Write-Host "PASS ${Name} : HTTP $status"
 }
 
 Write-Host "ACC-08 demo requires: Development, Access__DevelopmentSources=true"
