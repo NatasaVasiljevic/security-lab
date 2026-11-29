@@ -1,118 +1,94 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
+using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Integration;
 
 /// <summary>
-/// IDN-01 against a real PostgreSQL: accounts are created in identity.accounts, the same store that
-/// login (IDN-02) and OIDC federation (IDN-08) use. A unique account; an identifier is never reused.
+/// IDN-01 against a real PostgreSQL through the real host. The account must land in identity.accounts, the store that
+/// login (IDN-02) and the OIDC linker (IDN-08) read, so two of the tests prove that a created account can be used.
 /// </summary>
-[TestFixture]
-[Category("IDN-01")]
-public sealed class AccountRegistrationTests
+[TestFixture, NonParallelizable, Category("IDN-01")]
+public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
 {
     private const string StrongPassword = "Str0ng-Password!2026";
 
-    private ServiceProvider _provider = null!;
-
-    [OneTimeSetUp]
-    public void BuildServices()
-    {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Identity"] = TestDatabaseFixture.ConnectionString
-            })
-            .Build();
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<IConfiguration>(config);
-        services.AddIdentityModule(config);   // the same registration as Program.cs
-        _provider = services.BuildServiceProvider();
-    }
-
-    [OneTimeTearDown]
-    public async Task DisposeServices() => await _provider.DisposeAsync();
-
-    [SetUp]
-    public Task ResetDatabase() => TestDatabaseFixture.ResetDatabaseAsync();
-
-    // ---------- Unique account ----------
+    // ---------- Created account ----------
 
     [Test]
-    public async Task Valid_registration_creates_active_account_with_hashed_password()
+    public async Task Register_ValidInput_ShouldCreateActiveStudentAccountWithHashedPassword()
     {
+        // Arrange
         var email = $"Mixed.{Guid.NewGuid():N}@Example.com";
 
+        // Act
         var result = await RegisterAsync(email, StrongPassword);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Created));
         Assert.That(result.AccountId, Is.Not.Null);
 
-        var account = await FindByIdAsync(result.AccountId!.Value);
+        var account = await GetAsync<UserAccount>(result.AccountId!.Value);
+        Assert.That(account, Is.Not.Null);
         Assert.Multiple(() =>
         {
-            Assert.That(account.Email, Is.EqualTo(email.ToLowerInvariant()));
+            Assert.That(account!.Email, Is.EqualTo(email.ToLowerInvariant()));
             Assert.That(account.Status, Is.EqualTo(AccountStatus.Active));
+            Assert.That(account.Role, Is.EqualTo(AccountRole.Student));
             Assert.That(account.PasswordHash, Is.Not.Null.And.Not.EqualTo(StrongPassword));
+            Assert.That(GetService<IPasswordHasher>().Verify(StrongPassword, account.PasswordHash), Is.True);
         });
-
-        using var scope = _provider.CreateScope();
-        var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
-        Assert.That(hasher.Verify(StrongPassword, account.PasswordHash), Is.True);
     }
 
     [Test]
-    public async Task New_account_gets_the_student_role()
+    public async Task Register_ValidInput_ShouldCreateAccountThatCanLogIn()
     {
-        var result = await RegisterAsync(NewEmail(), StrongPassword);
-
-        var account = await FindByIdAsync(result.AccountId!.Value);
-        Assert.That(account.Role, Is.EqualTo(AccountRole.Student));
-    }
-
-    // ---------- The account works across the platform (one store) ----------
-
-    [Test]
-    public async Task Created_account_can_log_in_with_its_password()
-    {
+        // Arrange
         var email = NewEmail();
         var created = await RegisterAsync(email, StrongPassword);
+        var verifier = GetService<ICredentialVerifier>();
 
-        using var scope = _provider.CreateScope();
-        var verifier = scope.ServiceProvider.GetRequiredService<ICredentialVerifier>();
-        var login = await verifier.VerifyAsync(email, StrongPassword);
+        // Act
+        var right = await verifier.VerifyAsync(email, StrongPassword);
         var wrong = await verifier.VerifyAsync(email, "Wrong-Password!2026");
 
+        // Assert
         Assert.Multiple(() =>
         {
-            Assert.That(login.IsValid, Is.True);
-            Assert.That(login.AccountId, Is.EqualTo(created.AccountId));
-            Assert.That(login.Status, Is.EqualTo(AccountStatus.Active));
+            Assert.That(right.IsValid, Is.True);
+            Assert.That(right.AccountId, Is.EqualTo(created.AccountId));
+            Assert.That(right.Status, Is.EqualTo(AccountStatus.Active));
             Assert.That(wrong.IsValid, Is.False);
         });
     }
 
     [Test]
-    public async Task Created_account_can_be_linked_to_an_external_identity()
+    public async Task Register_ValidInput_ShouldCreateAccountThatTheFirstOidcLoginLinks_AndRepeatLoginReturnsSameAccount()
     {
+        // Arrange
         var email = NewEmail();
         var created = await RegisterAsync(email, StrongPassword);
+        var identity = new ExternalIdentity(
+            "https://idp.example.test/realms/security-lab", Guid.NewGuid().ToString("D"), email, EmailVerified: true);
+        var linker = GetService<IExternalIdentityLinker>();
 
-        using var scope = _provider.CreateScope();
-        var linker = scope.ServiceProvider.GetRequiredService<IExternalIdentityLinker>();
-        var link = await linker.ResolveAsync(
-            new ExternalIdentity("https://idp.example.test", "subject-1", email, EmailVerified: true));
+        // Act
+        var first = await linker.ResolveAsync(identity);
+        var second = await linker.ResolveAsync(identity);
 
-        Assert.That(link.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
-        Assert.That(link.AccountId, Is.EqualTo(created.AccountId));
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+            Assert.That(first.AccountId, Is.EqualTo(created.AccountId));
+            Assert.That(second.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+            Assert.That(second.AccountId, Is.EqualTo(created.AccountId));
+        });
     }
 
     // ---------- Invalid input ----------
@@ -123,10 +99,14 @@ public sealed class AccountRegistrationTests
     [TestCase("a@")]
     [TestCase("@example.com")]
     [TestCase("two@@example.com")]
-    public async Task Invalid_email_is_rejected(string email)
+    public async Task Register_InvalidEmail_ShouldReturnInvalidInput_AndCreateNoAccount(string email)
     {
+        // Arrange (nothing to prepare, the e-mail is the case)
+
+        // Act
         var result = await RegisterAsync(email, StrongPassword);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
         Assert.That(result.AccountId, Is.Null);
     }
@@ -134,82 +114,98 @@ public sealed class AccountRegistrationTests
     [TestCase("")]
     [TestCase("short1!A")]
     [TestCase("alllowercase-password-123")]
-    [TestCase("NoDigitsOrSpecial-Here")]
+    [TestCase("NO-LOWERCASE-PASS-1!")]
+    [TestCase("NoDigits-Password!!")]
     [TestCase("NoSpecialCharacter2026")]
-    public async Task Weak_password_is_rejected_and_no_account_is_created(string password)
+    public async Task Register_WeakPassword_ShouldReturnInvalidInput_AndCreateNoAccount(string password)
     {
+        // Arrange
         var email = NewEmail();
 
+        // Act
         var result = await RegisterAsync(email, password);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
     }
 
     [Test]
-    public async Task Too_long_password_is_rejected()
+    public async Task Register_PasswordLongerThan128Characters_ShouldReturnInvalidInput_AndCreateNoAccount()
     {
-        var result = await RegisterAsync(NewEmail(), "Aa1!" + new string('x', 125));
+        // Arrange
+        var email = NewEmail();
+        var tooLong = "Aa1!" + new string('x', 125); // 129 characters, every other rule is met
 
+        // Act
+        var result = await RegisterAsync(email, tooLong);
+
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
+        Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
     }
 
-    // ---------- Identifier is never reused ----------
+    // ---------- The identifier is never reused ----------
 
     [Test]
-    public async Task Duplicate_email_is_rejected()
+    public async Task Register_SameEmailTwice_ShouldReturnIdentifierTakenTheSecondTime()
     {
+        // Arrange
         var email = NewEmail();
-
         var first = await RegisterAsync(email, StrongPassword);
+
+        // Act
         var second = await RegisterAsync(email, StrongPassword);
 
+        // Assert
         Assert.That(first.Outcome, Is.EqualTo(RegistrationOutcome.Created));
         Assert.That(second.Outcome, Is.EqualTo(RegistrationOutcome.IdentifierTaken));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
     }
 
     [Test]
-    public async Task Duplicate_email_differing_only_in_case_or_whitespace_is_rejected()
+    public async Task Register_EmailDifferingOnlyInCaseAndWhitespace_ShouldReturnIdentifierTaken()
     {
+        // Arrange
         var email = NewEmail();
-
         await RegisterAsync(email, StrongPassword);
+
+        // Act
         var second = await RegisterAsync($"  {email.ToUpperInvariant()}  ", StrongPassword);
 
+        // Assert
         Assert.That(second.Outcome, Is.EqualTo(RegistrationOutcome.IdentifierTaken));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
     }
 
-    [TestCase(AccountStatus.Archived)]
+    [TestCase(AccountStatus.Active)]
     [TestCase(AccountStatus.Blocked)]
-    public async Task Identifier_of_archived_account_cannot_be_reused(AccountStatus status)
+    [TestCase(AccountStatus.Archived)]
+    public async Task Register_EmailOfExistingAccount_ShouldReturnIdentifierTaken_WhateverItsStatus(AccountStatus status)
     {
+        // Arrange (an account created outside the registration, for example a seeded development account)
         var email = NewEmail();
-        var first = await RegisterAsync(email, StrongPassword);
+        await UserTestData.AddAsync(Factory, email, StrongPassword, status);
 
-        using (var scope = _provider.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-            var account = await db.Accounts.SingleAsync(a => a.Id == first.AccountId);
-            account.Status = status;
-            await db.SaveChangesAsync();
-        }
+        // Act
+        var result = await RegisterAsync(email, StrongPassword);
 
-        var second = await RegisterAsync(email, StrongPassword);
-
-        Assert.That(second.Outcome, Is.EqualTo(RegistrationOutcome.IdentifierTaken));
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.IdentifierTaken));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
     }
 
     [Test]
-    public async Task Concurrent_registrations_of_same_email_create_exactly_one_account()
+    public async Task Register_ConcurrentRequestsWithSameEmail_ShouldCreateExactlyOneAccount()
     {
+        // Arrange
         var email = NewEmail();
 
+        // Act
         var results = await Task.WhenAll(
             Enumerable.Range(0, 5).Select(_ => Task.Run(() => RegisterAsync(email, StrongPassword))));
 
+        // Assert
         Assert.That(results.Count(r => r.Outcome == RegistrationOutcome.Created), Is.EqualTo(1));
         Assert.That(results.Count(r => r.Outcome == RegistrationOutcome.IdentifierTaken), Is.EqualTo(4));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
@@ -218,11 +214,16 @@ public sealed class AccountRegistrationTests
     // ---------- Sensitive data ----------
 
     [Test]
-    public void Command_ToString_does_not_leak_password()
+    public void RegisterAccountCommand_ToString_ShouldNotContainThePassword()
     {
+        // Arrange
         var command = new RegisterAccountCommand("someone@example.com", StrongPassword);
 
-        Assert.That(command.ToString(), Does.Not.Contain(StrongPassword));
+        // Act
+        var text = command.ToString();
+
+        // Assert
+        Assert.That(text, Does.Not.Contain(StrongPassword));
     }
 
     // ---------- Helpers ----------
@@ -230,23 +231,16 @@ public sealed class AccountRegistrationTests
     private static string NewEmail() => $"user-{Guid.NewGuid():N}@example.com";
 
     // Every call gets its own scope (and DbContext), like a separate HTTP request.
-    private async Task<RegisterAccountResult> RegisterAsync(string email, string password)
+    private static async Task<RegisterAccountResult> RegisterAsync(string email, string password)
     {
-        using var scope = _provider.CreateScope();
+        using var scope = Factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
         return await service.RegisterAsync(new RegisterAccountCommand(email, password));
     }
 
-    private async Task<UserAccount> FindByIdAsync(Guid id)
+    private static async Task<int> CountByEmailAsync(string email)
     {
-        using var scope = _provider.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        return await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == id);
-    }
-
-    private async Task<int> CountByEmailAsync(string email)
-    {
-        using var scope = _provider.CreateScope();
+        using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
         var normalized = email.Trim().ToLowerInvariant();
         return await db.Accounts.CountAsync(a => a.Email == normalized);
