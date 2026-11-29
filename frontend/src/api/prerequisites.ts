@@ -26,7 +26,11 @@ const MESSAGES: Record<string, string> = {
   prerequisite_cycle: 'Ovaj preduslov bi napravio ciklus u putu učenja.',
   invalid_prerequisite:
     'Preduslov nije ispravan. Laboratorija ne može biti sopstveni preduslov.',
-  invalid_laboratory_id: 'ID laboratorije nije ispravan.',
+    invalid_laboratory_id: 'ID laboratorije nije ispravan.',
+  prerequisite_laboratory_not_found:
+    'Laboratorija koju dodajete kao preduslov ne postoji.',
+  prerequisite_storage_unavailable:
+    'Čuvanje preduslova trenutno nije dostupno. Pokušajte kasnije.',
 };
 
 function messageFor(status: number, code: string): string {
