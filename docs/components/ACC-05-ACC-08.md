@@ -158,6 +158,13 @@ provera može se izvršiti kasnije. Access subjekt dolazi iz lanca server-side
 providera opisanog u DFD-u 2.
 [API kompozicija i pipeline](../../backend/Platform.Api/Program.cs)
 
+Za SEC-03 host proverava važenje cookie sesije i CSRF zaštitu za primenljive
+zahteve. `SessionCheckMiddleware` i sesijski provideri proveravaju sesiju prema
+ruti, a `CsrfProtectionMiddleware` primenjuje CSRF proveru pre Access-a.
+Engine zasebno proverava stanje naloga razrešenog subjekta za zaštićene
+akcije. Aktivan nalog sa opozvanom sesijom i dalje ostaje bez pristupa.
+[Host pipeline](../../backend/Platform.Api/Program.cs#L299) · [ProtectedEndpoint_RevokedSession_Returns401_AndDoesNotCallNext](../../backend/Platform.Identity.Tests/Middleware/SessionCheckMiddlewareTests.cs#L116)
+
 Auth login/logout i health su eksplicitno javne rute. `/api/auth/me` je javna
 samo za centralni Access sloj, ali i dalje zahteva validnu sesiju kroz
 `SessionCheckMiddleware`. Administratorske, kreiranje naloga, Authoring i
@@ -197,6 +204,12 @@ prosleđuje EF Core komandi. Timeout ili neuspešan zapis ne menja odluku niti i
 Alarm `access.audit.lost` sadrži tip događaja, status i correlation ID.
 To je zaseban log od dijagnostike grešaka pri evaluaciji ili određivanju subjekta. Kada je klijent prekinuo zahtev,
 Audit operacija se i dalje može izvršavati do nezavisnog timeout-a.
+
+Poziv writer-a predstavlja pokušaj upisa. Centralni adapter proverava
+`IsRecorded` i beleži alarm kada zapis nije potvrđen. Dokaz trajnosti zahteva
+proveru zapisa u konfigurisanom skladištu. Dijagnostički trag u loggeru
+predstavlja zaseban izlaz.
+[Centralni adapter](../../backend/Platform.Api/Security/AccessAudit/CentralAccessAuditWriter.cs#L29)
 
 Svaki obavezni `access.denied` događaj šalje se pojedinačno, bez agregacije
 ili uzorkovanja. Kapacitet baze i održivu stopu upisa treba proveriti u
@@ -537,6 +550,59 @@ Detaljne tabele iznad navode dodatne negativne slučajeve i asercije.
 | Osetljivi rezultati | API drži `results.sensitive.read` u `ActionsWithoutPolicy`, pa centralni engine za tu akciju vraća `NoPolicy`. Aktiviranje politike zahteva pouzdane izvore grantova i podataka o resursu, registraciju politike i uklanjanje izuzetka. [Registracija hosta](../../backend/Platform.Api/Program.cs) |
 | Prenos traga u audit | [`EngineDecisionTraceTests`](../../backend/Platform.Access.Tests/Auditing/EngineDecisionTraceTests.cs) proverava prenos iz engine-a kroz dekorator za Deny i privilegovani Allow, korelaciju, ograničenje traga i otkazivanje. Trajni upis privilegovanog Allow ostaje otvoren u centralnom Audit ugovoru. |
 | Snapshot i rad adaptera | Loader pravi nepromenljivu kopiju delegacija. [`AccessCompositionMeasurementsTests`](../../backend/Platform.Access.Tests/Composition/AccessCompositionMeasurementsTests.cs) sa testnim adapterima proverava dva čitanja članstva i po jedno čitanje kursa, vlasništva, atributa i grantova u posmatranom toku, kao i otkazivanje čitača atributa. Produkciona latencija, konzistentnost između čitanja i kapacitet skladišta ostaju za operativnu proveru. |
+
+### Izvori i dokazi po akciji
+
+G6 koristi `IMembershipReader` i `IResourceDescriptorResolver`, sa proverom
+vlasnika gde je potrebna. G7 koristi opis iz `IResourceAttributeResolver`
+za tip resursa akcije, a G8 koristi obavezne atribute za konkretnu akciju.
+U opt-in Development režimu API registruje ACC-08 probne izvore za
+`laboratory`, `assignment` i `attempt`. Bez flaga LAB most daje razvojno
+članstvo i legacy opis, bez ACC-08 izvora atributa. Izvan Development-a ACC-02
+registruje `StoreMembershipReader`. Kada je Coursework Attempts uključen,
+`AttemptResourceResolver` dodaje legacy čitanje kursa i vlasnika za pokušaj.
+U pregledanoj API registraciji nisu utvrđeni produkcioni resolveri atributa
+za ova tri tipa. Njihova isporuka i izbor ostaju uslov za podržane tokove.
+[Development registracija](../../backend/Platform.Access/Composition/AccessDevelopmentServiceCollectionExtensions.cs) · [LAB most](../../backend/Platform.Api/Modules/Laboratories/LaboratoriesModule.cs#L30) · [Članstvo](../../backend/Platform.Membership/Composition/MembershipServiceCollectionExtensions.cs) · [Attempts resolver](../../backend/Platform.Api/Modules/Access/Integration/AttemptResourceResolver.cs)
+
+U Production-u ovlašćen zahtev sa potrebnim pouzdanim izvorima i ispunjenim
+pravilima može dobiti Allow. Nedostajući ili neusaglašeni obavezni kontekst
+daje Deny. Probni izvori ostaju isključeni čak i kada je zadat Development
+flag. Dokaz za podržane tokove zahteva pozitivne i negativne provere u
+stvarnom hostu sa odgovarajućim adapterima.
+
+U tabeli **demo HTTP** označava imenovani test
+[`ACC08_DemoRoutes_UseCentralAuthorizationWithIsolatedTestSources`](../../backend/Platform.Access.Tests/Acc08DevelopmentEndpointTests.cs#L181).
+On koristi pravi HTTP pipeline sa zamenjenim izvorima. **Kompozicija** označava
+[`ContextualRulesCompositionTests`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs)
+sa kontrolisanim podacima. Tabela opisuje asercije u kodu. Prolaz testova na
+ovom commitu nije potvrđen.
+
+| Akcija | Sloj provere i izvor van probnih podataka | Pozitivan i negativan dokaz u kodu |
+|---|---|---|
+| `lab.read` | G6/G7 za kurs i relaciju. Vlasnici LAB i Assignments potvrđuju izvor objavljenosti i aktivne dodele za studentski tok. | Demo HTTP proverava dozvolu za studenta iz kursa. Nedostaje dokaz da stvarni tok odbija nacrt ili neaktivnu dodelu. |
+| `lab.draft.manage` | G6/G7 za nastavnika kursa. LAB metadata rute koriste ovu akciju. Potrebni su pouzdan snapshot i potvrda mesta zabrane za arhiviranu laboratoriju. | Demo HTTP i [`ACC08_LabDraftManagement_OnlyTeacherOfThatCourse`](../../backend/Platform.Access.Tests/DevelopmentSourcesTests.cs#L392) pokrivaju nastavnika i odbijanje studenta ili nastavnika drugog kursa. |
+| `lab.revision.publish` | G6/G7 za nastavnika kursa. Revisions potvrđuje dozvoljeno stanje i mesto provere, uključujući drugo odobrenje ako je obavezno. | Demo HTTP pokriva dozvolu za nastavnika i odbijanje studenta. Test stanja u stvarnom toku ostaje otvoren. |
+| `lab.criteria.hidden.read` | G6/G7 za nastavnika kursa. Vlasnik LAB/Revision toka potvrđuje stvarni endpoint i izvor. | Demo HTTP potvrđuje dozvolu nastavniku i odbijanje studenta sa probnim podacima. |
+| `assignment.manage` | G6/G7 za nastavnika kursa. Izvor statusa kursa i mesto zabrane za arhiviran kurs još treba potvrditi. | Demo HTTP pokriva dozvolu nastavniku i odbijanje studenta. Arhivirani kurs treba proveriti na dogovorenoj granici. |
+| `assignment.read.own` | G6/G7 za aktivnog studenta vlasnika. Assignments potvrđuje stvarni opis dodele i vlasnika. | Demo HTTP pokriva sopstvenu i tuđu dodelu. |
+| `attempt.create` | G6/G7 za studenta kursa. G8 proverava aktivnu i dostupnu dodelu, uključiv rok, limit i arhiviranost kursa. Assignments/Attempts ugovaraju efektivni rok, izuzetak posle roka i brojač. Provera arhivirane laboratorije ostaje otvorena. | Kompozicija proverava Allow pre i tačno na roku i Deny posle roka, na limitu, za arhiviran kurs i nedostajuće atribute. [`ACC08_ComposedAttemptCreate_UsesAvailableAssignmentAndCourseAttributes`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L33) · [`ACC08_ComposedAttemptCreate_AllowsInclusiveDeadlineAndDeniesAfterAndAtLimit`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L61) · [`ACC08_ComposedAttemptCreate_DeniesArchivedCourse`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L114) |
+| `attempt.read` | G6/G7 za aktivnog studenta vlasnika. Coursework ima legacy resolver. Za G7 je potreban odgovarajući snapshot iz Attempts. | Demo HTTP proverava dozvolu vlasniku i odbijanje drugog kursa i bivšeg člana. [`ACC08_Guard_StudentReadsAttemptOfClassmateInSameCourse_Deny`](../../backend/Platform.Access.Tests/DevelopmentAttributeResolverTests.cs#L225) proverava i tuđ pokušaj u istom kursu. |
+| `attempt.submit` | G6/G7 za vlasnika, G8 za `InProgress`. Izvor statusa i eventualnog isteka i provera pri upisu pripadaju dogovoru sa Attempts. | Kompozicija proverava Allow za `InProgress` i Deny za pogrešan ili nedostajući status. [`ACC08_ComposedAttemptSubmit_RequiresInProgressAttempt`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L130) · [`ACC08_ComposedSubmitCourseReadAndReview_DenyWhenStatusIsMissing`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L185) |
+| `attempt.read.course` | G6/G7 za nastavnika ili delegiranog asistenta. G8 traži `AwaitingManualReview`. Stvarni snapshot i mapiranje ATT statusa ostaju otvoreni. | Kompozicija pokriva ispravan, pogrešan i nedostajući status. Demo HTTP pokriva nastavnika iz odgovarajućeg i drugog kursa. [`ACC08_ComposedCourseReadAndReview_RequireAwaitingManualReview`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L152) · [`ACC08_ComposedCourseRead_DeniesWrongAttemptStatus`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L217) · [`ACC08_ComposedSubmitCourseReadAndReview_DenyWhenStatusIsMissing`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L185) |
+| `attempt.review` | G6/G7 za nastavnika ili delegiranog asistenta. G8 traži `AwaitingManualReview`. Potrebna je potvrda Attempts statusa i važećeg ACC-07 opsega delegacije. | Kompozicija pokriva ispravan, pogrešan i nedostajući status. [`ACC08_AssistantWithoutDelegatedAction_Deny`](../../backend/Platform.Access.Tests/DevelopmentSourcesTests.cs#L347) proverava odbijanje bez delegacije i dozvolu iste radnje uz delegaciju u odvojenom testu uloge. [`ACC08_ComposedCourseReadAndReview_RequireAwaitingManualReview`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L152) · [`ACC08_ComposedReview_DeniesAttemptOutsideManualReviewState`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L171) · [`ACC08_ComposedSubmitCourseReadAndReview_DenyWhenStatusIsMissing`](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L185) |
+| `results.sensitive.read` | API je izuzima iz registracije politike. Izolovanoj politici potrebni su pouzdan opis resursa i izvor grantova. | [`Engine_AllowsAdministratorWithValidGrant`](../../backend/Platform.Access.Tests/Grants/ResultsSensitiveReadPolicyTests.cs#L233) i [`Engine_DeniesAdministratorWithoutGrant`](../../backend/Platform.Access.Tests/Grants/ResultsSensitiveReadPolicyTests.cs#L244) proveravaju izolovanu politiku. Aktivni host tok nije dostupan. |
+| `evaluation.task.process` | API je izuzima iz registracije politike. Ugovor za servisni identitet i opseg akcija još se potvrđuju. | [`ACC05_AdministratorCannotUseKnownServiceActionWithoutPolicy`](../../backend/Platform.Access.Tests/DefaultDenyEngineTests.cs#L197) proverava `NoPolicy`. Pozitivan tok čeka dogovor. |
+
+Uključiva granica u Access-u poklapa se sa osnovnim rokom iz Assignments
+modela. Model može ostati dostupan posle roka uz `AllowStartAfterDeadline`,
+dok Access i tada odbija zahtev posle `DueAtUtc`. Potvrda tog izuzetka,
+individualnog produženja i ATT statusa prati se u [#236](https://github.com/owlCoder/security-lab/issues/236).
+ASN-08 zahteva da započeti pokušaj zadrži relevantne uslove dodele.
+Snapshot za Access odluku i konačna provera limita pri kreiranju predstavljaju
+različite odgovornosti. Assignments i Attempts treba da potvrde šta se čuva
+i dokažu da naknadna promena dodele ne menja započeti pokušaj.
+[Assignments model](../../backend/Platform.Assignments/Domain/Models/Assignment.cs#L118) · [Kreiranje pokušaja](../../backend/Platform.Assignments/Application/StartAttemptService.cs#L79)
 
 ## Demonstracija
 
