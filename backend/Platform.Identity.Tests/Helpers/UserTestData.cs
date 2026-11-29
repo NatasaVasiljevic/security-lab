@@ -55,6 +55,30 @@ public static class UserTestData
             throw new InvalidOperationException($"Account {id} does not exist.");
     }
 
+    /// <summary>
+    /// Sets the status and role of an existing account directly in the store, without the administration flow
+    /// and its audit, for tests that need an account in a changed state.
+    /// </summary>
+    public static async Task SetStatusAndRoleAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid id,
+        AccountStatus status,
+        AccountRole role,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+
+        var updated = await db.Accounts
+            .Where(user => user.Id == id)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(user => user.Status, status)
+                .SetProperty(user => user.Role, role), ct);
+
+        if (updated != 1)
+            throw new InvalidOperationException($"Account {id} does not exist.");
+    }
+
     public static async Task<UserAccount?> GetAsync(
         CustomWebApplicationFactory<Program> factory,
         Guid id,

@@ -17,7 +17,12 @@ public abstract class IntegrationTestBase
     protected static CustomWebApplicationFactory<Program> Factory { get; private set; } = null!;
     protected static HttpClient Client { get; private set; } = null!;
     #endregion
-    
+
+    // Scopes opened by GetService during the current test. The base [TearDown] disposes them, so every scoped
+    // service (PlatformIdentityDbContext above all) is disposed when its test ends, as it is after a request.
+    private static readonly List<AsyncServiceScope> TestScopes = [];
+    private static readonly Lock TestScopesLock = new();
+
     [OneTimeSetUp]
     public void BaseClassSetup()
     {
@@ -41,6 +46,20 @@ public abstract class IntegrationTestBase
         Client.DefaultRequestHeaders.Remove("Cookie");
     }
 
+    [TearDown]
+    public async Task BaseTearDown()
+    {
+        AsyncServiceScope[] scopes;
+        lock (TestScopesLock)
+        {
+            scopes = [.. TestScopes];
+            TestScopes.Clear();
+        }
+
+        foreach (var scope in scopes)
+            await scope.DisposeAsync();
+    }
+
     #region Helper methods
     // Insert u bazu
     protected static async Task InsertAsync<TEntity>(TEntity entity) where TEntity : class
@@ -58,10 +77,17 @@ public abstract class IntegrationTestBase
         var entity = await db.Set<TEntity>().FindAsync(id);
         return entity;
     }
-    // Izvlacenje servisa iz applikacije
+    /// <summary>
+    /// A service from the running app, resolved in a scope that the base [TearDown] disposes at the end of the
+    /// current test. A singleton (options, TimeProvider, IPasswordHasher) is not disposed with the scope, so it may
+    /// be taken in [OneTimeSetUp] and kept for the class. A scoped service (PlatformIdentityDbContext, a store) is
+    /// valid only until the end of the test that resolved it.
+    /// </summary>
     protected static TService GetService<TService>() where TService : notnull
     {
-        var scope = Factory.Services.CreateScope();
+        var scope = Factory.Services.CreateAsyncScope();
+        lock (TestScopesLock)
+            TestScopes.Add(scope);
         return scope.ServiceProvider.GetRequiredService<TService>();
     }
 
