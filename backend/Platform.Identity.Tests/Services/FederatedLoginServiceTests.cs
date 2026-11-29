@@ -53,7 +53,7 @@ public class FederatedLoginServiceTests
         GivenAudit(AuditWriteResult.Recorded(Guid.NewGuid()));
 
         _seenIdentity = null;
-        GivenLink(FederatedLoginResult.Existing(AccountId));
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
         GivenSession(new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8)));
 
         _login = new FederatedLoginService(
@@ -71,7 +71,7 @@ public class FederatedLoginServiceTests
     [TestCase(FederatedLoginOutcome.NewlyLinked)]
     public async Task LinkedIdentity_CreatesActiveSession_AndAuditsSuccess(FederatedLoginOutcome outcome)
     {
-        GivenLink(new FederatedLoginResult(outcome, AccountId));
+        GivenLink(new FederatedLoginResult(outcome, AccountId, AccountRole.Student));
 
         var result = await _login.ExecuteAsync(Principal(), "corr-1");
 

@@ -67,6 +67,57 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
     }
 
     [Test]
+    [Category("US-19")]
+    public async Task ConfirmRequired_WhenRoleDoesNotRequireMfa_IsUnauthorized()
+    {
+        // Arrange
+        var current = DateTimeOffset.UtcNow;
+        var secret = TotpHelpers.GenerateSecret();
+        SetupConfirmation(secret, current);
+        SetupSession(AuthLevel.MfaPending, current);
+        _credentials.Setup(store => store.GetRoleAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccountRole.Student);
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
+        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
+
+        // Act
+        var result = await _service.ConfirmEnrollRequiredAsync(Token, code, "corr-required-confirm-student", CancellationToken.None);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        VerifyConfirm(Times.Never());
+        VerifyCommitted(false);
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task ConfirmRequired_WhenMfaIsAlreadyEnabled_IsUnauthorized()
+    {
+        // Arrange
+        var current = DateTimeOffset.UtcNow;
+        var secret = TotpHelpers.GenerateSecret();
+        SetupConfirmation(secret, current);
+        SetupSession(AuthLevel.MfaPending, current);
+        _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MfaCredentials(UserId)
+            {
+                MfaEnabled = true,
+                TotpSecretCiphertext = "existing-ciphertext",
+                TotpSecretKeyVersion = 1
+            });
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(It.IsAny<AccountRole>())).Returns(true);
+        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
+
+        // Act
+        var result = await _service.ConfirmEnrollRequiredAsync(Token, code, "corr-required-confirm-enabled", CancellationToken.None);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        VerifyConfirm(Times.Never());
+        VerifyCommitted(false);
+    }
+
+    [Test]
     public async Task Confirm_WithPreviousTotpPeriod_EnablesMfa()
     {
         var current = DateTimeOffset.UtcNow;

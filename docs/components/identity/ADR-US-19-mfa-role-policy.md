@@ -13,8 +13,11 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
    a rizik je ograničen trajanjem sesije.
 2. **Konfiguracija.** Lista je `Identity:Mfa:RequiredForRoles` (trenutno `Administrator`, `Teacher`).
    Imena se porede tačno, uključujući velika i mala slova. Nepoznato ime zaustavlja start API-ja
-   (`MfaPolicyOptionsValidator`), pa greška u kucanju ne može tiho da isključi MFA. Lista se čita i
-   proverava jednom, pri startu (`IOptions<MfaPolicyOptions>`), pa izmena traži restart API-ja.
+   (`MfaPolicyOptionsValidator`). To važi samo za ime uloge u listi: lista zadata kao jedna vrednost
+   (`"Administrator,Teacher"`) ili pogrešan ključ (`RequiredForRole:0`) daje praznu listu, koja prolazi
+   proveru, pa MFA ostaje isključen bez greške. Lista mora biti niz; u env promenljivama je to
+   `Identity__Mfa__RequiredForRoles__0=Administrator`, `Identity__Mfa__RequiredForRoles__1=Teacher`.
+   Lista se čita i proverava jednom, pri startu (`IOptions<MfaPolicyOptions>`), pa izmena traži restart API-ja.
 3. **Prazna ili nepostojeća lista** znači da nijedna uloga ne mora MFA. Lista je zasad samo u
    `appsettings.Development.json`; za druga okruženja mora se zadati posebno.
 4. **Prijava.** Sesija je `MfaPending` ako korisnik ima uključen MFA ili ako njegova uloga traži MFA.
@@ -36,7 +39,9 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 
 - Slabost odluke 1: do isteka sesije korisnik je privilegovan bez MFA. Kasnije poboljšanje: opoziv sesija
   pri promeni uloge.
-- Slabost odluke 3: lista koja nedostaje isključuje zahtev bez upozorenja.
+- Slabost odluke 3: lista koja nedostaje isključuje zahtev bez upozorenja. Isto se dešava kad je lista
+  pogrešno zapisana (jedna vrednost, pogrešan ključ); provera „lista nije zadata“ u US-32 treba da
+  uhvati i te slučajeve.
 - OIDC prijava posle uspeha radi preusmeravanje, pa klijent `mfaEnrollmentRequired` ne dobija u telu odgovora
   kao kod prijave lozinkom; ekran za taj tok je posao frontenda.
 - Uključivanje sa samo lozinkom je rizik prvog uključivanja (ukradena lozinka nalogu bez MFA); ograničen je
@@ -63,4 +68,5 @@ Testovi:
 - `MfaEnrollmentIntegrationTests.EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri`
 - `MfaEnrollmentIntegrationTests.Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession`: ceo tok kroz
   pravu prijavu i pravu konfiguraciju (prijava, uključivanje, potvrda, kod, `Active`)
-- `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na pet zaštićenih adresa
+- `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na četiri zaštićene adrese i na admin adresi (nalog `Administrator`);
+  pozitivna kontrola: `Active` sesija na istim adresama ne dobija `401`
