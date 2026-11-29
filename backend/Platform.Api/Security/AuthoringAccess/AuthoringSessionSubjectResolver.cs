@@ -2,7 +2,7 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Interfaces.Identity;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Api.Security.AuthoringAccess;
 
 public sealed class AuthoringSessionSubjectResolver(IIdentityContext identityContext) : IRequestSubjectResolver
 {

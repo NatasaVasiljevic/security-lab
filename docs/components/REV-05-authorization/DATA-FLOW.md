@@ -137,7 +137,7 @@ prava; migracije i administrativno odrzavanje su odvojeni od web zahtjeva.
 
 ```mermaid
 flowchart LR
-  E3["E3 Identity potrosac: ugovor za otkljucavanje"]
+  E3["E3 Identity UnlockAccount: provjera dozvole"]
   subgraph POLICY["Serverska autorizacija — implementirani dio ovog zadatka"]
     P7(("P7 IAccessDecision: account.unlock"))
     P8(("P8 RevisionActionPolicy / RevisionPermissions"))
@@ -154,10 +154,14 @@ flowchart LR
 `account.unlock` je sistemska akcija, bez revizije ili kursa kao resursa.
 Implementirani su registracija i politika koja koristi `IAdminDirectory`.
 Odbijanje ove poznate akcije je obuhvaceno centralnim Access audit tokom iz P4
-kada potrosac pozove zajednicki Access tok. Ovdje nije prikazana izvrsena HTTP
-operacija otkljucavanja: trenutno nije povezana takva ruta sa ovom politikom.
-Postojanje ciljnog naloga, promjena lockout brojaca i audit uspjesnog otkljucavanja
-ostaju odgovornost Identity potrosaca. Ovo nije tvrdnja da je cijeli IDN-05 zavrsen.
+kada potrosac pozove zajednicki Access tok. Dijagram iznad prikazuje samo granicu
+politike. Ruta POST /api/admin/accounts/{id}/unlock sada postoji i deklarise
+RequireAccess(account.unlock). Poslije Access odluke UnlockAccount dodatno
+provjerava administratora i zabranu samootkljucavanja, zakljucava ciljni red i
+uklanja blokadu lozinke. account.unlocked sa lockoutKind=password zapisuje se kroz
+ITransactionalAuditWriter u istoj transakciji; bez Recorded nema commit-a.
+Ne-administrator se kroz HTTP odbija prije handlera i dobija centralni
+access.denied. MFA blokada i HTTP MFA limiter ostaju otvoreni u #270.
 
 ## IDN-05: audit postojece prijave i IP ogranicenja
 

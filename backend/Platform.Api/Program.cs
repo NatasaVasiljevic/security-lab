@@ -56,6 +56,8 @@ using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
 
+using Platform.Api.Security.AuthoringAccess;
+
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 
