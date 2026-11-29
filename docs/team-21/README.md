@@ -97,6 +97,37 @@ You need the .NET 10 SDK, Node 22.12+ and Docker.
 
 Without the connection string the api still starts. Only our endpoints fail.
 
+
+## Isolated PostgreSQL tests
+
+Run from the repository root with the .NET 10 SDK, Windows PowerShell 5.1, and local Docker Desktop configured for Linux containers. The runner requires Windows 10 or newer for Job Object containment. PowerShell 7.4+ on Windows still needs end-to-end verification. The runner exits before starting Docker or .NET on Ubuntu until equivalent process containment is implemented and verified. Docker pulls the public `postgres:17-alpine` image if it is missing. The runner checks the effective Docker endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
+
+```powershell
+./scripts/test-team21-postgres.ps1
+./scripts/test-team21-postgres.ps1 -Profile Course
+./scripts/test-team21-postgres.ps1 -Profile Identity
+./scripts/test-team21-postgres.ps1 -NoBuild
+$sdk = Join-Path $env:LOCALAPPDATA 'SecurityLab-tools/dotnet-10.0.404/dotnet.exe'
+./scripts/test-team21-postgres.ps1 -DotnetPath $sdk -NoBuild -TestTimeoutSeconds 180
+```
+
+The default builds the Team 21 test project in Release and runs both profiles. Use `-NoBuild` only after a successful Release build from the same checkout. Each profile has a 180-second test timeout by default, configurable from 1 to 1800 seconds. Docker calls, readiness, discovery and the optional build also have time limits. The runner expects the baseline's file-based host configuration. An `appsettings.json` or `appsettings.Testing.json` in a checked host startup directory requires an isolation review before the runner can proceed.
+
+| Profile | Test child process variable | Disposable database and role |
+|---|---|---|
+| Course | `TEAM21_ACC_TEST_POSTGRES` | `team21_course` and `team21_course_owner` |
+| Identity | `TEAM21_IDENTITY_TEST_POSTGRES` | `team21_identity` and `team21_identity_owner` |
+
+Each invocation creates one labelled container with tmpfs storage and a dynamically assigned IPv4 loopback port. The separate roles own their respective databases without `SUPERUSER`, `CREATEDB` or `CREATEROLE`. The bootstrap role provisions the container's databases. Each profile runs in a separate process in `Testing` with only its own generated test connection. The runner leaves the caller's environment intact and excludes inherited database settings and Development user secrets from test startup.
+
+A successful run requires a clean process exit and a fresh TRX with the expected fixture, distinct passing case names and no skips. Changes to the PostgreSQL discovery inventory require updating the runner expectations. Sanitized reports go to `TestResults/team21-postgres-<run-id>/`. A failure returns a nonzero exit code and reports the stage or validation failure. Raw test output and TRX can contain secrets. The runner discards process output and deletes the private scratch directory outside the checkout during cleanup.
+
+Each native child starts in a private Windows Job Object. The runner terminates and verifies any remaining job members, including descendants that outlive the direct child. A failure to launch with containment or verify cleanup is a runner failure. Processes outside the job, machine failures and abrupt termination are outside this verification.
+
+The runner removes its container after checking the full ID and `org.securitylab.team21.pg-run` label. After a hard stop, use the same verified local Docker endpoint. Inspect the reported ID, or the reported unique name if creation was interrupted, using `docker inspect --type container --format '{{.Id}} {{json .Config.Labels}}' <id-or-name>`. Once both the full ID and ownership label match the run, use `docker rm --force --volumes <full-id>`. Remove any leftover private scratch directory for that exact run under `%LOCALAPPDATA%\Temp`.
+
+The M2-02 Groups fixture is outside this baseline. It uses `TEAM21_ACC_TEST_POSTGRES` as a maintenance connection and needs a separate non-superuser `CREATEDB` role to create and drop its per-case databases. Enable it only after coordinated integration, with its own child-process profile and evidence gate. The Course and Identity runner is available locally. GitHub Actions integration is pending review.
+
 ## Calling our endpoints in Development
 
 Platform.Api now authenticates Team 21 requests through the existing IDN session cookie, `SecurityLab.Session`. The host replaces our temporary actor with `SessionCurrentActor`, which reads the validated `IIdentityContext`. `X-Test-User`, `X-Stub-User` and other identity headers do not sign a caller in or override the session user, including in Development.
