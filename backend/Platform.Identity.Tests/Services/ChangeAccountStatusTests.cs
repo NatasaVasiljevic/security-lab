@@ -8,6 +8,8 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Accounts;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Identity.Tests.Services;
 

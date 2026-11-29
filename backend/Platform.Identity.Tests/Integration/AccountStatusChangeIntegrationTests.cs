@@ -21,6 +21,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Platform.Identity.Exceptions.Sessions;
 
 namespace Platform.Identity.Tests.Integration;
 

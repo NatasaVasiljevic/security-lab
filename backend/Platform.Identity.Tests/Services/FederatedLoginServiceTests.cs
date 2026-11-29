@@ -11,6 +11,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
+using Platform.Identity.Exceptions.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 

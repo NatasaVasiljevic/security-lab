@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Audit.Contracts;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Services.Identity;
 

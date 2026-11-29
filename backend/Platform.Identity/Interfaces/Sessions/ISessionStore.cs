@@ -1,7 +1,7 @@
 ﻿using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Sessions;
 
 public interface ISessionStore
 {

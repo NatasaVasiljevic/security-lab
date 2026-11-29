@@ -14,6 +14,7 @@ using Platform.Identity.Models;
 using Platform.Identity.Entities;
 using Platform.Identity.Services;
 using Platform.Audit.Contracts;
+using Platform.Identity.Exceptions.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 

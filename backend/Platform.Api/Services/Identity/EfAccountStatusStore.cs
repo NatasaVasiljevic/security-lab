@@ -5,6 +5,7 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Services.Identity;
 

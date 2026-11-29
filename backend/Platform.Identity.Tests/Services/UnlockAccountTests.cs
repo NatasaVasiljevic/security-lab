@@ -9,6 +9,7 @@ using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Identity.Tests.Services;
 

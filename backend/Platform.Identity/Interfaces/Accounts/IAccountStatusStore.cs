@@ -2,7 +2,7 @@ using System.Data.Common;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Accounts;
 
 /// <summary>
 /// IDN-03 / ADM-02: the single place where an account status is written. It is the same PostgreSQL

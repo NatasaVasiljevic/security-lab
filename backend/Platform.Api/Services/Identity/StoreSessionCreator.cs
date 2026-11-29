@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;

@@ -6,7 +6,8 @@ using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 
