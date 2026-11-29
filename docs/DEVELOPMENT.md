@@ -156,7 +156,7 @@ The user that runs the API needs read and write rights on `KeysPath`, for exampl
 
 ## Session timeouts (US-14)
 
-Every session has an absolute lifetime and an inactivity timeout, both checked on the server clock. A session that is past either one gets `401 session_invalid` on its next request; a session past its inactivity timeout is also revoked. An `MfaPending` session (password accepted, TOTP code not yet given) has its own, shorter inactivity timeout.
+Every session has an absolute lifetime and an inactivity timeout, both checked on the server clock. A session that is past either one gets `401 session_invalid` on its next request; a session past its inactivity timeout that has not yet reached its absolute lifetime is also revoked. An `MfaPending` session (password accepted, TOTP code not yet given) has its own, shorter inactivity timeout.
 
 | Setting | Environment variable | Default | Meaning |
 |---|---|---|---|

@@ -26,7 +26,7 @@ curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: applicat
 2. The verifier trims and lower-cases the e-mail, reads `identity.accounts` and checks the password with BCrypt (`IPasswordHasher`, work factor 12, SHA-384 pre-hash so long passwords are not cut at 72 bytes). The hash check also runs for unknown e-mails (dummy hash), so timing does not show which e-mails exist.
 3. Only an `Active` account gets a session. Blocked and archived accounts get the same `401` as a wrong password; the real reason is only in the audit event.
 4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time (session fixation protection). The level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active`. `StoreSessionCreator` stores it through `ISessionStore` in `identity.sessions`; its absolute lifetime comes from `Session:AbsoluteLifetimeMinutes` for `Active` sessions and `Session:MfaPendingTimeoutMinutes` for `MfaPending` sessions.
-5. `IdentityAuditProducer` writes `auth.login` with the server correlation id and an outcome/reason code. It never contains the e-mail, password, hash or token. If the success record cannot be written, the new session is revoked and the answer is `503`.
+5. An audit event `auth.login` is written to the Audit module through `IdentityAuditProducer` (Success, or Failure with a `reasonCode` such as `invalid_credentials`, `account_locked`, `account_blocked`), with the server correlation id. It never contains the e-mail, password, hash or token. If the success record cannot be written, the new session is revoked and the answer is `503`.
 
 ## Database
 

@@ -88,10 +88,8 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 
 ## Security requirements
 
-
-
 * Server-side access checks: `IAccountAdministrationDecision` runs inside the use-case, not only in the controller (ACC-05, SEC-01).
-* Session check on every request (SEC-03): `SessionManager.ValidateAsync` refuses a revoked, expired, or inactive session and also a session whose account is not `ACTIVE`. Inactivity uses the configured 45-minute activity timeout or 5-minute MFA-pending timeout. A concurrent revocation is treated as invalidation, so the request still receives `401 session_invalid` rather than a concurrency exception becoming `500`. This is defense in depth only: it is not enough alone, because a session stored behind the revocation would work again after reactivation.
+* Session check on every request (SEC-03): `SessionManager.ValidateAsync` refuses a revoked, expired, or inactive session and also a session whose account is not `ACTIVE`. Inactivity uses the configured activity timeout (45 minutes by default) or MFA-pending timeout (5 minutes by default). A concurrent revocation is treated as invalidation, so the request still receives `401 session_invalid` rather than a concurrency exception becoming `500`. This is defense in depth only: it is not enough alone, because a session stored behind the revocation would work again after reactivation.
 * Session issuing (SEC-03): `ISessionStore.CreateForActiveAccountAsync` locks the account row with `SELECT ... FOR SHARE` in the same transaction that stores the session. A login that passed its status check before a block either waits for the block and stores nothing (`AccountNotActiveException`, login answers like any refused login), or commits first and is then revoked by the block. No token can outlive a block, so reactivation never revives one.
 * The status is accepted only by name (`ACTIVE`, `BLOCKED`, `ARCHIVED`, any letter case). Numbers such as `1` or `99` are rejected.
 * Audit record (AUD-01, AUD-03): actor, event type, resource, time, outcome and correlation ID, details only `oldStatus`/`newStatus` or a `reasonCode`. No free text, tokens, cookies or session ids. The `reason` field of the request body is accepted for compatibility but **not stored**, because the Audit contract allows no free text.

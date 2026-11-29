@@ -10,18 +10,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Platform.Api.Enums.Identity;
-using Platform.Identity.Options.Sessions;
-using Platform.Api.Services.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Entities;
-using Platform.Identity.Enums;
-using Platform.Identity.Persistence;
-using Platform.Identity.Services;
 using Platform.Identity.Tests.Helpers;
-using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
 
 namespace Platform.Identity.Tests.Integration.Audit;
