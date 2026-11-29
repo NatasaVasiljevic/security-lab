@@ -88,7 +88,8 @@ public abstract class MfaServiceTestBase
         new(_credentials.Object, _sessions.Object,
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
-            _clock.Object, _protector, Options.Create(lockout), _verifier.Object, NullLogger<MfaService>.Instance);
+            _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout), _verifier.Object,
+            NullLogger<MfaService>.Instance);
 
     protected void SetupPasswordCheck(CredentialResult result) =>
         _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
