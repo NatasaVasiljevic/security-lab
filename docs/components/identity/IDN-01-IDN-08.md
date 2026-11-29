@@ -205,7 +205,7 @@ Demonstracija veza je u odeljku 4: posle OIDC prijave `/api/auth/me` (IDN-02) vr
 
 - **Dva skladišta naloga.** IDN-01 upisuje naloge u `identity.AspNetUsers` (ASP.NET Identity, `AccountDbContext`). Prijava (IDN-02), statusi (IDN-03) i IDN-08 rade nad `identity.accounts` (`PlatformIdentityDbContext`). Nalog napravljen kroz admin formu zato još ne može da se prijavi ni da se poveže preko OIDC-a; demonstracija IDN-08 koristi razvojne naloge iz `identity.accounts`. Plan: prebaciti `AccountRegistrationService` na `identity.accounts` (`UserAccount` + `IPasswordHasher`), uz dogovor sa timom za IDN-02.
 - **Administratori za IDN-01** se zadaju u konfiguraciji (`Identity:AdminAccountIds`), ne preko uloge naloga.
-- **MFA (IDN-06):** kada postane obavezan za privilegovane naloge, federativna prijava mora da primeni istu politiku. Trenutno OIDC prijava daje sesiju nivoa `Active`, kao i prijava lozinkom.
+- **MFA (IDN-06, US-19):** OIDC prijava primenjuje istu politiku kao prijava lozinkom: sesija je `MfaPending` kada nalog ima uključen MFA ili njegova uloga traži MFA (`Identity:Mfa:RequiredForRoles`), inače `Active`. Ako se MFA stanje ne može pročitati, sesija se ne pravi. OIDC odgovor je preusmeravanje, pa klijent polje `mfaEnrollmentRequired` ne dobija; ekran za taj tok je posao frontenda.
 - **IdP:** podržan je jedan IdP iz konfiguracije. Keycloak služi samo za lokalni razvoj; za produkciju je potreban HTTPS `Authority` i `PublicOrigin` (proverava se pri startu).
 - **Povezivanje naloga** radi samo automatski pri prvoj prijavi. Ručno povezivanje ili raskidanje veze iz korisničkog interfejsa nije implementirano.
 

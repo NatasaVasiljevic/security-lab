@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
@@ -34,6 +35,7 @@ public abstract class MfaServiceTestBase
     protected Session _newActiveSession = null!;
     protected ITotpSecretProtector _protector = null!;
     protected Mock<ICredentialVerifier> _verifier = null!;
+    protected Mock<IMfaPolicy> _mfaPolicy = null!;
     protected MfaService _service = null!;
 
     protected sealed record AuditWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction);
@@ -75,12 +77,13 @@ public abstract class MfaServiceTestBase
         _credentials.Setup(store => store.GetEmailAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync(Email);
         // IDN-06 (#252): by default the step-up password is correct for the session's account.
         _verifier = new Mock<ICredentialVerifier>(MockBehavior.Strict);
-        SetupPasswordCheck(new CredentialResult(true, UserId, AccountStatus.Active));
+        SetupPasswordCheck(new CredentialResult(true, AccountRole.Student, UserId, AccountStatus.Active));
         _auditWrites = [];
         _trustedAudit = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
         _transactionalAudit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
         SetupAuditResults();
         _protector = new DataProtectionTotpSecretProtector(new EphemeralDataProtectionProvider());
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _service = CreateService(new MfaLockoutOptions());
     }
 
@@ -89,7 +92,7 @@ public abstract class MfaServiceTestBase
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
             _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout), _verifier.Object,
-            NullLogger<MfaService>.Instance);
+            NullLogger<MfaService>.Instance, _mfaPolicy.Object);
 
     protected void SetupPasswordCheck(CredentialResult result) =>
         _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))

@@ -11,11 +11,11 @@
 - Processes and user scenarios:
   - A user logs in with e-mail and password and receives a server-side session in `identity.sessions` (IDN-02, implemented).
   - Every protected request is checked against the session store by `SessionCheckMiddleware`; logout and revocation take effect on the next request (IDN-02, UC-05, implemented).
-  - A user with MFA enabled receives a `MfaPending` session first, replaced by a new `Active` session with a new token only after a valid TOTP code (IDN-11), and enrolls an authenticator by QR code from an `Active` session (IDN-06, US-17 and US-18, implemented). Mandatory MFA for selected groups (US-19) is not implemented: MFA is opt-in.
+  - A user with MFA enabled receives a `MfaPending` session first, replaced by a new `Active` session with a new token only after a valid TOTP code (IDN-11), and enrolls an authenticator by QR code from an `Active` session (IDN-06, US-17 and US-18, implemented). A role listed in `Identity:Mfa:RequiredForRoles` (US-19, implemented) gets a `MfaPending` session at login even without MFA and enrolls through `POST /api/auth/mfa/enroll/required` from that session.
   - In Development only, the API applies the identity migrations and seeds four known accounts (US-09, implemented).
   - Every state-changing request that carries the session cookie, and every login, must carry a valid CSRF token (US-15, SEC-03, implemented).
 - Contracts with other modules:
-  - Provided: `IIdentityContext` (implemented by `SessionIdentityContext`), `ISessionManager` (implemented by `SessionManager`), `IMfaPolicy` (proposed, US-19).
+  - Provided: `IIdentityContext` (implemented by `SessionIdentityContext`), `ISessionManager` (implemented by `SessionManager`), `IMfaPolicy` (implemented by `RoleMfaPolicy`, US-19).
   - Used: the Audit module contract (AUD-01) through `IdentityAuditProducer` (`ITrustedAuditWriter`, `ITransactionalAuditWriter`), account status from IDN-03, per-account lockout from IDN-05 (inside `CredentialVerifier`), ACC-05 actions for every endpoint.
 - Implementation status: see [Implementation status](#implementation-status). P1 to P7 are implemented.
 
@@ -229,7 +229,7 @@ These are the places where the code and the intended single data model differ. T
 
 Present in the repository now:
 
-- Contracts: `IIdentityContext` (`CallerIdentity`), `ISessionManager`, `IAccountAdministrationDecision`, `AuthenticationLevel` (`None`, `MfaPending`, `Active`). Audit through the Audit module contract (`IdentityAuditProducer`); the old Identity `IAuditWriter` / `LoggerAuditWriter` is removed.
+- Contracts: `IIdentityContext` (`CallerIdentity`), `ISessionManager`, `IAccountAdministrationDecision`, `AuthLevel` (`MfaPending`, `Active`, from `Platform.Identity.Enums`). Audit through the Audit module contract (`IdentityAuditProducer`); the old Identity `IAuditWriter` / `LoggerAuditWriter` is removed.
 - Identity module: `backend/Platform.Identity` with `PlatformIdentityDbContext` (`identity.accounts`, `identity.sessions`, `identity.mfa_credentials`), `AddIdentityModule(configuration)`, BCrypt `IPasswordHasher`, `ICredentialVerifier`, `ISessionStore`, `IMfaCredentialsStore`, migrations `InitialIdentity`, `AddAccountPasswordHash`, `AddSessions`, `AddAccountRole` and the MFA credentials migration.
 - US-17 and US-18 MFA: `POST /api/auth/mfa/enroll`, `.../enroll/confirm`, `.../verify` (`MfaService`). Details in [`IDN-02_TOTP_MFA.md`](./IDN-02_TOTP_MFA.md).
 - US-04 login: `POST /api/auth/login` (`AuthController`, `LoginService`), cookie `SecurityLab.Session`. Details in [`IDN-02_LOGIN.md`](./IDN-02_LOGIN.md).
@@ -241,9 +241,7 @@ Present in the repository now:
 - Frontend: `frontend/src/auth/authApi.ts` calls `/api/auth/me`, `/api/auth/login` and `/api/auth/logout`, `frontend/src/api/accounts.ts` calls `POST /api/admin/accounts`.
 - The unused `StubIdentityContext` and `AnonymousIdentityContext` and the old `StoreSessionManager` stub have been deleted.
 
-Planned (this DFD describes them, but the code does not exist yet): mandatory MFA for selected groups (`IMfaPolicy`, US-19).
-
-Open decisions that can change this diagram (to confirm with the assistant): which groups have mandatory MFA, when D5 is merged into D1.
+Open decisions that can change this diagram (to confirm with the assistant): when D5 is merged into D1.
 
 ## Evidence of work
 

@@ -60,7 +60,8 @@ public sealed class LoginServiceSourceAddressTests
             sessionManager.Object,
             _mfaCredentials.Object,
             new IdentityAuditProducer(
-                writer.Object, transactionalWriter.Object, NullLogger<IdentityAuditProducer>.Instance));
+                writer.Object, transactionalWriter.Object, NullLogger<IdentityAuditProducer>.Instance),
+            new Mock<IMfaPolicy>().Object);
     }
 
     [Test]
@@ -175,10 +176,10 @@ public sealed class LoginServiceSourceAddressTests
 
     private void SetupActiveAccountWithSession()
     {
-        SetupCredentials(new CredentialResult(true, UserId, AccountStatus.Active));
+        SetupCredentials(new CredentialResult(true, AccountRole.Student, UserId, AccountStatus.Active));
         _mfaCredentials.Setup(m => m.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
-        _sessions.Setup(s => s.CreateAsync(UserId, AuthenticationLevel.Active, It.IsAny<CancellationToken>()))
+        _sessions.Setup(s => s.CreateAsync(UserId, AuthLevel.Active, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new IssuedSession(
                 "synthetic-session-token", Guid.Parse("bbbbbbbb-0000-4000-8000-000000000001"), Now.AddHours(8)));
     }
