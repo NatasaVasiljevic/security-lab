@@ -101,6 +101,11 @@ Mogući API ishodi:
 | neautorizovana sesija | 401 | `invalid_mfa` |
 | problem persistence-a | 503 | `mfa_unavailable` |
 
+Napomena za enrollment ekran (US-20): `useAuth().request` u frontend-u na svaki `401` odjavljuje korisnika. Na ovoj
+ruti to ne sme da važi za `401` sa `code: "invalid_mfa"`: ekran ga prikazuje kao „pogrešna lozinka“ i korisnik
+ostaje prijavljen, jer sesija na serveru i dalje važi. Sesiju koja ne postoji ili je istekla odbija
+`SessionCheckMiddleware` pre handler-a, sa `401` i `code: "session_invalid"`; samo taj kod znači odjavu.
+
 ## 4. Potvrda enrollment-a
 
 ```http
