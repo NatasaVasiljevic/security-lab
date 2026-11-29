@@ -13,13 +13,15 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
     private readonly OwnershipScopeGuard ownershipGuard;
     private readonly RuleSet<EvaluationSnapshot>? rules;
     private readonly string action;
+    private readonly bool requiresRules;
 
     public ContextualAccessPolicy(
         string action,
         IAccessPolicy rolePolicy,
         IEvaluationSnapshotLoader snapshotLoader,
         OwnershipScopeGuard ownershipGuard,
-        RuleSet<EvaluationSnapshot>? rules)
+        RuleSet<EvaluationSnapshot>? rules,
+        bool requiresRules = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
         ArgumentNullException.ThrowIfNull(rolePolicy);
@@ -31,6 +33,7 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         this.snapshotLoader = snapshotLoader;
         this.ownershipGuard = ownershipGuard;
         this.rules = rules;
+        this.requiresRules = requiresRules;
 
         if (rules is not null)
         {
@@ -41,6 +44,8 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
     public string Id => $"contextual.{rolePolicy.Id}";
 
     public string Version => "v1";
+
+    internal bool HasContextualRules => rules is not null;
 
     public async ValueTask<bool> EvaluateAsync(
         AccessRequest request,
@@ -91,7 +96,9 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         
         if (rules is null)
         {
-            return guardResult;
+            return requiresRules
+                ? Deny(AccessDenialReason.PolicyError)
+                : guardResult;
         }
 
         // G8: contextual pravila.

@@ -1,8 +1,11 @@
 using Platform.Access.Application.Services;
 using Platform.Access.Application.Snapshots;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Access.Infrastructure.Policies;
+using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests.Snapshots;
@@ -74,6 +77,44 @@ public class EvaluationSnapshotLoaderTests
         Assert.That(snapshot.Grants.Count, Is.EqualTo(1));
         Assert.That(snapshot.Grants[0], Is.EqualTo(grant));
         Assert.That(snapshot.Now, Is.EqualTo(Start));
+    }
+
+    [Test]
+    public async Task ACC08_Load_FreezesDelegatedActionsBeforeTheDecisionUsesMembership()
+    {
+        var delegated = new HashSet<string>(StringComparer.Ordinal)
+        {
+            AccessActions.AttemptReview.Id
+        };
+        var sourceMembership = new CourseMembership(
+            Account,
+            Course,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            delegated);
+        var loadedMembership = new FakeMembershipReader(
+            (_, _, _) => ValueTask.FromResult<CourseMembership?>(sourceMembership));
+        var snapshot = await Loader(
+                loadedMembership,
+                resolver: ResolverReturning(Descriptor()))
+            .LoadAsync(Request(action: AccessActions.AttemptReview.Id), CancellationToken.None);
+
+        delegated.Clear();
+        delegated.Add(AccessActions.AttemptSubmit.Id);
+
+        var resources = new InMemoryResourceDescriptorResolver();
+        var resource = new ResourceRef("attempt", "att-1");
+        resources.SetCourse(resource, Course);
+        var membershipFromSnapshot = new FakeMembershipReader(
+            (_, _, _) => ValueTask.FromResult(snapshot.Membership));
+        var definition = CourseRolePolicies.All.Single(
+            item => item.Action.Id == AccessActions.AttemptReview.Id);
+        var policy = new CourseRoleAccessPolicy(definition, membershipFromSnapshot, resources);
+        var request = Request(action: AccessActions.AttemptReview.Id);
+
+        Assert.That(snapshot.Membership!.DelegatedActions, Does.Contain(AccessActions.AttemptReview.Id));
+        Assert.That(snapshot.Membership.DelegatedActions, Does.Not.Contain(AccessActions.AttemptSubmit.Id));
+        Assert.That(await policy.EvaluateAsync(request), Is.True);
     }
 
     [Test]

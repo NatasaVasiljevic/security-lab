@@ -1,20 +1,27 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Antiforgery;
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.AspNet;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Api.Interfaces.Identity;
+using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Access.Development;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Development;
+using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
 
 namespace Platform.Access.Tests;
 
@@ -22,6 +29,34 @@ namespace Platform.Access.Tests;
 [Property("RequirementId", "ACC-08")]
 public sealed class Acc08DevelopmentEndpointTests
 {
+    private sealed class ValidSessionManager : ISessionManager
+    {
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromResult(0);
+
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromResult(false);
+
+        public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
+            Task.FromResult<ValidateSession?>(
+                new ValidateSession(Guid.NewGuid(), Guid.NewGuid(), AuthLevel.Active));
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SessionInfo>>(Array.Empty<SessionInfo>());
+    }
+
+    private sealed class TestAntiforgery : IAntiforgery
+    {
+        public AntiforgeryTokenSet GetAndStoreTokens(HttpContext httpContext) => Tokens();
+        public AntiforgeryTokenSet GetTokens(HttpContext httpContext) => Tokens();
+        public Task<bool> IsRequestValidAsync(HttpContext httpContext) => Task.FromResult(true);
+        public Task ValidateRequestAsync(HttpContext httpContext) => Task.CompletedTask;
+        public void SetCookieTokenAndHeader(HttpContext httpContext) { }
+
+        private static AntiforgeryTokenSet Tokens() =>
+            new("test-cookie", "test-request", "__RequestVerificationToken", "X-CSRF-TOKEN");
+    }
+
     private sealed class InnerSubjectProvider : IAccessSubjectProvider
     {
         public SubjectRef? Subject { get; init; }
@@ -165,6 +200,32 @@ public sealed class Acc08DevelopmentEndpointTests
                     {
                         [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
                     }));
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ISessionManager>();
+                    services.AddSingleton<ISessionManager, ValidSessionManager>();
+                    services.RemoveAll<IAntiforgery>();
+                    services.AddSingleton<IAntiforgery, TestAntiforgery>();
+                    services.RemoveAll<IAccessSubjectProvider>();
+                    services.AddSingleton<IAccessSubjectProvider>(
+                        new Acc08DevelopmentSubjectProvider(new InnerSubjectProvider()));
+
+                    var memberships = new InMemoryMembershipReader();
+                    var resources = new InMemoryResourceDescriptorResolver();
+                    AccessDevelopmentSeed.Populate(memberships, resources);
+
+                    services.RemoveAll<IMembershipReader>();
+                    services.AddSingleton<IMembershipReader>(memberships);
+                    services.RemoveAll<IResourceDescriptorResolver>();
+                    services.AddSingleton<IResourceDescriptorResolver>(resources);
+                    services.RemoveAll<IResourceOwnershipResolver>();
+                    services.AddSingleton<IResourceOwnershipResolver>(resources);
+                    services.RemoveAll<IResourceAttributeResolver>();
+                    foreach (var resolver in AccessDevelopmentSeed.CreateAttributeResolvers())
+                    {
+                        services.AddSingleton<IResourceAttributeResolver>(resolver);
+                    }
+                });
             });
         Assert.That(
             factory.Services.GetRequiredService<IMembershipReader>(),
@@ -173,6 +234,7 @@ public sealed class Acc08DevelopmentEndpointTests
             factory.Services.GetRequiredService<IResourceDescriptorResolver>(),
             Is.InstanceOf<InMemoryResourceDescriptorResolver>());
         using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}=test-session");
 
         var ownAttempt = await client.GetAsync(
             "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a1");
@@ -187,15 +249,15 @@ public sealed class Acc08DevelopmentEndpointTests
         Assert.That(formerStudent.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var ownCourseTeacher = await client.GetAsync(
-            "/api/acc08-demo/teacher-a/attempts/20000000-0000-0000-0000-0000000000a1/course");
+            "/api/acc08-demo/teacher-a/attempts/20000000-0000-0000-0000-0000000000a3/course");
         Assert.That(ownCourseTeacher.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var otherCourseTeacher = await client.GetAsync(
-            "/api/acc08-demo/teacher-b/attempts/20000000-0000-0000-0000-0000000000a1/course");
+            "/api/acc08-demo/teacher-b/attempts/20000000-0000-0000-0000-0000000000a3/course");
         Assert.That(otherCourseTeacher.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var delegatedReview = await client.GetAsync(
-            "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/review");
+            "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a3/review");
         Assert.That(delegatedReview.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var undelegatedSubmit = await client.PostAsync(

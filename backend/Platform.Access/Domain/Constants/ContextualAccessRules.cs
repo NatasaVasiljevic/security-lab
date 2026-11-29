@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Platform.Access.Application.Rules;
 using Platform.Access.Domain.Models;
 
@@ -5,6 +6,15 @@ namespace Platform.Access.Domain.Constants;
 
 public static class ContextualAccessRules
 {
+    public static IReadOnlySet<string> RequiredActions { get; } =
+        new[]
+        {
+            AccessActions.AttemptCreate.Id,
+            AccessActions.AttemptSubmit.Id,
+            AccessActions.AttemptReadCourse.Id,
+            AccessActions.AttemptReview.Id
+        }.ToFrozenSet(StringComparer.Ordinal);
+
     public static IReadOnlyDictionary<string, RuleSet<EvaluationSnapshot>> Create()
     {
         return new Dictionary<string, RuleSet<EvaluationSnapshot>>(
@@ -16,20 +26,31 @@ public static class ContextualAccessRules
                 [
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.assignment-active",
-                        SnapshotConditions.AttrEquals("AssignmentActive", true)),
+                        SnapshotConditions.StatusIn(
+                            ResourceAttributeKeys.AssignmentStatuses.Active)),
+
+                    new Rule<EvaluationSnapshot>(
+                        "rule.attempt.create.available",
+                        SnapshotConditions.AttrEquals(
+                            ResourceAttributeKeys.Availability,
+                            ResourceAttributeKeys.AssignmentAvailabilities.Available)),
 
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.deadline",
-                        SnapshotConditions.NowBefore("Deadline")),
+                        SnapshotConditions.NowBefore(ResourceAttributeKeys.DueAtUtc)),
 
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.attempts-remaining",
-                        SnapshotConditions.LessThan("AttemptsUsed", "MaxAttempts"))
+                        SnapshotConditions.LessThan(
+                            ResourceAttributeKeys.AttemptsUsed,
+                            ResourceAttributeKeys.MaxAttempts))
                 ],
                 [
                     new Rule<EvaluationSnapshot>(
                         "rule.attempt.create.course-not-archived",
-                        SnapshotConditions.AttrEquals("CourseArchived", true))
+                        SnapshotConditions.AttrEquals(
+                            ResourceAttributeKeys.CourseStatus,
+                            ResourceAttributeKeys.CourseStatuses.Archived))
                 ]),
 
             // attempt.submit:

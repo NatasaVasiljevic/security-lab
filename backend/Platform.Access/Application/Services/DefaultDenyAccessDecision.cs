@@ -42,22 +42,24 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         var correlationId = NormalizeCorrelationId(request?.CorrelationId);
         request ??= new AccessRequest(null, string.Empty, null, correlationId);
 
-        AccessDecision decision;
+        EvaluationResult evaluation;
         try
         {
-            decision = await EvaluateAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+            evaluation = await EvaluateAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             this.logger.LogError(exception, "Authorization evaluation failed; access denied. CorrelationId: {CorrelationId}", correlationId);
-            decision = AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
+            evaluation = new(
+                AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId),
+                null);
         }
 
-        await TryAuditAsync(request, decision).ConfigureAwait(false);
-        return decision;
+        await TryAuditAsync(request, evaluation.Decision, evaluation.Trace).ConfigureAwait(false);
+        return evaluation.Decision;
     }
 
-    private async ValueTask<AccessDecision> EvaluateAsync(
+    private async ValueTask<EvaluationResult> EvaluateAsync(
         AccessRequest request,
         string correlationId,
         CancellationToken cancellationToken)
@@ -66,7 +68,7 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
 
         if (!actionCatalog.TryGet(request.Action, out var definition) || definition is null)
         {
-            return AccessDecision.Deny(AccessDenialReason.UnknownAction, correlationId);
+            return WithoutTrace(AccessDecision.Deny(AccessDenialReason.UnknownAction, correlationId));
         }
 
         if (!Enum.IsDefined(definition.Scope) ||
@@ -75,32 +77,32 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
              (request.Resource is null ||
               !string.Equals(definition.ResourceType, request.Resource.Type, StringComparison.Ordinal))))
         {
-            return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
+            return WithoutTrace(AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId));
         }
 
         if (definition.Scope != ActionScope.Public)
         {
             if (request.Subject is null)
             {
-                return AccessDecision.Deny(AccessDenialReason.Unauthenticated, correlationId);
+                return WithoutTrace(AccessDecision.Deny(AccessDenialReason.Unauthenticated, correlationId));
             }
 
             if (request.Subject.State != AccountState.Active)
             {
-                return AccessDecision.Deny(AccessDenialReason.AccountNotActive, correlationId);
+                return WithoutTrace(AccessDecision.Deny(AccessDenialReason.AccountNotActive, correlationId));
             }
         }
 
         if (!policyRegistry.TryGet(request.Action, out var policy) || policy is null)
         {
-            return AccessDecision.Deny(AccessDenialReason.NoPolicy, correlationId);
+            return WithoutTrace(AccessDecision.Deny(AccessDenialReason.NoPolicy, correlationId));
         }
 
         var policyId = policy.Id;
         var policyVersion = policy.Version;
         if (string.IsNullOrWhiteSpace(policyId) || string.IsNullOrWhiteSpace(policyVersion))
         {
-            return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
+            return WithoutTrace(AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId));
         }
 
         if (policy is IOutcomeAccessPolicy outcomePolicy)
@@ -115,12 +117,13 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         var permitted = await RunPolicyAsync(
             token => policy.EvaluateAsync(request, token),
             cancellationToken).ConfigureAwait(false);
-        return permitted
+        var decision = permitted
             ? AccessDecision.Allow(policyId, correlationId, policyVersion)
             : AccessDecision.Deny(AccessDenialReason.PolicyDenied, correlationId, policyVersion, policyId);
+        return WithoutTrace(decision);
     }
 
-    private static AccessDecision ToDecision(
+    private static EvaluationResult ToDecision(
         PolicyResult? result,
         string policyId,
         string policyVersion,
@@ -128,30 +131,28 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
     {
         if (result is null || !Enum.IsDefined(result.Outcome))
         {
-            return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId, policyVersion);
+            return new(
+                AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId, policyVersion),
+                result?.Trace);
         }
 
-        switch (result.Outcome)
+        var decision = result.Outcome switch
         {
-            case PolicyOutcome.Permit:
-                return result.Reason == AccessDenialReason.None
-                    ? AccessDecision.Allow(policyId, correlationId, policyVersion)
-                    : AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId, policyVersion);
-
-            case PolicyOutcome.Indeterminate:
-                return AccessDecision.Deny(
+            PolicyOutcome.Permit => result.Reason == AccessDenialReason.None
+                ? AccessDecision.Allow(policyId, correlationId, policyVersion)
+                : AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId, policyVersion),
+            PolicyOutcome.Indeterminate => AccessDecision.Deny(
                     PolicyReason(result.Reason, AccessDenialReason.MissingAttribute),
                     correlationId,
                     policyVersion,
-                    policyId);
-
-            default:
-                return AccessDecision.Deny(
+                    policyId),
+            _ => AccessDecision.Deny(
                     PolicyReason(result.Reason, AccessDenialReason.NotPermitted),
                     correlationId,
                     policyVersion,
-                    policyId);
-        }
+                    policyId)
+        };
+        return new(decision, result.Trace);
     }
 
     private static AccessDenialReason PolicyReason(AccessDenialReason reason, AccessDenialReason fallback) =>
@@ -182,13 +183,18 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         }
     }
 
-    private async Task TryAuditAsync(AccessRequest request, AccessDecision decision)
+    private async Task TryAuditAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace? trace)
     {
         using var timeout = new CancellationTokenSource(options.AuditTimeout);
 
         try
         {
-            var task = auditWriter.WriteAsync(request, decision, timeout.Token).AsTask();
+            var task = trace is null
+                ? auditWriter.WriteAsync(request, decision, timeout.Token).AsTask()
+                : auditWriter.WriteAsync(request, decision, trace, timeout.Token).AsTask();
             ObserveFault(task);
             await task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
@@ -227,4 +233,9 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         var bounded = correlationId[..Math.Min(correlationId.Length, 64)];
         return Regex.Replace(bounded, @"[^\u0021-\u007E]", "_");
     }
+
+    private static EvaluationResult WithoutTrace(AccessDecision decision) =>
+        new(decision, null);
+
+    private sealed record EvaluationResult(AccessDecision Decision, DecisionTrace? Trace);
 }

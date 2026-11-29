@@ -174,6 +174,7 @@ public class DefaultDenyEngineTests
         [
             null,
             new("s", AccountState.Active),
+            new("admin", AccountState.Active, SystemRole.Administrator),
             new("s", AccountState.Blocked),
             new("s", AccountState.Archived),
             new("s", (AccountState)99),
@@ -190,6 +191,22 @@ public class DefaultDenyEngineTests
                     $"{definition.Id} / {subject?.State.ToString() ?? "anonymous"}");
             }
         }
+    }
+
+    [Test]
+    public async Task ACC05_AdministratorCannotUseKnownServiceActionWithoutPolicy()
+    {
+        var fixture = new EngineFixture();
+        var request = AccessRequestBuilder.Default()
+            .WithAction(AccessActions.EvaluationTaskProcess.Id)
+            .WithSubject(new SubjectRef("admin", AccountState.Active, SystemRole.Administrator))
+            .WithResource(null)
+            .Build();
+
+        var decision = await fixture.Engine().DecideAsync(request);
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.NoPolicy));
     }
 
     [Test]

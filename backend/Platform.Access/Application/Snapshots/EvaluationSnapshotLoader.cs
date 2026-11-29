@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
@@ -137,7 +138,17 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
             throw new InvalidOperationException("Membership reader returned a membership for a different account or course.");
         }
 
-        return membership;
+        if (membership is null)
+        {
+            return null;
+        }
+
+        return membership with
+        {
+            DelegatedActions = membership.DelegatedActions is null
+                ? Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)
+                : membership.DelegatedActions.ToFrozenSet(StringComparer.Ordinal)
+        };
     }
 
     private static ResourceDescriptor Freeze(ResourceDescriptor descriptor)

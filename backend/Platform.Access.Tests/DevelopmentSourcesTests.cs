@@ -221,12 +221,13 @@ public sealed class DevelopmentSourcesRegistrationTests
 public sealed class DevelopmentSeedDecisionTests
 {
     private EngineFixture fixture = null!;
+    private InMemoryMembershipReader memberships = null!;
     private InMemoryResourceDescriptorResolver resources = null!;
 
     [SetUp]
     public void SetUp()
     {
-        var memberships = new InMemoryMembershipReader();
+        memberships = new InMemoryMembershipReader();
         resources = new InMemoryResourceDescriptorResolver();
         AccessDevelopmentSeed.Populate(memberships, resources);
 
@@ -345,9 +346,35 @@ public sealed class DevelopmentSeedDecisionTests
     [Test]
     public async Task ACC08_AssistantWithoutDelegatedAction_Deny()
     {
-        var decision = await Decide(AccessDevelopmentSeed.AssistantA, "attempt.review", AccessDevelopmentSeed.AttemptA);
+        memberships.Set(new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseA,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal)));
 
-        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        var denied = await Decide(
+            AccessDevelopmentSeed.AssistantA,
+            AccessActions.AttemptReview.Id,
+            AccessDevelopmentSeed.AttemptA);
+
+        memberships.Set(new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseA,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReview.Id }));
+
+        var allowed = await Decide(
+            AccessDevelopmentSeed.AssistantA,
+            AccessActions.AttemptReview.Id,
+            AccessDevelopmentSeed.AttemptA);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(denied.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(allowed.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        });
     }
 
     [Test]

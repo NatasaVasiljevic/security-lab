@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Infrastructure.Catalog;
 using Platform.Access.Infrastructure.Policies;
 
@@ -20,6 +21,19 @@ internal sealed class AccessConfigurationStartupCheck(
         registry.Freeze();
         actionCatalog.Freeze();
         var uncovered = AccessConfigurationValidator.Validate(catalog, registry.RegisteredActions, options);
+
+        var missingContextualRules = ContextualAccessRules.RequiredActions
+            .Where(action =>
+                !registry.TryGet(action, out var policy) ||
+                policy is not ContextualAccessPolicy { HasContextualRules: true })
+            .OrderBy(action => action, StringComparer.Ordinal)
+            .ToArray();
+
+        if (missingContextualRules.Length > 0)
+        {
+            throw new AccessConfigurationException(
+                $"Required G8 contextual rules are missing for: {string.Join(", ", missingContextualRules)}.");
+        }
 
         if (uncovered.Count > 0)
         {

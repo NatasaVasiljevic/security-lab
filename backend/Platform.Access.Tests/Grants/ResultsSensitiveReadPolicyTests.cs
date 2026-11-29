@@ -27,7 +27,8 @@ public sealed class ResultsSensitiveReadPolicyTests
     private ElevatedGrant Grant(
         DateTimeOffset? expiresAt = null,
         Guid? scopeCourse = null,
-        Guid? holder = null) =>
+        Guid? holder = null,
+        bool revoked = false) =>
         new(
             Guid.NewGuid(),
             holder ?? adminId,
@@ -37,7 +38,7 @@ public sealed class ResultsSensitiveReadPolicyTests
             "incident review",
             Now.AddHours(-1),
             expiresAt ?? Now.AddHours(1),
-            false);
+            revoked);
 
     private AccessRequest Request(string? action = null) =>
         AccessRequestBuilder.Default()
@@ -90,12 +91,36 @@ public sealed class ResultsSensitiveReadPolicyTests
     }
 
     [Test]
+    public async Task AdministratorWithRevokedGrant_IsDeniedAsNotPermitted()
+    {
+        var result = await PolicyFor(Snapshot(grants: Grant(revoked: true)))
+            .EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.Reason, Is.EqualTo(AccessDenialReason.NotPermitted));
+        Assert.That(result.Trace.Steps.Last().Id, Is.EqualTo("grant.holder"));
+    }
+
+    [Test]
     public async Task AdministratorWithGrantForAnotherCourse_IsDenied()
     {
         var result = await PolicyFor(Snapshot(grants: Grant(scopeCourse: Guid.NewGuid())))
             .EvaluateOutcomeAsync(Request(), default);
 
         Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+    }
+
+    [Test]
+    public async Task AdministratorWithMalformedGrantScope_IsDeniedAsNotPermitted()
+    {
+        var grant = Grant() with
+        {
+            Scope = new GrantScope(GrantScopeKind.Course, "not-a-course-id")
+        };
+        var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.Reason, Is.EqualTo(AccessDenialReason.NotPermitted));
     }
 
     [Test]

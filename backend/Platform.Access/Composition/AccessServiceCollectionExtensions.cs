@@ -146,7 +146,8 @@ public static class AccessServiceCollectionExtensions
                     policy,
                     snapshotLoader,
                     ownershipGuard,
-                    ruleSet);
+                    ruleSet,
+                    ContextualAccessRules.RequiredActions.Contains(definition.Action.Id));
 
                 registry.Register(definition.Action.Id, policy);
             }

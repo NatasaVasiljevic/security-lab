@@ -32,6 +32,7 @@ public static class AccessDevelopmentSeed
 
     public static readonly ResourceRef AttemptA = new("attempt", "20000000-0000-0000-0000-0000000000a1");
     public static readonly ResourceRef AttemptSubmittedA = new("attempt", "20000000-0000-0000-0000-0000000000a2");
+    public static readonly ResourceRef AttemptAwaitingReviewA = new("attempt", "20000000-0000-0000-0000-0000000000a3");
     public static readonly ResourceRef AttemptB = new("attempt", "20000000-0000-0000-0000-0000000000b1");
     public static readonly ResourceRef AttemptOfFormerStudentA = new("attempt", "20000000-0000-0000-0000-0000000000c1");
 
@@ -123,6 +124,11 @@ public static class AccessDevelopmentSeed
 
         AttemptDescriptor(AttemptA, CourseA, StudentA, ResourceAttributeKeys.AttemptStatuses.InProgress),
         AttemptDescriptor(AttemptSubmittedA, CourseA, StudentA, ResourceAttributeKeys.AttemptStatuses.Submitted),
+        AttemptDescriptor(
+            AttemptAwaitingReviewA,
+            CourseA,
+            StudentA,
+            ResourceAttributeKeys.AttemptStatuses.AwaitingManualReview),
         AttemptDescriptor(AttemptB, CourseB, StudentB, ResourceAttributeKeys.AttemptStatuses.InProgress),
         AttemptDescriptor(AttemptOfFormerStudentA, CourseA, FormerStudentA,
             ResourceAttributeKeys.AttemptStatuses.InProgress)

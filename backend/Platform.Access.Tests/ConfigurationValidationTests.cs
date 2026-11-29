@@ -514,6 +514,8 @@ public class ConfigurationValidationTests
 
     private static void ConfigureCoursePolicyCoverage(IServiceCollection services)
     {
+        services.AddDefaultContextualRules();
+
         var actionsWithPolicies = CourseRolePolicies.All
             .Select(definition => definition.Action.Id)
             .ToHashSet(StringComparer.Ordinal);
