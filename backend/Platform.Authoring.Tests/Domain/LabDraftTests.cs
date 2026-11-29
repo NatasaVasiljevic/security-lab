@@ -79,7 +79,7 @@ public class LabDraftTests
     [Test]
     public void Draft_in_review_cannot_be_edited()
     {
-        var draft = LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, DraftStatus.InReview, Content(), version: 3);
+        var draft = LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, DraftStatus.InReview, Content(), version: 3, labId: Guid.NewGuid());
 
         Assert.That(CodeOf(() => draft.Edit(Content("Sneaky"), expectedVersion: 3)), Is.EqualTo(AuthoringErrorCodes.DraftNotEditable));
         Assert.That(draft.Content.Title, Is.EqualTo("Lab one"));
@@ -104,9 +104,9 @@ public class LabDraftTests
     [Test]
     public void Rehydrate_rejects_impossible_stored_state()
     {
-        Assert.That(CodeOf(() => LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, DraftStatus.Draft, Content(), version: 0)),
+        Assert.That(CodeOf(() => LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, DraftStatus.Draft, Content(), version: 0, labId: Guid.NewGuid())),
             Is.EqualTo(AuthoringErrorCodes.InvalidVersion));
-        Assert.That(CodeOf(() => LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, (DraftStatus)42, Content(), version: 1)),
+        Assert.That(CodeOf(() => LabDraft.Rehydrate(Guid.NewGuid(), Guid.NewGuid(), null, (DraftStatus)42, Content(), version: 1, labId: Guid.NewGuid())),
             Is.EqualTo(AuthoringErrorCodes.InvalidVersion));
     }
 }

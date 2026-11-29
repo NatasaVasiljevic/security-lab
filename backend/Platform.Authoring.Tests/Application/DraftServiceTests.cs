@@ -142,7 +142,7 @@ public class DraftServiceTests
     [Test]
     public async Task Draft_in_review_is_rejected_by_the_service()
     {
-        var inReview = LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.InReview, Content(), version: 2);
+        var inReview = LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.InReview, Content(), version: 2, labId: Guid.NewGuid());
         await _drafts.AddAsync(inReview);
 
         Assert.That(CodeOf(() => _service.EditDraftAsync(_author, inReview.Id, 2, Content("Late change"))),
