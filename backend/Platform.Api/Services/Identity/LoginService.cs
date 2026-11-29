@@ -79,14 +79,14 @@ internal sealed class LoginService(
         // US-19: the role requires MFA, but the account has none yet, so it must enroll before anything else.
         var enrollmentRequired = !mfaEnabled && mfa.IsRequiredFor(check.Role);
 
-        var authenticationLevel = mfaEnabled || enrollmentRequired
-            ? AuthenticationLevel.MfaPending
-            : AuthenticationLevel.Active;
+        var authLevel = mfaEnabled || enrollmentRequired
+            ? AuthLevel.MfaPending
+            : AuthLevel.Active;
 
         IssuedSession? session;
         try
         {
-            session = await sessions.CreateAsync(check.AccountId, authenticationLevel, ct);
+            session = await sessions.CreateAsync(check.AccountId, authLevel, ct);
         }
         catch (AccountNotActiveException)
         {
@@ -127,7 +127,7 @@ internal sealed class LoginService(
         }
 
         return new LoginResult(
-            LoginOutcome.Success, check.AccountId, session, authenticationLevel == AuthenticationLevel.MfaPending,
+            LoginOutcome.Success, check.AccountId, session, authLevel == AuthLevel.MfaPending,
             enrollmentRequired);
     }
 

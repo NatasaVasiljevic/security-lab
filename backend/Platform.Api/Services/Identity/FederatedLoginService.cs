@@ -51,8 +51,8 @@ internal sealed class FederatedLoginService(
         // US-19: the same rule as password login: MfaPending when MFA is enabled or the role requires it.
         var enrollmentRequired = !mfaEnabled && mfa.IsRequiredFor(link.Role);
         var authLevel = mfaEnabled || enrollmentRequired
-            ? AuthenticationLevel.MfaPending
-            : AuthenticationLevel.Active;
+            ? AuthLevel.MfaPending
+            : AuthLevel.Active;
 
         IssuedSession? session;
         try
@@ -78,7 +78,7 @@ internal sealed class FederatedLoginService(
         }
 
         return new LoginResult(
-            LoginOutcome.Success, accountId, session, authLevel == AuthenticationLevel.MfaPending, enrollmentRequired);
+            LoginOutcome.Success, accountId, session, authLevel == AuthLevel.MfaPending, enrollmentRequired);
     }
 
     /// <summary>
