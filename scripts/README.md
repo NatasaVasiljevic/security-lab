@@ -80,6 +80,25 @@ CI builds and tests the whole backend through the solution file `backend/Securit
 
 If you add a backend module or a test project, add it to the solution so that CI picks it up: `dotnet sln backend/SecurityLab.slnx add backend/<Project>/<Project>.csproj`.
 
+### ACC-08 Development demo
+
+Set both Development environment and seed sources before starting the API:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT="Development"
+$env:Access__DevelopmentSources="true"
+cd backend/Platform.Api
+dotnet run --urls http://localhost:5080
+```
+
+In another terminal:
+
+```powershell
+.\scripts\acc08-demo.ps1
+```
+
+Available personas: `student-a`, `student-b`, `teacher-a`, `teacher-b`, `assistant-a`, `former-student-a`. Demo routes use synthetic GUIDs under `/api/acc08-demo/{persona}` and are mapped only in Development. They are not available outside Development.
+
 ## Trying the authoring API
 
 The Development environment identifies the caller from the configuration key `Identity:DevSubjectId`. The account `11111111-1111-1111-1111-111111111111` is listed as an author in `backend/Platform.Api/appsettings.Development.json` (`Authoring:AuthorAccountIds`). In PowerShell:

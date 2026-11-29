@@ -9,6 +9,7 @@ using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 
 using Platform.Api.Modules.Access.Api;
+using Platform.Api.Modules.Access.Development;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
 using Platform.Api.Modules.Laboratories.Application;
@@ -282,6 +283,10 @@ if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministration
 builder.Services.AddPrg04RequestIdentity();
 // ACC-08: decorate only after all identity provider decorators have selected the final subject.
 builder.Services.AddSystemRoleSubjectProvider();
+if (Acc08DevelopmentEndpoints.Enabled(builder.Environment, builder.Configuration))
+{
+    builder.Services.AddAcc08DevelopmentEndpoints();
+}
 
 var app = builder.Build();
 
@@ -323,6 +328,8 @@ if (kt1Enabled)
 
 // IDN-01: politike i endpoint za kreiranje naloga
 app.MapAccountEndpoints();
+
+app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
 
 
 // ACC-02: upis studenta u kurs

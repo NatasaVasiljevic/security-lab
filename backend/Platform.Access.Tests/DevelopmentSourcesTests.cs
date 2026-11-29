@@ -111,6 +111,44 @@ public sealed class DevelopmentSourcesRegistrationTests
         Assert.That(provider.GetRequiredService<IMembershipReader>(), Is.SameAs(real));
     }
 
+    [Test]
+    public void ACC08_AssistantDelegationSet_IsFrozenAndSnapshotBased()
+    {
+        var memberships = new InMemoryMembershipReader();
+        var delegated = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "lab.read",
+            "attempt.read.course",
+            "attempt.review",
+            "audit.events.read"
+        };
+
+        memberships.Set(new CourseMembership(
+            Guid.Parse("77777777-7777-7777-7777-777777777777"),
+            Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            delegated));
+
+        delegated.Clear();
+        delegated.Add("attempt.submit");
+
+        var membership = memberships.GetAsync(
+            Guid.Parse("77777777-7777-7777-7777-777777777777"),
+            Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+        Assert.That(membership, Is.Not.Null);
+        Assert.That(membership!.DelegatedActions, Is.EquivalentTo(new[]
+        {
+            "lab.read",
+            "attempt.read.course",
+            "attempt.review",
+            "audit.events.read"
+        }));
+        Assert.That(membership.DelegatedActions, Has.Count.EqualTo(4));
+    }
+
     [TestCase("attribute")]
     [TestCase("descriptor")]
     [TestCase("ownership")]

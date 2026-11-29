@@ -8,6 +8,7 @@ using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Infrastructure.Policies;
+using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests;
 
@@ -114,6 +115,21 @@ public sealed class CourseRoleAccessPolicyTests
     public async Task MissingMembership_IsDenied()
     {
         Assert.That(await Evaluate("lab.read"), Is.False);
+    }
+
+    [Test]
+    public async Task MembershipReaderException_IsDeniedByEngine()
+    {
+        var definition = CourseRolePolicies.All.Single(value => value.Action.Id == "lab.read");
+        var policy = new CourseRoleAccessPolicy(
+            definition,
+            new ThrowingMembershipReader(),
+            resources);
+        var fixture = new EngineFixture().WithPolicy("lab.read", policy);
+        var result = await fixture.Engine().DecideAsync(CreateRequest("lab.read"));
+
+        Assert.That(result.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(result.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
     }
 
     [TestCase(MembershipStatus.Left)]
@@ -313,4 +329,13 @@ public sealed class CourseRoleAccessPolicyTests
         action,
         resource ?? ResourceForAction(action),
         Guid.NewGuid().ToString("N"));
+
+    private sealed class ThrowingMembershipReader : IMembershipReader
+    {
+        public ValueTask<CourseMembership?> GetAsync(
+            Guid accountId,
+            Guid courseId,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("membership source unavailable");
+    }
 }
