@@ -1,5 +1,6 @@
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
@@ -31,11 +32,14 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
 // da postoji. Siri pristup (kurs, saradnici) dolazi sa LAB-03 / ACC integracijom.
 //
 // LAB-03: laboratorija se pravi samo na kursu na kome je pozivalac nastavnik (ICourseMembership).
+// LAB-03 (KT2): objavljenost za studenta dolazi iz ILabPublicContentReader (isti izvor kao katalog);
+// bez citaca laboratorija za studenta nije objavljena.
 public sealed class LaboratoryService(
     ILaboratoryRepository repository,
     ICourseMembership courseMembership,
     TimeProvider timeProvider,
-    ILogger<LaboratoryService> logger)
+    ILogger<LaboratoryService> logger,
+    ILabPublicContentReader? publicContent = null)
 {
     public async Task<LabResult> CreateAsync(
         Guid? courseId, string? title, IIdentityContext caller, CancellationToken cancellationToken)
@@ -111,8 +115,12 @@ public sealed class LaboratoryService(
             ? CourseRole.None
             : await courseMembership.GetRoleAsync(laboratory.CourseId, callerId.Value, cancellationToken);
 
+        // Objavljenost se pita samo za studenta kursa; nastavniku i ostalima nije potrebna.
+        bool isPublished = role == CourseRole.Student
+            && await IsPublishedAsync(laboratory, cancellationToken);
+
         LabOpenDecision decision = LabOpenPolicy.DecideOpen(
-            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value);
+            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value, isPublished);
         if (!decision.Allowed)
         {
             // Isti NotFound kao za nepostojecu laboratoriju; razlog ide samo u serverski log.
@@ -175,4 +183,19 @@ public sealed class LaboratoryService(
     // Brza provera pre domena; konacno pravilo (obavezan, najvise 200 znakova) je u Laboratory.
     private static bool IsAcceptableTitle(string? title) =>
         !string.IsNullOrWhiteSpace(title) && title.Trim().Length <= Laboratory.MaxTitleLength;
+
+    // Objavljena = javni sadrzaj postoji, stanje je Published i pripada ISTOM kursu kao laboratorija.
+    private async Task<bool> IsPublishedAsync(Laboratory laboratory, CancellationToken cancellationToken)
+    {
+        if (publicContent is null)
+        {
+            return false;
+        }
+
+        LabPublicContent? content = await publicContent.GetAsync(laboratory.Id, cancellationToken);
+
+        return content is not null
+            && content.State == LabVisibilityState.Published
+            && content.CourseId == laboratory.CourseId;
+    }
 }

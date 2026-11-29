@@ -96,8 +96,9 @@ public sealed class LaboratoriesAccessTests
 
     [TestCase("/api/laboratories")]
     [TestCase("/api/labs")]
-    public async Task Student_IsDeniedByCentralPolicyOnCreateReadRename_AndNothingIsStored(string basePath)
+    public async Task Student_IsDeniedByCentralPolicyOnCreateRename_AndNothingIsStored(string basePath)
     {
+        // LAB-03 (KT2): citanje vise nije ovde; student prolazi do servisa, gde odlucuju kurs i objavljenost.
         using var factory = new HostFactory("Development");
         using var client = factory.CreateClient();
         Guid labId = Guid.NewGuid();
@@ -105,7 +106,6 @@ public sealed class LaboratoriesAccessTests
         HttpRequestMessage[] requests =
         [
             JsonRequest(HttpMethod.Post, $"{basePath}/", Student, new { title = "Studentski pokusaj", courseId = Guid.NewGuid() }),
-            Request(HttpMethod.Get, $"{basePath}/{labId}", Student),
             JsonRequest(HttpMethod.Patch, $"{basePath}/{labId}/title", Student, new { title = "Hakovano" }),
         ];
 
@@ -153,7 +153,7 @@ public sealed class LaboratoriesAccessTests
     [TestCase(Teacher, LabActions.Read, true)]
     [TestCase(Student, LabActions.List, true)]
     [TestCase(Student, LabActions.Create, false)]
-    [TestCase(Student, LabActions.Read, false)]
+    [TestCase(Student, LabActions.Read, true)]
     [TestCase(Student, LabActions.Rename, false)]
     public async Task Policy_GivesSameAnswerAsFakeAccessDecision(string testUser, string action, bool expected)
     {

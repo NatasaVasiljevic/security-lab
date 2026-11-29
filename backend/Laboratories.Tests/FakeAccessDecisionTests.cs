@@ -51,9 +51,8 @@ public class FakeAccessDecisionTests
         Assert.That(result.Allowed, Is.True);
     }
 
-    [TestCase(LabActions.Read)]
     [TestCase(LabActions.Rename)]
-    public void Decide_WhenStudentReadsOrRenamesLaboratory_Denies(string action)
+    public void Decide_WhenStudentRenamesLaboratory_Denies(string action)
     {
         IIdentityContext student = new TestUser("ana", PlatformRole.Student);
 
@@ -61,6 +60,17 @@ public class FakeAccessDecisionTests
 
         Assert.That(result.Allowed, Is.False);
         Assert.That(result.Reason, Is.EqualTo(DenyReason.NotPermitted));
+    }
+
+    // LAB-03 (KT2): uloga je samo prvi uslov; kurs i objavljenost proverava LaboratoryService.
+    [Test]
+    public void Decide_WhenStudentReadsLaboratory_Allows()
+    {
+        IIdentityContext student = new TestUser("ana", PlatformRole.Student);
+
+        AccessResult result = Policy.Decide(student, LabActions.Read);
+
+        Assert.That(result.Allowed, Is.True);
     }
 
     [TestCase(LabActions.Read)]
