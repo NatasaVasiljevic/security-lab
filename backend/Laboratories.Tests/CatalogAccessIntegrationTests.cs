@@ -211,7 +211,7 @@ public sealed class CatalogAccessIntegrationTests
     {
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
             Task.FromResult<ValidateSession?>(token == Student.ToString()
-                ? new(Guid.NewGuid(), Student, AuthenticationLevel.Active) : null);
+                ? new(Guid.NewGuid(), Student, AuthLevel.Active) : null);
 
         public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
             throw new NotSupportedException();
