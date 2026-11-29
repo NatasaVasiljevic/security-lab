@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Moq;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
@@ -202,20 +203,40 @@ public sealed class IdentityAuditProducerTests
 
     [TestCase("invalid_password")]
     [TestCase("account_locked")]
-    public async Task MfaEnrollmentRefused_UsesFailureReasonAccountResourceAndUserActor(string reasonCode)
+    public async Task MfaEnrollmentRefused_WithReasonCode_ShouldWriteFailureWithAccountResourceAndUserActor(string reasonCode)
     {
-        var writer = new RecordingWriter();
-        await CreateProducer(writer).MfaEnrollmentRefusedAsync(ActorId, reasonCode, CorrelationId);
-        var write = writer.Single();
+        // Arrange
+        AuditEventDraft? draft = null;
+        AuditContext? context = null;
+        var trusted = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
+        trusted.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .Callback((AuditEventDraft written, AuditContext writtenContext, CancellationToken _) =>
+            {
+                draft = written;
+                context = writtenContext;
+            })
+            .ReturnsAsync(AuditWriteResult.Recorded(Guid.NewGuid()));
+        // Strict and without setups: the refusal is written outside any transaction.
+        var transactional = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
+        var producer = new IdentityAuditProducer(
+            trusted.Object, transactional.Object, NullLogger<IdentityAuditProducer>.Instance);
+
+        // Act
+        await producer.MfaEnrollmentRefusedAsync(ActorId, reasonCode, CorrelationId);
+
+        // Assert
+        trusted.Verify(writer => writer.WriteAsync(
+            It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()), Times.Once);
+        transactional.VerifyNoOtherCalls();
         Assert.Multiple(() =>
         {
-            Assert.That(write.Transaction, Is.Null);
-            Assert.That(write.Draft.EventType, Is.EqualTo(AuditEventTypes.AuthMfaEnrollmentStarted));
-            Assert.That(write.Draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
-            Assert.That(write.Draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Account, ActorId.ToString())));
-            Assert.That(write.Draft.Details, Is.EquivalentTo(new Dictionary<string, string> { ["reasonCode"] = reasonCode }));
-            Assert.That(write.Context.Actor, Is.EqualTo(AuditActor.ForUser(ActorId)));
-            Assert.That(write.Context.CorrelationId, Is.EqualTo(CorrelationId));
+            Assert.That(draft!.EventType, Is.EqualTo(AuditEventTypes.AuthMfaEnrollmentStarted));
+            Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+            Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Account, ActorId.ToString())));
+            Assert.That(draft.Details, Is.EquivalentTo(new Dictionary<string, string> { ["reasonCode"] = reasonCode }));
+            Assert.That(context!.Actor, Is.EqualTo(AuditActor.ForUser(ActorId)));
+            Assert.That(context.CorrelationId, Is.EqualTo(CorrelationId));
         });
     }
 
