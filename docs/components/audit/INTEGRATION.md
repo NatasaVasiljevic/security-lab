@@ -39,10 +39,10 @@ Checked on `main`, commit `0a4f3d1`. These are facts that the proposals below de
 | F4 | When a policy returns `false`, the decision is `Deny` with reason `PolicyError`. The same reason is used when the policy throws. | `DefaultDenyAccessDecision.cs` | An `access.denied` record cannot tell a normal refusal from a broken policy. |
 | F5 | `SubjectRef.Id` is a `string` (the demo uses `"demo-student"`). `AuditActor.Id` is a `Guid?`. | `Platform.Access/Domain/Models/SubjectRef.cs`, `Platform.Audit/Contracts/AuditActor.cs` | The forwarder needs a rule for subjects whose ID is not an account GUID. |
 | F6 | Identity has its own `IAuditWriter` (`void Write(AuditEvent)`), registered as the singleton `LoggerAuditWriter`, which writes to `ILogger`. The caller sets actor, time, outcome as a string and a free-text detail. | `Platform.Api/Services/Identity/IAuditWriter.cs`, `Adapters.cs` | Conflicts with decision A3 (actor and time come from the server, not the caller) and with AUD-03 (no free text). A log line is not a guaranteed audit record. **Resolved:** login and logout moved to `IdentityAuditProducer` (PR #113), MFA moved there too and the old interface, `LoggerAuditWriter` and `AuditEvent` were removed (PR #196). |
-| F7 | `ChangeAccountStatus` writes `account.status.change` (catalog: `account.status.changed`) after `accounts.Save`, with detail `Old->New reason=<free text up to 200 characters>`. | `Platform.Api/Services/Identity/ChangeAccountStatus.cs` | Name mismatch, free text, and no transaction between the change and its record. |
-| F8 | `LoginAccount` writes no audit record. `SessionValidationMiddleware` writes `session.validation`, which is not in the catalog. | `LoginAccount.cs`, `Middlewares/SessionValidationMiddleware.cs` | AUD-01 requires a record of login. A new event type needs a catalog change (decision A4). |
+| F7 | `ChangeAccountStatus` writes `account.status.change` (catalog: `account.status.changed`) after `accounts.Save`, with detail `Old->New reason=<free text up to 200 characters>`. | `Platform.Api/Services/Identity/ChangeAccountStatus.cs` | Name mismatch, free text, and no transaction between the change and its record. **Resolved:** `ChangeAccountStatus` writes `account.status.changed` through `ITransactionalAuditWriter` in the same PostgreSQL transaction as the status change (and, for a blocked or archived account, the session revocation), with `oldStatus`, `newStatus` and reason codes and without the administrator's free text (PR #148). |
+| F8 | `LoginAccount` writes no audit record. `SessionValidationMiddleware` writes `session.validation`, which is not in the catalog. | `LoginAccount.cs`, `Middlewares/SessionValidationMiddleware.cs` | AUD-01 requires a record of login. A new event type needs a catalog change (decision A4). **Resolved:** login is now `LoginService`, which writes `auth.login` through `IdentityAuditProducer` (PR #113). `session.validation` is no longer written (removed in PR #92), so no catalog change is needed. |
 | F9 | Correlation IDs come from different places: `HttpContext.TraceIdentifier` in the session middleware, `Guid.NewGuid()` in the Access demo endpoint. | `Program.cs`, `SessionValidationMiddleware.cs` | The same request cannot be followed from the HTTP call to the decision and the audit record (AUD-04). |
-| F10 | `Platform.Api` contains three interfaces named `IAccessDecision` (Access, Identity, Laboratories) and several `IIdentityContext`. | `Program.cs` uses aliases | The audit actor must come from one agreed identity source (D10). |
+| F10 | `Platform.Api` sees two interfaces named `IAccessDecision`: `Platform.Access.Contracts.IAccessDecision` and the one in its Laboratories module. It also has two `IIdentityContext`: Identity (`SessionIdentityContext`) and the Laboratories module (`AnonymousIdentityContext`, `FakeIdentityContext`). **Update (#265):** there were three `IAccessDecision`; the Identity one was renamed to `IAccountAdministrationDecision` (implementation `AdminOnlyAccountAdministrationDecision`), and the Identity `StubIdentityContext` and `AnonymousIdentityContext` were removed. | `Program.cs` aliases the Access interface as `PlatformAccessDecision`; the `IdentityAccessDecision` alias is gone (#265) | The audit actor must come from one agreed identity source (D10). |
 | F11 | Team 12 has no row in `PROJECT_COMPONENTS.md`. | `docs/PROJECT_COMPONENTS.md` | Added by this story. |
 
 ## Proposals
@@ -164,32 +164,53 @@ path outside the shared contract.
 
 | `ChangeStatusOutcome` | Audit outcome | Actor | `reasonCode` |
 |-|-|-|-|
-| `Success` | Success | `User` (administrator) | none; `oldStatus`, `newStatus` |
+| `Success` | Success | `User` (administrator) | none; `oldStatus`, `newStatus`, in the same transaction as the change (PR #148) |
 | `Unauthenticated` | Denied | `Anonymous` | `unauthenticated` |
-| `Forbidden` | Denied | `User` | `forbidden` |
+| `Forbidden` | Denied | `User` | `not_administrator` |
 | `InvalidStatus` | Failure | `User` | `invalid_status` |
-| `NotFound` | Failure | `User` | `not_found` |
-| `SelfChangeNotAllowed` | Failure | `User` | `self_change_not_allowed` |
+| `NotFound` | Failure | `User` | `account_not_found` |
+| `SelfChangeNotAllowed` | Failure | `User` | `self_change` |
 | `InvalidTransition` | Failure | `User` | `invalid_transition` |
+| `Unavailable` | no record; the change is rolled back | | |
 
 The administrator's free-text reason is not stored (D12). If a reason is required, Team 2 and the
 Audit component agree a short list of codes.
 
-`auth.login` (IDN-02), from `LoginAccount`, which writes nothing today (finding F8):
+`account.unlocked` (IDN-05, administrator unlock, PR #219), from `UnlockAccount`. Every record has
+the target account as its resource. A refusal is written in its own short transaction and a failed
+write does not change the answer.
 
-| `LoginOutcome` | Audit outcome | Actor | `reasonCode` |
+| `UnlockAccountOutcome` | Audit outcome | Actor | `reasonCode` |
 |-|-|-|-|
-| `Success` | Success | `User`, through `ITrustedAuditWriter` after the credentials are verified | none |
-| `InvalidCredentials` | Failure | `Anonymous` | `invalid_credentials` |
-| `AccountBlocked` | Failure | `User` (open question 3 in CONTRACTS.md) | `account_blocked` |
-| `AccountArchived` | Failure | `User` (same question) | `account_archived` |
-| `Unavailable` | Failure | `Anonymous` | `unavailable` |
+| `Success` | Success | `User` (administrator) | none; `lockoutEnd` and `lockoutKind` from `IdentityAuditProducer.CreateAccountUnlockedDraft`, in the same transaction as clearing the lockout |
+| `Unauthenticated` | Denied | `Anonymous` | `unauthenticated` |
+| `Forbidden` | Denied | `User` | `not_administrator` |
+| `SelfChangeNotAllowed` | Failure | `User` | `self_change` |
+| `NotFound` | Failure | `User` | `account_not_found` |
+| `NotLocked` | Failure | `User` | `not_locked` |
+| `Unavailable` | no record; the unlock is rolled back | | |
 
-- The typed email is never stored, even hashed.
+`auth.login` (IDN-02), from `LoginService` through `IdentityAuditProducer` (PR #113, finding F8).
+A refused login always answers `InvalidCredentials`; only the audit record tells the cases apart.
+
+| Case | `LoginOutcome` | Audit outcome | Actor | Resource | `reasonCode` |
+|-|-|-|-|-|-|
+| Session created | `Success` | Success | `User`, through `ITrustedAuditWriter` after the session is persisted, with `CancellationToken.None` | `Account` | none |
+| Missing or too long email or password | `InvalidRequest` | Failure | `Anonymous` | none | `invalid_request` |
+| Wrong email or password | `InvalidCredentials` | Failure | `Anonymous` | none | `invalid_credentials` |
+| Locked account (IDN-05) | `InvalidCredentials` | Failure | `Anonymous`; the caller is not proven to own the account | `Account` | `account_locked` |
+| Valid credentials, blocked or archived account | `InvalidCredentials` | Failure | `User` (open question 3 in CONTRACTS.md) | `Account` | `account_blocked`, `account_archived` |
+| Account deactivated between the check and the session | `InvalidCredentials` | Failure | `User` | `Account` | `account_inactive` |
+| MFA state cannot be read | `Unavailable` | Failure | `User` | `Account` | `mfa_unavailable` |
+| Session not created | `Unavailable` | Failure | `User` | `Account` | `session_unavailable` |
+| Success record not `Recorded` | `Unavailable` | no second record; the new session is revoked | | | |
+
+- The typed email is never stored, even hashed. Both outcomes may carry `sourceAddress`
+  (IDN-22, catalog field from PR #255; format in CONTRACTS.md).
 - `auth.logout`: the actor is captured before the session is closed.
 - `auth.login.throttled` (IDN-05): one record per refused request is the default. If the volume
-  is too high, the IDN-05 owner and member 9 agree a documented limit; no silent sampling. The
-  client IP address is not stored without a separate data-minimization decision.
+  is too high, the IDN-05 owner and member 9 agree a documented limit; no silent sampling. This
+  event carries no details, so the client IP address is not stored with it.
 - `auth.mfa.throttled` (#270 proposal): IDN-05 owns the HTTP integration and frequency.
   Propose one write attempt per request refused by the MFA HTTP policy, without silent sampling.
   Only `Denied` with `Anonymous` and server correlation is accepted; no account, course, IP or
@@ -199,8 +220,7 @@ Audit component agree a short list of codes.
   The existing password-only unlock now uses the factory and emits `password` transactionally.
   MFA clearing remains pending. Team 12 must confirm the event/detail contract and whether the
   latest cleared `lockoutEnd` suffices for `both` or a separate MFA expiry is needed.
-- `session.validation` is not in the catalog. Either it is added with a schema and a test, or it
-  stays a technical log entry. Decision for the session owner and member 8.
+- `session.validation` is no longer written (PR #92), so it needs no catalog entry.
 - When the audit write of a login fails, the behaviour of authentication is decided by the
   Identity team. The Audit component asks only that the failure is visible (alarm) and that the
   login is never reported as audited when it was not.
@@ -294,3 +314,4 @@ Short texts that member 9 can send. Each answer is linked in the status table.
 | Date | Change |
 |-|-|
 | 2026-11-03 | Initial findings, proposals and status table (S-11) |
+| 2026-11-29 | F10 after #265 (#281); F7 and F8 marked resolved; S11-07 outcome tables for `account.status.changed`, `account.unlocked` and `auth.login` aligned with the code |
