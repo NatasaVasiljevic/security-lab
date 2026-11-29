@@ -14,6 +14,7 @@ using Platform.Membership.Infrastructure.Persistence;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 namespace Platform.Membership.Composition;
+using Platform.Membership.Application;
 
 public static class MembershipServiceCollectionExtensions
 {
@@ -37,6 +38,9 @@ public static class MembershipServiceCollectionExtensions
         // AUD-01: audit zapis o upisu ide u istu transakciju kao upis (javni ugovor Tima 12).
         services.TryAddSingleton<ITransactionalAuditWriter, PostgresTransactionalAuditWriter>();
         services.AddSingleton<IMembershipStore, EfMembershipStore>();
+        // ACC-07-2: skladište delegacija.
+        services.AddSingleton<IDelegationStore, EfDelegationStore>();
+
         // Platform.Api registruje pravi adapter nad nalozima; dok ga nema, ništa ne prolazi.
         services.TryAddSingleton<IAccountStatusReader, UnavailableAccountStatusReader>();
         if (environment.IsDevelopment())
@@ -47,10 +51,24 @@ public static class MembershipServiceCollectionExtensions
         {
             services.AddSingleton<ICourseReader, UnavailableCourseReader>();
         }
+
         services.AddScoped<IMembershipService, MembershipService>();
-        services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+
+        // ACC-07-4: servis za dodelu delegacija.
+        services.AddScoped<GrantDelegationService>();
         services.AddScoped<RevokeDelegationService>();
         services.AddScoped<ListDelegationsService>();
+
+        // Ranije (u svim okruzenjima):
+        // services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        //
+        // Provera pristupa cita clanstvo iz nase baze samo van Development-a.
+        // U Development-u ostaju lokalni demo citaci drugih modula (npr. laboratorije), kao na main-u,
+        // dok se timovi ne dogovore oko zajednickih probnih podataka. Bez ijednog citaca Access odbija (ACC-05).
+        if (!environment.IsDevelopment())
+        {
+            services.AddSingleton<IMembershipReader, StoreMembershipReader>();
+        }
 
         return services;
     }
