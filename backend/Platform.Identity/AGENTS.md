@@ -124,8 +124,11 @@ The project is in the middle of a reorganisation. Many files are still flat (`Se
 
 1. Use `git mv` in the terminal, in a commit that changes nothing else.
 2. Change the namespace (and the `using` lines that follow from it, in the whole solution) in the next commit.
-3. Check `git diff -M --stat --summary origin/main...HEAD`: the file must show as a rename (`R`), not as
-   delete + create.
+3. Check the first commit: `git show --stat -M <commit 1>` must show `rename ... (100%)` with
+   `0 insertions(+), 0 deletions(-)`, and `git log --follow -- <new path>` must reach the old commits of the file.
+   Do not check `git diff -M --stat --summary origin/main...HEAD` (or the PR's "Files changed" tab) for this. It
+   compares only the end states. If the next commit changes more than half of the file, it shows delete + create
+   even when the move was done right. That is fine: the rename is in commit 1 and a merge commit keeps it.
 4. `dotnet build backend/SecurityLab.slnx` and `dotnet test` pass.
 5. The PR is merged with a merge commit, **not squash**. Squash merges both commits and loses the rename.
 
@@ -157,7 +160,7 @@ same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
       OIDC handler, `Security/IdentityAccess`).
 - [ ] Nothing in Identity references `Platform.Api`.
 - [ ] New registrations are in `IdentityModule`, not in `Program.cs`.
-- [ ] Moved files were moved with `git mv` in a separate commit, and
-      `git diff -M --stat --summary origin/main...HEAD` shows them as `R`.
+- [ ] Moved files were moved with `git mv` in a separate commit, and `git show --stat -M <commit 1>` shows them
+      as `rename ... (100%)`.
 - [ ] No new type duplicates one from section 6.
 - [ ] `dotnet build backend/SecurityLab.slnx` and `dotnet test backend/Platform.Identity.Tests` pass.
