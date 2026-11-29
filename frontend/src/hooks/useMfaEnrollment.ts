@@ -11,7 +11,8 @@ export type MfaStage =
     | { name: 'enabled' }
     | { name: 'already_enabled' }
 
-export type MfaErrorKind = 'incomplete' | 'invalidCode' | 'stillValid' | 'forbidden' | 'unavailable' | 'error'
+export type MfaErrorKind = 
+    | 'missingPassword' | 'wrongPassword' |'incomplete' | 'invalidCode' | 'stillValid' | 'stillPending' | 'csrf' | 'forbidden' | 'unavailable' | 'error'
 
 /** A new object for every failure, so the screen can react also when the same kind happens twice. */
 export type MfaError = { kind: MfaErrorKind }
@@ -45,16 +46,25 @@ export function useMfaEnrollment() {
         }
     }
 
-    const start = () => run(async () => {
-        const outcome = await startMfaEnrollment(request)
+    const start = (password: string) => run(async () => {
+        if(!password) {
+            fail('missingPassword')
+            return
+        }
+
+        const outcome = await startMfaEnrollment(password, request)
         switch (outcome.kind) {
             case 'ok':
                 setCode('')
                 setStage({ name: 'setup', setup: outcome.setup })
                 break
+            case 'wrong_password':
+                fail('wrongPassword')
+                break
             case 'pending':
                 // Keep a key that is already on screen: the server will not send it again.
                 if (stage.name === 'setup') fail('stillValid')
+                else if (stage.name === 'pending') fail('stillPending')
                 else setStage({ name: 'pending' })
                 break
             case 'already_enabled':
@@ -74,20 +84,20 @@ export function useMfaEnrollment() {
         }
 
         await run(async () => {
-        const outcome = await confirmMfaEnrollment(code, request)
-        switch (outcome.kind) {
-            case 'enabled':
-                setCode('')
-                setStage({ name: 'enabled' })
-                break
-            case 'invalid_code':
-                setCode('')
-                fail('invalidCode')
-                break
-            case 'unauthenticated':
-                break
+            const outcome = await confirmMfaEnrollment(code, request)
+            switch (outcome.kind) {
+                case 'enabled':
+                    setCode('')
+                    setStage({ name: 'enabled' })
+                    break
+                case 'invalid_code':
+                    setCode('')
+                    fail('invalidCode')
+                    break
+                case 'unauthenticated':
+                    break
                 default:
-                fail(outcome.kind)
+                    fail(outcome.kind)
         }
     })
   }
