@@ -9,8 +9,19 @@ public interface IMfaService
         string? rawToken,
         string correlationId,
         CancellationToken ct);
+    
+    Task<(MfaOutcome Outcome, string? Uri)> EnrollRequiredAsync(
+        string? rawToken,
+        string correlationId,
+        CancellationToken ct);
 
     Task<MfaOutcome> ConfirmEnrollAsync(
+        string? rawToken,
+        string? code,
+        string correlationId,
+        CancellationToken ct);
+    
+    Task<MfaOutcome> ConfirmEnrollRequiredAsync(
         string? rawToken,
         string? code,
         string correlationId,

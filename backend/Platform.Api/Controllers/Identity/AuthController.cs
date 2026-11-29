@@ -137,13 +137,14 @@ public class AuthController(
         };
     }
 
-    // US-19: enrollment that the role requires, with a MfaPending session. MfaService decides who may (MayEnrollAsync).
+    // US-19: enrollment that the role requires, with a MfaPending session only. MfaService decides who may
+    // (IsRequiredEnrollmentAsync); an Active session is refused here and uses mfa/enroll.
     [RequireAccess(IdentityAccessActions.MfaEnrollRequired)]
     [HttpPost("mfa/enroll/required")]
     public async Task<IActionResult> MfaEnrollRequired(CancellationToken ct)
     {
         var (outcome, uri) =
-            await _mfaService.EnrollAsync(Request.Cookies[SessionCookie.Name], HttpContext.TraceIdentifier, ct);
+            await _mfaService.EnrollRequiredAsync(Request.Cookies[SessionCookie.Name], HttpContext.TraceIdentifier, ct);
         Response.Headers.CacheControl = "no-store";
         return outcome switch
         {
@@ -159,7 +160,7 @@ public class AuthController(
     [HttpPost("mfa/enroll/required/confirm")]
     public async Task<IActionResult> MfaEnrollRequiredConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
-        var outcome = await _mfaService.ConfirmEnrollAsync(Request.Cookies[SessionCookie.Name], request.Code,
+        var outcome = await _mfaService.ConfirmEnrollRequiredAsync(Request.Cookies[SessionCookie.Name], request.Code,
             HttpContext.TraceIdentifier, ct);
         Response.Headers.CacheControl = "no-store";
         return outcome switch

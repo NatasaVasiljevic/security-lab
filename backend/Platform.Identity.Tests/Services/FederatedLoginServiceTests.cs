@@ -6,8 +6,10 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
+using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 
 namespace Platform.Identity.Tests.Services;
@@ -25,6 +27,7 @@ public class FederatedLoginServiceTests
     private static readonly Guid AccountId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     private Mock<IExternalIdentityLinker> _linker = null!;
+    private Mock<IMfaCredentialsStore> _mfaCredentials = null!;
     private Mock<ISessionCreator> _sessions = null!;
     private Mock<ISessionManager> _sessionManager = null!;
     private Mock<ITrustedAuditWriter> _audit = null!;
@@ -37,6 +40,7 @@ public class FederatedLoginServiceTests
     public void SetUp()
     {
         _linker = new Mock<IExternalIdentityLinker>();
+        _mfaCredentials = new Mock<IMfaCredentialsStore>();
         _sessions = new Mock<ISessionCreator>();
         _sessionManager = new Mock<ISessionManager>();
         _mfaPolicy = new Mock<IMfaPolicy>();
@@ -53,12 +57,13 @@ public class FederatedLoginServiceTests
         GivenSession(new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8)));
 
         _login = new FederatedLoginService(
-        _linker.Object,
-        _sessions.Object,
-        _sessionManager.Object,
-        new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance),
-        _mfaPolicy.Object);
-        }
+            _linker.Object,
+            _mfaCredentials.Object,
+            _sessions.Object,
+            _sessionManager.Object,
+            new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance),
+            _mfaPolicy.Object);
+    }
         
     // ---------- Success ----------
 
@@ -109,6 +114,23 @@ public class FederatedLoginServiceTests
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         _sessions.Verify(store => store.CreateAsync(
             AccountId, AuthenticationLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task LinkedIdentity_WithMfaEnabled_AndRoleNotRequiringMfa_CreatesMfaPendingSession()
+    {
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
+        _mfaCredentials.Setup(store => store.GetAsync(AccountId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MfaCredentials(AccountId) { MfaEnabled = true });
+
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa-enabled");
+
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        Assert.That(result.MfaRequired, Is.True);
+        Assert.That(result.MfaEnrollmentRequired, Is.False);
+        _sessions.Verify(store => store.CreateAsync(
+            AccountId, AuthenticationLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ---------- Reading the validated token ----------

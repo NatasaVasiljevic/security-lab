@@ -1,9 +1,12 @@
+using System.Data.Common;
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 
 namespace Platform.Api.Services.Identity;
@@ -14,6 +17,7 @@ namespace Platform.Api.Services.Identity;
 /// </summary>
 internal sealed class FederatedLoginService(
     IExternalIdentityLinker linker,
+    IMfaCredentialsStore mfaCredentials,
     ISessionCreator sessions,
     ISessionManager sessionManager,
     IdentityAuditProducer audit,
@@ -32,9 +36,21 @@ internal sealed class FederatedLoginService(
 
         var accountId = link.AccountId!.Value;
 
-        // US-19: a role that requires MFA gets a MfaPending session, as with password login. Unlike password login,
-        // the account's own MFA state is not read here, so the response has no MfaEnrollmentRequired.
-        var authLevel = mfa.IsRequiredFor(link.Role)
+        // IDN-06: without the MFA state the level of the session is unknown, so no session is created.
+        bool mfaEnabled;
+        try
+        {
+            mfaEnabled = (await mfaCredentials.GetAsync(accountId, ct))?.MfaEnabled == true;
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            return await FailAsync("mfa_unavailable", correlationId, accountId, ct, actorConfirmed: true,
+                outcome: LoginOutcome.Unavailable);
+        }
+
+        // US-19: the same rule as password login: MfaPending when MFA is enabled or the role requires it.
+        var enrollmentRequired = !mfaEnabled && mfa.IsRequiredFor(link.Role);
+        var authLevel = mfaEnabled || enrollmentRequired
             ? AuthenticationLevel.MfaPending
             : AuthenticationLevel.Active;
 
@@ -61,7 +77,8 @@ internal sealed class FederatedLoginService(
             return new LoginResult(LoginOutcome.Unavailable);
         }
 
-        return new LoginResult(LoginOutcome.Success, accountId, session);
+        return new LoginResult(
+            LoginOutcome.Success, accountId, session, authLevel == AuthenticationLevel.MfaPending, enrollmentRequired);
     }
 
     /// <summary>

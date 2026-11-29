@@ -45,7 +45,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
 
     [Test]
     [Category("US-19")]
-    public async Task Confirm_WithMfaPendingSession_WhenRoleRequiresMfa_EnablesMfa()
+    public async Task ConfirmRequired_WhenRoleRequiresMfa_EnablesMfa()
     {
         var current = DateTimeOffset.UtcNow;
         var secret = TotpHelpers.GenerateSecret();
@@ -56,7 +56,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
         var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-required-confirm", CancellationToken.None);
+        var result = await _service.ConfirmEnrollRequiredAsync(Token, code, "corr-required-confirm", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyLockedSession(AuthLevel.MfaPending);

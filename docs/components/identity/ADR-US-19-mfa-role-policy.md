@@ -19,12 +19,16 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
    `appsettings.Development.json`; za druga okruženja mora se zadati posebno.
 4. **Prijava.** Sesija je `MfaPending` ako korisnik ima uključen MFA ili ako njegova uloga traži MFA.
    Odgovor prijave dobija `mfaEnrollmentRequired = true` kada uloga traži MFA, a korisnik ga nema.
+   Isto pravilo važi i za prijavu lozinkom (`LoginService`) i za OIDC prijavu (`FederatedLoginService`);
+   ako se MFA stanje ne može pročitati, sesija se ne pravi.
 5. **Obavezno uključivanje.** Nove adrese `POST /api/auth/mfa/enroll/required` i `/required/confirm` služe
-   korisniku koji mora da uključi MFA. Kapija pristupa ih propušta, a odluku donosi
-   `MfaService.MayEnrollAsync`: `MfaPending` sesija sme da uključi MFA samo ako uloga traži MFA i korisnik
-   ga još nema, pa se postojeći MFA ne može zameniti samo lozinkom. Ista provera pušta i `Active` sesiju,
-   kao kod običnog uključivanja, pa ta sesija ovim adresama može da uključi MFA isto kao preko `mfa/enroll`.
-   Postojeći `mfa/enroll` i `mfa/enroll/confirm` i dalje puštaju samo `Active` sesiju.
+   samo korisniku koji mora da uključi MFA, i imaju svoje metode u servisu
+   (`MfaService.EnrollRequiredAsync`, `ConfirmEnrollRequiredAsync`). Kapija pristupa ih propušta, a odluku
+   donosi `IsRequiredEnrollmentAsync`: sesija mora biti važeća `MfaPending`, uloga mora da traži MFA, a
+   korisnik ga još nema. `Active` sesija se ovde odbija, pa ove adrese ne mogu da zaobiđu proveru na
+   `mfa/enroll` (na primer lozinku koju uvodi US-31). Postojeći MFA se ne može zameniti samo lozinkom.
+   Postojeći `mfa/enroll` i `mfa/enroll/confirm` (`EnrollAsync`, `ConfirmEnrollAsync`) su nepromenjeni i
+   puštaju samo `Active` sesiju.
 6. **Posle uključivanja** sesija ostaje `MfaPending`; korisnik zatim unosi sledeći kod preko `mfa/verify`.
 7. **`MfaPending` ne prolazi nigde drugde**: zaštićeni endpoint-i vraćaju `401`.
 
@@ -33,21 +37,28 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 - Slabost odluke 1: do isteka sesije korisnik je privilegovan bez MFA. Kasnije poboljšanje: opoziv sesija
   pri promeni uloge.
 - Slabost odluke 3: lista koja nedostaje isključuje zahtev bez upozorenja.
-- OIDC prijava primenjuje politiku (`MfaPending` za ulogu), ali ne šalje `mfaEnrollmentRequired`, jer ne čita
-  MFA stanje korisnika.
+- OIDC prijava posle uspeha radi preusmeravanje, pa klijent `mfaEnrollmentRequired` ne dobija u telu odgovora
+  kao kod prijave lozinkom; ekran za taj tok je posao frontenda.
 - Uključivanje sa samo lozinkom je rizik prvog uključivanja (ukradena lozinka nalogu bez MFA); ograničen je
   na uloge koje moraju imati MFA i na naloge koji ga još nemaju. Ko ima ukradenu lozinku takvog naloga može i
   da započne uključivanje i tako pravom korisniku blokira uključivanje do 10 minuta (`EnrollmentPending`).
 - Uloga se čita pre transakcije uključivanja i u njoj se ne proverava ponovo. Ako se uloga oduzme baš tada,
   uključivanje ipak prođe; posledica je samo da korisnik ima MFA.
-- Greška baze pri čitanju uloge u `MayEnrollAsync` daje `500`, a ne `503 mfa_unavailable`, isto kao postojeća
-  čitanja MFA stanja pre nje.
+- Greška baze pri čitanju uloge u `IsRequiredEnrollmentAsync` daje `500`, a ne `503 mfa_unavailable`, isto kao
+  postojeća čitanja MFA stanja pre nje.
+- `EnrollRequiredAsync` i `EnrollAsync` (i obe potvrde) imaju zajednički deo koji je zasad ponovljen, da bi
+  `EnrollAsync` ostao isti kao pre i da bi se izbegao sudar sa US-31, koji ga menja. Posle US-31 zajednički
+  deo se može izdvojiti u jednu privatnu metodu.
 
 Testovi:
 - `RoleMfaPolicyTests`: lista, prazna lista; provera pri startu odbija nepoznato ime i pogrešna velika i mala slova
-- `LoginTests`, `FederatedLoginServiceTests`: `MfaPending` ili `Active` prema ulozi, `MfaEnrollmentRequired`
+- `LoginTests`, `FederatedLoginServiceTests`: `MfaPending` ili `Active` prema ulozi i MFA stanju,
+  `MfaEnrollmentRequired`; OIDC nalog sa uključenim MFA dobija `MfaPending`
+  (`LinkedIdentity_WithMfaEnabled_AndRoleNotRequiringMfa_CreatesMfaPendingSession`)
 - `PasswordAndCredentialTests.Verifier_ReturnsTheRoleOfTheAccount`
-- `MfaServiceEnrollTests`, `MfaServiceConfirmTests`: uključivanje sa `MfaPending` sesijom i njegova ograničenja
+- `MfaServiceEnrollTests`: `EnrollRequired_*` (uloga traži MFA, uloga ne traži, MFA već uključen,
+  `Active` sesija se odbija) i `Enroll_WithMfaPendingSession_IsUnauthorized` (stari put ostaje samo `Active`)
+- `MfaServiceConfirmTests.ConfirmRequired_WhenRoleRequiresMfa_EnablesMfa`
 - `MfaEnrollmentIntegrationTests.EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri`
 - `MfaEnrollmentIntegrationTests.Teacher_WithoutMfa_LogsIn_EnrollsThenVerifies_AndGetsActiveSession`: ceo tok kroz
   pravu prijavu i pravu konfiguraciju (prijava, uključivanje, potvrda, kod, `Active`)
