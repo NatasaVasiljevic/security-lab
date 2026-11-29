@@ -125,6 +125,14 @@ Set `Seed__DevelopmentPassword` in your local, git-ignored `.env` (or user-secre
 
 For tests, `TestUsers.Create(accounts, role, status, password)` creates a user in the in-memory account repository. `TestUsers.CreateAsync(context, role, status, password)` saves a user in the identity database used by credential verification and login tests. Without a password either helper creates an account with no hash, which cannot log in.
 
+## MFA for `admin@example.com` and `teacher@example.com` (US-19)
+
+`appsettings.Development.json` lists `Administrator` and `Teacher` in `Identity:Mfa:RequiredForRoles`, so these two accounts get a `MfaPending` session after login. Protected endpoints refuse it with `401`, and the login page ends with "Login succeeded, but the session could not be verified". The screens for enrolling and entering the code (US-20, US-21) are not there yet.
+
+To enable MFA through the API, call `mfa/enroll/required`, then `mfa/enroll/required/confirm`, then `mfa/verify` (see `ADR-US-19-mfa-role-policy.md`). `student@example.com` is not affected.
+
+To work through the UI until US-21 arrives, empty `RequiredForRoles` (`[]`) in your local `appsettings.Development.json` and do not enable MFA for these accounts; an environment variable cannot empty the list, because an empty value stops the start.
+
 ## MFA key ring (IDN-06, US-22)
 
 TOTP secrets are encrypted with an ASP.NET Core Data Protection key ring. In Development you need nothing: without settings the API uses the default local key ring. Every other environment (Staging, Testing, Production) requires `Identity__DataProtection__KeysPath` and `Identity__DataProtection__CertificatePath`, otherwise the API does not start. The variables are listed with empty values in `.env.example`; leave them empty in Development. Setting only one of `KeysPath` and `CertificatePath` stops the start in every environment, Development included: keys in `KeysPath` without a certificate would lie on disk unencrypted.

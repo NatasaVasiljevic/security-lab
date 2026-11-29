@@ -2,6 +2,7 @@ using Moq;
 using OtpNet;
 using Platform.Api.Enums.Identity;
 using Platform.Audit.Contracts;
+using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
 
 namespace Platform.Identity.Tests.Services.Mfa;
@@ -21,6 +22,31 @@ public sealed class MfaServiceAuditTests : MfaServiceTestBase
 
         var result = await _service.ConfirmEnrollAsync(Token, code, "corr-audit-down", CancellationToken.None);
 
+        Assert.That(result, Is.EqualTo(MfaOutcome.Unavailable));
+        VerifyConfirm(Times.Once());
+        VerifyCommitted(false);
+        VerifyDisposed();
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task ConfirmRequired_WhenAuditIsUnavailable_DoesNotCommit_AndReturnsUnavailable()
+    {
+        // Arrange
+        var current = DateTimeOffset.UtcNow;
+        var secret = TotpHelpers.GenerateSecret();
+        SetupConfirmation(secret, current);
+        SetupSession(AuthLevel.MfaPending, current);
+        _credentials.Setup(store => store.GetRoleAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccountRole.Teacher);
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
+        SetupAuditResults(transactional: AuditWriteResult.Unavailable());
+        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
+
+        // Act
+        var result = await _service.ConfirmEnrollRequiredAsync(Token, code, "corr-required-audit-down", CancellationToken.None);
+
+        // Assert
         Assert.That(result, Is.EqualTo(MfaOutcome.Unavailable));
         VerifyConfirm(Times.Once());
         VerifyCommitted(false);

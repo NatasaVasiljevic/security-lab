@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
@@ -32,6 +33,7 @@ public abstract class MfaServiceTestBase
     protected Session _newActiveSession = null!;
     protected ITotpSecretProtector _protector = null!;
     protected IOptions<SessionOptions> _sessionOptions = null!;
+    protected Mock<IMfaPolicy> _mfaPolicy = null!;
     protected MfaService _service = null!;
 
     protected sealed record AuditWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction);
@@ -76,6 +78,7 @@ public abstract class MfaServiceTestBase
         _transactionalAudit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
         SetupAuditResults();
         _protector = new DataProtectionTotpSecretProtector(new EphemeralDataProtectionProvider());
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _service = CreateService(new MfaLockoutOptions());
     }
 
@@ -84,7 +87,7 @@ public abstract class MfaServiceTestBase
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
             _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout),
-            _sessionOptions, NullLogger<MfaService>.Instance);
+            _sessionOptions, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
 
     /// <summary>Both Audit writers record every write in <see cref="_auditWrites"/> and return these results.</summary>
     protected void SetupAuditResults(AuditWriteResult? trusted = null, AuditWriteResult? transactional = null)
