@@ -16,8 +16,13 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WithoutToken_IsUnauthorized_AndWritesNoAudit()
     {
-        var result = await _service.EnrollAsync(null, Password, "corr-1", CancellationToken.None);
+        // Arrange
+        const string? noToken = null;
 
+        // Act
+        var result = await _service.EnrollAsync(noToken, Password, "corr-1", CancellationToken.None);
+
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         Assert.That(result.Uri, Is.Null);
         Assert.That(_auditWrites, Is.Empty);
@@ -26,17 +31,21 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WithMfaPendingSession_IsUnauthorized()
     {
+        // Arrange
         SetupSession(AuthLevel.MfaPending);
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-2", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         _credentials.Verify(store => store.GetAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Test]
-    public async Task Enroll_WhenMfaIsAlreadyEnabled_ReturnsConflict_AndDoesNotReplaceSecret()
+    public async Task Enroll_WhenMfaIsAlreadyEnabled_IsConflict_AndDoesNotReplaceSecret()
     {
+        // Arrange
         SetupSession();
         var credentials = new MfaCredentials(UserId)
         {
@@ -47,8 +56,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(credentials);
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-3", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.AlreadyEnabled));
         Assert.That(result.Uri, Is.Null);
         VerifyCreatePending(Times.Never());
@@ -56,16 +67,19 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Enroll_WithActiveSession_CreatesPendingEnrollment_AndReturnsTotpUri()
+    public async Task Enroll_WithActiveSession_IsSuccess_AndCreatesPendingEnrollment_AndReturnsTotpUri()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
         _credentials.Setup(store => store.GetEmailAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync("student@example.test");
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-success", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Success));
         Assert.That(result.Uri, Does.StartWith("otpauth://totp/"));
         Assert.That(result.Uri, Does.Contain("student%40example.test"));
@@ -81,8 +95,9 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Enroll_WithUnexpiredPendingEnrollment_IsRejected()
+    public async Task Enroll_WithUnexpiredPendingEnrollment_IsEnrollmentPending()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(UserId)
@@ -98,8 +113,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
                 It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-4", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.EnrollmentPending));
         Assert.That(result.Uri, Is.Null);
         VerifyCreatePending(Times.Once());
@@ -110,6 +127,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsUnauthorized_AndStoresNothing()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
@@ -119,8 +137,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
                 It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-enroll-blocked", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         Assert.That(result.Uri, Is.Null);
         VerifyLockedSession(AuthLevel.Active);
@@ -130,8 +150,9 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Enroll_WhenTheDatabaseFails_ReturnsUnavailable()
+    public async Task Enroll_WhenTheDatabaseFails_IsUnavailable()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
@@ -142,8 +163,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
                 It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException("storage failed"));
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-db-down", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unavailable));
         Assert.That(result.Uri, Is.Null);
         Assert.That(_auditWrites, Is.Empty);
@@ -286,10 +309,13 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Enroll_WithoutSession_DoesNotCheckThePassword()
+    public async Task Enroll_WithoutSession_IsUnauthorized_AndChecksNoPassword()
     {
+        // Arrange
+        const string? noToken = null;
+
         // Act
-        var result = await _service.EnrollAsync(null, Password, "corr-no-session", CancellationToken.None);
+        var result = await _service.EnrollAsync(noToken, Password, "corr-no-session", CancellationToken.None);
 
         // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
