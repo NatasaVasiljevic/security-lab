@@ -404,6 +404,34 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
+    [Test]
+    [Category("US-14")]
+    [Category("US-19")]
+    public async Task EnrollRequiredConfirm_AfterSessionExpiredAndNewLogin_AcceptsCodeFromFirstEnrollment()
+    {
+        // Arrange: the MfaPending session (5 min) ends while its enrollment (10 min) is still pending.
+        const string email = "teacher-enroll-after-expiry@platform.com";
+        var user = await UserTestData.AddAsync(Factory, email, Password, role: AccountRole.Teacher);
+        await LoginExistingAsync(email);
+        var secret = HttpUtility.ParseQueryString(new Uri((await (await Client.PostAsync(
+            "/api/auth/mfa/enroll/required", null)).Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri).Query)["secret"]!;
+        await SessionTestData.ExpireForUserAsync(Factory, user.Id);
+        var expiredSessionConfirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+        await LoginExistingAsync(email);
+
+        // Act
+        var newEnrollment = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+        var confirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+
+        // Assert: no new QR code until the first enrollment ends, but the code from the first one still confirms it.
+        Assert.That(expiredSessionConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(newEnrollment.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.True);
+    }
+
     // The URI the user got is the enrollment that is stored, so the code from the app can confirm it.
     private static async Task AssertStoredSecretMatchesTheReturnedUriAsync(Guid userId, HttpResponseMessage[] responses)
     {
