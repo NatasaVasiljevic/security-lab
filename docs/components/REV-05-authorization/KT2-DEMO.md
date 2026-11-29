@@ -1,6 +1,8 @@
 # KT2 — demonstracija Lukinog dijela REV-05 / IDN-05
 
-Osnova: main `e2c97fe`, 23.11.2026. Obim: eksplicitna prava i Audit integracija.
+Uputstvo uskladjeno 29.11.2026. sa main-om `4698b77f`.
+Obim: eksplicitna prava i Audit integracija. Brojevi provjera od 23.11. ispod su
+historijski rezultati za osnovu `e2c97fe`, ne rezultati danasnjeg main-a.
 
 ## Priprema
 
@@ -48,8 +50,19 @@ Anonymous aktera i serversku korelaciju, bez naloga, emaila, lozinke i tokena.
 
 AccountLockout testovi dokazuju prag i kasniji pokusaj: auth.login/Failure sa
 account_locked, nalog kao cilj, Anonymous akter, genericki 401 i bez nove sesije.
-To nije poseban dogadjaj nastanka blokade. Stvarno administratorsko otkljucavanje
-jos nije povezano; dogovor sa Milanom i Timom 12 opisan je u [KT2-STATUS](KT2-STATUS.md).
+To nije poseban dogadjaj nastanka blokade. Password-only administratorsko
+otkljucavanje je povezano. Pokrenuti:
+
+```powershell
+dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~AccountUnlockIntegrationTests|FullyQualifiedName~MfaLockoutAuditContractTests|FullyQualifiedName~AccountAdministrationDecisionTests"
+```
+
+HTTP/PostgreSQL grupa pokazuje stvarno otkljucavanje, novu uspjesnu prijavu,
+account.unlocked/Success sa lockoutKind=password, UTC rok i rollback pri padu
+audita. Zasebna grupa provjerava stvarnu administratorsku politiku. Ugovorni MFA
+testovi provjeravaju katalog i producent; ne dokazuju buduci MFA HTTP 429 ili
+uklanjanje MFA blokade. Ti dijelovi i dalje pripadaju #270. Stanje dogovora sa
+Timom 12 i granice odgovornosti su u [KT2-STATUS](KT2-STATUS.md).
 
 ## Evidencija ove provjere
 
