@@ -1,7 +1,7 @@
 ﻿using Platform.Access.Domain.Enums;
 using Platform.Membership.Contracts;
 using IdentityAccountStatus = Platform.Identity.Enums.AccountStatus;
-using IdentityStatusReader = Platform.Identity.Interfaces.IAccountStatusReader;
+using IdentityStatusReader = Platform.Identity.Interfaces.Accounts.IAccountStatusReader;
 
 namespace Platform.Api.Modules.Membership;
 

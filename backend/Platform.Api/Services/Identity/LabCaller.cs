@@ -2,7 +2,7 @@
 using Platform.Access.Domain.Models;
 using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Services.Identity;
 
