@@ -11,9 +11,9 @@ namespace Platform.Membership.Application;
 /// </summary>
 public static class DelegationActions
 {
-    public const string Grant = "course.delegation.grant";
-    public const string Revoke = "course.delegation.revoke";
-    public const string Read = "course.delegation.read";
+    public const string Grant = "course.member.delegation.grant";
+    public const string Revoke = "course.member.delegation.revoke";
+    public const string Read = "course.member.delegation.read";
     public const string CourseResourceType = "course";
 
     /// <summary>Najduže trajanje jedne delegacije (odluka tima).</summary>

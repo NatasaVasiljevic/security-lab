@@ -24,7 +24,7 @@ public sealed class DelegationFoundationTests
     }
 
     [TestCase("course.member.enroll")]
-    [TestCase("course.delegation.grant")]
+    [TestCase("course.member.delegation.grant")]
     [TestCase("lab.draft.manage")]
     [TestCase("")]
     [TestCase(null)]

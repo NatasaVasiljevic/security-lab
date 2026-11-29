@@ -96,7 +96,7 @@ public sealed class GrantDelegationServiceTests
     }
 
     [TestCase("course.member.enroll")]
-    [TestCase("course.delegation.grant")]
+    [TestCase("course.member.delegation.grant")]
     [TestCase("")]
     [TestCase(null)]
     public async Task Action_that_cannot_be_delegated_is_rejected(
