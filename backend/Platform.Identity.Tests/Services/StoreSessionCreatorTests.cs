@@ -47,6 +47,17 @@ public class StoreSessionCreatorTests
     }
 
     [Test]
+    public void Create_UndefinedLevel_ThrowsAndStoresNoSession()
+    {
+        // Arrange
+        var undefined = (AuthLevel)99;
+
+        // Act + Assert
+        Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _creator.CreateAsync(Guid.NewGuid(), undefined));
+        Assert.That(_store.Created, Is.Null);
+    }
+
+    [Test]
     public async Task Create_DatabaseFailure_ReturnsNull()
     {
         _store.Failure = new DbUpdateException("database is down");
