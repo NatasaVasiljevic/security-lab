@@ -75,6 +75,10 @@ lozinku naloga iz sesije.
 - `CredentialVerifier` naplaćuje pokušaj pre hash-a i broji pogrešnu lozinku u lockout naloga (IDN-05,
   `Identity:Lockout`), isto kao login. Step-up zato nije neograničeno pogađanje lozinke za onoga ko ima cookie.
   Zaključan nalog odbija i tačnu lozinku, i na enrollment-u i na login-u.
+- Audit razlikuje razloge odbijanja, a odgovor ne. Pokušaj koji dostigne prag `CredentialVerifier` već vraća kao
+  `LockedOut`, pa se beleži kao `account_locked`, ne kao `invalid_password`. Sa pragom `MaxFailedAccessAttempts`
+  (podrazumevano 5) niz pogrešnih lozinki zato daje `MaxFailedAccessAttempts - 1` puta `invalid_password` i jednom
+  `account_locked`, a svaki sledeći pokušaj dok lockout traje, i sa tačnom lozinkom, još jednom `account_locked`.
 - Tačna lozinka briše brojač neuspešnih prijava, kao i uspešan login.
 - Lozinka se ne upisuje u log, audit ni odgovor. MVC na Trace nivou loguje argumente akcije kroz `ToString()`,
   pa `MfaEnrollRequest` prepisuje generisani `ToString()` record-a (`MfaEnrollRequest { *** }`), isto kao
