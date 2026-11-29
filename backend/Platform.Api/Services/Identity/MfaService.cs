@@ -8,9 +8,12 @@ using Platform.Api.Models.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Models;
+using Platform.Identity.Services;
 using Platform.Identity;
+using Platform.Identity.Interfaces.Sessions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 
@@ -27,7 +30,10 @@ public sealed class MfaService(
     TimeProvider clock,
     ITotpSecretProtector secretProtector,
     IOptions<MfaLockoutOptions> lockout,
-    ILogger<MfaService> logger) : IMfaService
+    IOptions<SessionOptions> sessionOptions,
+    ICredentialVerifier credentials,
+    ILogger<MfaService> logger,
+    IMfaPolicy mfaPolicy) : IMfaService
 {
     private const int SecretKeyVersion = 1;
     private static readonly TimeSpan EnrollmentLifetime = TimeSpan.FromMinutes(10);
@@ -38,10 +44,14 @@ public sealed class MfaService(
     private readonly TimeProvider _clock = clock;
     private readonly ITotpSecretProtector _secretProtector = secretProtector;
     private readonly MfaLockoutOptions _lockout = lockout.Value;
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
+    private readonly ICredentialVerifier _credentials = credentials;
     private readonly ILogger<MfaService> _logger = logger;
+    private readonly IMfaPolicy _mfaPolicy = mfaPolicy;
 
     public async Task<(MfaOutcome Outcome, string? Uri)> EnrollAsync(
         string? rawToken,
+        string? password,
         string correlationId,
         CancellationToken ct)
     {
@@ -52,9 +62,96 @@ public sealed class MfaService(
         if (session is null || !IsActiveSession(session))
             return (MfaOutcome.Unauthorized, null);
 
+        if (string.IsNullOrEmpty(password) || password.Length > CredentialVerifier.MaxPasswordLength)
+            return (MfaOutcome.InvalidRequest, null);
+
+        var email = await _mfaCredentialsStore.GetEmailAsync(session.UserId, ct);
+        if (email is null)
+            return (MfaOutcome.Unavailable, null);
+
+        // IDN-06 (#252) step-up: a session cookie alone must not bind a new authenticator. The password is checked
+        // before any MFA state is read or written, so a wrong one never stores a pending enrollment. CredentialVerifier
+        // charges the IDN-05 account lockout, so the cookie holder cannot guess passwords here without limit.
+        // The check runs without the request's token: the attempt is charged before the hash, so a client that
+        // disconnects during it must not skip the lockout update or the refusal record (CONTRACTS.md, obligation 3).
+        CredentialResult check;
+        try
+        {
+            check = await _credentials.VerifyAsync(email, password, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            _logger.LogError(ex, "MFA enrollment step-up could not check the password: the database failed.");
+            return (MfaOutcome.Unavailable, null);
+        }
+
+        if (check.IsValid && check.AccountId != session.UserId)
+        {
+            // The e-mail read for the session's account led the verifier to another account. That should never
+            // happen, so it is logged apart from ordinary wrong passwords; no e-mail or ids in the message.
+            _logger.LogWarning("MFA enrollment step-up: the verified account does not match the session.");
+        }
+
+        if (!check.IsValid || check.AccountId != session.UserId)
+        {
+            // Same answer as every other refusal; only the audit tells a wrong password from a locked account.
+            // The attempt is already charged, so the record must not be lost to a cancelled request.
+            await _audit.MfaEnrollmentRefusedAsync(
+                session.UserId,
+                check.IsLockedOut ? "account_locked" : "invalid_password",
+                correlationId,
+                CancellationToken.None);
+            return (MfaOutcome.Unauthorized, null);
+        }
+
         var credentials = await _mfaCredentialsStore.GetAsync(session.UserId, ct);
         if (credentials?.MfaEnabled == true)
             return (MfaOutcome.AlreadyEnabled, null);
+
+        var secret = TotpHelpers.GenerateSecret();
+        var encryptedSecret = _secretProtector.Protect(secret);
+        try
+        {
+            // The session and the account were read without a lock. The pending enrollment is stored only while
+            // both are still valid, in the same transaction, so a block or revocation in between stores nothing.
+            await using var work = await _mfaCredentialsStore.BeginAsync(ct);
+            var now = _clock.GetUtcNow();
+            if (!await work.TryLockActiveSessionAsync(session.UserId, session.Id, AuthLevel.Active, now, ct))
+                return (MfaOutcome.Unauthorized, null);
+
+            if (!await work.TryCreatePendingAsync(
+                    session.UserId, encryptedSecret, SecretKeyVersion, now.Add(EnrollmentLifetime), now, ct))
+                return (MfaOutcome.EnrollmentPending, null);
+
+            await work.CommitAsync(ct);
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            _logger.LogError(ex, "MFA enrollment could not be stored: the database failed.");
+            return (MfaOutcome.Unavailable, null);
+        }
+
+        // A pending enrollment enables nothing; MFA is enabled only by the confirmation, which is atomic with its
+        // record. The pending row is already stored, so the record must not be lost to a cancelled request.
+        await _audit.MfaEnrollmentStartedAsync(session.UserId, correlationId, CancellationToken.None);
+        return (MfaOutcome.Success, TotpHelpers.GenerateTotpUri(email, secret));
+    }
+
+    public async Task<(MfaOutcome Outcome, string? Uri)> EnrollRequiredAsync(
+        string? rawToken,
+        string correlationId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken))
+            return (MfaOutcome.Unauthorized, null);
+
+        var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
+        if (session is null)
+            return (MfaOutcome.Unauthorized, null);
+
+        var credentials = await _mfaCredentialsStore.GetAsync(session.UserId, ct);
+        if (!await IsRequiredEnrollmentAsync(session, credentials, ct))
+            return (MfaOutcome.Unauthorized, null);
 
         var email = await _mfaCredentialsStore.GetEmailAsync(session.UserId, ct);
         if (email is null)
@@ -68,7 +165,7 @@ public sealed class MfaService(
             // both are still valid, in the same transaction, so a block or revocation in between stores nothing.
             await using var work = await _mfaCredentialsStore.BeginAsync(ct);
             var now = _clock.GetUtcNow();
-            if (!await work.TryLockActiveSessionAsync(session.UserId, session.Id, AuthLevel.Active, now, ct))
+            if (!await work.TryLockActiveSessionAsync(session.UserId, session.Id, AuthLevel.MfaPending, now, ct))
                 return (MfaOutcome.Unauthorized, null);
 
             if (!await work.TryCreatePendingAsync(
@@ -171,6 +268,88 @@ public sealed class MfaService(
             : await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
     }
 
+    public async Task<MfaOutcome> ConfirmEnrollRequiredAsync(
+        string? rawToken,
+        string? code,
+        string correlationId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return MfaOutcome.InvalidRequest;
+
+        if (string.IsNullOrWhiteSpace(rawToken))
+            return MfaOutcome.Unauthorized;
+
+        var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
+        if (session is null)
+            return MfaOutcome.Unauthorized;
+
+        var userId = session.UserId;
+        // No row yet means confirm without /mfa/enroll: a client error like every other missing enrollment.
+        var credentials = await _mfaCredentialsStore.GetAsync(userId, ct);
+        if (!await IsRequiredEnrollmentAsync(session, credentials, ct))
+            return MfaOutcome.Unauthorized;
+        if (credentials is null)
+            return await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+
+        if (credentials.PendingTotpSecretCiphertext is not { } pendingCiphertext
+            || credentials.PendingTotpSecretKeyVersion != SecretKeyVersion
+            || credentials.PendingEnrollmentExpiresAt is null
+            || credentials.PendingEnrollmentExpiresAt <= _clock.GetUtcNow())
+            return await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+
+        string secret;
+        try
+        {
+            secret = _secretProtector.Unprotect(pendingCiphertext);
+        }
+        catch (CryptographicException)
+        {
+            return await RefuseEnableAsync(userId, "invalid_enrollment", correlationId, MfaOutcome.Unavailable, ct);
+        }
+
+        var result = TotpHelpers.Verify(code, secret);
+        if (!result.success || IsReplayed(credentials, result.timeStepMatched))
+            return await RefuseEnableAsync(userId, "invalid_code", correlationId, MfaOutcome.InvalidCode, ct);
+
+        var sessionInactive = false;
+
+        // The checks above read the rows without a lock. In the transaction the session and the account are
+        // locked and checked again (a block or revocation in between enables nothing), and the conditional UPDATE
+        // decides: of two parallel confirmations only one finds MFA still disabled and the same pending enrollment.
+        try
+        {
+            await using var work = await _mfaCredentialsStore.BeginAsync(ct);
+            var now = _clock.GetUtcNow();
+            if (!await work.TryLockActiveSessionAsync(userId, session.Id, AuthLevel.MfaPending, now, ct))
+                sessionInactive = true;
+            else if (await work.TryConfirmEnrollmentAsync(userId, pendingCiphertext, result.timeStepMatched, now, ct))
+            {
+                var recorded = await _audit.MfaEnabledAsync(userId, correlationId, work.Transaction, ct);
+
+                // No Audit record, no MFA: leaving the scope without a commit rolls the change back.
+                if (!recorded.IsRecorded)
+                {
+                    _logger.LogError("MFA enrollment was rolled back: Audit write ended as {Status}.", recorded.Status);
+                    return MfaOutcome.Unavailable;
+                }
+
+                await work.CommitAsync(ct);
+                return MfaOutcome.Success;
+            }
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            _logger.LogError(ex, "MFA enrollment was rolled back: the database failed.");
+            return MfaOutcome.Unavailable;
+        }
+
+        // The transaction above is closed here; it changed nothing.
+        return sessionInactive
+            ? await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct)
+            : await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+    }
+
     public async Task<(MfaOutcome Outcome, IssuedSession? Session)> VerifyAsync(
         string? rawToken,
         string? code,
@@ -183,7 +362,7 @@ public sealed class MfaService(
             return (MfaOutcome.Unauthorized, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !session.IsActiveAt(_clock.GetUtcNow()) || session.AuthLevel != AuthLevel.MfaPending)
+        if (session is null || session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -255,7 +434,12 @@ public sealed class MfaService(
             {
                 (refusal, refusalOutcome) = ("replayed_code", MfaOutcome.InvalidCode);
             }
-            else if (await work.TryReplaceWithActiveSessionAsync(userId, session.Id, StoreSessionCreator.Lifetime, now, ct)
+            else if (await work.TryReplaceWithActiveSessionAsync(
+                         userId,
+                         session.Id,
+                         _sessionOptions.AbsoluteLifetime,
+                         now,
+                         ct)
                      is not { } active)
             {
                 // Revoked or expired in the meantime: leaving without a commit also gives the step back.
@@ -292,9 +476,29 @@ public sealed class MfaService(
         credentials.LastTotpTimeStep is { } last && timeStep <= last;
 
     private bool IsActiveSession(Session session) =>
-        session.RevokedAt is null
-        && session.AuthLevel == AuthLevel.Active
-        && session.ExpiresAt > _clock.GetUtcNow();
+        session.AuthLevel == AuthLevel.Active && IsSessionActiveAt(session, _clock.GetUtcNow());
+
+    private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
+        session.IsActiveAt(
+            now,
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
+
+    /// <summary>
+    /// US-19: a MfaPending session may enroll only when the role requires MFA and the account has none yet,
+    /// so a stolen password cannot replace an authenticator that exists.
+    /// </summary>
+    private async Task<bool> IsRequiredEnrollmentAsync(Session session, MfaCredentials? credentials, CancellationToken ct)
+    {
+        if (session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return false;
+
+        if (credentials?.MfaEnabled == true)
+            return false;
+
+        var role = await _mfaCredentialsStore.GetRoleAsync(session.UserId, ct);
+        return role is { } r && _mfaPolicy.IsRequiredFor(r);
+    }
 
     /// <summary>A refused confirmation changes nothing, so a failed Audit write does not change the answer.</summary>
     private async Task<MfaOutcome> RefuseEnableAsync(

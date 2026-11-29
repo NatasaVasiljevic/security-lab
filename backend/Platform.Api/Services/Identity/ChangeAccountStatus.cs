@@ -1,11 +1,12 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Accounts;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 
 namespace Platform.Api.Services.Identity;
 
@@ -16,7 +17,7 @@ namespace Platform.Api.Services.Identity;
 /// </summary>
 public sealed partial class ChangeAccountStatus(
     IIdentityContext identity,
-    IAccessDecision access,
+    IAccountAdministrationDecision access,
     IAccountStatusStore store,
     ITransactionalAuditWriter audit,
     ICorrelationContext correlation,

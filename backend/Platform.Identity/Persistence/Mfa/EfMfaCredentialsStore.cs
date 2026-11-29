@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Persistence.Mfa;
 
@@ -22,6 +22,14 @@ public class EfMfaCredentialsStore(PlatformIdentityDbContext db) : IMfaCredentia
         return await _db.Accounts
             .Where(account => account.Id == userId)
             .Select(account => account.Email)
+            .SingleOrDefaultAsync(ct);
+    }
+
+    public async Task<AccountRole?> GetRoleAsync(Guid userId, CancellationToken ct)
+    {
+        return await _db.Accounts
+            .Where(account => account.Id == userId)
+            .Select(account => (AccountRole?)account.Role)
             .SingleOrDefaultAsync(ct);
     }
 

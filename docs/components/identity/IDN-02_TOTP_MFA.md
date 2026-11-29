@@ -2,13 +2,14 @@
 
 **Komponenta:** Identity
 **Story:** US-17 — MFA uključivanje na backendu; US-18 — MFA provera pri prijavi
-**Status:** US-17 i US-18 su implementirani u istom PR-u (#196). Obavezno uključivanje MFA (US-19) nije u obuhvatu.
+**Status:** US-17 i US-18 su implementirani u istom PR-u (#196). Obavezno uključivanje MFA za izabrane uloge (US-19) opisano je u odeljku 3.2 i u [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 
 ## 1. Obuhvat
 
 US-17 pokriva:
 
-- pokretanje enrollment-a samo za postojeću, važeću `Active` sesiju;
+- pokretanje enrollment-a samo za postojeću, važeću `Active` sesiju i uz ponovni unos trenutne lozinke
+  (step-up, #252);
 - generisanje TOTP tajne;
 - formiranje `otpauth://` URI-ja;
 - čuvanje pending enrollment-a bez aktiviranja MFA;
@@ -40,33 +41,99 @@ frontend ga generiše lokalno iz URI-ja.
 
 ```http
 POST /api/auth/mfa/enroll
+Content-Type: application/json
 Cookie: SecurityLab.Session=<active-session>
+
+{ "password": "<trenutna lozinka>" }
 ```
 
 Servis:
 
 1. učitava sesiju preko `ISessionStore`;
 2. prihvata samo neisteklu, neopozvanu sesiju nivoa `Active`;
-3. odbija aktivan MFA;
+3. odbija praznu lozinku ili lozinku dužu od 128 znakova (`400`, pokušaj se ne broji);
 4. učitava email korisnika;
-5. generiše novu tajnu;
-6. šifruje Base32 tajnu ASP.NET Core Data Protection-om;
-7. u jednoj transakciji ponovo proverava sesiju i nalog pod lock-om (videti 4.1), pa čuva ciphertext, verziju
+5. **step-up (#252):** proverava lozinku kroz `ICredentialVerifier` (isti put kao login), pre nego što pročita ili
+   upiše bilo šta od MFA stanja. Pogrešna lozinka i zaključan nalog daju `401 invalid_mfa`, ne čuvaju pending
+   enrollment i pišu odbijanje `auth.mfa.enrollment.started`;
+6. odbija aktivan MFA;
+7. generiše novu tajnu;
+8. šifruje Base32 tajnu ASP.NET Core Data Protection-om;
+9. u jednoj transakciji ponovo proverava sesiju i nalog pod lock-om (videti 4.1), pa čuva ciphertext, verziju
    ključa `1` i rok pending enrollment-a od 10 minuta;
-8. vraća `MfaEnrollResponse` sa `otpauth://` URI-jem.
+10. vraća `MfaEnrollResponse` sa `otpauth://` URI-jem.
 
 URI se vraća samo iz uspešnog enrollment odgovora. Ne čuva se ponovo u bazi
 i ne piše se u audit.
+
+### 3.1 Step-up lozinkom (#252)
+
+Samo `Active` sesija nije dovoljna: ko ima ukraden session cookie mogao bi da uključi MFA sa svojim
+authenticator-om, a vlasnik pri sledećoj prijavi ne bi prošao drugi faktor. Zato enrollment traži trenutnu
+lozinku naloga iz sesije.
+
+- `CredentialVerifier` naplaćuje pokušaj pre hash-a i broji pogrešnu lozinku u lockout naloga (IDN-05,
+  `Identity:Lockout`), isto kao login. Step-up zato nije neograničeno pogađanje lozinke za onoga ko ima cookie.
+  Zaključan nalog odbija i tačnu lozinku, i na enrollment-u i na login-u.
+- Provera lozinke radi sa `CancellationToken.None`, a ne sa tokenom zahteva. Pokušaj je naplaćen pre hash-a, pa
+  klijent koji prekine vezu tokom provere ne sme da preskoči lockout ni zapis o odbijanju (CONTRACTS.md, obaveza
+  proizvođača 3).
+- Audit razlikuje razloge odbijanja, a odgovor ne. Pokušaj koji dostigne prag `CredentialVerifier` već vraća kao
+  `LockedOut`, pa se beleži kao `account_locked`, ne kao `invalid_password`. Sa pragom `MaxFailedAccessAttempts`
+  (podrazumevano 5) niz pogrešnih lozinki zato daje `MaxFailedAccessAttempts - 1` puta `invalid_password` i jednom
+  `account_locked`, a svaki sledeći pokušaj dok lockout traje, i sa tačnom lozinkom, još jednom `account_locked`.
+- Tačna lozinka briše brojač neuspešnih prijava, kao i uspešan login.
+- Lozinka se ne upisuje u log, audit ni odgovor. MVC na Trace nivou loguje argumente akcije kroz `ToString()`,
+  pa `MfaEnrollRequest` prepisuje generisani `ToString()` record-a (`MfaEnrollRequest { *** }`), isto kao
+  `LoginRequest` i `MfaVerifyRequest` (AUD-03, SEC-02).
+- Potvrda (odeljak 4) ne traži lozinku ponovo: potvrđuje samo pending enrollment, a njega može da napravi samo
+  enrollment koji je prošao step-up.
+
+Lockout po nalogu ne opoziva postojeće sesije. Posle zaključavanja cookie i dalje važi za ostale rute, ali
+enrollment i login odbijaju i tačnu lozinku dok lockout traje.
 
 Mogući API ishodi:
 
 | Ishod | HTTP | Kod |
 |-|-|-|
 | uspeh | 200 | telo sadrži URI |
+| lozinka nedostaje ili je predugačka | 400 | `invalid_request` |
+| pogrešna lozinka ili zaključan nalog | 401 | `invalid_mfa` |
 | MFA već aktivan | 409 | `mfa_already_enabled` |
 | pending enrollment postoji | 409 | `mfa_enrollment_pending` |
 | neautorizovana sesija | 401 | `invalid_mfa` |
 | problem persistence-a | 503 | `mfa_unavailable` |
+
+Napomena za enrollment ekran (US-20): `useAuth().request` u frontend-u na svaki `401` odjavljuje korisnika. Na ovoj
+ruti to ne sme da važi za `401` sa `code: "invalid_mfa"`: ekran ga prikazuje kao „pogrešna lozinka“ i korisnik
+ostaje prijavljen, jer sesija na serveru i dalje važi. Sesiju koja ne postoji ili je istekla odbija
+`SessionCheckMiddleware` pre handler-a, sa `401` i `code: "session_invalid"`; samo taj kod znači odjavu.
+
+### 3.2 Obavezno uključivanje za izabrane uloge (US-19)
+
+Uloge koje moraju imati MFA navedene su u `Identity:Mfa:RequiredForRoles` (`IMfaPolicy`, `RoleMfaPolicy`). Prijava
+(lozinkom i OIDC) pravi `MfaPending` sesiju kada nalog ima uključen MFA ili njegova uloga traži MFA, a odgovor
+prijave lozinkom ima `mfaEnrollmentRequired = true` kada uloga traži MFA, a nalog ga nema. Takav nalog uključuje MFA
+preko dve nove rute, koje prihvataju samo važeću `MfaPending` sesiju:
+
+```http
+POST /api/auth/mfa/enroll/required
+POST /api/auth/mfa/enroll/required/confirm
+Cookie: SecurityLab.Session=<mfapending-session>
+```
+
+`MfaService.EnrollRequiredAsync` i `ConfirmEnrollRequiredAsync` imaju iste korake i ishode kao `EnrollAsync` i
+`ConfirmEnrollAsync`, uz razlike:
+
+- sesija mora biti `MfaPending` (`Active` se odbija sa `401`, pa se ne zaobilazi provera na `mfa/enroll`);
+- uloga mora da traži MFA, a nalog ga još nema (`IsRequiredEnrollmentAsync`), inače `401 invalid_mfa`;
+- sesija se u transakciji zaključava sa nivoom `MfaPending`;
+- posle potvrde sesija ostaje `MfaPending`, a korisnik unosi sledeći kod preko `mfa/verify`;
+- nema step-up lozinke iz odeljka 3.1: `MfaPending` sesiju pravi samo prijava, koja je lozinku (ili OIDC) upravo
+  proverila.
+
+Rute `mfa/enroll` i `mfa/enroll/confirm` i dalje puštaju samo `Active` sesiju, a `mfa/enroll` uz to traži trenutnu
+lozinku (odeljak 3.1).
 
 ## 4. Potvrda enrollment-a
 
@@ -102,7 +169,8 @@ ne sme da dozvoli upis. Zato enrollment, potvrda i verifikacija (poglavlje 7) pr
 
 1. `SELECT ... FROM identity.accounts ... FOR SHARE`: nalog mora biti `Active`;
 2. `SELECT ... FROM identity.sessions ... FOR NO KEY UPDATE`: sesija pripada nalogu, ima očekivani nivo
-   (`Active` za enrollment i potvrdu, `MfaPending` za verifikaciju) i nije opozvana ni istekla.
+   (`Active` za enrollment i potvrdu, `MfaPending` za verifikaciju i za obavezno uključivanje, 3.2) i nije opozvana
+   ni istekla.
 
 Blokiranje (`ChangeAccountStatus`, `FOR UPDATE` naloga pa opoziv sesija) ili opoziv (IDN-07) koji je već u toku
 čeka se, pa se vidi novo stanje. Onaj koji počne kasnije čeka commit. Redosled je uvek nalog pa sesija, isti kao
@@ -142,26 +210,91 @@ SecurityLab / Identity / MfaTotpSecret / v1
 U kontejneru nije registrovan običan `IDataProtector`, pa nijedan drugi modul ne može slučajno da dobije MFA
 purpose. Drugi moduli prave sopstveni protector iz `IDataProtectionProvider`, sa svojim purpose-om.
 
-### Ključevi
+### Ključevi (US-22)
 
-Data Protection ključevi se čuvaju u direktorijumu iz `Identity:DataProtection:KeysPath` (`IdentityModule`):
+Gubitak Data Protection ključeva znači da se nijedna sačuvana TOTP tajna ne može dešifrovati. Bez recovery
+kodova i admin reseta svi MFA nalozi tada ostaju zaključani. Gde se ključevi čuvaju i čime se šifruju određuje
+samo `AddMfaKeyRing` (`Composition/MfaKeyRing.cs`, opcije u `Options/Mfa/MfaKeyRingOptions.cs`, poziva ga
+`Program.cs`). `IdentityModule` registruje samo Data Protection
+sa application name-om `SecurityLab` i `ITotpSecretProtector`.
 
-- ključevi preživljavaju restart, pa sačuvane tajne ostaju čitljive;
-- direktorijum je van repozitorijuma i ide u backup zajedno sa bazom (ADM-03, OPS-04). Restore baze bez njega
-  ostavlja MFA naloge bez pristupa, jer se nijedna tajna ne može dešifrovati;
-- bez `KeysPath` koristi se podrazumevano mesto frameworka: na Linuxu `~/.aspnet/DataProtection-Keys`, a u
-  kontejneru bez upisivog home direktorijuma samo memorija, pa se tajne posle restarta ne mogu dešifrovati.
+| Podešavanje | Značenje |
+|-|-|
+| `Identity:DataProtection:KeysPath` | direktorijum za ključeve; van repozitorijuma, mora da preživi restart i ide u backup zajedno sa bazom (ADM-03, OPS-04) |
+| `Identity:DataProtection:CertificatePath` | PFX sa privatnim RSA ključem (`ProtectKeysWithCertificate`); njime je šifrovan svaki ključ upisan u `KeysPath`. XML enkripcija sertifikatom ne radi sa ECDSA ključem |
+| `Identity:DataProtection:CertificatePassword` | lozinka PFX-a; samo kroz environment varijablu, a u Development-u i `.env` ili user-secrets; nikad u repozitorijumu (ADM-04) |
 
-Kompromis ovog stanja:
+Ključ na disku ne sadrži master key u čistom obliku, nego `encryptedSecret` šifrovan sertifikatom. Kopija
+`KeysPath`-a i baze bez PFX-a ne otvara tajne. To važi i za ključeve koji su već u `KeysPath`: ključ upisan pre
+nego što je podešen sertifikat (samo `KeysPath`, kako je bilo u #232) zaustavlja start, jer bi ga Data Protection
+inače koristio do isteka, oko 90 dana, umesto da napravi šifrovan.
 
-- ključevi u `KeysPath` **nisu šifrovani** na disku. Dump baze sam ne otkriva tajne, ali ih otkriva neko ko ima
-  i bazu i taj direktorijum;
-- start ne proverava da li je `KeysPath` podešen, ni u `Production` okruženju.
+**Prelazak sa #232 (samo `KeysPath`).** Isprazniti `KeysPath` pre prvog starta sa sertifikatom. Tajne sačuvane
+starim ključem više se ne mogu pročitati, pa ti nalozi ponovo prolaze MFA enrollment.
 
-Šifrovanje ključeva, provera pri startu i test da logovi ne sadrže tajnu ni kod su obuhvat US-22.
+**Provera pri startu.** Van Development okruženja (`Production`, `Staging`, `Testing`) `KeysPath` i
+`CertificatePath` su obavezni. API se ne pokreće u ovim slučajevima, a poruka greške ne sadrži lozinku ni sadržaj
+ključa:
 
-Testovi: `IdentityModuleTests.TotpSecretProtector_WithKeysPath_NewInstanceReadsTheStoredSecret` (nova instanca
-sa istim direktorijumom čita sačuvanu tajnu) i `TotpSecretProtector_WithAnotherKeysPath_CannotReadTheStoredSecret`.
+| Uslov | Test (`Composition/MfaKeyRingTests`) |
+|-|-|
+| podešavanja nedostaju | `AddMfaKeyRing_OutsideDevelopmentWithoutSettings_Throws`, `ApiHost_InProductionWithoutKeyRing_DoesNotStart` |
+| podešeno je samo jedno od dva (i u Development-u) | `AddMfaKeyRing_OnlyOneSettingInDevelopment_Throws` |
+| PFX fajl ne postoji | `AddMfaKeyRing_MissingCertificateFile_Throws` |
+| lozinka nije dobra | `AddMfaKeyRing_WrongCertificatePassword_ThrowsWithoutRevealingIt` |
+| sertifikat nema privatni ključ | `AddMfaKeyRing_CertificateWithoutPrivateKey_Throws` |
+| ključ sertifikata nije RSA (npr. ECDSA; inače bi pao tek prvi enrollment) | `AddMfaKeyRing_EcdsaCertificate_Throws` |
+| `KeysPath` ne može da se napravi | `AddMfaKeyRing_KeysPathThatCannotBeCreated_Throws` |
+| `KeysPath` postoji, ali nije čitljiv ili upisiv | `AddMfaKeyRing_ExistingKeysPathWithoutReadAccess_Throws`, `..._WithoutWriteAccess_Throws` |
+| postojeći ključ (`*.xml`) nije čitljiv, npr. posle restore-a sa drugim vlasnikom fajlova | `AddMfaKeyRing_ExistingKeyFileWithoutReadAccess_Throws` |
+| postojeći ključ nije šifrovan sertifikatom (`masterKey` u čistom obliku) | `AddMfaKeyRing_KeyWrittenWithoutCertificate_Throws` |
+| `*.xml` u `KeysPath` nije ispravan fajl ključa (posebna poruka, da oštećen restore ne liči na nedostajući sertifikat) | `AddMfaKeyRing_KeyFileThatIsNotXml_Throws` |
+
+Pozitivni slučajevi: `ApiHost_InProductionWithKeyRing_StartsAndWritesEncryptedKeys` (pravi host u `Production`-u
+sa ispravnim podešavanjem se pokreće i piše ključ u `KeysPath`),
+`AddMfaKeyRing_FirstProtect_WritesKeysEncryptedWithTheCertificate` i
+`TotpSecretProtector_NewInstanceWithTheSameKeyRing_ReadsTheSecret` (restart čita sačuvanu tajnu).
+
+- Prava na `KeysPath` se proveravaju pri startu, a ne pri prvom enrollment-u. Data Protection čita key ring pri
+  prvoj upotrebi, tada upisuje prvi ključ, a posle toga nov ključ otprilike svakih 90 dana. Upis se proverava
+  pravim upisom privremenog fajla `.write-probe-<guid>.tmp`, koji se odmah briše, pa provera radi isto na
+  Windows-u (ACL), Linux-u i macOS-u. Data Protection čita samo `*.xml`, pa probni fajl nikad ne smatra ključem.
+- U Development okruženju bez podešavanja koristi se podrazumevani lokalni key ring frameworka.
+- Data Protection loguje putanju fajla kad upisuje nov ključ (`FileSystemXmlRepository`, nivo Information).
+  Putanja nije tajna, pa se taj log ne filtrira; ne sadrži sadržaj ključa ni lozinku.
+- Test hostovi ne podešavaju ništa. `backend/Directory.Build.props` ubacuje `backend/TestShared/MfaTestKeyRing.cs`
+  u svaki projekat čije ime se završava na `Tests`, a njegov `[ModuleInitializer]` jednom po test procesu, pre
+  bilo kog hosta, postavlja `Identity__DataProtection__*` environment varijable: direktorijum i self-signed PFX u
+  temp folderu, obrisane na kraju procesa. Folder koji ostane posle prekinutog procesa briše sledeće pokretanje
+  kad je stariji od jednog dana. Već postavljene varijable se ne menjaju. Zato i novi host drugog tima, u
+  `Production` ili `Testing` okruženju, radi bez izmena (`MfaKeyRingTests.AddMfaKeyRing_SharedTestKeyRingVariables_ProtectsSecret`).
+  Test koji proverava start bez key ring-a gazi te varijable praznim vrednostima preko `UseSetting`.
+- Živa HTTPS demonstracija (`Platform.Coursework.Demo`, `LiveApiProcess`) pokreće pravi API kao `Production`
+  proces, pa pravi sopstveni PFX i `KeysPath` u svom privatnom direktorijumu. Oni preživljavaju restart API-ja
+  i brišu se zajedno sa tim direktorijumom.
+- Lokalno podešavanje i pravljenje PFX-a: `docs/DEVELOPMENT.md`, odeljak "MFA key ring".
+
+### Zamena sertifikata i ključeva
+
+Svaki ključ u `KeysPath` je šifrovan sertifikatom koji je bio podešen kad je ključ napravljen. `AddMfaKeyRing`
+registruje samo trenutni sertifikat i ne prosleđuje prethodne u `UnprotectKeysWithAnyCertificate`. Posledice:
+
+- **Drugi sertifikat:** postojeći ključevi ne mogu da se dešifruju, svaka sačuvana TOTP tajna postaje nečitljiva
+  i MFA prijava tih naloga ne uspeva dok se ne vrati stari PFX. To važi i za obnovljen sertifikat sa istim
+  ključnim parom, jer se thumbprint menja
+  (`TotpSecretProtector_ReplacedCertificate_CannotReadTheSecretUntilTheOldOneIsBack`).
+- **Drugi ili prazan `KeysPath`:** isto, tajne iz baze se ne mogu pročitati
+  (`TotpSecretProtector_AnotherKeysPath_CannotReadTheSecret`). Nove tajne posle toga rade sa novim ključem.
+- **Automatska rotacija ključa** (Data Protection, oko 90 dana) nije problem: stari ključevi ostaju u `KeysPath`
+  i dalje dešifruju stare tajne, a nove se šifruju novim ključem.
+- Stari PFX zato ostaje dostupan dok god u `KeysPath` postoji ključ šifrovan njime. PFX ide u backup, ali ne na
+  isto mesto kao `KeysPath` i baza: ko ima sva tri, može da pročita TOTP tajne.
+- Ako sertifikat procuri, napadaču trebaju još kopija `KeysPath`-a i baze. Bez podrške za rotaciju jedini izlaz
+  je novi sertifikat sa praznim `KeysPath`-om i ponovni enrollment svih MFA naloga; admin reset MFA je US-32.
+
+Rotacija sertifikata bi se dodala opcionim podešavanjem, na primer
+`Identity:DataProtection:PreviousCertificatePaths`, čiji bi se sertifikati prosledili u
+`UnprotectKeysWithAnyCertificate`, a novi ključevi šifrovali samo trenutnim. To nije deo US-22.
 
 ## 6. Audit i poverljivi podaci
 
@@ -171,6 +304,7 @@ Identity ishoda u Audit katalog:
 | Događaj | Ishodi | Kako se upisuje |
 |-|-|-|
 | `auth.mfa.enrollment.started` | Success | `ITrustedAuditWriter`, posle čuvanja pending enrollment-a (ništa još nije uključeno) |
+| `auth.mfa.enrollment.started` | Failure (`invalid_password`, `account_locked`): odbijen step-up (#252) | `ITrustedAuditWriter`, sa `CancellationToken.None` (pokušaj je već naplaćen) |
 | `auth.mfa.enabled` | Success | `ITransactionalAuditWriter`, u istoj transakciji kao uključivanje |
 | `auth.mfa.enabled` | Failure (`already_enabled`, `no_valid_enrollment`, `invalid_enrollment`, `invalid_code`, `session_inactive`) | `ITrustedAuditWriter` |
 | `auth.mfa.verified` | Success | `ITransactionalAuditWriter`, u istoj transakciji kao consume koraka i promocija sesije |
@@ -189,7 +323,8 @@ Zapis sadrži akter (`User`), nalog kao resurs, ishod, korelacioni ID i najviše
 - `otpauth://` URI;
 - MFA kod;
 - ciphertext;
-- session token.
+- session token;
+- lozinku (ni tačnu ni pogrešnu) iz step-up provere.
 
 ## 7. Verifikacija pri prijavi (US-18)
 
@@ -222,7 +357,7 @@ Cookie: SecurityLab.Session=<mfa-pending-session>
 - **Replay:** korak koji nije noviji od `last_totp_time_step` se odbija (isti i stariji).
 - **Uspeh:** jedna transakcija: provera sesije i naloga pod lock-om (4.1), `UPDATE` koji upisuje korak samo ako je noviji i nalog nije zaključan
   (i briše brojač i lockout), opoziv `MfaPending` sesije (neopozvane, neistekle), nova `Active` sesija sa novim
-  tokenom i handle-om (`StoreSessionCreator.Lifetime`) i audit zapis. Odgovor postavlja cookie nove sesije, pa
+  tokenom i handle-om i rokom iz `Session:AbsoluteLifetimeMinutes`, i audit zapis. Odgovor postavlja cookie nove sesije, pa
   cookie iz vremena pre drugog faktora posle toga dobija `401` (IDN-11, zaštita od session fixation).
   CSRF token je vezan za sesiju (US-15, `CsrfSessionBinding`), pa odgovor izdaje i novi token za novu sesiju,
   kao login. Token `MfaPending` sesije posle toga dobija `403 csrf_invalid`
@@ -254,12 +389,41 @@ US-18 i audit testovi (unit testovi u `backend/Platform.Identity.Tests/Services/
 - paralelne pogrešne kodove (tačan brojač, lockout tačno na pragu);
 - nedostupan audit pri potvrdi i verifikaciji (`503`, ništa nije promenjeno);
 - zapise `auth.mfa.enabled` i `auth.mfa.verified` u `audit` šemi bez koda, tajne i e-maila;
-- svaki razlog koji servis piše prolazi pravi `AuditDraftValidator` (`MfaRefusals_WithEveryReasonTheServiceWrites_PassTheAuditContract`);
+- svaki razlog koji servis piše prolazi pravi `AuditDraftValidator` (`MfaRefusals_WithEveryReasonTheServiceWrites_ShouldPassTheAuditContract`);
 - potvrdu bez enrollment-a (`401`) i dva paralelna enroll-a (jedan `200`, jedan `409`, nijedan `500`);
-- ključeve u `KeysPath` (`IdentityModuleTests`): nova instanca sa istim direktorijumom dešifruje sačuvanu tajnu,
-  a ključevi iz drugog direktorijuma ne.
+- key ring (`Composition/MfaKeyRingTests`, odeljak 5 "Ključevi").
+
+US-22 testovi (`Integration/Mfa/MfaSecretExposureIntegrationTests`) hvataju sve log zapise test hosta, na svim
+nivoima, uključujući `Trace`, sa porukom, strukturiranim vrednostima, scope-ovima i izuzetkom. Oba audit writer-a
+(`ITrustedAuditWriter`, `ITransactionalAuditWriter`) su Moq mock-ovi koji hvataju svaki draft i kontekst:
+
+- kroz `mfa/enroll`, `mfa/enroll/confirm` i `mfa/verify` (uspeh, ponovljen kod, pogrešan kod do praga pokušaja)
+  nijedan log zapis ni audit draft (`auth.mfa.*`) ne sadrži Base32 tajnu, `otpauth://` URI, TOTP kod ni šifrat
+  (pending i aktivni);
+- kad audit vrati `Unavailable`, `IdentityAuditProducer` upisuje tehnički alarm u log („Audit write failed“), za
+  odbijanje (`401` ostaje) i za uspeh (`503`). Ni alarm ni ostali zapisi ne sadrže tajnu, kod ni šifrat;
+- kontrolni test pokazuje da provera pronalazi tajnu upisanu u strukturiranu vrednost loga;
+- tajna je samo u odgovoru na `mfa/enroll`. Odgovori (zaglavlja i telo) na confirm, verify, ponovljen verify,
+  `/api/auth/me`, `/api/auth/sessions`, odbijen confirm i drugi enroll je ne sadrže, a ne sadrže ni kod. Nijedan
+  odgovor, ni enroll, ne sadrži šifrat.
+
+MVC na nivou `Trace` loguje argumente akcije kroz `ToString()`, a `record` ispisuje sva svoja polja. Zato
+`MfaVerifyRequest` i `MfaEnrollResponse`, kao i `LoginRequest`, imaju `override ToString()` koji daje `***`
+umesto koda i URI-ja (`MfaContracts_ToString_HideCodeAndUri`; Trace log oba MFA route-a pokriva i
+`MfaLoggingIntegrationTests`).
+
+Step-up (#252) testovi (`MfaServiceEnrollTests`, `MfaStepUpIntegrationTests`) pokrivaju:
+
+- tačnu lozinku (`200`, `otpauth://` URI);
+- pogrešnu lozinku (`401 invalid_mfa`, nema pending enrollment-a, brojač IDN-05 uvećan, MFA stanje se ne čita);
+- lozinku koja nedostaje ili je predugačka (`400`, pokušaj se ne broji);
+- pogrešne lozinke do praga: nalog se zaključava, pa enrollment i login odbijaju i tačnu lozinku;
+- zapise `auth.mfa.enrollment.started` (`Failure`, `invalid_password` i `account_locked`) bez lozinke i e-maila.
 
 ## 9. Budući rad
+
+Audit dopuna i preostala IDN-05 integracija iz #270 opisane su u
+[IDN-05 — MFA Audit ugovor](IDN-05.md#issue-270-mfa-audit-ugovor).
 
 Recovery kodovi i administratorski MFA reset nisu deo US-17. TOTP nije
 phishing-resistant MFA; WebAuthn/passkeys mogu biti buduće poboljšanje.
@@ -276,11 +440,11 @@ Administratorsko otključavanje (IDN-05, `POST /api/admin/accounts/{id}/unlock`)
 zaključan samo na MFA koraku dobija `409 account_not_locked` i čeka istek `Identity:Mfa:Lockout:LockoutMinutes`.
 Skidanje MFA lockout-a pri otključavanju i test u `AccountUnlockIntegrationTests` pripadaju IDN-05.
 
-Za `mfa/enroll` i `mfa/enroll/confirm` dovoljna je `Active` sesija; lozinka se ne traži ponovo (step-up).
-Ko ima ukraden session cookie može da uključi MFA sa svojim authenticator-om, a vlasnik pri sledećoj prijavi
-ne prolazi drugi faktor. Izlaz iz tog stanja su recovery kodovi (US-31) i administratorski MFA reset (US-32),
-koji nisu deo US-17. Step-up sa lozinkom, uz brojanje pogrešne lozinke u lockout (IDN-05) i novi razlog u
-Audit katalogu, opisan je u #252.
+Step-up lozinkom pre enrollment-a je rešen u #252 (odeljak 3.1). Ostaje da gubitak authenticator-a nema izlaz
+dok ne postoje recovery kodovi (US-31) i administratorski MFA reset (US-32). Isključivanje MFA i ponovni
+enrollment, kada te rute budu dodate, treba da traže isti step-up. HTTP rate limit za `POST /api/auth/mfa/enroll`
+nije uključen; pokušaje ograničava lockout naloga (IDN-05).
 
-Rok `MfaPending` sesije nije deo US-18: ovde je isti kao za `Active` sesiju (`StoreSessionCreator.Lifetime`).
-Poseban, kraći rok za `MfaPending` je kriterijum US-14 (#224).
+`MfaPending` sesija koristi `Session:MfaPendingTimeoutMinutes` (5 minuta podrazumevano). Kada MFA verifikacija
+uspe, nova `Active` sesija koristi `Session:AbsoluteLifetimeMinutes` (480 minuta podrazumevano), isto kao
+`Active` sesija bez MFA; obe vrednosti su konfigurisane i validirane u okviru US-14.

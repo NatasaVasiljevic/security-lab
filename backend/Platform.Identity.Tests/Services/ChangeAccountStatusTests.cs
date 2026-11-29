@@ -8,6 +8,8 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Accounts;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Identity.Tests.Services;
 
@@ -123,8 +125,8 @@ public class ChangeAccountStatusTests
         }
     }
 
-    private static CallerIdentity Admin => new(true, AdminId, AuthenticationLevel.None, new Guid());
-    private static CallerIdentity Student => new(true, StudentId, AuthenticationLevel.None, new Guid());
+    private static CallerIdentity Admin => new(true, AdminId, AuthLevel.Active, new Guid());
+    private static CallerIdentity Student => new(true, StudentId, AuthLevel.Active, new Guid());
 
     private static (ChangeAccountStatus Sut, FakeStore Store, FakeAudit Audit) Build(
         CallerIdentity? caller,
@@ -139,7 +141,7 @@ public class ChangeAccountStatusTests
         var audit = new FakeAudit();
         var sut = new ChangeAccountStatus(
             new FakeIdentity(caller),
-            new AdminOnlyAccessDecision(new FakeAdmins(AdminId)),
+            new AdminOnlyAccountAdministrationDecision(new FakeAdmins(AdminId)),
             store, audit, new FakeCorrelation(correlationId),
             NullLogger<ChangeAccountStatus>.Instance);
 

@@ -1,7 +1,7 @@
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Middleware;
 using Platform.Api.Models.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Services.Identity;
 
@@ -19,13 +19,13 @@ public sealed class SessionIdentityContext : IIdentityContext
     {
         get
         {
-            var session = _httpContextAccessor.HttpContext?.Items[SessionCheckMiddleware.SessionItemKey] as ValidateSession;
+            var session = _httpContextAccessor.HttpContext?.Items[SessionHttpContextItems.Session] as ValidateSession;
 
             if (session == null)
                 return null;
 
             return new CallerIdentity(
-                session.Level == AuthenticationLevel.Active,
+                session.Level == AuthLevel.Active,
                 session.UserId,
                 session.Level,
                 session.Handle);

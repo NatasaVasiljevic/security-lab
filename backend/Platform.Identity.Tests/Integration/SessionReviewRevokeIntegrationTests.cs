@@ -3,12 +3,20 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
+using Platform.Identity.Entities;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 
@@ -117,6 +125,65 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
             Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That((await UserTestData.GetAsync(Factory, other.Id))!.Status,
             Is.EqualTo(Platform.Identity.Enums.AccountStatus.Active));
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid()
+    {
+        // Arrange
+        // US-14 / IDN-03: the lazy inactivity revocation races with a real status-store transaction.
+        var user = await UserTestData.AddAsync(Factory, "inactive-race@example.com", Password);
+        var session = await SessionTestData.CreateAsync(Factory, user.Id);
+        await SessionTestData.SetLastActivityAsync(Factory, session.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-46));
+
+        var triggered = 0;
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor
+            .Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(), It.IsAny<InterceptionResult<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken ct) =>
+                BlockAccountBeforeRevocationAsync(data, result, ct));
+
+        async ValueTask<InterceptionResult<int>> BlockAccountBeforeRevocationAsync(
+            DbContextEventData data, InterceptionResult<int> result, CancellationToken ct)
+        {
+            var isInactivityRevocation = data.Context!.ChangeTracker.Entries<Session>().Any(entry =>
+                entry.State == EntityState.Modified && entry.Property(s => s.RevokedAt).IsModified);
+            if (!isInactivityRevocation || Interlocked.CompareExchange(ref triggered, 1, 0) != 0)
+                return result;
+
+            // The base Factory has no interceptor, so this is an ordinary, separate status-store transaction.
+            using var scope = Factory.Services.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<IAccountStatusStore>();
+            await using var unitOfWork = await store.BeginAsync(ct);
+            var account = await unitOfWork.FindForUpdateAsync(user.Id, ct)
+                ?? throw new InvalidOperationException("The account must exist for the concurrency test.");
+            await unitOfWork.ApplyAsync(account, AccountStatus.Blocked, ct);
+            await unitOfWork.CommitAsync(ct);
+            return result;
+        }
+
+        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
+            services.AddDbContext<PlatformIdentityDbContext>(options =>
+                options.UseNpgsql(TestDatabaseFixture.ConnectionString)
+                    .AddInterceptors(interceptor.Object));
+        }));
+        using var client = NewClient(host);
+
+        // Act
+        var response = await SendAsync(client, HttpMethod.Get, MeUrl, session.RawToken);
+
+        // Assert
+        await AssertSessionInvalidAsync(response, cookieCleared: true);
+        Assert.That(Volatile.Read(ref triggered), Is.EqualTo(1), "the block must race with the inactivity revocation");
+        Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.Status,
+            Is.EqualTo(AccountStatus.Blocked));
+        Assert.That(
+            (await SessionTestData.GetAsync(Factory, session.Session.Id))?.RevokedAt,
+            Is.Not.Null);
     }
 
     // Revoking sessions

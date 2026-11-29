@@ -6,6 +6,7 @@ using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
 using Moq;
 using Platform.Identity.Interfaces;
 using IIdentityContext = Platform.Api.Interfaces.Identity.IIdentityContext;
@@ -48,7 +49,7 @@ public class AuthControllerTests
     [Test]
     public void MfaPendingCaller_Returns401()
     {
-        CallerIs(new CallerIdentity(false, Guid.NewGuid(), AuthenticationLevel.MfaPending, Guid.NewGuid()));
+        CallerIs(new CallerIdentity(false, Guid.NewGuid(), AuthLevel.MfaPending, Guid.NewGuid()));
 
         var result = _controller.Me();
 
@@ -59,7 +60,7 @@ public class AuthControllerTests
     public void ActiveCaller_ReturnsOnlyUserIdAndLevel()
     {
         var userId = Guid.NewGuid();
-        CallerIs(new CallerIdentity(true, userId, AuthenticationLevel.Active, Guid.NewGuid()));
+        CallerIs(new CallerIdentity(true, userId, AuthLevel.Active, Guid.NewGuid()));
 
         var result = _controller.Me() as OkObjectResult;
 
@@ -90,6 +91,7 @@ public class AuthControllerTests
                 email,
                 password,
                 http.TraceIdentifier,
+                It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginResult(
                 LoginOutcome.Success,
@@ -104,7 +106,8 @@ public class AuthControllerTests
         Assert.That(http.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
         Assert.That(http.Response.Headers.SetCookie.ToString(), Does.Contain($"{SessionCookie.Name}={token}"));
         _login.Verify(
-            service => service.ExecuteAsync(email, password, http.TraceIdentifier, CancellationToken.None),
+            service => service.ExecuteAsync(
+                email, password, http.TraceIdentifier, It.IsAny<string?>(), CancellationToken.None),
             Times.Once);
     }
 
@@ -117,7 +120,7 @@ public class AuthControllerTests
         var request = new LoginRequest("test@platform.com", "SecurePassword123!");
         _login
             .Setup(service => service.ExecuteAsync(
-                request.Email, request.Password, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+                request.Email, request.Password, http.TraceIdentifier, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginResult(
                 LoginOutcome.Success,
                 userId,
@@ -149,6 +152,7 @@ public class AuthControllerTests
                 request.Email,
                 request.Password,
                 http.TraceIdentifier,
+                It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginResult(outcome));
 
@@ -299,6 +303,35 @@ public class AuthControllerTests
 
         // Assert
         Assert.That(http.Response.Headers.ContainsKey("Set-Cookie"), Is.False);
+    }
+
+    [TestCase(MfaOutcome.Success, 200)]
+    [TestCase(MfaOutcome.InvalidRequest, 400)]
+    [TestCase(MfaOutcome.AlreadyEnabled, 409)]
+    [TestCase(MfaOutcome.EnrollmentPending, 409)]
+    [TestCase(MfaOutcome.Unavailable, 503)]
+    [TestCase(MfaOutcome.Unauthorized, 401)]
+    public async Task MfaEnroll_PassesThePassword_AndMapsServiceOutcome(MfaOutcome outcome, int expectedStatusCode)
+    {
+        // Arrange
+        const string token = "active-session-token";
+        const string password = "Current-Password-1!";
+        var http = HttpContextWithCookie(token);
+        _controller.ControllerContext.HttpContext = http;
+        var uri = outcome == MfaOutcome.Success ? "otpauth://totp/test" : null;
+        _mfa.Setup(service => service.EnrollAsync(
+                token, password, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((outcome, uri));
+
+        // Act
+        var response = await _controller.MfaEnroll(new MfaEnrollRequest(password), CancellationToken.None);
+
+        // Assert
+        var objectResult = response as ObjectResult;
+        Assert.That(objectResult?.StatusCode ?? (response as StatusCodeResult)?.StatusCode, Is.EqualTo(expectedStatusCode));
+        Assert.That(http.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
+        // IDN-06 (#252): the password is never echoed back, whatever the outcome.
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(objectResult?.Value), Does.Not.Contain(password));
     }
 
     private static DefaultHttpContext HttpContextWithCookie(string? token)
