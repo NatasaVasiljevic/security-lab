@@ -30,7 +30,7 @@
 | Prijava i endpointi | Antonija | admin endpoint i `CreateAccountPolicy` (zajedno sa timom) | `FederatedLoginService`, OIDC handler, `GET /api/auth/oidc/start`, callback |
 | Baza | Nina | migracija `InitialAccounts` nad `AccountDbContext` (prvobitno skladište IDN-01, sada ga koristi samo IDN-04); unique indeks `ux_accounts_email` u `identity.accounts` potiče iz IDN-02 migracije `InitialIdentity` | tabela `identity.external_logins`, migracija `AddExternalLogins`, Keycloak realm i Docker profil |
 | Servis | Milica | `AccountRegistrationService`, prebacivanje na `identity.accounts` | `ExternalIdentityLinker`, `Oidc:PublicOrigin`, usklađivanje sa ACC-05 |
-| Testovi | Anđela | `AccountRegistrationTests` (22, nad `identity.accounts`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
+| Testovi | Anđela | `AccountRegistrationIntegrationTests` (23, nad `identity.accounts`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
 | Frontend i dokumentacija | Jovana | `CreateAccountForm` | dugme „Sign in with external account (OIDC)“, poruka za `?oidc=failed`, ovaj dokument |
 
 ## 1. Realizovana funkcionalnost i tok upotrebe
@@ -217,7 +217,7 @@ Demonstracija veza je u odeljku 4: posle OIDC prijave `/api/auth/me` (IDN-02) vr
 ### Testovi i rezultati
 
 ```powershell
-dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-01"                             # IDN-01: 22/22
+dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-01"                             # IDN-01: 23/23
 dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-08"                             # IDN-08: 31/31
 dotnet test backend/Platform.Access.Tests --filter "FullyQualifiedName~ApiEndpointCoverageTests|FullyQualifiedName~AccountEndpointAccessTests"
 cd frontend; npm test -- OidcLogin                                                                 # IDN-08 UI: 6/6
@@ -229,12 +229,12 @@ Testovi nad PostgreSQL-om koriste Testcontainers, pa mora da radi Docker Desktop
 
 | Kriterijum | Kako je ispunjeno | Dokaz (test) |
 |---|---|---|
-| **IDN-01:** kreira se jedinstven nalog | `Guid` kao `Id`, unique indeks na normalizovanom emailu | `Valid_registration_creates_active_account_with_hashed_password` |
-| IDN-01: duplikat se odbija | provera + hvatanje `UniqueViolation` | `Duplicate_email_is_rejected`, `Duplicate_email_differing_only_in_case_or_whitespace_is_rejected` |
-| IDN-01: trka dva zahteva | unique indeks u bazi | `Concurrent_registrations_of_same_email_create_exactly_one_account` |
-| IDN-01: identifikator se ne dodeljuje ponovo | nalozi se ne brišu; arhiviran i blokiran nalog zadržavaju email | `Identifier_of_archived_account_cannot_be_reused` (Archived, Blocked) |
-| IDN-01: nevalidan unos | validacija emaila i lozinke | `Invalid_email_is_rejected`, `Weak_password_is_rejected_and_no_account_is_created`, `Too_long_password_is_rejected` |
-| IDN-01: nalog radi u celoj platformi | jedno skladište `identity.accounts` | `Created_account_can_log_in_with_its_password`, `Created_account_can_be_linked_to_an_external_identity`, `New_account_gets_the_student_role` |
+| **IDN-01:** kreira se jedinstven nalog | `Guid` kao `Id`, unique indeks na normalizovanom emailu | `Register_ValidInput_ShouldCreateActiveStudentAccountWithHashedPassword` |
+| IDN-01: duplikat se odbija | provera + hvatanje `UniqueViolation` | `Register_SameEmailTwice_ShouldReturnIdentifierTakenTheSecondTime`, `Register_EmailDifferingOnlyInCaseAndWhitespace_ShouldReturnIdentifierTaken` |
+| IDN-01: trka dva zahteva | unique indeks u bazi | `Register_ConcurrentRequestsWithSameEmail_ShouldCreateExactlyOneAccount` |
+| IDN-01: identifikator se ne dodeljuje ponovo | nalozi se ne brišu; arhiviran i blokiran nalog zadržavaju email | `Register_EmailOfExistingAccount_ShouldReturnIdentifierTaken_WhateverItsStatus` (Active, Blocked, Archived) |
+| IDN-01: nevalidan unos | validacija emaila i lozinke | `Register_InvalidEmail_ShouldReturnInvalidInput_AndCreateNoAccount`, `Register_WeakPassword_ShouldReturnInvalidInput_AndCreateNoAccount`, `Register_PasswordLongerThan128Characters_ShouldReturnInvalidInput_AndCreateNoAccount` |
+| IDN-01: nalog radi u celoj platformi | jedno skladište `identity.accounts` | `Register_ValidInput_ShouldCreateAccountThatCanLogIn`, `Register_ValidInput_ShouldCreateAccountThatTheFirstOidcLoginLinks_AndRepeatLoginReturnsSameAccount` |
 | IDN-01: samo administrator | `CreateAccountPolicy` preko ACC-05 | `Admin_can_create_account_through_central_access_policy`, `Authenticated_non_admin_cannot_create_account` |
 | **IDN-08:** ponovljeni identitet → jedan nalog | traženje po `(issuer, sub)` | `RepeatedLogin_ReturnsTheSameAccount_WithoutASecondLink`, `RepeatedLogin_AfterTheEmailChangedAtTheProvider_StillMapsToTheSameAccount` |
 | IDN-08: bez dupliranja | unique indeks `(issuer, subject)` | `ConcurrentFirstLogins_OfTheSameIdentity_CreateExactlyOneLink` (10 istovremenih prijava), `Database_RejectsADuplicateIssuerSubject_EvenWithoutTheService` |
@@ -324,7 +324,7 @@ Keycloak uvozi realm samo pri prvom pokretanju kontejnera. Posle izmene `infra/k
 
 | Implementirano | Planirano |
 |---|---|
-| IDN-01: servis nad `identity.accounts` (isto skladište kao prijava i OIDC), validacija, BCrypt heš, unique indeks, admin endpoint preko ACC-05, React forma, 22 testa | Izbor uloge pri kreiranju naloga |
+| IDN-01: servis nad `identity.accounts` (isto skladište kao prijava i OIDC), validacija, BCrypt heš, unique indeks, admin endpoint preko ACC-05, React forma, 23 testa | Izbor uloge pri kreiranju naloga |
 | IDN-08: OIDC prijava (code + PKCE), mapiranje bez dupliranja, ista sesija i audit kao IDN-02 | MFA politika za federativnu prijavu kada IDN-06 postane obavezan |
 | Keycloak test IdP, konfiguracija `Oidc:*` sa proverom pri startu | Ručno povezivanje i raskidanje spoljnog identiteta iz UI-ja |
 | Dugme i generička poruka na login stranici | Podrška za više IdP-ova |
