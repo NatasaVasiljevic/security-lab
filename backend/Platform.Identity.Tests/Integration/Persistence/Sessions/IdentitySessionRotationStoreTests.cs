@@ -10,6 +10,7 @@ using Platform.SessionSecurity.Application;
 using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;
 using Platform.SessionSecurity.Infrastructure;
+using Platform.Identity.Interfaces.Accounts;
 
 // IDN-11 TIM 09
 namespace Platform.Identity.Tests.Integration.Persistence.Sessions;

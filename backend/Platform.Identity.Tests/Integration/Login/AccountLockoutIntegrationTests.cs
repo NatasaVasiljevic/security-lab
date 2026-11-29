@@ -12,6 +12,7 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
 using Platform.Identity.Services;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Identity.Tests.Integration.Login;
 

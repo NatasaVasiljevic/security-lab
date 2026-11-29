@@ -7,9 +7,9 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 

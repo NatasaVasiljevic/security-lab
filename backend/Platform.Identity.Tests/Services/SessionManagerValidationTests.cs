@@ -6,6 +6,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
+using Platform.Identity.Persistence.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 

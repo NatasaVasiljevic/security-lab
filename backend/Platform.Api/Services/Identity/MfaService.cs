@@ -8,9 +8,9 @@ using Platform.Api.Models.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Services.Identity;
 

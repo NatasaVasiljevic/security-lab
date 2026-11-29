@@ -5,6 +5,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Persistence.Mfa;
 

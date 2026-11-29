@@ -7,8 +7,10 @@ using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
 
 namespace Platform.Identity;

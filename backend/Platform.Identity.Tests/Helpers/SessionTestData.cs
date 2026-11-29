@@ -3,9 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Integration;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Helpers;
 

@@ -1,11 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 

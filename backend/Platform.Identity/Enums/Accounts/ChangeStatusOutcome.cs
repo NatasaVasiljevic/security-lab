@@ -1,4 +1,4 @@
-namespace Platform.Api.Enums.Identity;
+namespace Platform.Identity.Enums.Accounts;
 
 public enum ChangeStatusOutcome
 {

@@ -12,9 +12,9 @@ using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Csrf;
 

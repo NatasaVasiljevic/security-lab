@@ -27,10 +27,10 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Coursework.Tests;
 

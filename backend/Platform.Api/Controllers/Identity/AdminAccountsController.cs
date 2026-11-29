@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.RateLimiting;
  using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Security.IdentityAccess;
+using Platform.Identity.Enums.Accounts;
  using Platform.Api.Services.Identity;
 
  namespace Platform.Api.Controllers.Identity;

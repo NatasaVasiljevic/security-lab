@@ -5,6 +5,7 @@ using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
+using Platform.Identity.Exceptions.Sessions;
 
 namespace Platform.Api.Services.Identity;
 

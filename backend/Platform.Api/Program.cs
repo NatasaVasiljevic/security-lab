@@ -54,6 +54,7 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
+using Platform.Identity.Interfaces.Accounts;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;

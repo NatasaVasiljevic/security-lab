@@ -1,7 +1,7 @@
 ﻿using System.Security.Cryptography;
 using System.Text;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Sessions;
 
 internal static class SessionTokenGenerator
 {
