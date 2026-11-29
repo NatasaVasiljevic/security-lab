@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
@@ -303,7 +304,68 @@ public class GroupServiceRemoveMemberTests
         }));
     }
 
+    // R11. Spec ACC-06, 2.1 (history kept, one audit event per real change). Two teachers
+    // remove the same member at the same time: both load the active row, the other one saves first.
+    // The interceptor runs that competing removal right before this request's UPDATE is sent.
+    // In memory checks the concurrency token like a relational WHERE; it does not prove Postgres
+    // locking, see GroupMemberPersistenceTests and the M2-02 follow-up.
+    [Test]
+    public async Task RemoveMember_ConcurrentRemovalWinsFirst_ReturnsNotFoundAndKeepsFirstHistory()
+    {
+        var otherTeacher = Guid.NewGuid();
+        GivenMember(otherTeacher, _courseId, CourseRole.Teacher);
+        var seeded = await SeedMemberAsync(_group.Id, _student);
+        Result? competing = null;
+        var race = new BeforeSaveInterceptor(async () =>
+        {
+            await using var otherDb = NewDb();
+            competing = await CreateService(otherTeacher, otherDb).RemoveMemberAsync(_courseId, _group.Id, _student);
+        });
+        await using var serviceDb = new GroupsDbContext(
+            new DbContextOptionsBuilder<GroupsDbContext>(_dbOptions).AddInterceptors(race).Options);
+        var service = CreateService(_teacher, serviceDb);
+
+        var result = await service.RemoveMemberAsync(_courseId, _group.Id, _student);
+
+        Assert.That(competing?.IsSuccess, Is.True, "precondition: the competing removal ran and won");
+        AssertFailedWith(result, ErrorType.NotFound);
+        Assert.That(result.Error!.Message, Is.EqualTo("Group member not found."));
+        var stored = await AllMembersAsync();
+        Assert.That(stored, Has.Count.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored[0].Id, Is.EqualTo(seeded.Id));
+            Assert.That(stored[0].IsDeleted, Is.True);
+            Assert.That(stored[0].DeletedBy, Is.EqualTo(otherTeacher), "the first removal's history is kept");
+            Assert.That(stored[0].UpdatedBy, Is.EqualTo(otherTeacher));
+        });
+        Assert.That(_audit.Records, Is.EqualTo(new[]
+        {
+            new AuditRecord("group.member.remove", _group.Id, AuditOutcome.Success)
+        }), "exactly one success for one real removal");
+    }
+
     private GroupsDbContext NewDb() => new(_dbOptions);
+
+    // Runs a competing request once, after this request loaded its data and before it saves
+    private sealed class BeforeSaveInterceptor(Func<Task> competingRequest) : SaveChangesInterceptor
+    {
+        private bool _ran;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_ran)
+            {
+                _ran = true;
+                await competingRequest();
+            }
+
+            return result;
+        }
+    }
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
         new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _audit);
