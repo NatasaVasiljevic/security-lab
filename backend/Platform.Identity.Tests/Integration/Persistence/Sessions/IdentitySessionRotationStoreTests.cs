@@ -115,6 +115,31 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     }
 
     [Test]
+    [Category("US-14")]
+    public async Task RotateAsync_SessionPastActivityTimeout_ShouldReturnExpired_AndRejectNewToken()
+    {
+        // Arrange
+        // 46 minutes without a request: past the 45-minute activity timeout, well within the 8-hour lifetime.
+        var seeded = await SeedSessionAsync(UserA);
+        var afterInactivity = Now().AddMinutes(46);
+        var issued = TokenGenerator.Generate();
+        var replacement = ReplacementFor(seeded.Current, issued, afterInactivity);
+        var store = GetService<ISessionRotationStore>();
+
+        // Act
+        var status = await store.RotateAsync(seeded.Current.TokenHash, replacement, afterInactivity);
+
+        // Assert
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.Expired));
+            Assert.That(await CountSessionsAsync(seeded.UserId), Is.EqualTo(1));
+            Assert.That(await FindAsync(issued.Value), Is.Null);
+            Assert.That(await store.ActivateAsync(issued.Hash, afterInactivity), Is.False);
+        });
+    }
+
+    [Test]
     public async Task RotateAsync_BlockedAccount_ShouldReturnAlreadyRevoked_AndStoreNothing()
     {
         // Arrange
@@ -416,6 +441,23 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         var listed = await GetService<ISessionManager>().ListForUser(seeded.UserId);
         Assert.That(listed.Select(session => session.Handle), Is.EqualTo(new[] { seeded.Session.SessionHandle }));
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task ActivateAsync_SessionPastActivityTimeout_ShouldReturnFalse()
+    {
+        // Arrange
+        // The stored session itself: 46 minutes without a request is past the 45-minute activity timeout,
+        // well within the 8-hour lifetime, so only the inactivity check can refuse it.
+        var seeded = await SeedSessionAsync(UserA);
+        var afterInactivity = Now().AddMinutes(46);
+
+        // Act
+        var activated = await GetService<ISessionRotationStore>().ActivateAsync(seeded.Current.TokenHash, afterInactivity);
+
+        // Assert
+        Assert.That(activated, Is.False);
     }
 
     [Test]

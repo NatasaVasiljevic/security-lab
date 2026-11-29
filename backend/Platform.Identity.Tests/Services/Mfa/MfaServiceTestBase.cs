@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -30,6 +32,8 @@ public abstract class MfaServiceTestBase
     protected DbTransaction _transaction = null!;
     protected Session _newActiveSession = null!;
     protected ITotpSecretProtector _protector = null!;
+    protected IOptions<SessionOptions> _sessionOptions = null!;
+    protected Mock<IMfaPolicy> _mfaPolicy = null!;
     protected MfaService _service = null!;
 
     protected sealed record AuditWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction);
@@ -41,9 +45,10 @@ public abstract class MfaServiceTestBase
         _credentials = new Mock<IMfaCredentialsStore>(MockBehavior.Strict);
         _clock = new Mock<TimeProvider>(MockBehavior.Strict);
         _clock.Setup(clock => clock.GetUtcNow()).Returns(_now);
+        _sessionOptions = Microsoft.Extensions.Options.Options.Create(new SessionOptions { AbsoluteLifetimeMinutes = 60 });
         _transaction = new Mock<DbTransaction>().Object;
         _newActiveSession = new Session(
-            Guid.NewGuid(), UserId, [1, 2, 3], Guid.NewGuid(), AuthLevel.Active, _now, _now.AddHours(8));
+            Guid.NewGuid(), UserId, [1, 2, 3], Guid.NewGuid(), AuthLevel.Active, _now, _now.AddMinutes(60));
         _work = new Mock<IMfaUnitOfWork>(MockBehavior.Strict);
         _work.SetupGet(work => work.Transaction).Returns(_transaction);
         _work.Setup(work => work.TryLockActiveSessionAsync(
@@ -73,6 +78,7 @@ public abstract class MfaServiceTestBase
         _transactionalAudit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
         SetupAuditResults();
         _protector = new DataProtectionTotpSecretProtector(new EphemeralDataProtectionProvider());
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _service = CreateService(new MfaLockoutOptions());
     }
 
@@ -80,7 +86,8 @@ public abstract class MfaServiceTestBase
         new(_credentials.Object, _sessions.Object,
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
-            _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout), NullLogger<MfaService>.Instance);
+            _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout),
+            _sessionOptions, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
 
     /// <summary>Both Audit writers record every write in <see cref="_auditWrites"/> and return these results.</summary>
     protected void SetupAuditResults(AuditWriteResult? trusted = null, AuditWriteResult? transactional = null)
@@ -132,12 +139,17 @@ public abstract class MfaServiceTestBase
 
     protected readonly Guid _sessionId = Guid.NewGuid();
 
-    protected void SetupSession(AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null)
+    /// <param name="idleFor">How long ago the session made its last request (US-14 inactivity timeout).</param>
+    protected void SetupSession(
+        AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null, TimeSpan? idleFor = null)
     {
         var sessionNow = now ?? _now;
+        var expiresAt = sessionNow.AddMinutes(authLevel == AuthLevel.MfaPending
+            ? _sessionOptions.Value.MfaPendingTimeoutMinutes
+            : _sessionOptions.Value.AbsoluteLifetimeMinutes);
         var session = new Session(
             _sessionId, UserId, new byte[32], Guid.NewGuid(),
-            authLevel, sessionNow.AddHours(-1), sessionNow.AddHours(8));
+            authLevel, sessionNow - (idleFor ?? TimeSpan.FromMinutes(1)), expiresAt);
         _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
             .ReturnsAsync(session);
     }

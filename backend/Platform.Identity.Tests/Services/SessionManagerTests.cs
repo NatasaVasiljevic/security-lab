@@ -1,13 +1,16 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using System.Security.Cryptography;
 using System.Text;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Models.Identity;
+using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
+using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Services;
 
@@ -16,6 +19,9 @@ namespace Platform.Identity.Tests.Services;
 [Category("IDN-07")]
 public class SessionManagerTests
 {
+    private static IOptions<SessionOptions> DefaultSessionOptions() =>
+        SessionOptionsTestDefaults.Create();
+
     [Test]
     public async Task RevokeSession_RevokesOnlyOwnedSession_RejectsItsToken()
     {
@@ -48,7 +54,7 @@ public class SessionManagerTests
                 AuthLevel.Active, now, now.AddHours(8)));
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         Assert.That(await manager.RevokeSession(ownerUserId, revokedHandle), Is.True);
         Assert.That(await manager.RevokeSession(ownerUserId, foreignHandle), Is.False);
@@ -73,7 +79,7 @@ public class SessionManagerTests
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-2),
+            now.AddMinutes(-10),
             now.AddHours(6));
 
         // Revoked session for the requested user.
@@ -122,7 +128,7 @@ public class SessionManagerTests
 
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act
         var result = await manager.ListForUser(requestedUserId);
@@ -162,17 +168,18 @@ public class SessionManagerTests
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-1),
+            now.AddMinutes(-10),
             now.AddHours(7));
 
-        // Password accepted, TOTP code not yet: no access from this session.
+        // Password accepted, TOTP code not yet: no access from this session. It is well within its own
+        // inactivity timeout (US-14), so only the AuthLevel filter can leave it out.
         var mfaPending = new Session(
             Guid.NewGuid(),
             userId,
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.MfaPending,
-            now.AddMinutes(-5),
+            now.AddMinutes(-1),
             now.AddHours(8));
 
         var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
@@ -184,7 +191,7 @@ public class SessionManagerTests
         db.Sessions.AddRange(active, mfaPending);
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act
         var result = await manager.ListForUser(userId);
@@ -219,7 +226,7 @@ public class SessionManagerTests
         db.Sessions.Add(otherUserSession);
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act
         var result = await manager.ListForUser(requestedUserId);
@@ -238,7 +245,7 @@ public class SessionManagerTests
 
         await using var db = new PlatformIdentityDbContext(options);
 
-        var manager = new SessionManager(db);
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act & Assert
         Assert.That(

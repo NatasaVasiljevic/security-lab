@@ -8,10 +8,13 @@ using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Options.Mfa;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Mfa;
 
 namespace Platform.Identity;
 
@@ -43,6 +46,19 @@ public static class IdentityModule
             .Bind(configuration.GetSection(MfaLockoutOptions.Section))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<MfaLockoutOptions>, MfaLockoutOptionsValidator>();
+
+        // US-14: session lifetime and inactivity timeouts; an invalid combination stops the start.
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionOptions>, SessionOptionsValidator>();
+
+        // US-19: roles that must use MFA; an unknown role name stops the start.
+        services.AddOptions<MfaPolicyOptions>()
+            .Bind(configuration.GetSection(MfaPolicyOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
+        services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
