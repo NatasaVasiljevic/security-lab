@@ -39,6 +39,7 @@ public class LoginTests
     private Mock<ISessionCreator> _sessions = null!;
     private Mock<ISessionManager> _sessionManager = null!;
     private Mock<IMfaCredentialsStore> _mfaCredentials = null!;
+    private Mock<IMfaPolicy> _mfaPolicy = null!;
     private Mock<ITrustedAuditWriter> _audit = null!;
     private List<(AuditEventDraft Draft, AuditContext Context)> _events = null!;
     private LoginService _login = null!;
@@ -50,6 +51,7 @@ public class LoginTests
         _sessions = new Mock<ISessionCreator>();
         _sessionManager = new Mock<ISessionManager>();
         _mfaCredentials = new Mock<IMfaCredentialsStore>();
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _sessionManager.Setup(manager => manager.RevokeSession(
                 It.IsAny<Guid>(),
                 It.IsAny<Guid>(),
@@ -69,12 +71,13 @@ public class LoginTests
         GivenCredentials(CredentialResult.Invalid);
         GivenSession(new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8)));
 
-        _login = new LoginService(
+             _login = new LoginService(
             _verifier.Object,
             _sessions.Object,
             _sessionManager.Object,
             _mfaCredentials.Object,
-            new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance));
+            new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance),
+            _mfaPolicy.Object);
     }
 
     private void GivenCredentials(CredentialResult result) =>
@@ -95,7 +98,7 @@ public class LoginTests
     public async Task ValidCredentials_ActiveAccount_CreatesActiveSession_AndAuditsSuccess(string password)
     {
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
 
         var result = await _login.ExecuteAsync(Email, password, "corr-1");
 
@@ -117,7 +120,7 @@ public class LoginTests
     public async Task ValidCredentials_WithMfaEnabled_CreatesMfaPendingSession()
     {
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(id) { MfaEnabled = true });
 
@@ -129,10 +132,63 @@ public class LoginTests
     }
 
     [Test]
+    public async Task Login_RoleRequiringMfa_CreatesMfaPendingSession()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        GivenCredentials(new CredentialResult(true, AccountRole.Teacher, id, AccountStatus.Active));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
+
+        // Act
+        var result = await _login.ExecuteAsync(Email, Password, "corr-mfa-pending");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        _sessions.Verify(store => store.CreateAsync(
+            id, AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.That(result.MfaEnrollmentRequired, Is.True);
+    }
+
+    [Test]
+    public async Task Login_RoleRequiringMfaAndMfaEnabled_DoesNotRequireEnrollment()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        GivenCredentials(new CredentialResult(true, AccountRole.Teacher, id, AccountStatus.Active));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
+        _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MfaCredentials(id) { MfaEnabled = true });
+
+        // Act
+        var result = await _login.ExecuteAsync(Email, Password, "corr-role-mfa-enabled");
+
+        // Assert
+        Assert.That(result.MfaRequired, Is.True);
+        Assert.That(result.MfaEnrollmentRequired, Is.False);
+    }
+
+    [Test]
+    public async Task Login_RoleNotRequiringMfa_CreatesActiveSession()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
+
+        // Act
+        var result = await _login.ExecuteAsync(Email, Password, "corr-mfa-pending");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        _sessions.Verify(store => store.CreateAsync(
+            id, AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
     public async Task ValidCredentials_WithoutMfaCredentials_CreatesActiveSession()
     {
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
 
@@ -148,7 +204,7 @@ public class LoginTests
     {
         // Arrange
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(id) { MfaEnabled = true });
 
@@ -165,7 +221,7 @@ public class LoginTests
     {
         // Arrange
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
 
@@ -182,7 +238,7 @@ public class LoginTests
     {
         // Arrange
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DbUpdateException("database unavailable"));
 
@@ -240,7 +296,7 @@ public class LoginTests
     public async Task BlockedOrArchived_WithCorrectPassword_IsRefused_LikeAWrongPassword(AccountStatus status)
     {
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, status));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, status));
 
         var result = await _login.ExecuteAsync(Email, Password, "corr-3");
 
@@ -291,7 +347,7 @@ public class LoginTests
     [Test]
     public async Task SessionStoreUnavailable_IsReported_AndNoSuccessIsAudited()
     {
-        GivenCredentials(new CredentialResult(true, Guid.NewGuid(), AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, Guid.NewGuid(), AccountStatus.Active));
         GivenSession(null);
 
         var result = await _login.ExecuteAsync(Email, Password, "corr-7");
@@ -305,7 +361,7 @@ public class LoginTests
     {
         var id = Guid.NewGuid();
         var handle = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         GivenSession(new IssuedSession(Token, handle, DateTimeOffset.UtcNow.AddHours(8)));
         _audit.Setup(a => a.WriteAsync(
                 It.IsAny<AuditEventDraft>(),
@@ -331,7 +387,7 @@ public class LoginTests
     public async Task AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited()
     {
         var id = Guid.NewGuid();
-        GivenCredentials(new CredentialResult(true, id, AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _sessions
             .Setup(s => s.CreateAsync(id, AuthLevel.Active, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new AccountNotActiveException(id));
@@ -349,7 +405,7 @@ public class LoginTests
     [TestCaseSource(nameof(Passwords))]
     public async Task AuditEvents_NeverContainEmailPasswordOrToken(string password)
     {
-        GivenCredentials(new CredentialResult(true, Guid.NewGuid(), AccountStatus.Active));
+        GivenCredentials(new CredentialResult(true, AccountRole.Student, Guid.NewGuid(), AccountStatus.Active));
         await _login.ExecuteAsync(Email, password, "corr-8");
         GivenCredentials(CredentialResult.Invalid);
         await _login.ExecuteAsync(Email, password, "corr-9");
