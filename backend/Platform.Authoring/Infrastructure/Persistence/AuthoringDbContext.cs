@@ -25,6 +25,8 @@ internal sealed class AuthoringDbContext(DbContextOptions<AuthoringDbContext> op
             row.Property(d => d.Version).IsRequired();
             // Listing "my drafts" (AUT-01) filters by owner.
             row.HasIndex(d => d.OwnerId);
+            // One draft per laboratory identity: revisions and publication refer to it (KT2).
+            row.HasIndex(d => d.LabId).IsUnique();
         });
     }
 }

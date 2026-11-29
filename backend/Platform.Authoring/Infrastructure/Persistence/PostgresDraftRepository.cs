@@ -20,6 +20,16 @@ internal sealed class PostgresDraftRepository(AuthoringDbContext db) : IDraftRep
         return row is null ? null : ToDomain(row);
     }
 
+    /// <summary>The caller's own drafts, ordered by id so that the order is the same on every call.</summary>
+    public async Task<IReadOnlyList<LabDraft>> ListByOwnerAsync(Guid ownerId, CancellationToken ct = default)
+    {
+        var rows = await db.Drafts.AsNoTracking()
+            .Where(d => d.OwnerId == ownerId)
+            .OrderBy(d => d.Id)
+            .ToListAsync(ct);
+        return rows.Select(ToDomain).ToList();
+    }
+
     public async Task AddAsync(LabDraft draft, CancellationToken ct = default)
     {
         db.Drafts.Add(ToRow(draft));
@@ -60,6 +70,7 @@ internal sealed class PostgresDraftRepository(AuthoringDbContext db) : IDraftRep
     {
         Id = d.Id,
         OwnerId = d.OwnerId,
+        LabId = d.LabId,
         SourceTemplateId = d.SourceTemplateId,
         Status = (int)d.Status,
         Title = d.Content.Title,
@@ -71,5 +82,5 @@ internal sealed class PostgresDraftRepository(AuthoringDbContext db) : IDraftRep
     // Goes through the domain factories, so a corrupted row cannot produce an invalid draft.
     private static LabDraft ToDomain(DraftRow r) => LabDraft.Rehydrate(
         r.Id, r.OwnerId, r.SourceTemplateId, (DraftStatus)r.Status,
-        LabContent.Create(r.Title, r.Goal, (LabType)r.LabType), r.Version);
+        LabContent.Create(r.Title, r.Goal, (LabType)r.LabType), r.Version, r.LabId);
 }

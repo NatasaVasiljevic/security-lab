@@ -207,6 +207,122 @@ public sealed class PostgresDraftRepositoryTests
         Assert.That(await CountRowsAsync(), Is.EqualTo(rowsBefore));
     }
 
+    [Test]
+    public async Task The_lab_id_is_stored_and_read_back()
+    {
+        var draft = await AddNewDraftAsync();
+
+        var read = (await ReadAsync(draft.Id))!;
+
+        Assert.That(read.LabId, Is.EqualTo(draft.LabId));
+        Assert.That(read.LabId, Is.Not.EqualTo(Guid.Empty).And.Not.EqualTo(read.Id));
+    }
+
+    [Test]
+    public async Task The_lab_id_survives_edits_saved_in_the_database()
+    {
+        var draft = await AddNewDraftAsync();
+        for (var version = 1; version <= 3; version++)
+        {
+            var loaded = (await ReadAsync(draft.Id))!;
+            Assert.That(loaded.Edit(Content($"Edit {version}"), version), Is.True);
+            await using var db = OpenContext();
+            await new PostgresDraftRepository(db).SaveAsync(loaded, version);
+        }
+
+        var read = (await ReadAsync(draft.Id))!;
+
+        Assert.That(read.Version, Is.EqualTo(4));
+        Assert.That(read.LabId, Is.EqualTo(draft.LabId));
+    }
+
+    [Test]
+    public async Task Two_drafts_cannot_share_a_lab_id()
+    {
+        var first = await AddNewDraftAsync();
+        var second = LabDraft.Create(Guid.NewGuid(), _owner, Content("Second"), labId: first.LabId);
+
+        await using var db = OpenContext();
+        var ex = Assert.ThrowsAsync<DomainRuleException>(() => new PostgresDraftRepository(db).AddAsync(second));
+
+        Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That(await ReadAsync(second.Id), Is.Null);
+    }
+
+    [Test]
+    public async Task Two_copies_of_one_template_get_different_lab_ids()
+    {
+        var templates = new BuiltInTemplateRepository();
+        LabDraft first, second;
+        await using (var db = OpenContext())
+        {
+            var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone());
+            first = await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId);
+            second = await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId);
+        }
+
+        Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));
+        Assert.That((await ReadAsync(first.Id))!.LabId, Is.EqualTo(first.LabId));
+        Assert.That((await ReadAsync(second.Id))!.LabId, Is.EqualTo(second.LabId));
+    }
+
+    [Test]
+    public async Task Listing_returns_only_the_owners_drafts_in_a_stable_order()
+    {
+        var me = Guid.NewGuid();
+        var someoneElse = Guid.NewGuid();
+        var mine = new List<LabDraft>();
+        for (var i = 0; i < 3; i++)
+        {
+            var d = LabDraft.Create(Guid.NewGuid(), me, Content($"Mine {i}"));
+            await using var db = OpenContext();
+            await new PostgresDraftRepository(db).AddAsync(d);
+            mine.Add(d);
+        }
+        var foreign = LabDraft.Create(Guid.NewGuid(), someoneElse, Content("Not mine"));
+        await using (var db = OpenContext())
+            await new PostgresDraftRepository(db).AddAsync(foreign);
+
+        IReadOnlyList<LabDraft> list, again;
+        await using (var db = OpenContext())
+            list = await new PostgresDraftRepository(db).ListByOwnerAsync(me);
+        await using (var db = OpenContext())
+            again = await new PostgresDraftRepository(db).ListByOwnerAsync(me);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(list.Select(d => d.Id), Is.EquivalentTo(mine.Select(d => d.Id)));
+            Assert.That(again.Select(d => d.Id), Is.EqualTo(list.Select(d => d.Id)), "the order must be the same on every call");
+            Assert.That(list.Select(d => d.LabId), Is.EquivalentTo(mine.Select(d => d.LabId)));
+            Assert.That(list.All(d => d.OwnerId == me), Is.True);
+            Assert.That(list.Any(d => d.Id == foreign.Id), Is.False);
+        }
+    }
+
+    [Test]
+    public async Task Listing_for_an_owner_without_drafts_is_empty()
+    {
+        await using var db = OpenContext();
+
+        var list = await new PostgresDraftRepository(db).ListByOwnerAsync(Guid.NewGuid());
+
+        Assert.That(list, Is.Empty);
+    }
+
+    [Test]
+    public async Task Drafts_are_still_there_after_the_connection_pool_is_cleared()
+    {
+        // Stands in for an application restart: no connection and no context from before is reused.
+        var draft = await AddNewDraftAsync(Content("Survives restart"));
+        NpgsqlConnection.ClearAllPools();
+
+        var read = await ReadAsync(draft.Id);
+
+        Assert.That(read, Is.Not.Null);
+        Assert.That(read!.Content.Title, Is.EqualTo("Survives restart"));
+        Assert.That(read.LabId, Is.EqualTo(draft.LabId));
+    }
+
     private async Task<int> CountRowsAsync()
     {
         await using var db = OpenContext();

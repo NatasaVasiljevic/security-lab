@@ -635,7 +635,7 @@ public sealed class AuthoringHttpRequests
         if(draftExists)
         {
             //rehydrate allows the test to prepare a draft already in preview
-            var draft = LabDraft.Rehydrate(draftId, ownerId, null, status, originalContent, 1);
+            var draft = LabDraft.Rehydrate(draftId, ownerId, null, status, originalContent, 1, Guid.NewGuid());
             await repository.AddAsync(draft);
         }
 

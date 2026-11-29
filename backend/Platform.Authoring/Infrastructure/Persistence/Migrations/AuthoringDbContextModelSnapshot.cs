@@ -33,6 +33,9 @@ namespace Platform.Authoring.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<Guid>("LabId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("LabType")
                         .HasColumnType("integer");
 
@@ -54,6 +57,9 @@ namespace Platform.Authoring.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("LabId")
+                        .IsUnique();
 
                     b.HasIndex("OwnerId");
 

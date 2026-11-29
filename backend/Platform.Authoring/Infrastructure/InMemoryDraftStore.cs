@@ -48,5 +48,5 @@ public sealed class InMemoryDraftStore : IDraftRepository
     }
 
     private static LabDraft Copy(LabDraft d) =>
-        LabDraft.Rehydrate(d.Id, d.OwnerId, d.SourceTemplateId, d.Status, d.Content, d.Version);
+        LabDraft.Rehydrate(d.Id, d.OwnerId, d.SourceTemplateId, d.Status, d.Content, d.Version, d.LabId);
 }

@@ -8,6 +8,8 @@ internal sealed class DraftRow
 {
     public Guid Id { get; set; }
     public Guid OwnerId { get; set; }
+    /// <summary>Stable laboratory identity of the draft (see LabDraft.LabId). Unique, never updated after insert.</summary>
+    public Guid LabId { get; set; }
     public Guid? SourceTemplateId { get; set; }
     public int Status { get; set; }
     public string Title { get; set; } = "";
