@@ -359,7 +359,7 @@ US-18 i audit testovi (unit testovi u `backend/Platform.Identity.Tests/Services/
 - paralelne pogrešne kodove (tačan brojač, lockout tačno na pragu);
 - nedostupan audit pri potvrdi i verifikaciji (`503`, ništa nije promenjeno);
 - zapise `auth.mfa.enabled` i `auth.mfa.verified` u `audit` šemi bez koda, tajne i e-maila;
-- svaki razlog koji servis piše prolazi pravi `AuditDraftValidator` (`MfaRefusals_WithEveryReasonTheServiceWrites_PassTheAuditContract`);
+- svaki razlog koji servis piše prolazi pravi `AuditDraftValidator` (`MfaRefusals_WithEveryReasonTheServiceWrites_ShouldPassTheAuditContract`);
 - potvrdu bez enrollment-a (`401`) i dva paralelna enroll-a (jedan `200`, jedan `409`, nijedan `500`);
 - key ring (`Composition/MfaKeyRingTests`, odeljak 5 "Ključevi").
 

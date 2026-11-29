@@ -349,11 +349,14 @@ public sealed class IdentityAuditProducerTests
     }
 
     [Test]
-    public async Task ProducerMethods_DoNotAcceptOrWriteCredentialMaterial()
+    public async Task ProducerMethods_EveryMethodCalled_ShouldNotAcceptOrWriteCredentialMaterial()
     {
-        var writer = new RecordingWriter();
-        var producer = CreateProducer(writer);
+        // Arrange
+        var writes = new List<RecordedWrite>();
+        var producer = CreateProducerWithMockedWriters(writes);
         using var transaction = new MarkerTransaction();
+
+        // Act
         await producer.MfaEnrollmentStartedAsync(ActorId, CorrelationId);
         // account_locked, not invalid_password: the serialized check below refuses the substring "password".
         await producer.MfaEnrollmentRefusedAsync(ActorId, "account_locked", CorrelationId);
@@ -369,6 +372,7 @@ public sealed class IdentityAuditProducerTests
             CorrelationId);
         await producer.SessionRevokeFailedAsync(ActorId, "not_found", CorrelationId);
 
+        // Assert
         var forbiddenParameterNames = new[]
         {
             "code", "secret", "otpauth", "otpauthuri", "password", "token"
@@ -385,8 +389,8 @@ public sealed class IdentityAuditProducerTests
         {
             Assert.That(parameterNames.Any(name =>
                 forbiddenParameterNames.Contains(name, StringComparer.OrdinalIgnoreCase)), Is.False);
-            Assert.That(writer.Writes, Has.Count.EqualTo(9));
-            foreach (var write in writer.Writes)
+            Assert.That(writes, Has.Count.EqualTo(9));
+            foreach (var write in writes)
             {
                 var detailKeys = write.Draft.Details?.Keys ?? Array.Empty<string>();
                 Assert.That(detailKeys.Any(key =>
@@ -408,13 +412,15 @@ public sealed class IdentityAuditProducerTests
     [TestCase("MfaVerifyDeniedByAttemptLimit")]
     [TestCase("SessionRevoked")]
     [TestCase("SessionRevokeFailed")]
-    public async Task NewProducerMethod_DraftMatchesRealAuditSchema(string method)
+    public async Task NewProducerMethod_CalledWithValidInput_ShouldWriteDraftThatMatchesRealAuditSchema(string method)
     {
-        var writer = new RecordingWriter();
-        var producer = CreateProducer(writer);
+        // Arrange
+        var writes = new List<RecordedWrite>();
+        var producer = CreateProducerWithMockedWriters(writes);
         var revokedHandle = Guid.Parse("33333333-3333-3333-3333-333333333333");
         using var transaction = new MarkerTransaction();
 
+        // Act
         switch (method)
         {
             case "MfaEnrollmentStarted":
@@ -446,7 +452,8 @@ public sealed class IdentityAuditProducerTests
                 break;
         }
 
-        var write = writer.Single();
+        // Assert
+        var write = writes.Single();
         Assert.That(
             new AuditDraftValidator().Validate(write.Draft, write.Context),
             Is.EqualTo(AuditRejectionCode.None));
@@ -552,11 +559,11 @@ public sealed class IdentityAuditProducerTests
     [TestCase("verified.denied", "attempt_limit")]
     [TestCase("enrollment", "invalid_password")]
     [TestCase("enrollment", "account_locked")]
-    public async Task MfaRefusals_WithEveryReasonTheServiceWrites_PassTheAuditContract(string which, string reason)
+    public async Task MfaRefusals_WithEveryReasonTheServiceWrites_ShouldPassTheAuditContract(string which, string reason)
     {
         // Arrange
-        var writer = new RecordingWriter();
-        var producer = CreateProducer(writer);
+        var writes = new List<RecordedWrite>();
+        var producer = CreateProducerWithMockedWriters(writes);
 
         // Act
         _ = which switch
@@ -568,7 +575,7 @@ public sealed class IdentityAuditProducerTests
         };
 
         // Assert
-        var write = writer.Single();
+        var write = writes.Single();
         Assert.That(write.Draft.Details!["reasonCode"], Is.EqualTo(reason));
         Assert.That(new Platform.Audit.Application.AuditDraftValidator().Validate(write.Draft, write.Context),
             Is.EqualTo(AuditRejectionCode.None));
@@ -598,6 +605,27 @@ public sealed class IdentityAuditProducerTests
         new(writer, writer as ITransactionalAuditWriter ?? new ThrowingWriter(), NullLogger<IdentityAuditProducer>.Instance);
 
     private sealed record RecordedWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction = null);
+
+    // Both writers are strict Moq mocks that add every write to `writes` (AGENTS.md section 3). New tests use this
+    // instead of the hand-written RecordingWriter below, which is being removed.
+    private static IdentityAuditProducer CreateProducerWithMockedWriters(List<RecordedWrite> writes)
+    {
+        var result = AuditWriteResult.Recorded(Guid.Parse("44444444-4444-4444-4444-444444444444"));
+        var trusted = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
+        trusted.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .Callback((AuditEventDraft draft, AuditContext context, CancellationToken _) =>
+                writes.Add(new RecordedWrite(draft, context)))
+            .ReturnsAsync(result);
+        var transactional = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
+        transactional.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<DbTransaction>(),
+                It.IsAny<CancellationToken>()))
+            .Callback((AuditEventDraft draft, AuditContext context, DbTransaction transaction, CancellationToken _) =>
+                writes.Add(new RecordedWrite(draft, context, transaction)))
+            .ReturnsAsync(result);
+        return new IdentityAuditProducer(trusted.Object, transactional.Object, NullLogger<IdentityAuditProducer>.Instance);
+    }
 
     private sealed class RecordingWriter(
         AuditWriteResult? result = null) : ITrustedAuditWriter, ITransactionalAuditWriter
