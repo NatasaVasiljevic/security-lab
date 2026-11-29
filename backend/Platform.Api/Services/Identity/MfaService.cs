@@ -394,7 +394,7 @@ public sealed class MfaService(
             else if (await work.TryReplaceWithActiveSessionAsync(
                          userId,
                          session.Id,
-                         TimeSpan.FromMinutes(_sessionOptions.AbsoluteLifetimeMinutes),
+                         _sessionOptions.AbsoluteLifetime,
                          now,
                          ct)
                      is not { } active)
@@ -438,8 +438,8 @@ public sealed class MfaService(
     private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
         session.IsActiveAt(
             now,
-            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
-            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
 
     /// <summary>
     /// US-19: a MfaPending session may enroll only when the role requires MFA and the account has none yet,

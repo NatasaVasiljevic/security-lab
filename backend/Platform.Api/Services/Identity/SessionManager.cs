@@ -71,8 +71,8 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
         if (session is null)
             return null;
 
-        var activityTimeout = TimeSpan.FromMinutes(options.ActivityTimeoutMinutes);
-        var mfaPendingTimeout = TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
+        var activityTimeout = options.ActivityTimeout;
+        var mfaPendingTimeout = options.MfaPendingTimeout;
         if (!session.IsActiveAt(now, activityTimeout, mfaPendingTimeout))
         {
             if (session.RevokedAt is null &&
@@ -123,10 +123,11 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
         if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
 
         var now = clock.GetUtcNow();
-        var activityTimeout = TimeSpan.FromMinutes(options.ActivityTimeoutMinutes);
-        var mfaPendingTimeout = TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
+        var activityTimeout = options.ActivityTimeout;
+        var mfaPendingTimeout = options.MfaPendingTimeout;
 
         var candidates = await db.Sessions
+            .AsNoTracking()
             // IDN-07 lists the sessions the user currently has access from. An MfaPending session (password
             // accepted, second factor not yet, IDN-06) gives no access, so it is not listed.
             .Where(session =>

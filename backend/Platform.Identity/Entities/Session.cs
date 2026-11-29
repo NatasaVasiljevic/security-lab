@@ -52,6 +52,10 @@ public sealed class Session
         ExpiresAt > now &&
         !HasExceededInactivityTimeoutAt(now, activityTimeout, mfaPendingTimeout);
 
+    /// <summary>
+    /// US-14: true when the last request was at least the inactivity timeout ago. An <see cref="AuthLevel.MfaPending"/>
+    /// session uses <paramref name="mfaPendingTimeout"/>, every other session <paramref name="activityTimeout"/>.
+    /// </summary>
     public bool HasExceededInactivityTimeoutAt(
         DateTimeOffset now,
         TimeSpan activityTimeout,

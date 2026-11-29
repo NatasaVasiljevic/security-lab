@@ -12,6 +12,11 @@ public sealed class SessionOptions
     public int AbsoluteLifetimeMinutes { get; set; } = 480;
     public int ActivityTimeoutMinutes { get; set; } = 45;
     public int MfaPendingTimeoutMinutes { get; set; } = 5;
+
+    // Read-only, so the configuration binder ignores them; every caller converts the minutes the same way.
+    public TimeSpan AbsoluteLifetime => TimeSpan.FromMinutes(AbsoluteLifetimeMinutes);
+    public TimeSpan ActivityTimeout => TimeSpan.FromMinutes(ActivityTimeoutMinutes);
+    public TimeSpan MfaPendingTimeout => TimeSpan.FromMinutes(MfaPendingTimeoutMinutes);
 }
 
 /// <summary>US-14: an invalid session timeout stops the service from starting.</summary>

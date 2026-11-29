@@ -27,8 +27,8 @@ public sealed class StoreSessionCreator(
         try
         {
             var lifetime = level == AuthLevel.Active
-                ? TimeSpan.FromMinutes(options.AbsoluteLifetimeMinutes)
-                : TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
+                ? options.AbsoluteLifetime
+                : options.MfaPendingTimeout;
             // Re-checks the status under a row lock: login read it earlier and it may have changed since (IDN-03).
             var created = await store.CreateForActiveAccountAsync(userId, level, lifetime, ct);
             if (created is null) throw new AccountNotActiveException(userId);

@@ -124,8 +124,8 @@ internal sealed class IdentitySessionRotationStore(
         // D5: the Team 1 activity rule decides, so a later change of it applies here as well.
         return session is not null && session.IsActiveAt(
             now,
-            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
-            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
     }
 
     public async ValueTask<int> RevokeChainAsync(
@@ -201,8 +201,8 @@ internal sealed class IdentitySessionRotationStore(
         // US-14: a session past its activity timeout is treated like one past its absolute lifetime.
         var inactive = current.HasExceededInactivityTimeoutAt(
             now,
-            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
-            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
 
         return current.ExpiresAt <= now || inactive ? SessionRotationStoreStatus.Expired : null;
     }
