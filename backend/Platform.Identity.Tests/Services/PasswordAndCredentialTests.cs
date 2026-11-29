@@ -87,13 +87,16 @@ public class PasswordAndCredentialTests
     }
 
     [Test]
-    public async Task Verifier_ReturnsTheRoleOfTheAccount()
+    public async Task VerifyAsync_ValidPassword_ReturnsTheRoleOfTheAccount()
     {
+        // Arrange
         var verifier = VerifierWith(new CredentialRecord(
             Guid.NewGuid(), AccountStatus.Active, _hasher.Hash(Password), Role: AccountRole.Teacher));
 
+        // Act
         var result = await verifier.VerifyAsync("student@example.com", Password);
 
+        // Assert
         Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
     }
 

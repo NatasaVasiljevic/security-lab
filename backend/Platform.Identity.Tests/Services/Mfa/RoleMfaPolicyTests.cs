@@ -1,12 +1,12 @@
-using Microsoft.Extensions.Options;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Options.Mfa;
+using Platform.Identity.Services.Mfa;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Mfa;
 
 [TestFixture]
 [Category("US-19")]
-public class RoleMfaPolicyTests
+public sealed class RoleMfaPolicyTests
 {
     private RoleMfaPolicy _policy = null!;
 
@@ -19,56 +19,52 @@ public class RoleMfaPolicyTests
     [Test]
     public void IsRequiredFor_AdministratorInList_ReturnsTrue()
     {
+        // Arrange: _policy lists Administrator and Teacher (SetUp).
+
+        // Act
         var result = _policy.IsRequiredFor(AccountRole.Administrator);
 
+        // Assert
         Assert.That(result, Is.True);
     }
 
     [Test]
     public void IsRequiredFor_StudentNotInList_ReturnsFalse()
     {
+        // Arrange: _policy lists Administrator and Teacher (SetUp).
+
+        // Act
         var result = _policy.IsRequiredFor(AccountRole.Student);
 
+        // Assert
         Assert.That(result, Is.False);
     }
 
     [Test]
     public void IsRequiredFor_TeacherInList_ReturnsTrue()
     {
+        // Arrange: _policy lists Administrator and Teacher (SetUp).
+
+        // Act
         var result = _policy.IsRequiredFor(AccountRole.Teacher);
 
+        // Assert
         Assert.That(result, Is.True);
     }
 
     [Test]
     public void IsRequiredFor_EmptyList_ReturnsFalse()
     {
+        // Arrange
         var policy = PolicyFor();
 
-        Assert.That(policy.IsRequiredFor(AccountRole.Administrator), Is.False);
-    }
+        // Act
+        var result = policy.IsRequiredFor(AccountRole.Administrator);
 
-    [Test]
-    public void Validator_KnownRoles_Succeeds()
-    {
-        var result = Validate("Administrator", "Teacher");
-
-        Assert.That(result.Succeeded, Is.True);
-    }
-
-    [TestCase("teacher")]
-    [TestCase("Teachr")]
-    public void Validator_UnknownOrMiscasedRole_Fails(string role)
-    {
-        var result = Validate(role);
-
-        Assert.That(result.Failed, Is.True);
-        Assert.That(result.FailureMessage, Does.Contain(role));
+        // Assert
+        Assert.That(result, Is.False);
     }
 
     private static RoleMfaPolicy PolicyFor(params string[] roles) =>
         new(Microsoft.Extensions.Options.Options.Create(new MfaPolicyOptions { RequiredForRoles = [.. roles] }));
-
-    private static ValidateOptionsResult Validate(params string[] roles) =>
-        new MfaPolicyOptionsValidator().Validate(null, new MfaPolicyOptions { RequiredForRoles = [.. roles] });
 }

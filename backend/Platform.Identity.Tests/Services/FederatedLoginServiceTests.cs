@@ -91,41 +91,50 @@ public class FederatedLoginServiceTests
     }
 
     [Test]
-    public async Task LinkedIdentity_WithRoleRequiringMfa_CreatesMfaPendingSession()
+    public async Task Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession()
     {
+        // Arrange
         GivenLink(new FederatedLoginResult(FederatedLoginOutcome.Linked, AccountId, AccountRole.Teacher));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
 
+        // Act
         var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa");
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         _sessions.Verify(store => store.CreateAsync(
             AccountId, AuthenticationLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
-    public async Task LinkedIdentity_WithRoleNotRequiringMfa_CreatesActiveSession()
+    public async Task Login_LinkedIdentityWithRoleNotRequiringMfa_CreatesActiveSession()
     {
+        // Arrange
         GivenLink(new FederatedLoginResult(FederatedLoginOutcome.Linked, AccountId, AccountRole.Student));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
 
+        // Act
         var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa");
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         _sessions.Verify(store => store.CreateAsync(
             AccountId, AuthenticationLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
-    public async Task LinkedIdentity_WithMfaEnabled_AndRoleNotRequiringMfa_CreatesMfaPendingSession()
+    public async Task Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession()
     {
+        // Arrange
         GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
         _mfaCredentials.Setup(store => store.GetAsync(AccountId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(AccountId) { MfaEnabled = true });
 
+        // Act
         var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa-enabled");
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         Assert.That(result.MfaRequired, Is.True);
         Assert.That(result.MfaEnrollmentRequired, Is.False);

@@ -132,14 +132,17 @@ public class LoginTests
     }
 
     [Test]
-    public async Task ValidCredentials_WithRoleRequiringMfa_CreatesMfaPendingSession()
+    public async Task Login_RoleRequiringMfa_CreatesMfaPendingSession()
     {
+        // Arrange
         var id = Guid.NewGuid();
         GivenCredentials(new CredentialResult(true, id, AccountStatus.Active, Role: AccountRole.Teacher));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
 
+        // Act
         var result = await _login.ExecuteAsync(Email, Password, "corr-mfa-pending");
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         _sessions.Verify(store => store.CreateAsync(
             id, AuthenticationLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
@@ -147,29 +150,35 @@ public class LoginTests
     }
 
     [Test]
-    public async Task ValidCredentials_WithRoleRequiringMfa_AndMfaEnabled_DoesNotRequireEnrollment()
+    public async Task Login_RoleRequiringMfaAndMfaEnabled_DoesNotRequireEnrollment()
     {
+        // Arrange
         var id = Guid.NewGuid();
         GivenCredentials(new CredentialResult(true, id, AccountStatus.Active, Role: AccountRole.Teacher));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
         _mfaCredentials.Setup(store => store.GetAsync(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(id) { MfaEnabled = true });
 
+        // Act
         var result = await _login.ExecuteAsync(Email, Password, "corr-role-mfa-enabled");
 
+        // Assert
         Assert.That(result.MfaRequired, Is.True);
         Assert.That(result.MfaEnrollmentRequired, Is.False);
     }
 
     [Test]
-    public async Task ValidCredentials_WithRoleNotRequiringMfa_CreatesActiveSession()
+    public async Task Login_RoleNotRequiringMfa_CreatesActiveSession()
     {
+        // Arrange
         var id = Guid.NewGuid();
         GivenCredentials(new CredentialResult(true, id, AccountStatus.Active, Role: AccountRole.Student));
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
 
+        // Act
         var result = await _login.ExecuteAsync(Email, Password, "corr-mfa-pending");
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
         _sessions.Verify(store => store.CreateAsync(
             id, AuthenticationLevel.Active, It.IsAny<CancellationToken>()), Times.Once);

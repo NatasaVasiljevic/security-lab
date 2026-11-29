@@ -1,6 +1,6 @@
 using Platform.Identity.Enums;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Mfa;
 
 public interface IMfaPolicy
 {

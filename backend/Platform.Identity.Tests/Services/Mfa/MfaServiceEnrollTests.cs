@@ -37,6 +37,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Category("US-19")]
     public async Task EnrollRequired_WhenRoleDoesNotRequireMfa_IsUnauthorized()
     {
+        // Arrange
         SetupSession(AuthLevel.MfaPending);
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
@@ -44,8 +45,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
             .ReturnsAsync(AccountRole.Student);
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
 
+        // Act
         var result = await _service.EnrollRequiredAsync(Token, "corr-2", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyCreatePending(Times.Never());
     }
@@ -55,6 +58,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     public async Task EnrollRequired_WhenMfaIsAlreadyEnabled_IsUnauthorized()
     {
         // A stolen password must not replace an authenticator that exists, even for a role that requires MFA.
+        // Arrange
         SetupSession(AuthLevel.MfaPending);
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(UserId)
@@ -65,8 +69,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
             });
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(It.IsAny<AccountRole>())).Returns(true);
 
+        // Act
         var result = await _service.EnrollRequiredAsync(Token, "corr-replace", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyCreatePending(Times.Never());
     }
@@ -75,6 +81,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Category("US-19")]
     public async Task EnrollRequired_WhenRoleRequiresMfa_CreatesPendingEnrollment()
     {
+        // Arrange
         SetupSession(AuthLevel.MfaPending);
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
@@ -84,8 +91,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
             .ReturnsAsync("teacher@example.test");
         _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
 
+        // Act
         var result = await _service.EnrollRequiredAsync(Token, "corr-required", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Success));
         Assert.That(result.Uri, Does.StartWith("otpauth://totp/"));
         VerifyLockedSession(AuthLevel.MfaPending);
@@ -96,12 +105,15 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Category("US-19")]
     public async Task EnrollRequired_WithActiveSession_IsUnauthorized()
     {
+        // Arrange
         SetupSession(AuthLevel.Active);
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
 
+        // Act
         var result = await _service.EnrollRequiredAsync(Token, "corr-required-active", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyCreatePending(Times.Never());
     }

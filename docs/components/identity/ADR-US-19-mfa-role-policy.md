@@ -51,15 +51,16 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
   deo se može izdvojiti u jednu privatnu metodu.
 
 Testovi:
-- `RoleMfaPolicyTests`: lista, prazna lista; provera pri startu odbija nepoznato ime i pogrešna velika i mala slova
+- `RoleMfaPolicyTests`: lista, prazna lista
+- `MfaPolicyOptionsTests`: provera pri startu odbija nepoznato ime i pogrešna velika i mala slova
 - `LoginTests`, `FederatedLoginServiceTests`: `MfaPending` ili `Active` prema ulozi i MFA stanju,
   `MfaEnrollmentRequired`; OIDC nalog sa uključenim MFA dobija `MfaPending`
-  (`LinkedIdentity_WithMfaEnabled_AndRoleNotRequiringMfa_CreatesMfaPendingSession`)
-- `PasswordAndCredentialTests.Verifier_ReturnsTheRoleOfTheAccount`
+  (`Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession`)
+- `PasswordAndCredentialTests.VerifyAsync_ValidPassword_ReturnsTheRoleOfTheAccount`
 - `MfaServiceEnrollTests`: `EnrollRequired_*` (uloga traži MFA, uloga ne traži, MFA već uključen,
   `Active` sesija se odbija) i `Enroll_WithMfaPendingSession_IsUnauthorized` (stari put ostaje samo `Active`)
 - `MfaServiceConfirmTests.ConfirmRequired_WhenRoleRequiresMfa_EnablesMfa`
 - `MfaEnrollmentIntegrationTests.EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri`
-- `MfaEnrollmentIntegrationTests.Teacher_WithoutMfa_LogsIn_EnrollsThenVerifies_AndGetsActiveSession`: ceo tok kroz
+- `MfaEnrollmentIntegrationTests.Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession`: ceo tok kroz
   pravu prijavu i pravu konfiguraciju (prijava, uključivanje, potvrda, kod, `Active`)
 - `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na pet zaštićenih adresa

@@ -72,13 +72,16 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
     [Category("US-19")]
     public async Task EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(
             Factory, "mfa-enroll-required@platform.com", Password, role: AccountRole.Teacher);
         var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
         SetSessionCookie(session.RawToken);
 
+        // Act
         var response = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
         Assert.That(body!.Uri, Does.StartWith("otpauth://totp/"));
@@ -258,11 +261,13 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
 
     [Test]
     [Category("US-19")]
-    public async Task Teacher_WithoutMfa_LogsIn_EnrollsThenVerifies_AndGetsActiveSession()
+    public async Task Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession()
     {
+        // Arrange
         const string email = "teacher-forced-mfa@platform.com";
         await UserTestData.AddAsync(Factory, email, Password, role: AccountRole.Teacher);
 
+        // Act & Assert: each step of the flow is checked before the next one.
         var login = await LoginAsync(email);
         Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var loginBody = await login.Content.ReadFromJsonAsync<LoginResponse>();

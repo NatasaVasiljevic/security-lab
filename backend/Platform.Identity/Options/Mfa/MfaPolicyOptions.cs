@@ -1,23 +1,9 @@
 using Microsoft.Extensions.Options;
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Enums;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Options.Mfa;
 
-public static class MfaPolicyServiceCollectionExtensions
-{
-    /// <summary>US-19: roles that must use MFA, read from configuration and validated at startup.</summary>
-    public static IServiceCollection AddMfaRolePolicy(this IServiceCollection services, IConfiguration configuration)
-    {
-        services.AddOptions<MfaPolicyOptions>()
-            .Bind(configuration.GetSection(MfaPolicyOptions.Section))
-            .ValidateOnStart();
-        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
-        services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
-        return services;
-    }
-}
-
+/// <summary>US-19: roles that must use MFA, read from configuration and validated at startup.</summary>
 public sealed class MfaPolicyOptions
 {
     public const string Section = "Identity:Mfa";
