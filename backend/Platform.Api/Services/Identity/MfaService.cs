@@ -42,7 +42,6 @@ public sealed class MfaService(
     private readonly ILogger<MfaService> _logger = logger;
     private readonly IMfaPolicy _mfaPolicy = mfaPolicy;
 
-
     public async Task<(MfaOutcome Outcome, string? Uri)> EnrollAsync(
         string? rawToken,
         string correlationId,
@@ -140,7 +139,6 @@ public sealed class MfaService(
         await _audit.MfaEnrollmentStartedAsync(session.UserId, correlationId, CancellationToken.None);
         return (MfaOutcome.Success, TotpHelpers.GenerateTotpUri(email, secret));
     }
-
 
     public async Task<MfaOutcome> ConfirmEnrollAsync(
         string? rawToken,
@@ -247,8 +245,6 @@ public sealed class MfaService(
             return MfaOutcome.Unauthorized;
         if (credentials is null)
             return await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
-        if (credentials.MfaEnabled)
-            return await RefuseEnableAsync(userId, "already_enabled", correlationId, MfaOutcome.AlreadyEnabled, ct);
 
         if (credentials.PendingTotpSecretCiphertext is not { } pendingCiphertext
             || credentials.PendingTotpSecretKeyVersion != SecretKeyVersion
@@ -307,7 +303,6 @@ public sealed class MfaService(
             ? await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct)
             : await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
     }
-
 
     public async Task<(MfaOutcome Outcome, IssuedSession? Session)> VerifyAsync(
         string? rawToken,

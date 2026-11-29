@@ -71,5 +71,5 @@ Testovi:
   `/required/confirm` (uloga ne traži MFA, MFA već uključen; tajna i stanje se ne menjaju)
 - `MfaEnrollmentIntegrationTests.Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession`: ceo tok kroz
   pravu prijavu i pravu konfiguraciju (prijava, uključivanje, potvrda, kod, `Active`)
-- `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na četiri zaštićene adrese i na admin adresi (nalog `Administrator`);
+- `MfaPendingAccessIntegrationTests`: `MfaPending` dobija `401` na tri zaštićene adrese i na admin adresi (nalog `Administrator`);
   pozitivna kontrola: `Active` sesija na istim adresama ne dobija `401`

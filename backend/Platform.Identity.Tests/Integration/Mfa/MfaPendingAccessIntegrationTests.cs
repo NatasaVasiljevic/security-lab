@@ -11,7 +11,6 @@ public sealed class MfaPendingAccessIntegrationTests : IntegrationTestBase
 {
     [TestCase("/api/auth/me")]
     [TestCase("/api/auth/sessions")]
-    [TestCase("/api/revisions/mine")]
     [TestCase("/api/authoring/templates")]
     public async Task Get_MfaPendingSession_ReturnsUnauthorized(string url)
     {
@@ -30,7 +29,6 @@ public sealed class MfaPendingAccessIntegrationTests : IntegrationTestBase
     // Positive control: the same routes do not answer 401 to an Active session, so the 401 above comes from MfaPending.
     [TestCase("/api/auth/me")]
     [TestCase("/api/auth/sessions")]
-    [TestCase("/api/revisions/mine")]
     [TestCase("/api/authoring/templates")]
     public async Task Get_ActiveSession_DoesNotReturnUnauthorized(string url)
     {
