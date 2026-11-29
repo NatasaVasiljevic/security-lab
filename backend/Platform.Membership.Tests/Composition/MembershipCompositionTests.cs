@@ -4,6 +4,8 @@ using Platform.Membership.Composition;
 using Platform.Membership.Contracts;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Membership.Tests.Testing;
+using Platform.Access.Contracts;
+using Platform.Membership.Infrastructure.AccessControl;
 
 namespace Platform.Membership.Tests.Composition;
 
@@ -36,6 +38,33 @@ public sealed class MembershipCompositionTests
 
         Assert.That(courses, Is.InstanceOf<UnavailableCourseReader>());
         Assert.That(course, Is.Null);
+    }
+
+    [Test]
+    public void Outside_development_access_checks_use_the_membership_database()
+    {
+        var services = Register("Production");
+
+        var reader = services.Single(d => d.ServiceType == typeof(IMembershipReader));
+
+        Assert.That(reader.ImplementationType, Is.EqualTo(typeof(StoreMembershipReader)));
+    }
+
+    [Test]
+    public void Development_leaves_the_local_demo_membership_reader_in_place()
+    {
+        var services = Register("Development");
+
+        Assert.That(services.Any(d => d.ServiceType == typeof(IMembershipReader)), Is.False);
+    }
+
+    private static ServiceCollection Register(string environmentName)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddMembershipModule(new TestHostEnvironment(environmentName));
+        return services;
     }
 
     private static ServiceProvider BuildProvider(string environmentName)
