@@ -90,11 +90,12 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
   ```powershell
   docker run -d --name authoring-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=securitylab -p 5433:5432 postgres:17
   $env:ConnectionStrings__Authoring = "Host=localhost;Port=5433;Database=securitylab;Username=postgres;Password=dev"
+  $env:Authoring__MigrateOnStartup = "true"   # first run only: creates the authoring_drafts schema
   cd backend/Platform.Api
   dotnet run --urls http://localhost:5080
   ```
-  In Development the API creates the `authoring_drafts` schema at start-up. Without `ConnectionStrings:Authoring` the in-memory store is used and drafts disappear when the API stops. `docker rm -f authoring-pg` removes the test database.
-- **Migration:** `dotnet ef migrations add <Name> --project backend/Platform.Authoring --output-dir Infrastructure/Persistence/Migrations` with `AUTHORING_MIGRATION_CONNECTION_STRING` set (not committed). In Development the API applies pending migrations at start-up; elsewhere migration is an explicit operation (`AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync`).
+  With `Authoring:MigrateOnStartup=true` (Development) the API creates or upgrades the `authoring_drafts` schema at start-up; without the flag nothing is migrated automatically, because `ConnectionStrings:Authoring` is shared with the Laboratories persistence, whose tests use `EnsureCreated` and would find the database already "in use". The same can be done explicitly with `dotnet ef database update --project backend/Platform.Authoring` (with `AUTHORING_MIGRATION_CONNECTION_STRING` set). Without `ConnectionStrings:Authoring` the in-memory store is used and drafts disappear when the API stops. `docker rm -f authoring-pg` removes the test database.
+- **Migration:** `dotnet ef migrations add <Name> --project backend/Platform.Authoring --output-dir Infrastructure/Persistence/Migrations` with `AUTHORING_MIGRATION_CONNECTION_STRING` set (not committed). Migration is an explicit operation, or opt-in at start-up with `Authoring:MigrateOnStartup=true` (`AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync`).
 - **Configuration:** `ConnectionStrings:Authoring` (user secrets or environment variable `ConnectionStrings__Authoring`, never in Git).
 
 ## Security requirements

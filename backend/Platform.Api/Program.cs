@@ -386,8 +386,10 @@ if (app.Environment.IsDevelopment())
 
         await app.SeedDevelopmentAccountsAsync();
     }
-    // AUT-01/AUT-06: create the authoring_drafts schema in development (production migrates explicitly).
-    if (!string.IsNullOrWhiteSpace(authoringConnectionString))
+    // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
+    // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
+    // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.
+    if (!string.IsNullOrWhiteSpace(authoringConnectionString) && builder.Configuration.GetValue<bool>("Authoring:MigrateOnStartup"))
     {
         try
         {
