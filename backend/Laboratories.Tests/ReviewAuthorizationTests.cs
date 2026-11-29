@@ -15,6 +15,7 @@ using Platform.Api.Services.Identity;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models;
 
 namespace Laboratories.Tests;

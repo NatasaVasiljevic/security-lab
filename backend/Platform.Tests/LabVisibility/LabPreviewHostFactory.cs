@@ -8,6 +8,7 @@ using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Persistence;

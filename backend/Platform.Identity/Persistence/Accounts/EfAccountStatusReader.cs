@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Persistence.Accounts;
 
 internal sealed class EfAccountStatusReader(PlatformIdentityDbContext db) : IAccountStatusReader
 {

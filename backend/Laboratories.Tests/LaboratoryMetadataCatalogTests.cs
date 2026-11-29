@@ -19,6 +19,7 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models;
 using Platform.Identity.Testing;
 using Platform.LabMetadata;

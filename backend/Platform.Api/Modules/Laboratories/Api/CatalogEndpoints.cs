@@ -5,6 +5,7 @@ using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.LabVisibility.Contracts;
 
 namespace Platform.Api.Modules.Laboratories.Api;
