@@ -8,8 +8,8 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 
 ## Odluke
 
-1. **Uloga dobijena usred sesije.** Postojeća `Active` sesija ostaje važeća do isteka (najviše 8 sati,
-   `StoreSessionCreator.Lifetime`). Politika se primenjuje od sledeće prijave. Razlog: ne traži dodatni kod,
+1. **Uloga dobijena usred sesije.** Postojeća `Active` sesija ostaje važeća do isteka (apsolutni rok
+   `Session:AbsoluteLifetimeMinutes`, podrazumevano 8 sati, US-14). Politika se primenjuje od sledeće prijave. Razlog: ne traži dodatni kod,
    a rizik je ograničen trajanjem sesije.
 2. **Konfiguracija.** Lista je `Identity:Mfa:RequiredForRoles` (trenutno `Administrator`, `Teacher`).
    Imena se porede tačno, uključujući velika i mala slova. Nepoznato ime zaustavlja start API-ja
@@ -47,6 +47,11 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 - Uključivanje sa samo lozinkom je rizik prvog uključivanja (ukradena lozinka nalogu bez MFA); ograničen je
   na uloge koje moraju imati MFA i na naloge koji ga još nemaju. Ko ima ukradenu lozinku takvog naloga može i
   da započne uključivanje i tako pravom korisniku blokira uključivanje do 10 minuta (`EnrollmentPending`).
+- Rokovi se ne poklapaju (US-14): `MfaPending` sesija traje 5 min (`Session:MfaPendingTimeoutMinutes`), a započeto
+  uključivanje 10 min (`EnrollmentLifetime`). Ko ne potvrdi kod za 5 min, posle nove prijave dobija
+  `409 mfa_enrollment_pending` i ne može da dobije novi QR kod dok staro uključivanje ne istekne. Ako je stari QR kod
+  već skenirao, potvrda kodom iz aplikacije i dalje prolazi. Poznato ograničenje, dok se rokovi ne usklade sa vlasnikom
+  US-19 (`EnrollRequiredConfirm_AfterSessionExpiredAndNewLogin_AcceptsCodeFromFirstEnrollment`).
 - Uloga se čita pre transakcije uključivanja i u njoj se ne proverava ponovo. Ako se uloga oduzme baš tada,
   uključivanje ipak prođe; posledica je samo da korisnik ima MFA.
 - Greška baze pri čitanju uloge u `IsRequiredEnrollmentAsync` daje `500`, a ne `503 mfa_unavailable`, isto kao

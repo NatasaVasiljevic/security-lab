@@ -25,7 +25,7 @@ curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: applicat
 1. `LoginService` (`Platform.Api/Services/Identity`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces`, implemented by `CredentialVerifier` in `Platform.Identity/Services`).
 2. The verifier trims and lower-cases the e-mail, reads `identity.accounts` and checks the password with BCrypt (`IPasswordHasher`, work factor 12, SHA-384 pre-hash so long passwords are not cut at 72 bytes). The hash check also runs for unknown e-mails (dummy hash), so timing does not show which e-mails exist.
 3. Only an `Active` account gets a session. Blocked and archived accounts get the same `401` as a wrong password; the real reason is only in the audit event.
-4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time; the level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active` (a new session also protects against session fixation). `StoreSessionCreator` saves it through `ISessionStore` in `identity.sessions`, with a lifetime of 8 hours until US-14 moves it into configuration.
+4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time (session fixation protection). The level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active`. `StoreSessionCreator` stores it through `ISessionStore` in `identity.sessions`; its absolute lifetime comes from `Session:AbsoluteLifetimeMinutes` for `Active` sessions and `Session:MfaPendingTimeoutMinutes` for `MfaPending` sessions.
 5. An audit event `auth.login` is written to the Audit module through `IdentityAuditProducer` (Success, or Failure with a `reasonCode` such as `invalid_credentials`, `account_locked`, `account_blocked`), with the server correlation id. It never contains the e-mail, password, hash or token. If the success record cannot be written, the new session is revoked and the answer is `503`.
 
 ## Database
@@ -51,7 +51,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 - An account with MFA enabled, or whose role is listed in `Identity:Mfa:RequiredForRoles` (US-19), gets a `MfaPending` session and must pass `POST /api/auth/mfa/verify` ([IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md)). A role that requires MFA, for an account without it, first enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm`. Decisions: [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 - No registration (IDN-01): accounts exist only through seeding or direct database work.
 - The login does not revoke a session that was sent with the request.
-- `SessionCheckMiddleware` (US-06) validates the session, but `IIdentityContext` is still the stub.
+- `SessionCheckMiddleware` validates the session and `SessionIdentityContext` derives the caller identity from it.
 - The DFD said "ASP.NET Core Identity" for the hash check. This implementation uses BCrypt (`BCrypt.Net-Next`) directly, as decided by the team member working on US-04. Confirm with the team (US-12 ADR).
 
 ## Tests

@@ -22,7 +22,24 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         Assert.That(_auditWrites, Is.Empty);
     }
 
-     [Test]
+    [Test]
+    [Category("US-14")]
+    public async Task Enroll_WithActiveSessionPastItsActivityTimeout_IsUnauthorized_AndWritesNoAudit()
+    {
+        // Arrange
+        // Within its absolute lifetime, but its last request was longer ago than the activity timeout.
+        SetupSession(idleFor: TimeSpan.FromMinutes(_sessionOptions.Value.ActivityTimeoutMinutes));
+
+        // Act
+        var result = await _service.EnrollAsync(Token, "corr-idle", CancellationToken.None);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result.Uri, Is.Null);
+        Assert.That(_auditWrites, Is.Empty);
+    }
+
+    [Test]
     public async Task Enroll_WithMfaPendingSession_IsUnauthorized()
     {
         SetupSession(AuthLevel.MfaPending);

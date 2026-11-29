@@ -11,6 +11,7 @@ using Platform.Identity.Helpers;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 
@@ -27,6 +28,7 @@ public sealed class MfaService(
     TimeProvider clock,
     ITotpSecretProtector secretProtector,
     IOptions<MfaLockoutOptions> lockout,
+    IOptions<SessionOptions> sessionOptions,
     ILogger<MfaService> logger,
     IMfaPolicy mfaPolicy) : IMfaService
 {
@@ -39,6 +41,7 @@ public sealed class MfaService(
     private readonly TimeProvider _clock = clock;
     private readonly ITotpSecretProtector _secretProtector = secretProtector;
     private readonly MfaLockoutOptions _lockout = lockout.Value;
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
     private readonly ILogger<MfaService> _logger = logger;
     private readonly IMfaPolicy _mfaPolicy = mfaPolicy;
 
@@ -316,7 +319,7 @@ public sealed class MfaService(
             return (MfaOutcome.Unauthorized, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !session.IsActiveAt(_clock.GetUtcNow()) || session.AuthLevel != AuthLevel.MfaPending)
+        if (session is null || session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -388,7 +391,12 @@ public sealed class MfaService(
             {
                 (refusal, refusalOutcome) = ("replayed_code", MfaOutcome.InvalidCode);
             }
-            else if (await work.TryReplaceWithActiveSessionAsync(userId, session.Id, StoreSessionCreator.Lifetime, now, ct)
+            else if (await work.TryReplaceWithActiveSessionAsync(
+                         userId,
+                         session.Id,
+                         _sessionOptions.AbsoluteLifetime,
+                         now,
+                         ct)
                      is not { } active)
             {
                 // Revoked or expired in the meantime: leaving without a commit also gives the step back.
@@ -425,9 +433,13 @@ public sealed class MfaService(
         credentials.LastTotpTimeStep is { } last && timeStep <= last;
 
     private bool IsActiveSession(Session session) =>
-        session.RevokedAt is null
-        && session.AuthLevel == AuthLevel.Active
-        && session.ExpiresAt > _clock.GetUtcNow();
+        session.AuthLevel == AuthLevel.Active && IsSessionActiveAt(session, _clock.GetUtcNow());
+
+    private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
+        session.IsActiveAt(
+            now,
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
 
     /// <summary>
     /// US-19: a MfaPending session may enroll only when the role requires MFA and the account has none yet,
@@ -435,7 +447,7 @@ public sealed class MfaService(
     /// </summary>
     private async Task<bool> IsRequiredEnrollmentAsync(Session session, MfaCredentials? credentials, CancellationToken ct)
     {
-        if (session.AuthLevel != AuthLevel.MfaPending || !session.IsActiveAt(_clock.GetUtcNow()))
+        if (session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return false;
 
         if (credentials?.MfaEnabled == true)
