@@ -109,6 +109,48 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
     }
 
     [Test]
+    [Category("IDN-05")]
+    public async Task Enroll_WrongPasswordAfterWrongLoginsBelowThreshold_ShouldLockAccount_AndRefuseCorrectLogin()
+    {
+        // Arrange
+        const string email = "mfa-step-up-shared-counter@platform.com";
+        await LoginAsAsync(email);
+        var user = await UserTestData.GetByEmailAsync(Factory, email);
+        // Login and enroll share one counter: Max - 1 wrong logins leave room for exactly one more failure.
+        await FailLoginsAsync(email, _maxFailedAccessAttempts - 1);
+
+        // Act
+        var enroll = await EnrollAsync(WrongPassword);
+        var login = await LoginAsync(email);
+
+        // Assert
+        Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That((await UserTestData.GetAsync(Factory, user!.Id))!.LockoutEnd, Is.GreaterThan(DateTimeOffset.UtcNow));
+        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    [Category("IDN-05")]
+    public async Task Enroll_CorrectPasswordAfterWrongLogins_ShouldReturn200_AndResetFailedLoginCount()
+    {
+        // Arrange
+        const string email = "mfa-step-up-reset@platform.com";
+        await LoginAsAsync(email);
+        var user = await UserTestData.GetByEmailAsync(Factory, email);
+        await FailLoginsAsync(email, _maxFailedAccessAttempts - 1);
+        Assert.That((await UserTestData.GetAsync(Factory, user!.Id))!.FailedLoginCount,
+            Is.EqualTo(_maxFailedAccessAttempts - 1), "precondition: the wrong logins were counted");
+
+        // Act
+        var response = await EnrollAsync();
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        // A proven password clears the counter, as a successful login does (IDN-02_TOTP_MFA.md §3.1).
+        Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.FailedLoginCount, Is.Zero);
+    }
+
+    [Test]
     [Category("US-23")]
     public async Task Enroll_RepeatedWrongPasswordsThenCorrectOne_ShouldAuditEachRefusalWithReason_AndWithoutPassword()
     {
@@ -140,6 +182,17 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
             Assert.That(row.ActorId, Is.EqualTo(user.Id));
             // AUD-03: neither password, nor the e-mail, is in the record.
             Assert.That(row.Raw, Does.Not.Contain(WrongPassword).And.Not.Contain(Password).And.Not.Contain(email));
+        }
+    }
+
+    // Wrong logins through a client of their own, so the session cookie of the shared client stays untouched.
+    private static async Task FailLoginsAsync(string email, int times)
+    {
+        using var client = Factory.CreateCsrfClient();
+        for (var attempt = 0; attempt < times; attempt++)
+        {
+            var response = await client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = WrongPassword });
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         }
     }
 
