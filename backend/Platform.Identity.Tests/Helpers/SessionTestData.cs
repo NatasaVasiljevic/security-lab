@@ -63,6 +63,20 @@ public static class SessionTestData
         return await sessions.FindByTokenAsync(rawToken, ct);
     }
 
+    /// <summary>US-14: moves the last request of a session into the past, to test the inactivity timeout.</summary>
+    public static async Task SetLastActivityAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid sessionId,
+        DateTimeOffset lastActivityAt,
+        CancellationToken ct = default)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        var session = await db.Sessions.SingleAsync(value => value.Id == sessionId, ct);
+        session.Touch(lastActivityAt);
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>The statement of SessionManager.RevokeSession (IDN-07), committed at once on its own connection.</summary>
     public static async Task RevokeAsync(Guid sessionId)
     {

@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Options;
-using Platform.Api.Modules.Identity.SessionExpiry;
+using Platform.Identity.Options.Sessions;
 
 namespace Platform.Identity.Tests.Helpers;
 

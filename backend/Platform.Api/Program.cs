@@ -56,7 +56,6 @@ using Platform.Prerequisites.Infrastructure;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
-using Platform.Api.Modules.Identity.SessionExpiry;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddTeam21Acc();
@@ -121,7 +120,6 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
 builder.Services.AddAuthoring();
 builder.Services.AddLabVisibility();
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
-builder.Services.AddSessionExpiry(builder.Configuration);
 builder.Services.AddControllers();
 // US-15 / SEC-03: antiforgery makes and checks the CSRF token pair. AuthController writes the cookie itself with
 // Secure always on (CsrfToken.Options), so SameAsRequest only keeps antiforgery from refusing plain HTTP in dev and tests.

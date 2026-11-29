@@ -114,6 +114,31 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     }
 
     [Test]
+    [Category("US-14")]
+    public async Task RotateAsync_SessionPastActivityTimeout_ShouldReturnExpired_AndRejectNewToken()
+    {
+        // Arrange
+        // 46 minutes without a request: past the 45-minute activity timeout, well within the 8-hour lifetime.
+        var seeded = await SeedSessionAsync(UserA);
+        var afterInactivity = Now().AddMinutes(46);
+        var issued = TokenGenerator.Generate();
+        var replacement = ReplacementFor(seeded.Current, issued, afterInactivity);
+        var store = GetService<ISessionRotationStore>();
+
+        // Act
+        var status = await store.RotateAsync(seeded.Current.TokenHash, replacement, afterInactivity);
+
+        // Assert
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.Expired));
+            Assert.That(await CountSessionsAsync(seeded.UserId), Is.EqualTo(1));
+            Assert.That(await FindAsync(issued.Value), Is.Null);
+            Assert.That(await store.ActivateAsync(issued.Hash, afterInactivity), Is.False);
+        });
+    }
+
+    [Test]
     public async Task RotateAsync_BlockedAccount_ShouldReturnAlreadyRevoked_AndStoreNothing()
     {
         // Arrange

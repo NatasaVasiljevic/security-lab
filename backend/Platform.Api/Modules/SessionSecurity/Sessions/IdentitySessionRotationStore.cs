@@ -4,7 +4,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.SessionSecurity.Contracts;
-using SessionOptions = Platform.Api.Modules.Identity.SessionExpiry.SessionOptions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 // IDN-11 TIM 09
 namespace Platform.Api.Modules.SessionSecurity.Sessions;
@@ -182,7 +182,7 @@ internal sealed class IdentitySessionRotationStore(
             .SingleOrDefaultAsync(cancellationToken);
 
     // A concurrent rotation that committed first is seen here as a changed token hash.
-    private static SessionRotationStoreStatus? CheckLockedSession(
+    private SessionRotationStoreStatus? CheckLockedSession(
         Session? current,
         Guid userId,
         byte[] oldHash,
@@ -198,11 +198,18 @@ internal sealed class IdentitySessionRotationStore(
             return SessionRotationStoreStatus.AlreadyRevoked;
         }
 
-        return current.ExpiresAt <= now ? SessionRotationStoreStatus.Expired : null;
+        // US-14: a session past its activity timeout is treated like one past its absolute lifetime.
+        var inactive = current.HasExceededInactivityTimeoutAt(
+            now,
+            TimeSpan.FromMinutes(_sessionOptions.ActivityTimeoutMinutes),
+            TimeSpan.FromMinutes(_sessionOptions.MfaPendingTimeoutMinutes));
+
+        return current.ExpiresAt <= now || inactive ? SessionRotationStoreStatus.Expired : null;
     }
 
     // D4: the same row gets the new hash, so Id, SessionHandle, CreatedAt and ExpiresAt (D6) stay. The new
-    // token starts its activity now, as a Team 1 login does. RevokedAt is not written (see the remarks).
+    // token starts its activity now, as a Team 1 login does; CheckLockedSession has already refused a session
+    // past its activity timeout (US-14), so this never revives one. RevokedAt is not written (see the remarks).
     private async Task<bool> ReplaceTokenAsync(
         Session current,
         byte[] oldHash,

@@ -109,7 +109,7 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 |Administrator blocks themselves|409, audited|`Admin_CannotChangeOwnStatus`|
 |Same status again|409, sessions stay|`SameStatus_IsInvalidTransition_SessionsStay`|
 |Blocked account keeps a session|sessions revoked in the same transaction|`Block_RevokesActiveSession_RefusesNextRequestAndLogin_AndRecordsAudit`, `Archive_RevokesAllSessionsOfTheAccount`|
-| Inactive session races with account blocking|concurrent revocation is treated as invalid; next request returns `401 session_invalid`|`BlockingDuringInactiveSessionValidation_Returns401SessionInvalid`|
+| Inactive session races with account blocking|concurrent revocation is treated as invalid; next request returns `401 session_invalid`|`ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid`|
 |Blocked account signs in|login reads `identity.accounts`|same integration test (login returns 401)|
 |Session created behind the revocation|refused at issue (row lock), and status checked on every request|`LoginThatStartedBeforeTheBlock_IsRefusedAtIssue_SoReactivationCannotRevive_ItsToken`, `LoginsRacingWithABlock_NeverLeaveATokenThatWorksAfterReactivation`, `SessionOfAccountBlockedBehindTheRevocation_IsStillRefused`, `AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited`|
 |Audit unavailable|whole change rolled back, 503|`AuditNotRecorded_RollsBackStatusAndSessions`, `AuditFailure_RollsBackStatusSessionRevocationAndAuditRow`|

@@ -6,13 +6,12 @@ using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using Platform.Identity.Persistence;
 
 namespace Platform.Api.Services.Identity;
 
-using Platform.Api.Modules.Identity.SessionExpiry;
-
-public sealed class SessionManager(PlatformIdentityDbContext db,IOptions<SessionOptions> sessionOptions,TimeProvider? timeProvider = null) : ISessionManager
+public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<SessionOptions> sessionOptions, TimeProvider? timeProvider = null) : ISessionManager
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly SessionOptions options = sessionOptions.Value;
@@ -131,16 +130,20 @@ public sealed class SessionManager(PlatformIdentityDbContext db,IOptions<Session
         if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
 
         var now = clock.GetUtcNow();
-        
         var activityTimeout = TimeSpan.FromMinutes(options.ActivityTimeoutMinutes);
         var mfaPendingTimeout = TimeSpan.FromMinutes(options.MfaPendingTimeoutMinutes);
+
         var candidates = await db.Sessions
+            // IDN-07 lists the sessions the user currently has access from. An MfaPending session (password
+            // accepted, second factor not yet, IDN-06) gives no access, so it is not listed.
             .Where(session =>
                 session.UserId == userId &&
+                session.AuthLevel == AuthLevel.Active &&
                 session.RevokedAt == null &&
                 session.ExpiresAt > now)
             .ToListAsync(ct);
 
+        // US-14: the inactivity rule is the C# Session.IsActiveAt, which EF cannot translate, so it runs in memory.
         return candidates
             .Where(session => session.IsActiveAt(now, activityTimeout, mfaPendingTimeout))
             .Select(session => new SessionInfo(

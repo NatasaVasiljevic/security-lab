@@ -1,10 +1,10 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.EntityFrameworkCore;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 namespace Platform.Identity.Services;
-
 
 internal sealed class SessionStore(PlatformIdentityDbContext db, TimeProvider time) : ISessionStore
 {

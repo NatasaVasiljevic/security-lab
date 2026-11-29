@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Models.Identity;
-using Platform.Api.Modules.Identity.SessionExpiry;
+using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -101,7 +101,7 @@ public class SessionManagerValidationTests
             _clock.Advance(TimeSpan.FromMinutes(44));
             Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
         }
-        _clock.Advance(TimeSpan.FromMinutes(44));
+        _clock.Advance(TimeSpan.FromMinutes(40));
         Assert.That(await _manager.ValidateAsync(token), Is.Null);
     }
 
@@ -201,49 +201,72 @@ public class SessionManagerValidationTests
         Assert.That(await _manager.ValidateAsync(token[..^1]), Is.Null);
     }
 
+    // US-14: an MfaPending session has its own, shorter inactivity timeout (5 minutes by default).
+
     [Test]
-    public async Task MfaPendingSession_ExceedingItsTimeout_IsRejected()
+    [Category("US-14")]
+    public async Task ValidateAsync_MfaPendingSessionJustBeforeItsTimeout_IsValid()
     {
+        // Arrange
         var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
+        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes) - TimeSpan.FromSeconds(1));
 
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes + 1));
+        // Act
+        var validated = await _manager.ValidateAsync(token);
 
-        Assert.That(await _manager.ValidateAsync(token), Is.Null);
-    }
-    [Test]
-    public async Task MfaPendingSession_Timeout_Accepted()
-    {
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
-
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes - 1));
-
-        Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
+        // Assert
+        Assert.That(validated, Is.Not.Null);
     }
 
     [Test]
-    public async Task MfaPendingSession_Timeout_Rejected_Border()
+    [Category("US-14")]
+    public async Task ValidateAsync_MfaPendingSessionAtExactlyItsTimeout_IsRejected()
     {
+        // Arrange
         var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
-
         _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes));
 
-        Assert.That(await _manager.ValidateAsync(token), Is.Null);
+        // Act
+        var validated = await _manager.ValidateAsync(token);
+
+        // Assert
+        Assert.That(validated, Is.Null);
     }
 
     [Test]
-    public async Task ActiveSession_ExceedingItsInactivityTimeout_IsRejected()
+    [Category("US-14")]
+    public async Task ValidateAsync_MfaPendingSessionPastItsTimeout_IsRejected()
     {
+        // Arrange
+        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
+        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes + 1));
+
+        // Act
+        var validated = await _manager.ValidateAsync(token);
+
+        // Assert
+        Assert.That(validated, Is.Null);
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task ValidateAsync_ActiveSessionPastItsActivityTimeout_IsRejected_AndRevoked()
+    {
+        // Arrange
+        // A request after one minute moves LastActivityAt, so the timeout counts from that request.
         var (token, session) = await CreateSessionAsync(Guid.NewGuid());
-
         _clock.Advance(TimeSpan.FromMinutes(1));
-
         Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
-
         _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.ActivityTimeoutMinutes));
 
-        Assert.That(await _manager.ValidateAsync(token), Is.Null);
+        // Act
+        var validated = await _manager.ValidateAsync(token);
+
+        // Assert
+        Assert.That(validated, Is.Null);
         Assert.That(ReadSaved(session.Id).RevokedAt, Is.EqualTo(_clock.GetUtcNow()));
     }
+
     // Sessions are created and revoked through their own contexts, like separate requests would do.
     private async Task<(string Token, Session Session)> CreateSessionAsync(Guid userId, AuthLevel level = AuthLevel.Active)
     {

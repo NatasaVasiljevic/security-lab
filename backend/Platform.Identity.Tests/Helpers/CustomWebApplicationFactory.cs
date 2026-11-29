@@ -6,7 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Modules.Identity.SessionExpiry;
+using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Persistence;

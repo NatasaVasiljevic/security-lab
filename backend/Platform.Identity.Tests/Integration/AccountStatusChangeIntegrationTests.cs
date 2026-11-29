@@ -5,8 +5,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Npgsql;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
@@ -143,6 +145,79 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
         Assert.That(await AuditRowsAsync(student.Id), Is.Empty);
         Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken)).StatusCode,
             Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task Block_SessionRevokedForInactivityDuringTheRevocation_Returns503_AndRollsBackEverything()
+    {
+        // Arrange
+        // The student has an idle session (past the 45-minute activity timeout) and a fresh one.
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+        var idle = await SessionTestData.CreateAsync(Factory, student.Id);
+        var fresh = await SessionTestData.CreateAsync(Factory, student.Id);
+        await SessionTestData.SetLastActivityAsync(Factory, idle.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-46));
+
+        // RevokeAllForUser has read both sessions and is about to write them. Right then a request with the idle
+        // session arrives: ValidateAsync revokes it lazily and commits on its own connection. The UPDATE of
+        // RevokeAllForUser then finds RevokedAt changed (it is the concurrency token) and changes 0 rows.
+        var raced = 0;
+        ValidateSession? validatedDuringTheRace = null;
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor
+            .Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(), It.IsAny<InterceptionResult<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken ct) =>
+                RaceAsync(data, result, ct));
+
+        async ValueTask<InterceptionResult<int>> RaceAsync(
+            DbContextEventData data, InterceptionResult<int> result, CancellationToken ct)
+        {
+            var revokesTheStudent = data.Context!.ChangeTracker.Entries<Session>().Any(entry =>
+                entry.Entity.UserId == student.Id && entry.Property(session => session.RevokedAt).IsModified);
+            if (!revokesTheStudent || Interlocked.Exchange(ref raced, 1) == 1)
+                return result;
+
+            // The base Factory has no interceptor, so this is an ordinary, separate request.
+            using var scope = Factory.Services.CreateScope();
+            validatedDuringTheRace = await scope.ServiceProvider.GetRequiredService<ISessionManager>()
+                .ValidateAsync(idle.RawToken, ct);
+            return result;
+        }
+
+        using var racing = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
+            services.AddDbContext<PlatformIdentityDbContext>(options =>
+                options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor.Object));
+        }));
+        using var client = racing.CreateCsrfClient();
+        using var request = new HttpRequestMessage(HttpMethod.Put, StatusUrl(student.Id))
+        {
+            Content = JsonContent.Create(new { status = "BLOCKED" })
+        };
+        request.Headers.Add("Cookie", $"{SessionCookie.Name}={adminSession.RawToken}");
+
+        // Act
+        var response = await client.SendAsync(request);
+
+        // Assert
+        // Fail-closed: 503, and the block, the revocation of the fresh session and the Audit row are rolled back.
+        Assert.That(raced, Is.EqualTo(1), "the inactivity revocation must race with RevokeAllForUser");
+        Assert.That(validatedDuringTheRace, Is.Null);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("unavailable"));
+        Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Active));
+        Assert.That(await AuditRowsAsync(student.Id), Is.Empty);
+        Assert.That(await RevokedAtAsync(idle.Session.Id), Is.Not.Null, "committed by the racing request");
+        Assert.That(await RevokedAtAsync(fresh.Session.Id), Is.Null);
+
+        // The administrator can simply repeat the request: nothing races now, so the block goes through.
+        var retry = await SendAsync(HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
+        Assert.That(retry.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Blocked));
+        Assert.That(await RevokedAtAsync(fresh.Session.Id), Is.Not.Null);
     }
 
     [Test]

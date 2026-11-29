@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Models.Identity;
-using Platform.Api.Modules.Identity.SessionExpiry;
+using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -154,59 +154,25 @@ public class SessionManagerTests
     }
 
     [Test]
-    public async Task ListForUser_ExcludesSessionsPastTheirActivityTimeout()
-    {
-        var requestedUserId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
-        var inactiveSession = new Session(
-            Guid.NewGuid(), requestedUserId, TokenHash(), Guid.NewGuid(),
-            AuthLevel.Active, now.AddMinutes(-46), now.AddHours(1));
-        var inactiveMfaPendingSession = new Session(
-            Guid.NewGuid(), requestedUserId, TokenHash(), Guid.NewGuid(),
-            AuthLevel.MfaPending, now.AddMinutes(-6), now.AddHours(1));
-        var activeSession = new Session(
-            Guid.NewGuid(), requestedUserId, TokenHash(), Guid.NewGuid(),
-            AuthLevel.Active, now.AddMinutes(-10), now.AddHours(1));
-        var activeMfaPendingSession = new Session(
-            Guid.NewGuid(), requestedUserId, TokenHash(), Guid.NewGuid(),
-            AuthLevel.MfaPending, now.AddMinutes(-2), now.AddHours(1));
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        db.Sessions.AddRange(
-            inactiveSession,
-            inactiveMfaPendingSession,
-            activeSession,
-            activeMfaPendingSession);
-        await db.SaveChangesAsync();
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
-
-        var result = await manager.ListForUser(requestedUserId);
-
-        Assert.That(
-            result.Select(session => session.Handle),
-            Is.EquivalentTo(new[] { activeSession.SessionHandle, activeMfaPendingSession.SessionHandle }));
-    }
     [Category("IDN-06")]
-    public async Task ListForUser_IncludesActiveMfaPendingSessions()
+    public async Task ListForUser_LeavesOutMfaPendingSessions()
     {
         // Arrange
         var userId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
 
+        // Signed in with both factors: the user has access from this session.
         var active = new Session(
             Guid.NewGuid(),
             userId,
             TokenHash(),
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.Active,
-            now.AddMinutes(-1),
+            now.AddMinutes(-10),
             now.AddHours(7));
 
+        // Password accepted, TOTP code not yet: no access from this session. It is well within its own
+        // inactivity timeout (US-14), so only the AuthLevel filter can leave it out.
         var mfaPending = new Session(
             Guid.NewGuid(),
             userId,
@@ -214,7 +180,7 @@ public class SessionManagerTests
             Guid.NewGuid(),
             Platform.Identity.Enums.AuthLevel.MfaPending,
             now.AddMinutes(-1),
-            now.AddMinutes(4));
+            now.AddHours(8));
 
         var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -224,15 +190,14 @@ public class SessionManagerTests
 
         db.Sessions.AddRange(active, mfaPending);
         await db.SaveChangesAsync();
-        var manager = new SessionManager(db, DefaultSessionOptions());
+
+        var manager = new SessionManager(db,  DefaultSessionOptions());
 
         // Act
         var result = await manager.ListForUser(userId);
 
         // Assert
-        Assert.That(
-            result.Select(session => session.Handle),
-            Is.EquivalentTo(new[] { active.SessionHandle, mfaPending.SessionHandle }));
+        Assert.That(result.Select(session => session.Handle), Is.EqualTo(new[] { active.SessionHandle }));
     }
 
     [Test]

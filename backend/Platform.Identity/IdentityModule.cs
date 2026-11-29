@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
@@ -41,6 +42,12 @@ public static class IdentityModule
             .Bind(configuration.GetSection(MfaLockoutOptions.Section))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<MfaLockoutOptions>, MfaLockoutOptionsValidator>();
+
+        // US-14: session lifetime and inactivity timeouts; an invalid combination stops the start.
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionOptions>, SessionOptionsValidator>();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();

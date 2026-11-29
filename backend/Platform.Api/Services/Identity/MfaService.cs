@@ -11,7 +11,7 @@ using Platform.Identity.Helpers;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity;
-using SessionOptions = Platform.Api.Modules.Identity.SessionExpiry.SessionOptions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 

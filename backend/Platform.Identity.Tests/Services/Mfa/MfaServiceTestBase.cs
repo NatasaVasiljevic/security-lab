@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Platform.Api.Services.Identity;
-using Platform.Api.Modules.Identity.SessionExpiry;
+using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -136,7 +136,9 @@ public abstract class MfaServiceTestBase
 
     protected readonly Guid _sessionId = Guid.NewGuid();
 
-    protected void SetupSession(AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null)
+    /// <param name="idleFor">How long ago the session made its last request (US-14 inactivity timeout).</param>
+    protected void SetupSession(
+        AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null, TimeSpan? idleFor = null)
     {
         var sessionNow = now ?? _now;
         var expiresAt = sessionNow.AddMinutes(authLevel == AuthLevel.MfaPending
@@ -144,7 +146,7 @@ public abstract class MfaServiceTestBase
             : _sessionOptions.Value.AbsoluteLifetimeMinutes);
         var session = new Session(
             _sessionId, UserId, new byte[32], Guid.NewGuid(),
-            authLevel, sessionNow.AddMinutes(-1), expiresAt);
+            authLevel, sessionNow - (idleFor ?? TimeSpan.FromMinutes(1)), expiresAt);
         _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
             .ReturnsAsync(session);
     }

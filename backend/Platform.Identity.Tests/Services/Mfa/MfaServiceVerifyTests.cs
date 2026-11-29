@@ -101,6 +101,26 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
     }
 
     [Test]
+    [Category("US-14")]
+    public async Task Verify_WithMfaPendingSessionPastItsTimeout_IsUnauthorized_AndConsumesNothing()
+    {
+        // Arrange
+        // Within its absolute lifetime, but idle for the whole MFA-pending timeout. The strict mocks fail the
+        // test if the code is checked or a step is consumed.
+        SetupSession(
+            AuthLevel.MfaPending,
+            idleFor: TimeSpan.FromMinutes(_sessionOptions.Value.MfaPendingTimeoutMinutes));
+
+        // Act
+        var (result, session) = await _service.VerifyAsync(Token, "123456", "corr-idle", CancellationToken.None);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(session, Is.Null);
+        Assert.That(_auditWrites, Is.Empty);
+    }
+
+    [Test]
     public async Task Verify_WhenSessionWasRevokedMeanwhile_RollsBackTheConsumedStep()
     {
         var current = DateTimeOffset.UtcNow;

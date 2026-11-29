@@ -126,11 +126,14 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
     }
 
     [Test]
-    public async Task BlockingDuringInactiveSessionValidation_Returns401SessionInvalid()
+    [Category("US-14")]
+    public async Task ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid()
     {
+        // Arrange
+        // US-14 / IDN-03: the lazy inactivity revocation races with a real status-store transaction.
         var user = await UserTestData.AddAsync(Factory, "inactive-race@example.com", Password);
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
-        await SetLastActivityAsync(session.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-46));
+        await SessionTestData.SetLastActivityAsync(Factory, session.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-46));
 
         var interceptor = new BlockAccountBeforeSessionRevocationInterceptor(Factory.Services, user.Id);
         using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -142,8 +145,10 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
         }));
         using var client = NewClient(host);
 
+        // Act
         var response = await SendAsync(client, HttpMethod.Get, MeUrl, session.RawToken);
 
+        // Assert
         await AssertSessionInvalidAsync(response, cookieCleared: true);
         Assert.That(interceptor.WasTriggered, Is.True, "the block must race with the inactivity revocation");
         Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.Status,
@@ -253,15 +258,6 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
 
     private static HttpClient NewClient(WebApplicationFactory<Program> factory) =>
         factory.CreateCsrfClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
-
-    private static async Task SetLastActivityAsync(Guid sessionId, DateTimeOffset lastActivityAt)
-    {
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        var session = await db.Sessions.SingleAsync(value => value.Id == sessionId);
-        session.Touch(lastActivityAt);
-        await db.SaveChangesAsync();
-    }
 
     private static string StatusUrl(Guid accountId) => $"/api/admin/accounts/{accountId}/status";
 

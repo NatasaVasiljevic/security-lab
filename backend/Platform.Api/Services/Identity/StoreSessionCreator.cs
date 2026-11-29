@@ -6,7 +6,7 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
-using SessionOptions = Platform.Api.Modules.Identity.SessionExpiry.SessionOptions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 
