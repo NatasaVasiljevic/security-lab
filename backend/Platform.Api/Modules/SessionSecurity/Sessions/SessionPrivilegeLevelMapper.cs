@@ -11,8 +11,8 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// </summary>
 internal static class SessionPrivilegeLevelMapper
 {
-    // Mapped by name, never by numeric cast (same rule as StoreSessionCreator.ToStoredLevel): a cast
-    // would store Elevated (2) as a value Identity does not define.
+    // Mapped by name, never by numeric cast: a cast would store Elevated (2) as a value Identity does not
+    // define (StoreSessionCreator rejects an undefined AuthLevel for the same reason).
     public static SessionPrivilegeLevel ToCore(AuthLevel level) => level switch
     {
         AuthLevel.MfaPending => SessionPrivilegeLevel.PreAuthentication,
