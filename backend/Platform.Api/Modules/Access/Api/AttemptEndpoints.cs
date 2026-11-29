@@ -37,9 +37,11 @@ public static class AttemptEndpoints
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddSingleton<SharedMembershipAdapter>();
+        services.AddSingleton<AttemptResourceAttributeResolver>();
+        services.AddSingleton<IResourceAttributeResolver>(sp => sp.GetRequiredService<AttemptResourceAttributeResolver>());
         services.AddSingleton<RuntimeDraftPolicy>();
         services.AddAccessAction<RuntimeDraftPolicy>(new(AttemptPolicy.Update, ActionScope.Course, "attempt", false));
-        // Existing attempt.read / attempt.read.course remain central course-role policies.
+        // Central attempt.read and attempt.read.course consume the trusted ATT descriptor.
         services.AddScoped<RuntimeAttemptService>(sp =>
         {
             var accounts = sp.GetRequiredService<IdentityAdministrationAccounts>();
@@ -60,7 +62,8 @@ public static class AttemptEndpoints
             (IResourceDescriptorResolver)(descriptor.ImplementationInstance ?? descriptor.ImplementationFactory?.Invoke(sp) ??
                 ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!)), descriptor.ImplementationInstance is null));
         services.AddSingleton<IResourceDescriptorResolver>(sp => new AttemptResourceResolver(
-            sp.GetRequiredService<AttemptResourceResolver.Original>().Value, sp.GetRequiredService<IServiceScopeFactory>()));
+            sp.GetRequiredService<AttemptResourceResolver.Original>().Value,
+            sp.GetRequiredService<AttemptResourceAttributeResolver>()));
     }
     public static void MapRuntimeAttempts(this WebApplication app)
     {

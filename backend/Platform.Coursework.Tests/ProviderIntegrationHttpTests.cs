@@ -216,9 +216,10 @@ public sealed partial class AdministrationHttpTests
         foreach(var id in new[]{DemoStore.ForeignTeacher,DemoStore.Admin})
         {
             var(client,_)=await Login(id);
-            Assert.That((await client.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await client.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That((await client.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         }
+        Assert.That(factory.Attempts.Reads,Is.Zero);
     }
 
     [Test]
@@ -307,12 +308,15 @@ public sealed partial class AdministrationHttpTests
         Assert.That((await replay.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
     }
     [Test]
-    public async Task Acc04CourseTeacherCanReviewSubmittedButCannotReadOrWritePrivateDraft()
+    public async Task Acc04CourseTeacherCanReviewOnlyAnAttemptAwaitingManualReview()
     {
         await EnableAttemptBoundary(); var(teacher,_)=await Login(DemoStore.Teacher);
-        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await teacher.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await teacher.GetAsync(AttemptPath()+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.CompletedAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That((await teacher.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.Reads,Is.EqualTo(1));
         Assert.That(factory.Attempts.Writes,Is.Zero);
     }
     [TestCase(false),TestCase(true)]
@@ -363,6 +367,7 @@ internal sealed class AttemptProviderHandler(AttemptProviderDouble provider) : H
 internal sealed class AttemptProviderDouble
 {
     public const string TestToken="fictional-service-token-for-isolated-tests-only";
+    public static readonly Guid ReviewAttempt = new("d4000000-0000-4000-8000-000000000004");
     public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
     public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
@@ -371,7 +376,8 @@ internal sealed class AttemptProviderDouble
     {
         [DemoStore.DraftAttempt]=(new(DemoStore.DraftAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.InProgress,1),"private draft"),
         [DemoStore.AnaAttempt]=(new(DemoStore.AnaAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Submitted,1),"submitted answer"),
-        [DemoStore.CompletedAttempt]=(new(DemoStore.CompletedAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Completed,1),"completed answer")
+        [DemoStore.CompletedAttempt]=(new(DemoStore.CompletedAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Completed,1),"completed answer"),
+        [ReviewAttempt]=(new(ReviewAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.AwaitingManualReview,1),"answer awaiting manual review")
     };
     public void ChangeOwner(Guid owner) { lock(gate) { var d=data[DemoStore.DraftAttempt]; data[DemoStore.DraftAttempt]=(d.Snapshot with{OwnerId=owner,Version=d.Snapshot.Version+1},d.Answer); } }
     public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
