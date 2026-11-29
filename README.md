@@ -146,3 +146,11 @@ The first call lists the templates (`200`), the second creates a draft from one 
 Use short-lived branches and pull requests for changes (for example `feature/AUT-01-AUT-06-lab-drafts`), and mention the requirement IDs from the specification in commits and pull requests. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full workflow. Keep credentials and other secrets out of the repository.
 
 See the course specification for the full requirements.
+
+## Team 21 Part 9 — ACC-01 / ACC-06 integration (historical KT1 snapshot)
+
+Part 9 connects Team 21 contracts to the platform without taking over identity, enrollment, content delivery or audit storage. The integrated host uses scoped `SessionCurrentActor` over the existing validated IDN `IIdentityContext`; client identity headers cannot authenticate a caller. ACC-06 services still enforce account, course and group authorization on the server. Negative HTTP tests cover invalid sessions, impersonation attempts, resource isolation and account status changes between requests. Structured application logs use server-generated correlation IDs; they are not central AUD persistence.
+
+Local reverification on `feature/acc-integration` passed **197/197 Team 21 tests** and the Release build. Account status, course membership and course state still use Development fakes and deny-all defaults elsewhere. ACC-01 is a skeleton on this branch; the newer ACC-01 implementation on remote `main` has not been integrated here. KT2 requires that common base and a real `ICourseStateReader`, a confirmed authoritative IDN status source, real membership/delegation adapters, LAB/ASN/AUT content enforcement, and an agreed central AUD event/persistence integration.
+
+See the [Team 21 setup](docs/team-21/README.md), [integration contracts](docs/team-21/acc-integration/INTEGRATION_PLAN.md), [architecture diagram](docs/team-21/acc-integration/ARCHITECTURE.md), [data flow diagram](docs/team-21/acc-integration/DFD.md) and [KT1 evidence, checks and blockers](docs/team-21/acc-integration/KT1_READINESS.md). Nine broader backend test failures remain; PostgreSQL CI checks have not been executed in this milestone. Full CI is not passing and branch publication remains blocked.
