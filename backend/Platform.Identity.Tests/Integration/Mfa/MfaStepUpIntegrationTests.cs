@@ -92,25 +92,23 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
         const string email = "mfa-step-up-lockout@platform.com";
         await LoginAsAsync(email);
         var user = await UserTestData.GetByEmailAsync(Factory, email);
+        for (var attempt = 0; attempt < _maxFailedAccessAttempts; attempt++)
+            await EnrollAsync(WrongPassword);
 
         // Act
-        for (var attempt = 0; attempt < _maxFailedAccessAttempts; attempt++)
-            Assert.That((await EnrollAsync(WrongPassword)).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         // The cookie still works, but a locked account gets the same 401 even with the correct password.
         var enroll = await EnrollAsync();
-        // It is the same lockout that login reads.
-        var login = await LoginAsync(email);
 
         // Assert
-        Assert.That((await UserTestData.GetAsync(Factory, user!.Id))!.LockoutEnd, Is.GreaterThan(DateTimeOffset.UtcNow));
         Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
-        Assert.That(await GetCredentialsAsync(user.Id), Is.Null);
-        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await GetCredentialsAsync(user!.Id), Is.Null);
+        // The lockout is stored on the account, where login reads it (login refusal: LoginLockoutIntegrationTests).
+        Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.LockoutEnd, Is.GreaterThan(DateTimeOffset.UtcNow));
     }
 
     [Test]
     [Category("IDN-05")]
-    public async Task Enroll_WrongPasswordAfterWrongLoginsBelowThreshold_ShouldLockAccount_AndRefuseCorrectLogin()
+    public async Task Enroll_WrongPasswordAfterWrongLoginsBelowThreshold_ShouldReturn401_AndLockAccount()
     {
         // Arrange
         const string email = "mfa-step-up-shared-counter@platform.com";
@@ -121,12 +119,11 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
 
         // Act
         var enroll = await EnrollAsync(WrongPassword);
-        var login = await LoginAsync(email);
 
         // Assert
         Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        // The lockout is stored on the account, where login reads it (login refusal: LoginLockoutIntegrationTests).
         Assert.That((await UserTestData.GetAsync(Factory, user!.Id))!.LockoutEnd, Is.GreaterThan(DateTimeOffset.UtcNow));
-        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
@@ -160,10 +157,10 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
         using var host = HostWithRealAuditWriter();
         using var client = host.CreateCsrfClient();
-
-        // Act
         for (var attempt = 0; attempt < _maxFailedAccessAttempts; attempt++)
             await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { Password = WrongPassword }, client);
+
+        // Act
         // The account is locked now, so even the correct password is refused as account_locked.
         var locked = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { Password }, client);
 
