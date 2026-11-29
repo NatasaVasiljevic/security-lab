@@ -124,8 +124,11 @@ The project is in the middle of a reorganisation. Many files are still flat (`Se
 
 1. Use `git mv` in the terminal, in a commit that changes nothing else.
 2. Change the namespace (and the `using` lines that follow from it, in the whole solution) in the next commit.
-3. Check `git diff -M --stat --summary origin/main...HEAD`: the file must show as a rename (`R`), not as
-   delete + create.
+3. Check the first commit: `git show --stat -M <commit 1>` must show `rename ... (100%)` with
+   `0 insertions(+), 0 deletions(-)`, and `git log --follow -- <new path>` must reach the old commits of the file.
+   Do not check `git diff -M --stat --summary origin/main...HEAD` (or the PR's "Files changed" tab) for this. It
+   compares only the end states. If the next commit changes more than half of the file, it shows delete + create
+   even when the move was done right. That is fine: the rename is in commit 1 and a merge commit keeps it.
 4. `dotnet build backend/SecurityLab.slnx` and `dotnet test` pass.
 5. The PR is merged with a merge commit, **not squash**. Squash merges both commits and loses the rename.
 
@@ -135,10 +138,10 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
 
 | Topic | Decision | State |
 |---|---|---|
-| `IIdentityContext` | The main one is Api's (`CallerIdentity? Current`). It moves to `Interfaces/Sessions/IIdentityContext.cs`. The unused `Platform.Identity/Interfaces/IIdentityContext.cs` (`FindByIdAsync`) is deleted. Do not add another one. | deletion in progress (#265), move through #261 |
+| `IIdentityContext` | The main one is Api's (`CallerIdentity? Current`). It moves to `Interfaces/Sessions/IIdentityContext.cs`. The unused `Platform.Identity/Interfaces/IIdentityContext.cs` (`FindByIdAsync`) is deleted. Do not add another one. | deletion done (#265), move through #261 |
 | `AuthLevel` / `AuthenticationLevel` | The main enum is `Platform.Identity.Enums.AuthLevel`. Api `AuthenticationLevel` goes away; `None` becomes `null` / `IsAuthenticated: false`. Use `AuthLevel` in new code. | decided, not done yet |
-| `IAccessDecision` (Api, account administration) | Renamed to `IAccountAdministrationDecision`, implementation `AdminOnlyAccountAdministrationDecision`. It collided with `Platform.Access.Contracts.IAccessDecision`. | in progress (#265) |
-| session key in `HttpContext.Items` | `Services/Sessions/SessionHttpContextItems.Session`. Do not read `SessionCheckMiddleware.SessionItemKey` from Identity. | in progress (#265) |
+| `IAccessDecision` (Api, account administration) | Renamed to `IAccountAdministrationDecision`, implementation `AdminOnlyAccountAdministrationDecision`. It collided with `Platform.Access.Contracts.IAccessDecision`. | done (#265) |
+| session key in `HttpContext.Items` | `Services/Sessions/SessionHttpContextItems.Session`. Do not read `SessionCheckMiddleware.SessionItemKey` from Identity. | done (#265) |
 
 Before you add a new interface, enum or model, search the whole `backend/` for the name. If it exists in another
 module (`Platform.Access`, Laboratories), pick a name that does not collide.
@@ -157,7 +160,7 @@ same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
       OIDC handler, `Security/IdentityAccess`).
 - [ ] Nothing in Identity references `Platform.Api`.
 - [ ] New registrations are in `IdentityModule`, not in `Program.cs`.
-- [ ] Moved files were moved with `git mv` in a separate commit, and
-      `git diff -M --stat --summary origin/main...HEAD` shows them as `R`.
+- [ ] Moved files were moved with `git mv` in a separate commit, and `git show --stat -M <commit 1>` shows them
+      as `rename ... (100%)`.
 - [ ] No new type duplicates one from section 6.
 - [ ] `dotnet build backend/SecurityLab.slnx` and `dotnet test backend/Platform.Identity.Tests` pass.

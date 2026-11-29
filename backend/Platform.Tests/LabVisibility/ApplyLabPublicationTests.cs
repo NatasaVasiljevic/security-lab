@@ -1,10 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Composition;
+using Platform.Audit.Contracts;
 using Platform.LabVisibility.Application.Publication;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
+using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Publication;
 
@@ -161,6 +163,38 @@ public sealed class ApplyLabPublicationTests
         // Trajni audit upisuje samo radnje iz LabVisibilityActions.All; ostale odbacuje uz alarm.
         Assert.That(LabVisibilityActions.All, Does.Contain(LabPublicationAuditActions.Publish));
         Assert.That(LabVisibilityActions.All, Does.Contain(LabPublicationAuditActions.Archive));
+    }
+
+    // Događaji objave prolaze kroz trajni audit (#226) sa pravim ishodom i kodom razloga,
+    // a ne kao unknown_outcome, i odgovaraju AUD katalogu.
+    [TestCase(LabPublicationAuditActions.Publish, ApplyLabPublication.Succeeded, AuditOutcome.Success, null)]
+    [TestCase(LabPublicationAuditActions.Archive, ApplyLabPublication.Succeeded, AuditOutcome.Success, null)]
+    [TestCase(LabPublicationAuditActions.Publish, ApplyLabPublication.KeyIncomplete, AuditOutcome.Denied, "key_incomplete")]
+    [TestCase(LabPublicationAuditActions.Publish, ApplyLabPublication.InvalidTransition, AuditOutcome.Denied, "invalid_transition")]
+    [TestCase(LabPublicationAuditActions.Archive, ApplyLabPublication.StateChanged, AuditOutcome.Denied, "state_changed")]
+    public void PublicationAuditEvent_MapsToDurableAuditCatalog(
+        string action,
+        string outcome,
+        AuditOutcome expectedOutcome,
+        string? expectedReason)
+    {
+        var auditEvent = new LabVisibilityAuditEvent(
+            action, Guid.NewGuid(), Guid.NewGuid().ToString(), outcome, "corr-1");
+
+        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var context = LabVisibilityAuditMapping.ToContext(auditEvent);
+
+        Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(draft.Outcome, Is.EqualTo(expectedOutcome));
+            Assert.That(draft.Details!["action"], Is.EqualTo(action));
+            Assert.That(
+                draft.Details.TryGetValue("reasonCode", out var reason) ? reason : null,
+                Is.EqualTo(expectedReason));
+            Assert.That(schema!.ActorsByOutcome[draft.Outcome], Does.Contain(context.Actor.Kind));
+            Assert.That(draft.Details.Keys, Is.SubsetOf(schema.Details.Keys));
+        });
     }
 
     // Uslovna promena (T27): ako stanje nije ono koje je objava očekivala, ništa se ne prepisuje.
