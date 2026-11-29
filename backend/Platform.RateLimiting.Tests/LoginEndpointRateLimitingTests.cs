@@ -424,7 +424,7 @@ internal sealed class FakeCredentialVerifier : ICredentialVerifier
     {
         Interlocked.Increment(ref _calls);
         var valid = CredentialVerifier.NormalizeEmail(email) == ValidEmail && password == ValidPassword;
-        return Task.FromResult(valid ? new CredentialResult(true, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
+        return Task.FromResult(valid ? new CredentialResult(true, AccountRole.Student, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
     }
 }
 
@@ -442,6 +442,9 @@ internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore
 
     public Task<string?> GetEmailAsync(Guid userId, CancellationToken ct) =>
         Task.FromResult<string?>(null);
+
+    public Task<AccountRole?> GetRoleAsync(Guid userId, CancellationToken ct) =>
+        Task.FromResult<AccountRole?>(null);
 
     public Task<IMfaUnitOfWork> BeginAsync(CancellationToken ct) =>
         throw new NotSupportedException("Login rate-limit tests never enroll or verify a second factor.");

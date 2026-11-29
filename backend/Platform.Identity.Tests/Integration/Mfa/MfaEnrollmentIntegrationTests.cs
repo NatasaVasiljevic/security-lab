@@ -4,6 +4,7 @@ using System.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Api.Contracts.Identity;
 using Platform.Identity.Entities;
+using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Tests.Helpers;
@@ -65,6 +66,109 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         var response = await Client.PostAsync("/api/auth/mfa/enroll", null);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task EnrollRequired_WithMfaPendingSessionOfTeacher_ReturnsTotpUri()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-enroll-required@platform.com", Password, role: AccountRole.Teacher);
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        SetSessionCookie(session.RawToken);
+
+        // Act
+        var response = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
+        Assert.That(body!.Uri, Does.StartWith("otpauth://totp/"));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task EnrollRequired_MfaPendingSessionOfStudent_ReturnsUnauthorized()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-enroll-required-student@platform.com", Password, role: AccountRole.Student);
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        SetSessionCookie(session.RawToken);
+
+        // Act
+        var response = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await GetCredentialsAsync(user.Id), Is.Null);
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task EnrollRequired_MfaPendingSessionWithMfaEnabled_ReturnsUnauthorized_AndKeepsSecret()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-enroll-required-enabled@platform.com", Password, role: AccountRole.Teacher);
+        await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
+        var before = (await GetCredentialsAsync(user.Id))!;
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        SetSessionCookie(session.RawToken);
+
+        // Act
+        var response = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        var after = (await GetCredentialsAsync(user.Id))!;
+        Assert.That(after.MfaEnabled, Is.True);
+        Assert.That(after.TotpSecretCiphertext, Is.EqualTo(before.TotpSecretCiphertext));
+        Assert.That(after.PendingTotpSecretCiphertext, Is.Null);
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task EnrollRequiredConfirm_MfaPendingSessionOfStudent_ReturnsUnauthorized_AndDoesNotEnableMfa()
+    {
+        // Arrange
+        var secret = TotpHelpers.GenerateSecret();
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-confirm-required-student@platform.com", Password, role: AccountRole.Student);
+        await MfaTestData.AddPendingAsync(Factory, user.Id, secret, DateTimeOffset.UtcNow.AddMinutes(5));
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        SetSessionCookie(session.RawToken);
+
+        // Act
+        var response = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.False);
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task EnrollRequiredConfirm_MfaPendingSessionWithMfaEnabled_ReturnsUnauthorized_AndKeepsSecret()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-confirm-required-enabled@platform.com", Password, role: AccountRole.Teacher);
+        await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
+        var before = (await GetCredentialsAsync(user.Id))!;
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        SetSessionCookie(session.RawToken);
+
+        // Act
+        var response = await Client.PostAsJsonAsync("/api/auth/mfa/enroll/required/confirm", new { Code = "123456" });
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        var after = (await GetCredentialsAsync(user.Id))!;
+        Assert.That(after.MfaEnabled, Is.True);
+        Assert.That(after.TotpSecretCiphertext, Is.EqualTo(before.TotpSecretCiphertext));
     }
 
     [Test]
@@ -237,6 +341,40 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         var me = await Client.GetAsync("/api/auth/me");
 
         Assert.That(me.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task Login_TeacherWithoutMfa_EnrollsThenVerifiesAndGetsActiveSession()
+    {
+        // Arrange
+        const string email = "teacher-forced-mfa@platform.com";
+        await UserTestData.AddAsync(Factory, email, Password, role: AccountRole.Teacher);
+
+        // Act & Assert: each step of the flow is checked before the next one.
+        var login = await LoginAsync(email);
+        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var loginBody = await login.Content.ReadFromJsonAsync<LoginResponse>();
+        Assert.That(loginBody!.MfaRequired, Is.True);
+        Assert.That(loginBody.MfaEnrollmentRequired, Is.True);
+        SetSessionCookie(login);
+
+        Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        var enroll = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+        Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var uri = (await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri;
+        var secret = HttpUtility.ParseQueryString(new Uri(uri).Query)["secret"]!;
+
+        var confirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+        Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var verify = await Client.PostAsJsonAsync("/api/auth/mfa/verify", new { Code = MfaTestData.NextCode(secret) });
+        Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        SetSessionCookie(verify);
+
+        Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
     // The URI the user got is the enrollment that is stored, so the code from the app can confirm it.

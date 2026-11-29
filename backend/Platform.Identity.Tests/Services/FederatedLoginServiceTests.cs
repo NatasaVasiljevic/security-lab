@@ -6,8 +6,10 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
+using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 
 namespace Platform.Identity.Tests.Services;
@@ -25,9 +27,11 @@ public class FederatedLoginServiceTests
     private static readonly Guid AccountId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     private Mock<IExternalIdentityLinker> _linker = null!;
+    private Mock<IMfaCredentialsStore> _mfaCredentials = null!;
     private Mock<ISessionCreator> _sessions = null!;
     private Mock<ISessionManager> _sessionManager = null!;
     private Mock<ITrustedAuditWriter> _audit = null!;
+    private Mock<IMfaPolicy> _mfaPolicy = null!;
     private List<(AuditEventDraft Draft, AuditContext Context)> _events = null!;
     private ExternalIdentity? _seenIdentity;
     private FederatedLoginService _login = null!;
@@ -36,8 +40,10 @@ public class FederatedLoginServiceTests
     public void SetUp()
     {
         _linker = new Mock<IExternalIdentityLinker>();
+        _mfaCredentials = new Mock<IMfaCredentialsStore>();
         _sessions = new Mock<ISessionCreator>();
         _sessionManager = new Mock<ISessionManager>();
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _sessionManager
             .Setup(m => m.RevokeSession(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
@@ -47,23 +53,25 @@ public class FederatedLoginServiceTests
         GivenAudit(AuditWriteResult.Recorded(Guid.NewGuid()));
 
         _seenIdentity = null;
-        GivenLink(FederatedLoginResult.Existing(AccountId));
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
         GivenSession(new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8)));
 
         _login = new FederatedLoginService(
             _linker.Object,
+            _mfaCredentials.Object,
             _sessions.Object,
             _sessionManager.Object,
-            new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance));
+            new IdentityAuditProducer(_audit.Object, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance),
+            _mfaPolicy.Object);
     }
-
+        
     // ---------- Success ----------
 
     [TestCase(FederatedLoginOutcome.Linked)]
     [TestCase(FederatedLoginOutcome.NewlyLinked)]
     public async Task LinkedIdentity_CreatesActiveSession_AndAuditsSuccess(FederatedLoginOutcome outcome)
     {
-        GivenLink(new FederatedLoginResult(outcome, AccountId));
+        GivenLink(new FederatedLoginResult(outcome, AccountId, AccountRole.Student));
 
         var result = await _login.ExecuteAsync(Principal(), "corr-1");
 
@@ -80,6 +88,58 @@ public class FederatedLoginServiceTests
             Assert.That(e.Context.Actor.Id, Is.EqualTo(AccountId));
             Assert.That(e.Context.CorrelationId, Is.EqualTo("corr-1"));
         });
+    }
+
+    [Test]
+    public async Task Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession()
+    {
+        // Arrange
+        GivenLink(new FederatedLoginResult(FederatedLoginOutcome.Linked, AccountId, AccountRole.Teacher));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Teacher)).Returns(true);
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        _sessions.Verify(store => store.CreateAsync(
+            AccountId, AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task Login_LinkedIdentityWithRoleNotRequiringMfa_CreatesActiveSession()
+    {
+        // Arrange
+        GivenLink(new FederatedLoginResult(FederatedLoginOutcome.Linked, AccountId, AccountRole.Student));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        _sessions.Verify(store => store.CreateAsync(
+            AccountId, AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession()
+    {
+        // Arrange
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
+        _mfaPolicy.Setup(policy => policy.IsRequiredFor(AccountRole.Student)).Returns(false);
+        _mfaCredentials.Setup(store => store.GetAsync(AccountId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MfaCredentials(AccountId) { MfaEnabled = true });
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa-enabled");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
+        Assert.That(result.MfaRequired, Is.True);
+        Assert.That(result.MfaEnrollmentRequired, Is.False);
+        _sessions.Verify(store => store.CreateAsync(
+            AccountId, AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ---------- Reading the validated token ----------
@@ -164,6 +224,26 @@ public class FederatedLoginServiceTests
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Unavailable));
         Assert.That(result.Session, Is.Null);
         AssertFailureAudit("session_unavailable", expectedActor: AccountId);
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task Login_MfaStateUnreadable_ReturnsUnavailable_AndCreatesNoSession()
+    {
+        // Arrange
+        GivenLink(FederatedLoginResult.Existing(AccountId, AccountRole.Student));
+        _mfaCredentials.Setup(store => store.GetAsync(AccountId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException("database unavailable"));
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-mfa-down");
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Unavailable));
+        Assert.That(result.Session, Is.Null);
+        _sessions.Verify(store => store.CreateAsync(
+            It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()), Times.Never());
+        AssertFailureAudit("mfa_unavailable", expectedActor: AccountId);
     }
 
     [Test]

@@ -79,6 +79,39 @@ public class ExternalIdentityLinkerPostgresTests
     }
 
     [Test]
+    [Category("US-19")]
+    public async Task ResolveAsync_FirstLoginOfTeacher_ReturnsTeacherRole()
+    {
+        // Arrange
+        var identity = Verified(email: TeacherEmail);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task ResolveAsync_RepeatedLoginOfTeacher_ReturnsTeacherRole()
+    {
+        // Arrange
+        var identity = Verified(email: TeacherEmail);
+        await ResolveAsync(identity);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+    }
+
+    [Test]
     public async Task RepeatedLogin_AfterTheEmailChangedAtTheProvider_StillMapsToTheSameAccount()
     {
         await ResolveAsync(Verified());

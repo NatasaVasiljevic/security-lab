@@ -220,4 +220,5 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
 - Decision on `MfaPending` sessions (IDN-06):
 
   - The list shows only `Active` sessions. The user story asks for the sessions the user currently has access from, and an `MfaPending` session (password accepted, TOTP code not yet given) has no access to any protected route. `SessionInfo` and the frontend stay unchanged.
+  - US-19 adds one exception to "no access to any protected route": for a role that must use MFA, an `MfaPending` session may call `mfa/enroll/required`, `mfa/enroll/required/confirm` and `mfa/verify` to set up and confirm the second factor. See `docs/components/identity/ADR-US-19-mfa-role-policy.md`.
   - Such a session is not listed and cannot be revoked from the list. It ends when it expires, when the user completes the second factor (it becomes `Active` and is listed), or when the MFA lockout revokes it after too many wrong codes.
