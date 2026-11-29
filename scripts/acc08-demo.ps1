@@ -32,3 +32,16 @@ Check "Teacher of another course denied" "Get" "/api/acc08-demo/teacher-b/attemp
 Check "Assistant with delegated review allowed" "Get" "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/review" 200
 Check "Assistant submit action denied" "Post" "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/submit" 403
 Check "Unknown persona denied" "Get" "/api/acc08-demo/unknown/attempts/20000000-0000-0000-0000-0000000000a1" 401
+Check "Student creates attempt" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a1" 200
+Check "Teacher cannot create attempt" "Post" "/api/acc08-demo/teacher-a/attempts/create/10000000-0000-0000-0000-0000000000a1" 403
+Check "Student reads own assignment" "Get" "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/own" 200
+Check "Student of other course reads assignment" "Get" "/api/acc08-demo/student-b/assignments/10000000-0000-0000-0000-0000000000a1/own" 403
+Check "Teacher manages assignment" "Put" "/api/acc08-demo/teacher-a/assignments/10000000-0000-0000-0000-0000000000a1/manage" 200
+Check "Student cannot manage assignment" "Put" "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/manage" 403
+Check "Student reads laboratory" "Get" "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444" 200
+Check "Teacher manages laboratory draft" "Put" "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/draft" 200
+Check "Student cannot manage laboratory draft" "Put" "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/draft" 403
+Check "Teacher publishes laboratory" "Post" "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/publish" 200
+Check "Student cannot publish laboratory" "Post" "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/publish" 403
+Check "Teacher reads hidden laboratory criteria" "Get" "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/criteria" 200
+Check "Student cannot read hidden laboratory criteria" "Get" "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/criteria" 403

@@ -54,7 +54,12 @@ public static class AccessDevelopmentSeed
             CourseA,
             CourseRole.Assistant,
             MembershipStatus.Active,
-            new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReadCourse.Id }));
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                AccessActions.LabRead.Id,
+                AccessActions.AttemptReadCourse.Id,
+                AccessActions.AttemptReview.Id
+            }));
 
         memberships.Set(Member(StudentB, CourseB, CourseRole.Student));
         memberships.Set(Member(TeacherB, CourseB, CourseRole.Teacher));

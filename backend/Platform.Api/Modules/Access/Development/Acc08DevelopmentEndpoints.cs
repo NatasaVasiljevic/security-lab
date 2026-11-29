@@ -12,8 +12,7 @@ namespace Platform.Api.Modules.Access.Development;
 
 public sealed record Acc08DevelopmentEndpointMetadata;
 
-public sealed class Acc08DevelopmentSubjectProvider(
-    IAccessSubjectProvider inner) : IAccessSubjectProvider
+public sealed class Acc08DevelopmentSubjectProvider(IAccessSubjectProvider inner) : IAccessSubjectProvider
 {
     public static readonly IReadOnlyDictionary<string, Guid> Personas =
         new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase)
@@ -26,9 +25,7 @@ public sealed class Acc08DevelopmentSubjectProvider(
             ["former-student-a"] = AccessDevelopmentSeed.FormerStudentA
         };
 
-    public async ValueTask<SubjectRef?> GetSubjectAsync(
-        HttpContext httpContext,
-        CancellationToken cancellationToken = default)
+    public async ValueTask<SubjectRef?> GetSubjectAsync( HttpContext httpContext,CancellationToken cancellationToken = default)
     {
         if (httpContext.GetEndpoint()?.Metadata.GetMetadata<Acc08DevelopmentEndpointMetadata>() is null)
         {

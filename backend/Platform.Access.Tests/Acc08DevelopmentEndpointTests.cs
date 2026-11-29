@@ -1,5 +1,10 @@
 using Microsoft.AspNetCore.Http;
+using System.Net;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.AspNet;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Modules.Access.Development;
@@ -52,9 +57,8 @@ public sealed class Acc08DevelopmentEndpointTests
     [Test]
     public async Task ACC08_NonDemoRouteFallsBackToInnerProvider()
     {
-        var innerSubject = new SubjectRef(
-            "99999999-9999-9999-9999-999999999999",
-            AccountState.Active);
+        var innerSubject = new SubjectRef("99999999-9999-9999-9999-999999999999", AccountState.Active);
+
         var provider = new Acc08DevelopmentSubjectProvider(new InnerSubjectProvider
         {
             Subject = innerSubject
@@ -79,17 +83,13 @@ public sealed class Acc08DevelopmentEndpointTests
     {
         var environment = new FakeEnvironment("Development");
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
-            .AddInMemoryCollection(flag is null
-                ? new Dictionary<string, string?>()
-                : new Dictionary<string, string?>
+            .AddInMemoryCollection(flag is null ? new Dictionary<string, string?>() : new Dictionary<string, string?>
                 {
                     [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = flag
                 })
             .Build();
 
-        Assert.That(
-            Acc08DevelopmentEndpoints.Enabled(environment, configuration),
-            Is.False);
+        Assert.That( Acc08DevelopmentEndpoints.Enabled(environment, configuration), Is.False);
     }
 
     [Test]
@@ -102,32 +102,169 @@ public sealed class Acc08DevelopmentEndpointTests
             })
             .Build();
 
+        Assert.That( Acc08DevelopmentEndpoints.Enabled(new FakeEnvironment("Development"), configuration),Is.True);
+        Assert.That( Acc08DevelopmentEndpoints.Enabled(new FakeEnvironment("Production"), configuration), Is.False);
+    }
+
+    [Test]
+    public void ACC08_DemoRoutes_AreNotMappedOutsideDevelopmentOrWithoutFlag()
+    {
         Assert.That(
-            Acc08DevelopmentEndpoints.Enabled(new FakeEnvironment("Development"), configuration),
-            Is.True);
-        Assert.That(
-            Acc08DevelopmentEndpoints.Enabled(new FakeEnvironment("Production"), configuration),
+            Acc08DevelopmentEndpoints.Enabled(
+                new FakeEnvironment("Production"),
+                new ConfigurationBuilder()
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
+                    })
+                    .Build()),
             Is.False);
+
+        using var noFlag = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "false"
+                    }));
+            });
+
+        var noFlagRoutes = noFlag.Services
+            .GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText)
+            .Where(route => route?.StartsWith("/api/acc08-demo/", StringComparison.Ordinal) == true)
+            .ToArray();
+
+        Assert.That(noFlagRoutes, Is.Empty);
+    }
+
+    [Test]
+    public async Task ACC08_DemoRoutes_UseCentralAuthorizationForAllowAndDeny()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
+                    }));
+            });
+        using var client = factory.CreateClient();
+
+        var ownAttempt = await client.GetAsync(
+            "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a1");
+        Assert.That(ownAttempt.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var otherCourse = await client.GetAsync(
+            "/api/acc08-demo/student-b/attempts/20000000-0000-0000-0000-0000000000a1");
+        Assert.That(otherCourse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var formerStudent = await client.GetAsync(
+            "/api/acc08-demo/former-student-a/attempts/20000000-0000-0000-0000-0000000000c1");
+        Assert.That(formerStudent.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var ownCourseTeacher = await client.GetAsync(
+            "/api/acc08-demo/teacher-a/attempts/20000000-0000-0000-0000-0000000000a1/course");
+        Assert.That(ownCourseTeacher.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var otherCourseTeacher = await client.GetAsync(
+            "/api/acc08-demo/teacher-b/attempts/20000000-0000-0000-0000-0000000000a1/course");
+        Assert.That(otherCourseTeacher.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var delegatedReview = await client.GetAsync(
+            "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/review");
+        Assert.That(delegatedReview.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var undelegatedSubmit = await client.PostAsync(
+            "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/submit",
+            null);
+        Assert.That(undelegatedSubmit.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var createAttempt = await client.PostAsync(
+            "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a1",
+            null);
+        Assert.That(createAttempt.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var teacherCreateAttempt = await client.PostAsync(
+            "/api/acc08-demo/teacher-a/attempts/create/10000000-0000-0000-0000-0000000000a1",
+            null);
+        Assert.That(teacherCreateAttempt.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var ownAssignment = await client.GetAsync(
+            "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/own");
+        Assert.That(ownAssignment.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var foreignAssignment = await client.GetAsync(
+            "/api/acc08-demo/student-b/assignments/10000000-0000-0000-0000-0000000000a1/own");
+        Assert.That(foreignAssignment.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var manageAssignment = await client.PutAsync(
+            "/api/acc08-demo/teacher-a/assignments/10000000-0000-0000-0000-0000000000a1/manage",
+            null);
+        Assert.That(manageAssignment.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var studentManageAssignment = await client.PutAsync(
+            "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/manage",
+            null);
+        Assert.That(studentManageAssignment.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var studentLab = await client.GetAsync(
+            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444");
+        Assert.That(studentLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var teacherManageLab = await client.PutAsync(
+            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/draft",
+            null);
+        Assert.That(teacherManageLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var studentManageLab = await client.PutAsync(
+            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/draft",
+            null);
+        Assert.That(studentManageLab.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var teacherPublishLab = await client.PostAsync(
+            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/publish",
+            null);
+        Assert.That(teacherPublishLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var studentPublishLab = await client.PostAsync(
+            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/publish",
+            null);
+        Assert.That(studentPublishLab.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var teacherCriteria = await client.GetAsync(
+            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/criteria");
+        Assert.That(teacherCriteria.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var studentCriteria = await client.GetAsync(
+            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/criteria");
+        Assert.That(studentCriteria.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var unknownPersona = await client.GetAsync(
+            "/api/acc08-demo/unknown/attempts/20000000-0000-0000-0000-0000000000a1");
+        Assert.That(unknownPersona.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     private static DefaultHttpContext DemoContext(string persona)
     {
         var context = new DefaultHttpContext();
         context.Request.RouteValues["persona"] = persona;
-        context.SetEndpoint(new Endpoint(
-            null,
-            new EndpointMetadataCollection(new Acc08DevelopmentEndpointMetadata()),
-            "acc08-demo"));
+        context.SetEndpoint(new Endpoint( null, new EndpointMetadataCollection(new Acc08DevelopmentEndpointMetadata()),"acc08-demo"));
+        
         return context;
     }
 
-    private sealed class FakeEnvironment(string name)
-        : Microsoft.Extensions.Hosting.IHostEnvironment
+    private sealed class FakeEnvironment(string name) : Microsoft.Extensions.Hosting.IHostEnvironment
     {
         public string EnvironmentName { get; set; } = name;
         public string ApplicationName { get; set; } = "Platform.Access.Tests";
         public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
-            new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 }
