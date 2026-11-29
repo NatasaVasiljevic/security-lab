@@ -3,6 +3,12 @@ using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
 using Platform.Api.Interfaces.Identity;
+using Platform.Api.Models.Identity;
+using Platform.Api.Enums.Identity;
+using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Models;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
@@ -22,7 +28,7 @@ public class LabAccessControllerTests
     [Test]
     public async Task Get_UnauthenticatedUser_Returns401()
     {
-        var controller = CreateController(null, Lab(LabVisibilityState.Published), CourseRole.Student, Unlocked());
+        var controller = CreateController(null, null, Lab(LabVisibilityState.Published), CourseRole.Student, Unlocked());
 
         var result = await controller.Get(LabId, CancellationToken.None);
 
@@ -30,29 +36,29 @@ public class LabAccessControllerTests
     }
 
     [Test]
-    public async Task Get_InvalidUserId_Returns401()
+    public async Task Get_ArchivedAccount_Returns401()
     {
-        var invalidUser = new SubjectRef(
-            "not-a-valid-guid",
-            Platform.Access.Domain.Enums.AccountState.Active);
-
-        var access = Unlocked();
         var controller = CreateController(
-            invalidUser,
+            ActiveIdentity(),
+            AccountStatus.Archived,
             Lab(LabVisibilityState.Published),
             CourseRole.Student,
-            access);
+            Unlocked());
 
         var result = await controller.Get(LabId, CancellationToken.None);
 
         Assert.That(result, Is.TypeOf<UnauthorizedResult>());
-        Assert.That(access.Calls, Is.EqualTo(0));
     }
 
     [Test]
     public async Task Get_UnknownLaboratory_Returns404()
     {
-        var controller = CreateController(ActiveUser(), null, CourseRole.Student, Unlocked());
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            null,
+            CourseRole.Student,
+            Unlocked());
 
         var result = await controller.Get(LabId, CancellationToken.None);
 
@@ -63,7 +69,12 @@ public class LabAccessControllerTests
     public async Task Get_StudentAndDraftLaboratory_Returns404()
     {
         var access = Unlocked();
-        var controller = CreateController(ActiveUser(), Lab(LabVisibilityState.Draft), CourseRole.Student, access);
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            Lab(LabVisibilityState.Draft),
+            CourseRole.Student,
+            access);
 
         var result = await controller.Get(LabId, CancellationToken.None);
 
@@ -74,7 +85,12 @@ public class LabAccessControllerTests
     [Test]
     public async Task Get_UserFromOtherCourse_Returns404()
     {
-        var controller = CreateController(ActiveUser(), Lab(LabVisibilityState.Published), CourseRole.None, Unlocked());
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            Lab(LabVisibilityState.Published),
+            CourseRole.None,
+            Unlocked());
 
         var result = await controller.Get(LabId, CancellationToken.None);
 
@@ -85,7 +101,12 @@ public class LabAccessControllerTests
     public async Task Get_Teacher_ReturnsUnlockedWithoutCheckingPrerequisites()
     {
         var access = LockedBy(MissingLabId);
-        var controller = CreateController(ActiveUser(), Lab(LabVisibilityState.Draft), CourseRole.Teacher, access);
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            Lab(LabVisibilityState.Draft),
+            CourseRole.Teacher,
+            access);
 
         var body = OkBody(await controller.Get(LabId, CancellationToken.None));
 
@@ -97,7 +118,12 @@ public class LabAccessControllerTests
     [Test]
     public async Task Get_StudentWithCompletedPrerequisites_ReturnsUnlocked()
     {
-        var controller = CreateController(ActiveUser(), Lab(LabVisibilityState.Published), CourseRole.Student, Unlocked());
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            Lab(LabVisibilityState.Published),
+            CourseRole.Student,
+            Unlocked());
 
         var body = OkBody(await controller.Get(LabId, CancellationToken.None));
 
@@ -108,7 +134,12 @@ public class LabAccessControllerTests
     [Test]
     public async Task Get_StudentWithMissingPrerequisite_ReturnsLockedWithMissingId()
     {
-        var controller = CreateController(ActiveUser(), Lab(LabVisibilityState.Published), CourseRole.Student, LockedBy(MissingLabId));
+        var controller = CreateController(
+            ActiveIdentity(),
+            AccountStatus.Active,
+            Lab(LabVisibilityState.Published),
+            CourseRole.Student,
+            LockedBy(MissingLabId));
 
         var body = OkBody(await controller.Get(LabId, CancellationToken.None));
 
@@ -117,16 +148,20 @@ public class LabAccessControllerTests
     }
 
     private static LabAccessController CreateController(
-        SubjectRef? subject,
+        CallerIdentity? identity,
+        AccountStatus? accountStatus,
         LabPublicContent? content,
         CourseRole role,
         FakeAccessService access)
     {
+        var identityContext = new FixedIdentityContext(identity);
+        var accountReader = new FixedAccountStatusReader(accountStatus);
+
         var controller = new LabAccessController(
             access,
             new FixedContentReader(content),
             new FixedMembership(role),
-            new FixedSubjectResolver(subject),
+            new LabCaller(identityContext, accountReader),
             new InMemoryPrerequisiteRepository());
 
         controller.ControllerContext = new ControllerContext
@@ -137,8 +172,8 @@ public class LabAccessControllerTests
         return controller;
     }
 
-    private static SubjectRef ActiveUser() =>
-        new(UserId.ToString(), Platform.Access.Domain.Enums.AccountState.Active);
+    private static CallerIdentity ActiveIdentity() =>
+        new(true, UserId, AuthenticationLevel.Active, Guid.NewGuid());
 
     private static LabPublicContent Lab(LabVisibilityState state) =>
         LabPublicContent.Create(LabId, CourseId, Guid.NewGuid(), state, "Naslov", "Cilj", Array.Empty<PublicTask>());
@@ -155,9 +190,23 @@ public class LabAccessControllerTests
         return (LabAccessController.LabAccessResponse)((OkObjectResult)result).Value!;
     }
 
-    private sealed class FixedSubjectResolver(SubjectRef? subject) : IRequestSubjectResolver
+    private sealed class FixedIdentityContext(CallerIdentity? identity) : IIdentityContext
     {
-        public SubjectRef? Resolve(HttpContext context) => subject;
+        public CallerIdentity? Current => identity;
+    }
+
+    private sealed class FixedAccountStatusReader(AccountStatus? status) : IAccountStatusReader
+    {
+        public Task<AccountSnapshot?> FindAsync(
+            Guid accountId,
+            CancellationToken cancellationToken = default)
+        {
+            AccountSnapshot? snapshot = status.HasValue
+                ? new AccountSnapshot(accountId, status.Value)
+                : null;
+
+            return Task.FromResult(snapshot);
+        }
     }
 
     private sealed class FixedContentReader(LabPublicContent? content) : ILabPublicContentReader
