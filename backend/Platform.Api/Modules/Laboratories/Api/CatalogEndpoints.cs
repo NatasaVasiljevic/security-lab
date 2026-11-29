@@ -3,7 +3,7 @@ using Platform.Access.AspNet;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.LabVisibility.Contracts;
 using Platform.Identity.Models.Sessions;
 

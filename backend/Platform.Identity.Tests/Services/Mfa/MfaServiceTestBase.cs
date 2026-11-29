@@ -4,11 +4,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Interfaces;
 using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Models;
 using Platform.Identity.Services;
 using Platform.Identity.Interfaces.Sessions;
 
@@ -19,6 +21,8 @@ public abstract class MfaServiceTestBase
 {
     protected const string Token = "session-token";
     protected const string NewToken = "token-of-the-new-active-session";
+    protected const string Password = "Current-Password-1!";
+    protected const string Email = "student@example.test";
     protected static readonly Guid UserId = Guid.NewGuid();
     protected readonly DateTimeOffset _now = new(2026, 11, 14, 17, 0, 0, TimeSpan.Zero);
     protected Mock<ISessionStore> _sessions = null!;
@@ -32,6 +36,7 @@ public abstract class MfaServiceTestBase
     protected Session _newActiveSession = null!;
     protected ITotpSecretProtector _protector = null!;
     protected IOptions<SessionOptions> _sessionOptions = null!;
+    protected Mock<ICredentialVerifier> _verifier = null!;
     protected Mock<IMfaPolicy> _mfaPolicy = null!;
     protected MfaService _service = null!;
 
@@ -72,6 +77,10 @@ public abstract class MfaServiceTestBase
         _work.Setup(work => work.CommitAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _work.Setup(work => work.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _credentials.Setup(store => store.BeginAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_work.Object);
+        _credentials.Setup(store => store.GetEmailAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync(Email);
+        // IDN-06 (#252): by default the step-up password is correct for the session's account.
+        _verifier = new Mock<ICredentialVerifier>(MockBehavior.Strict);
+        SetupPasswordCheck(new CredentialResult(true, AccountRole.Student, UserId, AccountStatus.Active));
         _auditWrites = [];
         _trustedAudit = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
         _transactionalAudit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
@@ -86,7 +95,15 @@ public abstract class MfaServiceTestBase
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
             _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout),
-            _sessionOptions, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
+            _sessionOptions, _verifier.Object, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
+
+    protected void SetupPasswordCheck(CredentialResult result) =>
+        _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+    protected void VerifyPasswordChecked(Times times) =>
+        _verifier.Verify(verifier => verifier.VerifyAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), times);
 
     /// <summary>Both Audit writers record every write in <see cref="_auditWrites"/> and return these results.</summary>
     protected void SetupAuditResults(AuditWriteResult? trusted = null, AuditWriteResult? transactional = null)

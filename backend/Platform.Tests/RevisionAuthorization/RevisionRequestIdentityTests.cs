@@ -7,10 +7,11 @@ using Platform.Api.Middleware;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Accounts;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Models;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Tests.RevisionAuthorization;

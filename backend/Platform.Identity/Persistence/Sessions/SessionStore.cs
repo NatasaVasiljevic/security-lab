@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 namespace Platform.Identity.Persistence.Sessions;
 

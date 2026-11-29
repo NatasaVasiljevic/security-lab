@@ -3,7 +3,7 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Interfaces.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Api.Security.AuthoringAccess;
 
 public sealed class AuthoringSessionSubjectResolver(IIdentityContext identityContext) : IRequestSubjectResolver
 {

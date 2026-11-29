@@ -3,7 +3,7 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Interfaces.Identity;
 using Platform.Authoring.Application;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Api.Security.AuthoringAccess;
 
 internal sealed class AuthoringAccessSubjectProvider(IAccessSubjectProvider previous, IRequestSubjectResolver sessionResolver) : IAccessSubjectProvider
 {

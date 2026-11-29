@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Services;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;
