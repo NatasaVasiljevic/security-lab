@@ -152,26 +152,32 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     // IDN-06 (#252) step-up: the current password of the session's account is checked before enrollment.
 
     [Test]
-    public async Task Enroll_ChecksThePasswordAgainstTheSessionAccountsEmail()
+    public async Task Enroll_WithCorrectPassword_IsSuccess_AndChecksTheSessionAccountsEmail()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-step-up", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Success));
         _verifier.Verify(verifier => verifier.VerifyAsync(Email, Password, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
-    public async Task Enroll_WithWrongPassword_IsUnauthorized_StoresNothing_AndAuditsInvalidPassword()
+    public async Task Enroll_WithWrongPassword_IsUnauthorized_AndStoresNothing_AndAuditsInvalidPassword()
     {
+        // Arrange
         SetupSession();
         SetupPasswordCheck(CredentialResult.Invalid);
 
+        // Act
         var result = await _service.EnrollAsync(Token, "wrong-password", "corr-wrong-password", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         Assert.That(result.Uri, Is.Null);
         // Nothing about MFA is read or written before the password is accepted.
@@ -186,37 +192,46 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WhenTheAccountIsLocked_IsUnauthorized_AndAuditsAccountLocked()
     {
+        // Arrange
         SetupSession();
         SetupPasswordCheck(CredentialResult.LockedOut(UserId));
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-locked", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyCreatePending(Times.Never());
         VerifyAuditDoesNotContainSecret("account_locked", AuditEventTypes.AuthMfaEnrollmentStarted);
     }
 
     [Test]
-    public async Task Enroll_WithWrongPassword_WhenMfaIsAlreadyEnabled_IsUnauthorized_NotConflict()
+    public async Task Enroll_WithWrongPasswordWhenMfaIsAlreadyEnabled_IsUnauthorized_AndNotConflict()
     {
+        // Arrange
         SetupSession();
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MfaCredentials(UserId) { MfaEnabled = true });
         SetupPasswordCheck(CredentialResult.Invalid);
 
+        // Act
         var result = await _service.EnrollAsync(Token, "wrong-password", "corr-wrong-enabled", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
     }
 
     [Test]
     public async Task Enroll_WhenTheVerifierAcceptsAnotherAccount_IsUnauthorized()
     {
+        // Arrange
         SetupSession();
         SetupPasswordCheck(new CredentialResult(true, Guid.NewGuid(), AccountStatus.Active));
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-other-account", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyCreatePending(Times.Never());
         VerifyAuditDoesNotContainSecret("invalid_password", AuditEventTypes.AuthMfaEnrollmentStarted);
@@ -226,10 +241,13 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [TestCase("")]
     public async Task Enroll_WithoutPassword_IsInvalidRequest_AndChargesNoAttempt(string? password)
     {
+        // Arrange
         SetupSession();
 
+        // Act
         var result = await _service.EnrollAsync(Token, password, "corr-no-password", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.InvalidRequest));
         VerifyPasswordChecked(Times.Never());
         Assert.That(_auditWrites, Is.Empty);
@@ -238,24 +256,30 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WithTooLongPassword_IsInvalidRequest_AndChargesNoAttempt()
     {
+        // Arrange
         SetupSession();
         var password = new string('x', Platform.Identity.Services.CredentialVerifier.MaxPasswordLength + 1);
 
+        // Act
         var result = await _service.EnrollAsync(Token, password, "corr-long-password", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.InvalidRequest));
         VerifyPasswordChecked(Times.Never());
     }
 
     [Test]
-    public async Task Enroll_WhenThePasswordCheckDatabaseFails_ReturnsUnavailable_AndStoresNothing()
+    public async Task Enroll_WhenThePasswordCheckDatabaseFails_IsUnavailable_AndStoresNothing()
     {
+        // Arrange
         SetupSession();
         _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException("storage failed"));
 
+        // Act
         var result = await _service.EnrollAsync(Token, Password, "corr-verifier-down", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unavailable));
         VerifyCreatePending(Times.Never());
         Assert.That(_auditWrites, Is.Empty);
@@ -264,8 +288,10 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     [Test]
     public async Task Enroll_WithoutSession_DoesNotCheckThePassword()
     {
+        // Act
         var result = await _service.EnrollAsync(null, Password, "corr-no-session", CancellationToken.None);
 
+        // Assert
         Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
         VerifyPasswordChecked(Times.Never());
     }
