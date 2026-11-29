@@ -38,6 +38,9 @@ public static class MembershipServiceCollectionExtensions
         // AUD-01: audit zapis o upisu ide u istu transakciju kao upis (javni ugovor Tima 12).
         services.TryAddSingleton<ITransactionalAuditWriter, PostgresTransactionalAuditWriter>();
         services.AddSingleton<IMembershipStore, EfMembershipStore>();
+        // ACC-07-2: skladište delegacija.
+        services.AddSingleton<IDelegationStore, EfDelegationStore>();
+
         // Platform.Api registruje pravi adapter nad nalozima; dok ga nema, ništa ne prolazi.
         services.TryAddSingleton<IAccountStatusReader, UnavailableAccountStatusReader>();
         if (environment.IsDevelopment())
@@ -48,7 +51,12 @@ public static class MembershipServiceCollectionExtensions
         {
             services.AddSingleton<ICourseReader, UnavailableCourseReader>();
         }
+
         services.AddScoped<IMembershipService, MembershipService>();
+
+        // ACC-07-4: servis za dodelu delegacija.
+        services.AddScoped<GrantDelegationService>();
+
         services.AddSingleton<IMembershipReader, StoreMembershipReader>();
         return services;
     }
