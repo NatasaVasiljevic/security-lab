@@ -654,10 +654,33 @@ public sealed class LaboratoriesHttpTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
-    // Objavljuje laboratoriju u javnom sadrzaju (LabVisibility, isti izvor kao katalog).
-    private static void Publish(WebApplicationFactory<Program> factory, LaboratoryResponse lab, Guid courseId) =>
+    [Test]
+    public async Task GetLabById_WhenCourseStudentOpensArchivedContent_Returns404SameAsMissing()
+    {
+        // LAB-03 (review #304): povucen (Archived) javni sadrzaj nije objavljen za studenta.
+        using var factory = new LaboratoriesHostFactory("Development");
+        using var client = factory.CreateClient();
+        LaboratoryResponse created = await CreateLabAsync(client, Teacher, "Povucena vezba");
+        Publish(factory, created, CourseId, LabVisibilityState.Archived);
+
+        using var archived = await client.SendAsync(CreateRequest("GET", $"{Route}{created.Id}", Student));
+        using var missing = await client.SendAsync(CreateRequest("GET", $"{Route}{Guid.NewGuid()}", Student));
+        string archivedBody = await archived.Content.ReadAsStringAsync();
+        string missingBody = await missing.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(archived.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(archivedBody, Is.EqualTo(missingBody));
+            Assert.That(archivedBody, Does.Not.Contain("Povucena vezba"));
+        });
+    }
+
+    // Upisuje javni sadrzaj laboratorije (LabVisibility, isti izvor kao katalog); podrazumevano objavljen.
+    private static void Publish(WebApplicationFactory<Program> factory, LaboratoryResponse lab, Guid courseId,
+        LabVisibilityState state = LabVisibilityState.Published) =>
         factory.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(LabPublicContent.Create(
-            lab.Id, courseId, lab.CreatedBy, LabVisibilityState.Published, lab.Title, "Cilj vezbe", []));
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
 
     // ---------- PATCH /{id}/title: preimenovanje ----------
 

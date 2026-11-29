@@ -304,6 +304,55 @@ public sealed class LaboratoryServiceTests
         Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
     }
 
+    // ---------- LAB-03 (review #304): Archived i doslednost sa PRG-04 ----------
+
+    [Test]
+    public async Task Open_WhenStudentEnrolledAndContentIsArchived_ReturnsNotFound()
+    {
+        Laboratory lab = await CreateAsync("marko", "Povucena vezba");
+        Publish(lab, lab.CourseId, LabVisibilityState.Archived);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenLaboratoryIsArchivedButContentIsPublished_ReturnsNotFound()
+    {
+        // Arhivirana laboratorija (LAB-01) nije objavljena za studenta, cak i kad javni sadrzaj kaze Published.
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        Laboratory archived = Laboratory.Rehydrate(
+            Guid.NewGuid(), CourseId, "Arhivirana vezba", LabStatus.Archived, CallerId.From(marko)!.Value, Now);
+        await _repository.AddAsync(archived);
+        Publish(archived, CourseId);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(archived.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenPublishedContentIsForAnotherLaboratory_ReturnsNotFound()
+    {
+        // Citac vrati sadrzaj druge laboratorije: content.LabId mora biti isti kao laboratory.Id.
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        LabPublicContent otherLab = LabPublicContent.Create(
+            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []);
+        var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
+            NullLogger<LaboratoryService>.Instance, new FixedContentReader(otherLab));
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
     [Test]
     public async Task Open_WhenCourseTeacherIsCreator_ReturnsLaboratory()
     {
@@ -370,7 +419,8 @@ public sealed class LaboratoryServiceTests
         Laboratory legacy = Laboratory.Rehydrate(
             Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
         var service = new LaboratoryService(
-            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance);
+            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
+            _publicContent);
 
         LabResult result = await service.GetAsync(legacy.Id, marko, CancellationToken.None);
 
@@ -384,6 +434,11 @@ public sealed class LaboratoryServiceTests
         return result.Laboratory!;
     }
 
+    // Upisuje javni sadrzaj laboratorije (LabVisibility) za dati kurs; podrazumevano objavljen.
+    private void Publish(Laboratory lab, Guid courseId, LabVisibilityState state = LabVisibilityState.Published) =>
+        _publicContent.Save(LabPublicContent.Create(
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
+
     private sealed class Caller(string userId, PlatformRole role) : IIdentityContext
     {
         public bool IsAuthenticated => true;
@@ -396,12 +451,14 @@ public sealed class LaboratoryServiceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    // LAB-03: skladiste koje vraca laboratoriju bez kursa, kao PostgreSQL pre migracije Tima 20.
-    // Objavljuje laboratoriju u javnom sadrzaju (LabVisibility) za dati kurs.
-    private void Publish(Laboratory lab, Guid courseId) =>
-        _publicContent.Save(LabPublicContent.Create(
-            lab.Id, courseId, lab.CreatedBy, LabVisibilityState.Published, lab.Title, "Cilj vezbe", []));
+    // LAB-03: citac javnog sadrzaja koji za svaki ID vraca isti sadrzaj (za proveru content.LabId).
+    private sealed class FixedContentReader(LabPublicContent content) : ILabPublicContentReader
+    {
+        public ValueTask<LabPublicContent?> GetAsync(Guid labId, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<LabPublicContent?>(content);
+    }
 
+    // LAB-03: skladiste koje vraca laboratoriju bez kursa, kao PostgreSQL pre migracije Tima 20.
     private sealed class LegacyRowRepository(Laboratory stored) : ILaboratoryRepository
     {
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>

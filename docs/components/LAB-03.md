@@ -194,7 +194,7 @@ Vlasnistvo iz LAB-01 (nastavnik vidi samo svoje laboratorije) vazi samo za nasta
 ### KT2: student kursa otvara objavljenu laboratoriju
 
 - Student upisan na kurs sada otvara **objavljenu** laboratoriju svog kursa kroz pravi API (`GET /api/laboratories/{id}`, 200). Nacrt mu se ne otvara: dobija isti 404 kao za nepostojecu laboratoriju (`StudentDraft` samo u logu).
-- **Objavljena** = `ILabPublicContentReader` (LabVisibility, isti izvor kao katalog LAB-02, LAB-06 i studentski prikaz AUT-04) vraca sadrzaj sa `State == Published` **i** `content.CourseId == laboratory.CourseId`. Sadrzaj sa drugog kursa ne otvara laboratoriju. Citac se pita samo za studenta kursa.
+- **Objavljena** = laboratorija nije `LabStatus.Archived`, a `ILabPublicContentReader` (LabVisibility, isti izvor kao katalog LAB-02, LAB-06 i studentski prikaz AUT-04) vraca sadrzaj sa `content.LabId == laboratory.Id`, `State == Published` **i** `content.CourseId == laboratory.CourseId` (ista provera kao u `CompetencyLinkService`, PRG-04). Sadrzaj sa drugog kursa ili druge laboratorije i povucen (`Archived`) sadrzaj ne otvaraju laboratoriju. Citac je obavezna zavisnost servisa i pita se samo za studenta kursa.
 - `FakeAccessDecision` (zamena za ACC) sada daje `laboratory.read` i ulozi `Student`; uloga je samo prvi uslov, a kurs, objavljenost i vlasnistvo odlucuje `LaboratoryService`. `laboratory.rename` ostaje samo za nastavnika.
 - **Odlucuje uloga na kursu** (specifikacija, pogl. 2): korisnik koji je na kursu nastavnik i autor otvara svoj nacrt i kad salje platformsku ulogu `Student`.
 - Pretraga (LAB-05) se ne menja: za platformskog studenta i dalje ne vraca laboratorije, a `isPublished` joj je za sada `false` (vidi KT2 stavke).
@@ -270,6 +270,9 @@ KT1: `FakeAccessDecision` je davao `laboratory.read` samo platformskoj ulozi `Te
 | LAB-03 (KT2) | neprijavljen korisnik, laboratorija objavljena | `GET /{id}` | 401 | `GetLabById_WhenStudentIsAnonymous_Returns401` |
 | LAB-03 (KT2) | marko je nastavnik kursa i autor, nacrt | `GET /{id}` / `GetAsync` | 200 / Ok | `GetLabById_WhenTeacherAuthorOpensDraft_Returns200`, `Open_WhenCourseTeacherIsCreator_OpensDraft` |
 | LAB-03 (KT2) | marko je na kursu nastavnik i autor, salje platformsku ulogu `Student` | `GET /{id}` | 200 (odlucuje uloga na kursu) | `GetLabById_WhenCourseTeacherAuthorUsesStudentPlatformRole_OpensOwnDraft` |
+| LAB-03 (review #304) | ana je studentkinja kursa, javni sadrzaj je `Archived` | `GET /{id}` / `GetAsync` | 404 identican nepostojecoj | `GetLabById_WhenCourseStudentOpensArchivedContent_Returns404SameAsMissing`, `Open_WhenStudentEnrolledAndContentIsArchived_ReturnsNotFound` |
+| LAB-03 (review #304) | laboratorija je `LabStatus.Archived`, javni sadrzaj `Published` | `GetAsync` | NotFound | `Open_WhenLaboratoryIsArchivedButContentIsPublished_ReturnsNotFound` |
+| LAB-03 (review #304) | citac vraca sadrzaj druge laboratorije (`content.LabId` razlicit) | `GetAsync` | NotFound | `Open_WhenPublishedContentIsForAnotherLaboratory_ReturnsNotFound` |
 
 Rezultat: `Laboratories.Tests` 150/150 prolazi (2026-11-06, grana `feature/LAB-03-provera-konteksta`). Kontrolna provera: sa starim `GetAsync` (samo vlasnistvo) padaju `Open_WhenStudentEnrolledOnCourse_ReturnsLaboratory` i `Open_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToCreator`; negativni testovi prolaze i sa starim pravilom jer je ono strozije, pa cuvaju granicu od buduceg popustanja.
 
@@ -306,6 +309,7 @@ U Development podacima nema nastavnika drugog kursa, pa se u koracima 3 i 4 kori
 
 - **ACC: `laboratory.read` za studente.** Uradjeno u KT2 preko `FakeAccessDecision`; kad ACC objavi pravu odluku po kursu, ona zamenjuje fake, a provera u `GetAsync` ostaje.
 - **LAB-04 (nacrt):** reseno u KT2 za `GET /{id}`: student kursa otvara samo objavljenu laboratoriju (`StudentDraft` za nacrt).
+- **Ogranicenje: izvor objavljenosti (zavisnost REV / AUT tima, review #304).** `IsPublishedAsync` cita javni sadrzaj LabVisibility modula (`lab_public_content`), koji trenutno puni samo demo seed. Objava preko REV (odobrena revizija) ne azurira LabVisibility, pa student za **stvarno objavljenu** laboratoriju i dalje dobija 404. Potreban je jedan izvor istine za objavljenost, ili da objava u REV azurira LabVisibility; dogovor sa REV i AUT timom.
 - **Rizik LAB-09 (`CreatedBy` u odgovoru):** student koji otvori objavljenu laboratoriju dobija isti `LaboratoryResponse` kao nastavnik, ukljucujuci `CreatedBy` (ID autora). Studentski prikaz treba da sadrzi samo dozvoljene metapodatke (LAB-09 / AUT-04, `GetStudentLabView`); dogovoriti poseban studentski odgovor ili preusmerenje na studentski prikaz.
 - **Pretraga (LAB-05):** povezati `ILabPublicContentReader` sa pretragom, da student kursa vidi objavljene laboratorije svog kursa (sada `isPublished: false` i platformski student ne vidi nista, isto kao pre). Dogovor sa Milijom, ukljucujuci da li pretraga prelazi na ulogu po kursu.
 - **`RenameAsync`:** i dalje proverava samo vlasnistvo. Treba ista provera (nastavnik na kursu i autor): sada autor koji vise nije na kursu i dalje moze da preimenuje svoju laboratoriju, ukljucujuci laboratoriju bez kursa.

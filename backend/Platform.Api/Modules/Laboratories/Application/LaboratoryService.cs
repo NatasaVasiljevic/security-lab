@@ -32,14 +32,13 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
 // da postoji. Siri pristup (kurs, saradnici) dolazi sa LAB-03 / ACC integracijom.
 //
 // LAB-03: laboratorija se pravi samo na kursu na kome je pozivalac nastavnik (ICourseMembership).
-// LAB-03 (KT2): objavljenost za studenta dolazi iz ILabPublicContentReader (isti izvor kao katalog);
-// bez citaca laboratorija za studenta nije objavljena.
+// LAB-03 (KT2): objavljenost za studenta dolazi iz ILabPublicContentReader (isti izvor kao katalog).
 public sealed class LaboratoryService(
     ILaboratoryRepository repository,
     ICourseMembership courseMembership,
     TimeProvider timeProvider,
     ILogger<LaboratoryService> logger,
-    ILabPublicContentReader? publicContent = null)
+    ILabPublicContentReader publicContent)
 {
     public async Task<LabResult> CreateAsync(
         Guid? courseId, string? title, IIdentityContext caller, CancellationToken cancellationToken)
@@ -184,10 +183,11 @@ public sealed class LaboratoryService(
     private static bool IsAcceptableTitle(string? title) =>
         !string.IsNullOrWhiteSpace(title) && title.Trim().Length <= Laboratory.MaxTitleLength;
 
-    // Objavljena = javni sadrzaj postoji, stanje je Published i pripada ISTOM kursu kao laboratorija.
+    // Objavljena = laboratorija nije arhivirana, a javni sadrzaj postoji, odnosi se na ISTU laboratoriju,
+    // stanje je Published i pripada ISTOM kursu (isto kao provera u CompetencyLinkService, PRG-04).
     private async Task<bool> IsPublishedAsync(Laboratory laboratory, CancellationToken cancellationToken)
     {
-        if (publicContent is null)
+        if (laboratory.Status == LabStatus.Archived)
         {
             return false;
         }
@@ -195,6 +195,7 @@ public sealed class LaboratoryService(
         LabPublicContent? content = await publicContent.GetAsync(laboratory.Id, cancellationToken);
 
         return content is not null
+            && content.LabId == laboratory.Id
             && content.State == LabVisibilityState.Published
             && content.CourseId == laboratory.CourseId;
     }
