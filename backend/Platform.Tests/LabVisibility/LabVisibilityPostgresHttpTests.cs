@@ -225,7 +225,7 @@ public class LabVisibilityPostgresHttpTests
         {
             public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
                 Task.FromResult(KnownUsers.Contains(token)
-                    ? new ValidateSession(Guid.NewGuid(), Guid.Parse(token), AuthenticationLevel.Active)
+                    ? new ValidateSession(Guid.NewGuid(), Guid.Parse(token), AuthLevel.Active)
                     : null);
 
             public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
