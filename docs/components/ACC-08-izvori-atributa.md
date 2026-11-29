@@ -91,6 +91,8 @@ Kod: `Platform.Access/Infrastructure/Development/AccessDevelopmentSeed.cs`, `Pla
 
 Ako je pravi izvor članstva već registrovan, seed ga ne zamenjuje. Ako je registrovan bilo koji pravi resolver resursa, poziv sa uključenim seed flagom prekida pokretanje jasnom greškom; isključi flag i registruj kompletan skup stvarnih resolvera.
 
+U API hostu, uključivanje ACC-08 Development izvora izostavlja LAB-ov razvojni most ka centralnim Access interfejsima, tako da se ne biraju izvori prema redosledu `TryAdd` registracija. LAB-ovi ugovori za direktne pozive ostaju registrovani; ovo ne predstavlja zajednički izvor članstva za sve module.
+
 **Šta se registruje.**
 - Stari portovi (kapija G6): `IMembershipReader`, `IResourceDescriptorResolver`, `IResourceOwnershipResolver` (isti objekat za poslednja dva).
 - Ugovor v2: po jedan `IResourceAttributeResolver` za tipove `laboratory`, `assignment` i `attempt`.

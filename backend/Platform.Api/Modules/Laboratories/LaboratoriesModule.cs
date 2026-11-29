@@ -27,10 +27,17 @@ public static class LaboratoriesModule
         services.AddScoped<LaboratoryService>();
         services.AddScoped<LaboratorySearchService>();
 
-        if (environment.IsDevelopment())
+        var accessDevelopmentSourcesEnabled =
+            environment.IsDevelopment() &&
+            string.Equals(
+                configuration?[AccessDevelopmentServiceCollectionExtensions.DevelopmentSourcesKey],
+                "true",
+                StringComparison.OrdinalIgnoreCase);
+
+        if (environment.IsDevelopment() && !accessDevelopmentSourcesEnabled)
         {
             // Metadata routes use the central course-role policy. Bridge only the local demo
-            // membership/resource sources; production keeps its configured central providers.
+            // membership/resource sources unless ACC-08's complete development source bundle is enabled.
             services.TryAddSingleton<Platform.Access.Contracts.IMembershipReader, DevelopmentLaboratoryMembershipReader>();
             services.TryAddSingleton<Platform.Access.Contracts.IResourceDescriptorResolver, DevelopmentLaboratoryResourceDescriptorResolver>();
         }

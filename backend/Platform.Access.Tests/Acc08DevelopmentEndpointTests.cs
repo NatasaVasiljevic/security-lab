@@ -6,8 +6,12 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.AspNet;
+using Platform.Access.Contracts;
+using Platform.Access.Infrastructure.Membership;
+using Platform.Access.Infrastructure.Resources;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Modules.Access.Development;
+using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Development;
@@ -131,6 +135,13 @@ public sealed class Acc08DevelopmentEndpointTests
                     }));
             });
 
+        Assert.That(
+            noFlag.Services.GetRequiredService<IMembershipReader>(),
+            Is.InstanceOf<DevelopmentLaboratoryMembershipReader>());
+        Assert.That(
+            noFlag.Services.GetRequiredService<IResourceDescriptorResolver>(),
+            Is.InstanceOf<DevelopmentLaboratoryResourceDescriptorResolver>());
+
         var noFlagRoutes = noFlag.Services
             .GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
@@ -155,6 +166,12 @@ public sealed class Acc08DevelopmentEndpointTests
                         [Acc08DevelopmentEndpoints.DevelopmentSourcesKey] = "true"
                     }));
             });
+        Assert.That(
+            factory.Services.GetRequiredService<IMembershipReader>(),
+            Is.InstanceOf<InMemoryMembershipReader>());
+        Assert.That(
+            factory.Services.GetRequiredService<IResourceDescriptorResolver>(),
+            Is.InstanceOf<InMemoryResourceDescriptorResolver>());
         using var client = factory.CreateClient();
 
         var ownAttempt = await client.GetAsync(
