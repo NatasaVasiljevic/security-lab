@@ -108,7 +108,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         var session = await LoginTokenAsync(email);
 
         // Act
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var uri = (await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri;
         var secret = SecretFrom(uri);
         var pendingCiphertext = (await GetCredentialsAsync(user.Id))!.PendingTotpSecretCiphertext!;
@@ -165,7 +165,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         const string email = "mfa-exposure-audit-down@platform.com";
         var user = await UserTestData.AddAsync(Factory, email, Password);
         var session = await LoginTokenAsync(email);
-        var secret = SecretFrom((await (await PostAsync("/api/auth/mfa/enroll", session, null))
+        var secret = SecretFrom((await (await PostAsync("/api/auth/mfa/enroll", session, new { Password }))
             .Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
         await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
         var ciphertext = (await GetCredentialsAsync(user.Id))!.TotpSecretCiphertext!;
@@ -230,7 +230,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         var session = await LoginTokenAsync(email);
 
         // Act
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var enrollText = await TextOf(enroll);
         var secret = SecretFrom((await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
         var pendingCiphertext = (await GetCredentialsAsync(user.Id))!.PendingTotpSecretCiphertext!;
@@ -275,14 +275,14 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         const string email = "mfa-exposure-refused@platform.com";
         await UserTestData.AddAsync(Factory, email, Password);
         var session = await LoginTokenAsync(email);
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var secret = SecretFrom((await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
 
         // Act
         var wrongCode = WrongCode(secret);
         var refused = await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = wrongCode });
         await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
-        var second = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var second = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
 
         // Assert
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
