@@ -41,6 +41,7 @@ public sealed class SessionOptionsTests
     }
 
     [TestCase("0", "45", "5", SessionOptionsValidator.NotPositive)]
+    [TestCase("480", "45", "0", SessionOptionsValidator.NotPositive)]
     [TestCase("480", "45", "45", SessionOptionsValidator.MfaPendingNotShorter)]
     [TestCase("480", "481", "5", SessionOptionsValidator.ActivityExceedsLifetime)]
     public void AddIdentityModule_WithInvalidSessionSettings_FailsStartupValidation(

@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Models.Identity;
@@ -135,13 +136,39 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
         await SessionTestData.SetLastActivityAsync(Factory, session.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-46));
 
-        var interceptor = new BlockAccountBeforeSessionRevocationInterceptor(Factory.Services, user.Id);
+        var triggered = 0;
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor
+            .Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(), It.IsAny<InterceptionResult<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken ct) =>
+                BlockAccountBeforeRevocationAsync(data, result, ct));
+
+        async ValueTask<InterceptionResult<int>> BlockAccountBeforeRevocationAsync(
+            DbContextEventData data, InterceptionResult<int> result, CancellationToken ct)
+        {
+            var isInactivityRevocation = data.Context!.ChangeTracker.Entries<Session>().Any(entry =>
+                entry.State == EntityState.Modified && entry.Property(s => s.RevokedAt).IsModified);
+            if (!isInactivityRevocation || Interlocked.CompareExchange(ref triggered, 1, 0) != 0)
+                return result;
+
+            // The base Factory has no interceptor, so this is an ordinary, separate status-store transaction.
+            using var scope = Factory.Services.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<IAccountStatusStore>();
+            await using var unitOfWork = await store.BeginAsync(ct);
+            var account = await unitOfWork.FindForUpdateAsync(user.Id, ct)
+                ?? throw new InvalidOperationException("The account must exist for the concurrency test.");
+            await unitOfWork.ApplyAsync(account, AccountStatus.Blocked, ct);
+            await unitOfWork.CommitAsync(ct);
+            return result;
+        }
+
         using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
             services.AddDbContext<PlatformIdentityDbContext>(options =>
                 options.UseNpgsql(TestDatabaseFixture.ConnectionString)
-                    .AddInterceptors(interceptor));
+                    .AddInterceptors(interceptor.Object));
         }));
         using var client = NewClient(host);
 
@@ -150,7 +177,7 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
 
         // Assert
         await AssertSessionInvalidAsync(response, cookieCleared: true);
-        Assert.That(interceptor.WasTriggered, Is.True, "the block must race with the inactivity revocation");
+        Assert.That(Volatile.Read(ref triggered), Is.EqualTo(1), "the block must race with the inactivity revocation");
         Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.Status,
             Is.EqualTo(AccountStatus.Blocked));
         Assert.That(
@@ -292,37 +319,5 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
             && cookies.Any(cookie => cookie.StartsWith($"{SessionCookie.Name}=", StringComparison.Ordinal)
                                      && cookie.Contains("1970", StringComparison.Ordinal));
         Assert.That(cleared, Is.EqualTo(cookieCleared));
-    }
-
-    private sealed class BlockAccountBeforeSessionRevocationInterceptor(
-        IServiceProvider services,
-        Guid userId) : SaveChangesInterceptor
-    {
-        private int triggered;
-
-        public bool WasTriggered => Volatile.Read(ref triggered) == 1;
-
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            var isInactivityRevocation = eventData.Context is PlatformIdentityDbContext db &&
-                db.ChangeTracker.Entries<Session>().Any(entry =>
-                    entry.State == EntityState.Modified &&
-                    entry.Property(session => session.RevokedAt).IsModified);
-            if (!isInactivityRevocation || Interlocked.CompareExchange(ref triggered, 1, 0) != 0)
-                return result;
-
-            using var scope = services.CreateScope();
-            var store = scope.ServiceProvider.GetRequiredService<IAccountStatusStore>();
-            await using var unitOfWork = await store.BeginAsync(cancellationToken);
-            var account = await unitOfWork.FindForUpdateAsync(userId, cancellationToken)
-                ?? throw new InvalidOperationException("The account must exist for the concurrency test.");
-            await unitOfWork.ApplyAsync(account, AccountStatus.Blocked, cancellationToken);
-            await unitOfWork.CommitAsync(cancellationToken);
-
-            return result;
-        }
     }
 }

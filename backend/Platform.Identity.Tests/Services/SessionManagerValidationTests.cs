@@ -88,7 +88,7 @@ public class SessionManagerValidationTests
         await RevokeAsync(token);
 
         using var nextRequestDb = new PlatformIdentityDbContext(_options);
-        Assert.That(await new SessionManager(nextRequestDb, _optionsTime ,_clock).ValidateAsync(token), Is.Null);
+        Assert.That(await new SessionManager(nextRequestDb, _optionsTime, _clock).ValidateAsync(token), Is.Null);
     }
 
     [Test]

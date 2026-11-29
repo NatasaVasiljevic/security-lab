@@ -191,7 +191,7 @@ public class SessionManagerTests
         db.Sessions.AddRange(active, mfaPending);
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db,  DefaultSessionOptions());
+        var manager = new SessionManager(db, DefaultSessionOptions());
 
         // Act
         var result = await manager.ListForUser(userId);

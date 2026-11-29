@@ -443,6 +443,23 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     }
 
     [Test]
+    [Category("US-14")]
+    public async Task ActivateAsync_SessionPastActivityTimeout_ShouldReturnFalse()
+    {
+        // Arrange
+        // The stored session itself: 46 minutes without a request is past the 45-minute activity timeout,
+        // well within the 8-hour lifetime, so only the inactivity check can refuse it.
+        var seeded = await SeedSessionAsync(UserA);
+        var afterInactivity = Now().AddMinutes(46);
+
+        // Act
+        var activated = await GetService<ISessionRotationStore>().ActivateAsync(seeded.Current.TokenHash, afterInactivity);
+
+        // Assert
+        Assert.That(activated, Is.False);
+    }
+
+    [Test]
     public async Task ActivateAsync_ActiveSession_ShouldReturnTrue()
     {
         // Arrange

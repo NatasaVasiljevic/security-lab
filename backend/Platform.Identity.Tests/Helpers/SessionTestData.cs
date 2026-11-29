@@ -87,4 +87,21 @@ public static class SessionTestData
         command.Parameters.AddWithValue("id", sessionId);
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>
+    /// Moves every session of the user back in time so that it expired a minute ago (created 6 minutes ago with a
+    /// 5-minute lifetime), as if its <c>MfaPending</c> timeout had passed (US-14).
+    /// </summary>
+    public static async Task ExpireForUserAsync(CustomWebApplicationFactory<Program> factory, Guid userId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-6);
+        await db.Sessions
+            .Where(session => session.UserId == userId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(session => session.CreatedAt, createdAt)
+                .SetProperty(session => session.LastActivityAt, createdAt)
+                .SetProperty(session => session.ExpiresAt, createdAt.AddMinutes(5)));
+    }
 }
