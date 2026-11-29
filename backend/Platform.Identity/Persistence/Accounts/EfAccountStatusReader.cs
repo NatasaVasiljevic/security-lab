@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Platform.Identity.Interfaces.Accounts;
-using Platform.Identity.Models;
-using Platform.Identity.Persistence;
+using Platform.Identity.Models.Accounts;
 
 namespace Platform.Identity.Persistence.Accounts;
 
