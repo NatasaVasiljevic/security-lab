@@ -180,7 +180,7 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
 
   - `backend/Platform.Api/Controllers/Identity/SessionController.cs`
   - `backend/Platform.Api/Middleware/SessionCheckMiddleware.cs`
-  - `backend/Platform.Api/Services/Identity/SessionManager.cs`
+  - `backend/Platform.Identity/Services/Sessions/SessionManager.cs`
   - `backend/Platform.Identity/Entities/Session.cs`
   - `backend/Platform.Api/Security/IdentityAccess/` (`IdentityAccessActions.cs`, `IdentitySessionAccessRegistration.cs`, `IdentitySessionSubjectProvider.cs`, `SessionSelfServicePolicy.cs`) and `backend/Platform.Api/Program.cs` (ACC-05 alignment, #185 and #200)
   - `backend/Platform.Identity.Tests/Controllers/SessionControllerTests.cs`
@@ -188,11 +188,11 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   - `backend/Platform.Identity.Tests/Integration/Audit/IdentityAuditIntegrationTests.cs`
   - `docs/components/audit/CONTRACTS.md`
   - `backend/Platform.Identity.Tests/Middleware/SessionCheckMiddlewareTests.cs`
-  - `backend/Platform.Identity.Tests/Services/SessionManagerTests.cs`
-  - `backend/Platform.Identity.Tests/Services/SessionManagerValidationTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Sessions/SessionManagerTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Sessions/SessionManagerValidationTests.cs`
   - `backend/Platform.Identity.Tests/Integration/Persistence/Sessions/SessionManagerListForUserTests.cs` (US-14)
-  - `backend/Platform.Identity.Tests/Services/ChangeAccountStatusTests.cs`
-  - `backend/Platform.Identity.Tests/Integration/SessionReviewRevokeIntegrationTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Accounts/ChangeAccountStatusTests.cs`
+  - `backend/Platform.Identity.Tests/Integration/Sessions/SessionReviewRevokeIntegrationTests.cs`
   - `docs/IDN-07-SESSION-REVIEW-REVOKE.md`
   - Pull request: [#129](https://github.com/owlCoder/security-lab/pull/129).
 

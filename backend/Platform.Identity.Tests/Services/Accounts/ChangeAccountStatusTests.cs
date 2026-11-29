@@ -3,15 +3,17 @@ using System.Data.Common;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Accounts;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Accounts;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Accounts;
 
 /// <summary>
 /// IDN-03 / UC-05 / ADM-01 / AUD-01 / AUD-03. The store fake behaves like a database transaction:

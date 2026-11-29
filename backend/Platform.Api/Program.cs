@@ -55,6 +55,10 @@ using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Services.Accounts;
+using Platform.Identity.Services.Sessions;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
@@ -169,12 +173,8 @@ builder.Services
 // AUT-04 / AUT-07 / #185: LabVisibility radnje i politike, pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddLabVisibilityAccess();
 
-// IDN-03: status naloga se pise u identity.accounts (isti izvor koji cita prijava), u jednoj transakciji sa opozivom sesija i Audit zapisom.
-builder.Services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
-builder.Services.AddScoped<ISessionManager, SessionManager>();
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-builder.Services.AddScoped<ChangeAccountStatus>();
 // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
 builder.Services.AddScoped<UnlockAccount>();
 builder.Services.AddScoped<ILoginService, LoginService>();
@@ -182,7 +182,6 @@ builder.Services.AddScoped<ILoginService, LoginService>();
 builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<ILogoutService, LogoutService>();
-builder.Services.AddScoped<ISessionCreator, StoreSessionCreator>();
 builder.Services.AddScoped<IMfaService, MfaService>();
 builder.Services.AddScoped<IdentityAuditProducer>();
 
@@ -191,7 +190,6 @@ builder.Services.AddIdentityAuthenticationAccess();
 builder.Services.AddIdentitySessionAccess();
 builder.Services.AddSessionSecurity();
 
-builder.Services.AddScoped<Platform.Api.Interfaces.Identity.IIdentityContext, SessionIdentityContext>();
 
 
 builder.Services.AddScoped<LabCaller>();

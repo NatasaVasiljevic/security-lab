@@ -2,9 +2,10 @@ using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Accounts;
 
 namespace Platform.Api.Services.Identity;
 

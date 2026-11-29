@@ -1,14 +1,14 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Sessions;
 
 /// <summary>Connects login to the session store (US-03). Fails closed: a database error means no session.</summary>
 public sealed class StoreSessionCreator(

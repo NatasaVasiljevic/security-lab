@@ -1,10 +1,9 @@
 using Microsoft.AspNetCore.Http;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Models.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Sessions;
 
 [TestFixture]
 [Category("US-06")]
