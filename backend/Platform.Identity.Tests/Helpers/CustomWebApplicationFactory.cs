@@ -7,7 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
+using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services;
 using Platform.Identity.Tests.Integration;
 
 namespace Platform.Identity.Tests.Helpers;
@@ -51,6 +53,9 @@ public class CustomWebApplicationFactory<TProgram> : WebApplicationFactory<TProg
         });
         builder.ConfigureTestServices(services =>
         {
+            // The real hasher at BCrypt's lowest cost: tests that hash or check passwords do not pay the app's cost.
+            services.RemoveAll<IPasswordHasher>();
+            services.AddSingleton<IPasswordHasher>(new BCryptPasswordHasher(workFactor: 4));
             services.RemoveAll<ITrustedAuditWriter>();
             services.AddSingleton<ITrustedAuditWriter, SuccessfulAuditWriter>();
         });
