@@ -20,6 +20,7 @@ import TeacherMetadataPage from './pages/TeacherMetadataPage'
 import CompetenciesPage from './pages/CompetenciesPage'
 import SessionsPage from './pages/SessionsPage'
 import LoginHistoryPage from './pages/LoginHistoryPage'
+import MfaEnrollmentPage from './pages/MfaEnrollmentPage'
 
 function LoginRoute() {
   const navigate = useNavigate()
@@ -112,6 +113,7 @@ export default function App() {
         <Route element={<ProtectedRoute />}>
           <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
           <Route path="account/sessions" element={<SessionsPage />} />
+          <Route path="account/mfa" element={<MfaEnrollmentPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
           <Route path="login-history" element={<LoginHistoryPage />} />
           {/*
