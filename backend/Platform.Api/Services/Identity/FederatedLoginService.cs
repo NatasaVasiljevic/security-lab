@@ -12,6 +12,10 @@ using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Federation;
+
 namespace Platform.Api.Services.Identity;
 
 /// <summary>

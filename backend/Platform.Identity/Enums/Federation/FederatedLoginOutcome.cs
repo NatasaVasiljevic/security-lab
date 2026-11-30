@@ -1,4 +1,4 @@
-namespace Platform.Identity.Enums;
+namespace Platform.Identity.Enums.Federation;
 
 public enum FederatedLoginOutcome
 {
