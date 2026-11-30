@@ -35,7 +35,7 @@ export default function TestUserPicker({ value, onChange }: Props) {
         </p>
       </div>
       <p id="labs-test-user-hint" className="hint">
-        Šalje zaglavlje X-Test-User, koje server prihvata samo u razvojnom režimu. Zameniće se pravom prijavom (IDN modul).
+        Važi samo za LAB-01 (kreiranje i promena naslova) u razvojnom režimu: šalje X-Test-User dok se LAB-01 rute ne povežu sa pravom sesijom. Prikaz po jeziku i prevod koriste pravu prijavu.
       </p>
     </fieldset>
   )

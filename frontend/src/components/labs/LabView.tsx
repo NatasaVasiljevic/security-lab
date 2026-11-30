@@ -5,8 +5,10 @@ import type { Language, LabContent, TestUser } from '../../api/labs'
 import { DEMO_LAB_ID, DEMO_XSS_LAB_ID } from '../../api/fakeLabContent'
 import { failureLines, requestIdOf, statusOf } from './messages'
 import ResultMessage from './ResultMessage'
+import SignInPrompt from './SignInPrompt'
 
 interface Props {
+  /** Koristi se samo u izričito uključenom fake režimu; pravi poziv nosi sesiju iz kolačića. */
   user: TestUser
 }
 
@@ -18,7 +20,7 @@ const DEMO_LABS = [
 ]
 
 export default function LabView({ user }: Props) {
-  const [labId, setLabId] = useState(DEMO_LAB_ID)
+  const [labId, setLabId] = useState(USE_FAKE_LAB_CONTENT ? DEMO_LAB_ID : '')
   const [language, setLanguage] = useState<Language>('sr')
   const [loading, setLoading] = useState(false)
   const [content, setContent] = useState<LabContent | null>(null)
@@ -70,10 +72,12 @@ export default function LabView({ user }: Props) {
           <h3 id="labs-view-heading">Prikaz laboratorije</h3>
           <span className="labs-tag">LAB-07</span>
         </div>
-        {USE_FAKE_LAB_CONTENT && (
+        {USE_FAKE_LAB_CONTENT ? (
           <p className="hint">
-            <span className="badge-fake">FAKE</span> Lažni podaci dok se LAB-07 backend ne poveže sa API-jem.
+            <span className="badge-fake">FAKE</span> Uključeni su lažni podaci za rad bez servera (VITE_LAB07_FAKE_CONTENT).
           </p>
+        ) : (
+          <p className="hint">Prikazuje trenutno objavljenu reviziju. Potrebna je prijava.</p>
         )}
 
         {USE_FAKE_LAB_CONTENT && (
@@ -122,6 +126,7 @@ export default function LabView({ user }: Props) {
       </form>
 
       {failure && <ResultMessage tone="error" lines={failure.lines} status={failure.status} requestId={failure.requestId} />}
+      {failure?.status === 401 && <SignInPrompt />}
 
       {content && (
         <article className="labs-content" lang={content.language} aria-labelledby="labs-content-title">
