@@ -18,7 +18,10 @@ $assembly = Join-Path (Split-Path $project) 'bin/Release/net10.0/Team21.Acc.Test
 $profiles = [ordered]@{
     Course = @{
         Fixture = 'Team21.Acc.Tests.Courses.CoursePostgreSqlTests'
-        Cases = @('MigrationArchiveAndConstraintsWorkOnPostgreSql')
+        Cases = @(
+            'MigrationArchiveAndConstraintsWorkOnPostgreSql'
+            'ConcurrentCreationWithSameNormalizedCodeReturnsConflict'
+        )
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_course'
     }

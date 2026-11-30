@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -19,11 +20,13 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
+using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
+using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Groups.Data;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
@@ -32,6 +35,7 @@ namespace Team21.Acc.Tests.Api;
 
 public class SessionCurrentActorHostIntegrationTests
 {
+    private const string CoursesPath = "/api/courses";
     private SessionWorld _world = null!;
     private SessionHostFactory _factory = null!;
     private HttpClient _client = null!;
@@ -145,6 +149,103 @@ public class SessionCurrentActorHostIntegrationTests
         var saved = await db.Groups.SingleAsync(group => group.Id == created!.Id);
         Assert.That(saved.CreatedBy, Is.EqualTo(_world.Teacher));
         Assert.That(saved.CourseId, Is.EqualTo(_world.CourseId));
+    }
+
+    [Test]
+    public async Task CourseReadsAndListExposeOnlyAuthorizedCourses()
+    {
+        await _world.SeedCoursesAsync();
+        using var visibleRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
+        using var deniedRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.OtherCourseId}", SessionWorld.TeacherToken);
+        using var missingRequest = Request(HttpMethod.Get, $"{CoursesPath}/{Guid.NewGuid()}", SessionWorld.TeacherToken);
+        using var listRequest = Request(HttpMethod.Get, CoursesPath, SessionWorld.TeacherToken);
+
+        using var visible = await _client.SendAsync(visibleRequest);
+        using var denied = await _client.SendAsync(deniedRequest);
+        using var missing = await _client.SendAsync(missingRequest);
+        using var list = await _client.SendAsync(listRequest);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(visible.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+
+        var course = await visible.Content.ReadFromJsonAsync<CourseDto>();
+        var deniedProblem = await denied.Content.ReadFromJsonAsync<JsonObject>();
+        var missingProblem = await missing.Content.ReadFromJsonAsync<JsonObject>();
+        var courses = await list.Content.ReadFromJsonAsync<CourseDto[]>();
+        Assert.That(deniedProblem, Is.Not.Null);
+        Assert.That(missingProblem, Is.Not.Null);
+        deniedProblem!.Remove("traceId");
+        missingProblem!.Remove("traceId");
+        Assert.Multiple(() =>
+        {
+            Assert.That(course?.Id, Is.EqualTo(_world.CourseId));
+            Assert.That(JsonNode.DeepEquals(deniedProblem, missingProblem), Is.True);
+            Assert.That(courses?.Select(item => item.Id), Is.EqualTo(new[] { _world.CourseId }));
+        });
+    }
+
+    [Test]
+    public async Task ArchiveWithAnotherSessionsCsrfPairDoesNotChangeCourse()
+    {
+        await _world.SeedCoursesAsync();
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            BaseAddress = _client.BaseAddress!
+        });
+        var otherPair = await CsrfPair.FetchAsync(client, SessionWorld.OtherTeacherToken);
+        var path = $"{CoursesPath}/{_world.CourseId}/archive";
+        using var invalidRequest = Request(HttpMethod.Post, path);
+        otherPair.ApplyTo(invalidRequest, SessionWorld.TeacherToken);
+
+        using var denied = await client.SendAsync(invalidRequest);
+
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        var problem = await denied.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+        Assert.That(problem?.GetValueOrDefault("code"), Is.EqualTo(CsrfToken.InvalidCode));
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        var unchanged = await db.Courses.AsNoTracking().SingleAsync(course => course.Id == _world.CourseId);
+        Assert.That(unchanged.Status, Is.EqualTo(CourseStatus.Active));
+        Assert.That(unchanged.ArchivedAt, Is.Null);
+
+        using var validRequest = Request(HttpMethod.Post, path, SessionWorld.TeacherToken);
+        using var allowed = await _client.SendAsync(validRequest);
+        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+    }
+
+    [Test]
+    public async Task CreateCourseUsesServerIdActorAndInitialState()
+    {
+        var suppliedId = Guid.NewGuid();
+        using var request = Request(HttpMethod.Post, CoursesPath, SessionWorld.TeacherToken);
+        request.Content = JsonContent.Create(new
+        {
+            code = "SERVER-COURSE",
+            name = "Server-controlled course",
+            id = suppliedId,
+            createdBy = _world.OtherTeacher,
+            status = "Archived"
+        });
+
+        using var response = await _client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var course = await response.Content.ReadFromJsonAsync<CourseDto>();
+        Assert.That(course, Is.Not.Null);
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        var saved = await db.Courses.SingleAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(saved.Id, Is.EqualTo(course!.Id).And.Not.EqualTo(suppliedId).And.Not.EqualTo(Guid.Empty));
+            Assert.That(saved.CreatedBy, Is.EqualTo(_world.Teacher));
+            Assert.That(saved.Status, Is.EqualTo(CourseStatus.Active));
+            Assert.That(course.Status, Is.EqualTo(nameof(CourseStatus.Active)));
+        });
     }
 
     [TestCase(SessionWorld.StudentAToken)]
@@ -364,11 +465,27 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => new PlatformIdentityDbContext(world.IdentityOptions)));
                 services.Replace(ServiceDescriptor.Scoped<IGroupsDbContext>(
                     _ => new GroupsDbContext(world.GroupOptions)));
+                services.Replace(ServiceDescriptor.Scoped<ICoursesDbContext>(
+                    _ => new CoursesDbContext(world.CourseOptions)));
+                services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization>(_ => new CoursePermissions(world)));
                 services.Replace(ServiceDescriptor.Singleton<IAccountStatusReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseStateReader>(world));
             });
         }
+    }
+
+    private sealed class CoursePermissions(SessionWorld world) : ICourseAuthorization
+    {
+        // Fixture permissions apply only to the account and courses selected by the HTTP tests.
+        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(userId == world.Teacher);
+
+        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(userId == world.Teacher && courseId == world.CourseId);
+
+        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(userId == world.Teacher && courseId != world.OtherCourseId);
     }
 
     private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader
@@ -397,6 +514,17 @@ public class SessionCurrentActorHostIntegrationTests
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         public DbContextOptions<GroupsDbContext> GroupOptions { get; } =
             new DbContextOptionsBuilder<GroupsDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        public DbContextOptions<CoursesDbContext> CourseOptions { get; } =
+            new DbContextOptionsBuilder<CoursesDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+
+        public async Task SeedCoursesAsync()
+        {
+            await using var db = new CoursesDbContext(CourseOptions);
+            db.Courses.AddRange(
+                new Course("VISIBLE-COURSE", "Visible course", null, Teacher) { Id = CourseId },
+                new Course("HIDDEN-COURSE", "Hidden course", null, OtherTeacher) { Id = OtherCourseId });
+            await db.SaveChangesAsync();
+        }
 
         public async Task SeedAsync()
         {
