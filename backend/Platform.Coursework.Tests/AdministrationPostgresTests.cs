@@ -57,6 +57,7 @@ public sealed class AdministrationPostgresTests
             ("root", DemoStore.RootGrant), ("actor", DemoStore.Admin),
             ("otherRoot", DemoStore.OtherRootGrant), ("otherActor", DemoStore.OtherAdmin));
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddSingleton<IAccountReader>(accounts);
         services.AddSingleton(new AdministrationDatabase(connectionString));
         foreach (var action in new[] { AdministrationPolicy.Read, AdministrationPolicy.Rename, AdministrationPolicy.Delegate, AdministrationPolicy.Revoke })

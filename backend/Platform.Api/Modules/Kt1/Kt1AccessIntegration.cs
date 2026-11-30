@@ -158,9 +158,9 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
             // Keep that authoritative decision/audit AND record the module's probe.
             // Read only bounded route metadata: no account/resource lookup or body/cookie logging.
             Guid.TryParse(Convert.ToString(http.Request.RouteValues[requirement.IdRouteParam!]), out var target);
-            await securityAudit.WriteAsync(new(clock.GetUtcNow(), http.TraceIdentifier, null,
+            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, null,
                 requirement.Action, target, resourceType == "course" && target != Guid.Empty ? target : null,
-                "DENY", "UNAUTHENTICATED", "v0"));
+                "DENY", "UNAUTHENTICATED", "v0"), logger);
             await next(http);
             return;
         }
@@ -190,9 +190,9 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
         {
             // The endpoint/service is not entered on denial; keep the module's
             // metadata-only audit as well as the central engine's decision audit.
-            await securityAudit.WriteAsync(new(clock.GetUtcNow(), http.TraceIdentifier, Guid.Parse(subject.Id),
+            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, Guid.Parse(subject.Id),
                 requirement.Action, id, resourceType == "course" ? id : null,
-                "DENY", "ACCESS_DENIED", decision?.PolicyVersion ?? "v0"));
+                "DENY", "ACCESS_DENIED", decision?.PolicyVersion ?? "v0"), logger);
             await Results.Json(new { code = "RESOURCE_UNAVAILABLE" }, statusCode: 404).ExecuteAsync(http);
             return;
         }

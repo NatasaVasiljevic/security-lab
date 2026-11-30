@@ -54,7 +54,7 @@ public static class Kt1Endpoints
         services.AddScoped<AttemptService>(sp => new AttemptService(
             sp.GetRequiredService<IAccountReader>(), sp.GetRequiredService<IAttemptStore>(),
             sp.GetRequiredService<Kt1PolicyDecision>(), sp.GetRequiredService<ISecurityAudit>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AttemptService>>()));
         services.AddScoped<AdministrationService>(sp => new AdministrationService(
             sp.GetRequiredService<IAccountReader>(), sp.GetRequiredService<ICourseAdministrationStore>(),
             sp.GetRequiredService<Kt1PolicyDecision>(), sp.GetRequiredService<ISecurityAudit>(),

@@ -5,7 +5,8 @@ using Platform.Access.Domain.Models;
 namespace Platform.Api.Modules.Access;
 
 public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
-    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, AttemptPolicy? boundary = null)
+    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, ILogger<AttemptService> logger,
+    AttemptPolicy? boundary = null)
 {
     public const int MaxAnswerLength = 4000;
     public async Task<OperationResult> Execute(Guid? actor, Guid id, UpdateDraftRequest? update,
@@ -17,8 +18,9 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
         int? before = null;
         async ValueTask<OperationResult> Finish(int status, string reason, object? value = null, int? after = null)
         {
-            await audit.WriteAsync(new(clock.GetUtcNow(), correlation, actor, action, id, course,
-                status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, "acc04:v3", before, after));
+            // Access audits the authorization decision; ATT handles required mutation audit.
+            await CourseworkDiagnosticAudit.WriteAsync(audit, new(clock.GetUtcNow(), correlation, actor, action, id, course,
+                status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, "acc04:v3", before, after), logger);
             return new(status, value);
         }
         if (actor is null || actor == Guid.Empty) return await Finish(401, "UNAUTHENTICATED");
