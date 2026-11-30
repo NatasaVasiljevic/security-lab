@@ -261,8 +261,25 @@ Bitne odluke na granicama poverenja:
   dotnet test backend/Platform.RateLimiting.Tests
   ```
 
-  Ovi testovi ne traže Docker ni bazu: pravi API pipeline radi u memoriji, sa zamenjenim
+  Pravi API pipeline radi u memoriji, sa zamenjenim
   verifier-om lozinke, MFA servisom, sesijama i Audit writer-om.
+
+  **Demo**, iz korena repozitorijuma:
+
+  ```powershell
+  ./scripts/idn05-demo.ps1
+  ```
+
+  Skripta prvo pokrene `Platform.RateLimiting.Tests` i ispiše rezultat po test klasi. Zatim izgradi i
+  pokrene pravi `Platform.Api` na portu 5099 sa limitom 3 za prijavu i MFA, pa šalje prave HTTP zahteve:
+  - `POST /api/auth/mfa/verify`: tri pokušaja stižu do provere, četvrti dobija `429` sa `Retry-After`;
+    lažni `X-Forwarded-For` i druga MFA ruta dobijaju isto `429` (zajednički brojač);
+  - `POST /api/auth/login` sa CSRF tokenom: login brojač je odvojen od MFA, posle tri pokušaja `429`;
+  - aplikacioni log sadrži odbijanje sa politikom i correlation ID-jem, bez lozinke i koda.
+
+  Na kraju zaustavi API i upiše rezultat u `TestResults/idn05-demo.json`. Bez Identity baze prijava pre
+  limita vraća grešku baze umesto `401`; `429` posle limita je isti, jer limiter odbija pre baze.
+  `-SkipTests` preskače testove, `-SkipLive` preskače pravi API.
 
   Primer konfiguracije:
 
