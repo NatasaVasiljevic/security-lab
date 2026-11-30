@@ -11,6 +11,9 @@ import { useTeam21Action } from '../hooks/useTeam21Action'
 import type { Course, CourseFilter, CreateCourseRequest } from '../types/course'
 
 type Notice = { text: string; kind: 'success' | 'error' }
+
+// The user may no longer see this data
+const isAccessLoss = (error: Team21ApiError) => error.kind === 'forbidden' || error.kind === 'unauthorized'
 type Refresh = { courses: Course[]; error: null } | { courses: null; error: Team21ApiError }
 
 /**
@@ -63,29 +66,63 @@ function CoursesWorkspace({ send }: { send: Send }) {
     return matchesStatus && text.includes(search.trim().toLocaleLowerCase())
   }), [list, filter, search])
 
+  // Nothing protected stays on screen: list, details and a pending archive go together
+  const dropProtected = useCallback(() => {
+    setCourses(null)
+    setDetails(null)
+    setArchiveId(null)
+  }, [])
+
+  // The server's list is the truth. Details and a pending archive follow it: a course that is no longer
+  // in the list is dropped, one that is still there shows the server's current version.
+  const applyCourses = useCallback((next: Course[]) => {
+    setCourses(next)
+    setDetails(current => current ? next.find(course => course.id === current.id) ?? null : null)
+    setArchiveId(current => current !== null && next.some(course => course.id === current) ? current : null)
+  }, [])
+
   // 403 means the user may not see this data any more; 404 and a concurrent change mean the shown
   // list is out of date. Either way nothing stale stays on screen.
   const fail = useCallback((error: Team21ApiError) => {
     setNotice({ text: error.message, kind: 'error' })
-    setDetails(null)
-    setArchiveId(null)
-    if (error.kind === 'forbidden' || error.kind === 'unauthorized') setCourses(null)
-  }, [])
+    if (isAccessLoss(error)) {
+      dropProtected()
+    } else {
+      setDetails(null)
+      setArchiveId(null)
+    }
+  }, [dropProtected])
 
-  // A successful reload keeps the current message, which may explain why the list was refreshed
-  const reload = useCallback(async () => {
+  // A successful reload keeps the current message, which may explain why the list was refreshed.
+  // Returns the error of a failed reload, or null.
+  const reload = useCallback(async (): Promise<Team21ApiError | null> => {
     const outcome = await run(signal => listCourses(send, signal))
-    if (!outcome) return
-    if (outcome.ok) setCourses(outcome.value)
-    else fail(outcome.error)
-  }, [run, send, fail])
+    if (!outcome) return null
+    if (outcome.ok) {
+      applyCourses(outcome.value)
+      return null
+    }
+    fail(outcome.error)
+    return outcome.error
+  }, [run, send, applyCourses, fail])
 
   useEffect(() => { void reload() }, [reload])
 
-  // After a denied or outdated change the list is read again: the server returns only what is allowed
+  // After a denied or outdated change the list is read again: the server returns only what is allowed.
+  // If that reread fails too, the old list may still show the resource the server just refused, so it
+  // is dropped instead of being shown as current.
   async function afterFailedChange(error: Team21ApiError) {
     fail(error)
-    if (error.kind === 'forbidden' || error.kind === 'notFound' || error.reason === 'courseChanged') await reload()
+    if (error.kind !== 'forbidden' && error.kind !== 'notFound' && error.reason !== 'courseChanged') return
+
+    const rereadError = await reload()
+    if (rereadError) {
+      dropProtected()
+      setNotice({
+        text: `${error.message} Lista nije osvežena: ${rereadError.message} Klikni „Osveži listu".`,
+        kind: 'error',
+      })
+    }
   }
 
   // After a change the server's list is read again in the same request. A failed reread does not undo
@@ -99,17 +136,23 @@ function CoursesWorkspace({ send }: { send: Send }) {
     }
   }
 
-  function showChanged(done: string, refresh: Refresh) {
+  // `done` names the course; `doneWithoutName` still confirms the change (so it is not sent again)
+  // when the user may no longer see the course, without showing its data.
+  function showChanged(done: string, doneWithoutName: string, refresh: Refresh) {
     if (refresh.courses) {
-      setCourses(refresh.courses)
+      applyCourses(refresh.courses)
       setNotice({ text: done, kind: 'success' })
       return
     }
 
     // The change stays done; only the list could not be shown again
     const { error } = refresh
-    if (error && (error.kind === 'forbidden' || error.kind === 'unauthorized')) setCourses(null)
-    setNotice({ text: `${done} Lista nije osvežena: ${error?.message ?? ''} Klikni „Osveži listu".`, kind: 'error' })
+    const accessLost = isAccessLoss(error)
+    if (accessLost) dropProtected()
+    setNotice({
+      text: `${accessLost ? doneWithoutName : done} Lista nije osvežena: ${error.message} Klikni „Osveži listu".`,
+      kind: 'error',
+    })
   }
 
   async function create(input: CreateCourseRequest) {
@@ -122,7 +165,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
     if (!outcome.ok) return afterFailedChange(outcome.error)
 
     setFormOpen(false)
-    showChanged(`Kurs "${outcome.value.created.name}" je kreiran.`, outcome.value.refresh)
+    showChanged(`Kurs "${outcome.value.created.name}" je kreiran.`, 'Kurs je kreiran.', outcome.value.refresh)
   }
 
   async function confirmArchive() {
@@ -139,7 +182,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
 
     setArchiveId(null)
     setDetails(current => current?.id === target.id ? null : current)
-    showChanged(`Kurs "${target.name}" je arhiviran.`, outcome.value)
+    showChanged(`Kurs "${target.name}" je arhiviran.`, 'Kurs je arhiviran.', outcome.value)
   }
 
   async function showDetails(courseId: string) {

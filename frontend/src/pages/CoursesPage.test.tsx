@@ -180,9 +180,13 @@ it('reports an archive as done but drops the list when the refresh is forbidden'
   fireEvent.click(within(card('Veb bezbednost')).getByRole('button', { name: 'Arhiviraj kurs WEB-2026' }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi arhiviranje' }))
 
+  // The archive is confirmed (so it is not sent again), but the course's data is no longer shown
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Kurs "Veb bezbednost" je arhiviran.')
+  expect(alert.textContent).toContain('Kurs je arhiviran.')
   expect(alert.textContent).toContain('Nemaš dozvolu za ovu radnju.')
+  expect(alert.textContent).not.toContain('Veb bezbednost')
+  expect(screen.queryByText(/Veb bezbednost|WEB-2026/)).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
   expect(screen.queryByRole('heading', { name: 'Osnove bezbednosti' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -267,6 +271,90 @@ it.each([
   await screen.findByText('Prikazano: 2 / 2')
   expect(screen.queryByRole('heading', { name: 'Veb bezbednost' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+// T1 regressions: details and pending actions follow the server's list, never an older one
+
+async function openDetails(target: { code: string }) {
+  fireEvent.click(screen.getByRole('button', { name: `Detalji kursa ${target.code}` }))
+  return screen.findByRole('region', { name: 'Detalji kursa' })
+}
+
+it('closes the details of a course that a successful refresh no longer returns', async () => {
+  serve({ [`GET /api/courses/${web.id}`]: () => json(200, web) })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Veb bezbednost' })
+  await openDetails(web)
+  serverCourses = [oib, old]
+
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+
+  await screen.findByText('Prikazano: 2 / 2')
+  expect(screen.queryByRole('region', { name: 'Detalji kursa' })).toBeNull()
+  expect(screen.queryByText(`Opis ${web.code}`)).toBeNull()
+})
+
+it('shows the server version of open details after a successful refresh', async () => {
+  serve({ [`GET /api/courses/${oib.id}`]: () => json(200, oib) })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+  const before = await openDetails(oib)
+  expect(within(before).getByText('Aktivan')).toBeTruthy()
+  serverCourses = [{ ...oib, status: 'Archived' as const, archivedAt: '2026-11-30T00:00:00Z' }, web, old]
+
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+
+  const after = await screen.findByRole('region', { name: 'Detalji kursa' })
+  // Status and the archive date row both read "Arhiviran" once the server version is shown
+  await vi.waitFor(() => expect(within(after).queryByText('Aktivan')).toBeNull())
+  expect(within(after).getAllByText('Arhiviran').length).toBeGreaterThan(0)
+})
+
+it('drops the list and the open details when the refresh after a create is forbidden, without repeating the create', async () => {
+  let listReads = 0
+  serve({
+    'GET /api/courses': () => (++listReads === 2 ? problem(403, 'forbidden') : json(200, serverCourses)),
+    [`GET /api/courses/${oib.id}`]: () => json(200, oib),
+    'POST /api/courses': () => json(201, created),
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+  await openDetails(oib)
+
+  await fillAndSave('NEW-2027', 'Novi kurs')
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Kurs je kreiran.')
+  expect(alert.textContent).not.toContain('Novi kurs')
+  // Course data only; the page's own "+ Novi kurs" button is not course data
+  expect(screen.queryByText(/Osnove bezbednosti|OIB-2026|NEW-2027/)).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Novi kurs' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Detalji kursa' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Osnove bezbednosti' })).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
+})
+
+it('drops the old list when the reread after a 404 archive fails, so the refused course is not shown', async () => {
+  let listReads = 0
+  serve({
+    'GET /api/courses': () => (++listReads === 2 ? problem(500, 'boom') : json(200, serverCourses)),
+    [`POST /api/courses/${web.id}/archive`]: () => problem(404, 'Course not found.'),
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Veb bezbednost' })
+
+  fireEvent.click(within(card('Veb bezbednost')).getByRole('button', { name: 'Arhiviraj kurs WEB-2026' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi arhiviranje' }))
+
+  const alert = await screen.findByRole('alert')
+  await vi.waitFor(() => expect(alert.textContent).toContain('Lista nije osvežena'))
+  expect(alert.textContent).toContain('Kurs nije dostupan.')
+  expect(screen.queryByRole('heading', { name: 'Veb bezbednost' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+  expect(await screen.findByRole('heading', { name: 'Osnove bezbednosti' })).toBeTruthy()
 })
 
 it('shows course details from the server', async () => {
