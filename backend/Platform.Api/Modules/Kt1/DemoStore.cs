@@ -52,6 +52,48 @@ public sealed class DemoStore(ILogger<DemoStore> logger) : IAccountReader, IMemb
     public bool MembershipsUnavailable { get; set; }
     public bool AttemptsUnavailable { get; set; }
     public bool AdministrationUnavailable { get; set; }
+    public ValueTask<PortResult<AccountSnapshot>> FindAccountAsync(Guid id, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<AccountSnapshot>>(ct) : ValueTask.FromResult(FindAccount(id));
+
+    public ValueTask<PortResult<MembershipSnapshot>> FindMembershipAsync(Guid actor, Guid course, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<MembershipSnapshot>>(ct) : ValueTask.FromResult(FindMembership(actor, course));
+
+    public ValueTask<PortResult<AttemptSnapshot>> FindAttemptAsync(Guid id, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<AttemptSnapshot>>(ct) : ValueTask.FromResult(FindAttempt(id));
+
+    public ValueTask<PortResult<AttemptView>> ReadAnswerAsync(AttemptSnapshot snapshot, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<AttemptView>>(ct) : ValueTask.FromResult(ReadAnswer(snapshot));
+
+    public ValueTask<WriteResult> UpdateDraftAuthorizedAsync(AttemptSnapshot snapshot, int expectedVersion, string answer,
+        Guid actor, string correlation, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<WriteResult>(ct) :
+            ValueTask.FromResult(actor == snapshot.OwnerId ? UpdateDraft(snapshot, expectedVersion, answer) : new WriteResult(WriteStatus.Denied));
+
+    public ValueTask<PortResult<CourseSnapshot>> FindCourseAsync(Guid course, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<CourseSnapshot>>(ct) : ValueTask.FromResult(FindCourse(course));
+
+    public ValueTask<PortResult<AdminGrant>> FindAuthorityAsync(Guid actor, Guid course, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<AdminGrant>>(ct) : ValueTask.FromResult(FindAuthority(actor, course));
+
+    public ValueTask<PortResult<AdministrationView>> ReadAdministrationAsync(AdminGrant authority, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<PortResult<AdministrationView>>(ct) : ValueTask.FromResult(ReadAdministration(authority));
+
+    public ValueTask<AdminWriteResult> RenameAsync(AdminGrant authority, RenameCourseRequest input, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<AdminWriteResult>(ct) : ValueTask.FromResult(Rename(authority, input));
+
+    public ValueTask<AdminWriteResult> DelegateAsync(AdminGrant authority, Guid grantee, AdminCapability caps, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<AdminWriteResult>(ct) : ValueTask.FromResult(Delegate(authority, grantee, caps));
+
+    public ValueTask<AdminWriteResult> RevokeAsync(AdminGrant authority, Guid grantId, int expectedVersion, CancellationToken ct = default)
+        => ct.IsCancellationRequested ? ValueTask.FromCanceled<AdminWriteResult>(ct) : ValueTask.FromResult(Revoke(authority, grantId, expectedVersion));
+
+    public ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default)
+    {
+        // Keep metadata-only simulator denials even if the local client disconnects.
+        Write(entry);
+        return ValueTask.FromResult(AuditWriteStatus.Recorded);
+    }
+
     public PortResult<AccountSnapshot> FindAccount(Guid id)
     {
         lock (gate) return AccountsUnavailable ? PortResult<AccountSnapshot>.Offline() :

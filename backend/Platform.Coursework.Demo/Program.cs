@@ -6,11 +6,7 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        if (args is [LiveAttemptApi.ChildArgument])
-        {
-            await LiveAttemptApi.RunAsync();
-            return 0;
-        }
+        if (args is [LiveAttemptApi.ChildArgument]) return await LiveAttemptApi.RunAsync();
         var attemptDemo = args is ["--attempt-demo"];
         if (args.Length != 0 && !attemptDemo)
         {
@@ -38,11 +34,12 @@ internal static class Program
         DemoFixture? fixture = null;
         LiveApiProcess? api = null;
         AttemptDemoStub? stub = null;
-        try
+        async Task<bool> RunAsync()
         {
             report.Stage = "prepare-isolated-provider-state";
             fixture = new DemoFixture(root, bootstrap, report.RunId);
-            await fixture.InitializeAsync(linked.Token, stage => report.Stage = stage, includeAdministration: !attemptDemo);
+            if (!await fixture.InitializeAsync(linked.Token, stage => report.Stage = stage, includeAdministration: !attemptDemo))
+                return report.Fail("FixtureSetupFailed");
             if (attemptDemo)
             {
                 report.Stage = "start-loopback-att-stub";
@@ -51,22 +48,19 @@ internal static class Program
             }
             report.Stage = "start-https-kestrel-api";
             api = new LiveApiProcess(fixture, stub);
-            await api.StartAsync(linked.Token);
-            if (stub is not null)
-                await LiveAttemptScenario.RunAsync(fixture, api, stub, report, linked.Token);
-            else
-                await LiveScenario.RunAsync(fixture, api, report, linked.Token);
-            report.Succeeded = true;
+            var started = await api.StartAsync(linked.Token);
+            if (started != ApiStartResult.Started) return report.Fail(started.ToString());
+            return stub is not null
+                ? await LiveAttemptScenario.RunAsync(fixture, api, stub, report, linked.Token)
+                : await LiveScenario.RunAsync(fixture, api, report, linked.Token);
         }
+
+        try { report.Succeeded = await RunAsync(); }
         catch (Exception ex)
         {
             // Never persist exception messages, HTTP bodies, connection strings or tokens.
             report.Succeeded = false;
             report.FailureType = ex.GetType().Name;
-            Console.Error.WriteLine($"Live demonstration failed at {report.Stage} ({report.FailureType}).");
-            if (attemptDemo && api is not null)
-                foreach (var item in api.AttemptDiagnostics)
-                    Console.Error.WriteLine("ACC-04 diagnostic: " + item);
         }
         finally
         {
@@ -84,6 +78,13 @@ internal static class Program
             if (report.CleanupErrors.Count != 0) report.Succeeded = false;
             await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(report,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        }
+        if (!report.Succeeded)
+        {
+            Console.Error.WriteLine($"Live demonstration failed at {report.Stage} ({report.FailureType ?? "CleanupFailed"}).");
+            if (attemptDemo && api is not null)
+                foreach (var item in api.AttemptDiagnostics)
+                    Console.Error.WriteLine("ACC-04 diagnostic: " + item);
         }
         var passed = report.Checks.Count(c => c.Passed);
         Console.WriteLine($"LIVE {report.Scenario} {(report.Succeeded ? "PASS" : "FAIL")}: {passed}/{report.Checks.Count} checks; HTTP={report.Checks.Count(c => c.Kind == "http")}. Evidence: {evidence}");
@@ -112,12 +113,14 @@ internal sealed class LiveReport(string runId, bool attemptDemo)
     public List<string> CleanupErrors { get; } = [];
     public List<LiveCheck> Checks { get; } = [];
 
-    public void Check(string name, bool passed, string kind = "state", int[]? expected = null, int? actual = null)
+    public bool Fail(string reason) { FailureType ??= reason; return false; }
+
+    public bool Check(string name, bool passed, string kind = "state", int[]? expected = null, int? actual = null)
     {
         Stage = name;
         Checks.Add(new(name, kind, expected, actual, passed));
         Console.WriteLine($"{(passed ? "PASS" : "FAIL")} {name}" + (actual is null ? "" : $" : HTTP {actual}"));
-        if (!passed) throw new InvalidOperationException("A live check failed.");
+        return passed || Fail("CheckFailed");
     }
 }
 internal sealed record LiveCheck(string Name, string Kind, int[]? ExpectedStatus, int? ActualStatus, bool Passed);

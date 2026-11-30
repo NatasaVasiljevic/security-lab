@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Platform.Api.Contracts.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Integration.Mfa;

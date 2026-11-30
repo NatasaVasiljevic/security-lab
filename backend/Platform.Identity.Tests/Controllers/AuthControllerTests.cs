@@ -7,6 +7,8 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Mfa;
+using Platform.Identity.Interfaces.Mfa;
 using Moq;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models.Sessions;

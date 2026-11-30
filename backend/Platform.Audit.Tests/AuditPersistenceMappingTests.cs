@@ -13,7 +13,7 @@ public sealed class AuditPersistenceMappingTests
     [Test]
     public void MappingRoundTrip_PreservesEventContentTimeAndSchemaVersion()
     {
-        var original = AuditEvent.Create(Guid.NewGuid(),
+        var original = AuditEventExamples.ValidEvent(Guid.NewGuid(),
             new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero),
             StatusChange(), UserContext);
 
@@ -30,7 +30,7 @@ public sealed class AuditPersistenceMappingTests
     [Test]
     public void MappingRoundTrip_PreservesAnonymousActorAndAbsentOptionalFields()
     {
-        var original = AuditEvent.Create(Guid.NewGuid(), DateTimeOffset.UtcNow,
+        var original = AuditEventExamples.ValidEvent(Guid.NewGuid(), DateTimeOffset.UtcNow,
             new AuditEventDraft(AuditEventTypes.AuthLoginThrottled, AuditOutcome.Denied),
             AnonymousContext);
 

@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Api.Contracts.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Tests.Helpers;
 

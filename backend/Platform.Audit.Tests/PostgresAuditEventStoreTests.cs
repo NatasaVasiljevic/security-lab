@@ -65,7 +65,7 @@ public sealed class PostgresAuditEventStoreTests
     {
         foreach (var (draft, context) in ValidPerEventType())
         {
-            var record = AuditEvent.Create(Guid.NewGuid(), OccurredAt, draft, context);
+            var record = AuditEventExamples.ValidEvent(Guid.NewGuid(), OccurredAt, draft, context);
             await using (var writeContext = OpenContext())
                 Assert.That(await new PostgresAuditEventStore(writeContext).AppendAsync(record),
                     Is.EqualTo(AuditAppendStatus.Appended));
@@ -89,7 +89,7 @@ public sealed class PostgresAuditEventStoreTests
         await using var context = OpenContext();
         var store = new PostgresAuditEventStore(context);
         await store.AppendAsync(record);
-        var retry = AuditEvent.Create(record.Id, OccurredAt.AddMinutes(1), StatusChange(), UserContext);
+        var retry = AuditEventExamples.ValidEvent(record.Id, OccurredAt.AddMinutes(1), StatusChange(), UserContext);
 
         Assert.That(await store.AppendAsync(retry), Is.EqualTo(AuditAppendStatus.AlreadyPresent));
         Assert.That(await context.Events.CountAsync(row => row.Id == record.Id), Is.EqualTo(1));
@@ -100,7 +100,7 @@ public sealed class PostgresAuditEventStoreTests
     public async Task Retry_WithDifferentContent_DoesNotOverwriteOriginal()
     {
         var record = NewEvent();
-        var changed = AuditEvent.Create(record.Id, OccurredAt,
+        var changed = AuditEventExamples.ValidEvent(record.Id, OccurredAt,
             StatusChange(details: Details(("oldStatus", "active"), ("newStatus", "archived"))), UserContext);
         await using var context = OpenContext();
         var store = new PostgresAuditEventStore(context);
@@ -200,7 +200,7 @@ public sealed class PostgresAuditEventStoreTests
     [Test]
     public async Task Append_WithForbiddenDetail_RejectsBeforeInsert()
     {
-        var record = AuditEvent.Create(Guid.NewGuid(), OccurredAt,
+        var record = AuditEventExamples.ValidEvent(Guid.NewGuid(), OccurredAt,
             StatusChange(details: Details(("password", "synthetic-marker"))), UserContext);
         await using var context = OpenContext();
         var store = new PostgresAuditEventStore(context);
@@ -212,5 +212,5 @@ public sealed class PostgresAuditEventStoreTests
     }
 
     private AuditDbContext OpenContext() => new(options);
-    private static AuditEvent NewEvent() => AuditEvent.Create(Guid.NewGuid(), OccurredAt, StatusChange(), UserContext);
+    private static AuditEvent NewEvent() => AuditEventExamples.ValidEvent(Guid.NewGuid(), OccurredAt, StatusChange(), UserContext);
 }

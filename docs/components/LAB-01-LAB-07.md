@@ -192,6 +192,107 @@ Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
 - Dodatno proveriti: pokusaj slanja `X-Test-User` u integracionom rezimu ne daje privilegije, otkazivanje zahteva se propagira, nema dvostruke registracije radnji, DI scope validation prolazi i testovi drugih timova ostaju zeleni.
 - Endpoint za stvarno kreiranje ima svoj pozitivan kriterijum (201 i serverski ID); danasnji 501 nije taj dokaz.
 
+## Frontend i pristupacnost (LAB-07, stanje KT2)
+
+**Autor dela:** Marija Krsmanovic / PR 45/2023 (GitHub: marijjak). Starija KT1 verzija: `LAB-07-frontend.md`.
+
+**Odgovornost:** ekran laboratorija u `frontend/src/components/labs/` i pozivi ka serveru u `frontend/src/api/`. Frontend samo pomaze korisniku; prava i validaciju proverava server. Frontend nije bezbednosna granica.
+
+| Panel | Ruta na serveru | Identitet | Stanje |
+| --- | --- | --- | --- |
+| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | razvojni `X-Test-User` dok LAB-01 rute ne predju na pravu sesiju | uradjeno |
+| Promena naslova (`RenameLabForm`) | `PATCH /api/laboratories/{id}/title` | isto kao kreiranje | uradjeno |
+| Prikaz po jeziku (`LabView`) | `GET /api/laboratories/{id}/content?lang=sr\|en` | prava sesija (kolacic), bez `X-Test-User` | uradjeno |
+| Engleski prevod (`TranslationForm`) | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | prava sesija | uradjeno |
+| Pretraga (`LabSearch`, LAB-05 tim) | `GET /api/laboratories/search` | kao LAB-01 | nije deo ovog zadatka |
+
+**Kako je kod podeljen (jedna odgovornost po delu):**
+
+- `api/labs.ts`: LAB-01 pozivi (`createLab`, `renameLab`), citanje LAB-07 sadrzaja (`getLabContent`) i prevod odgovora u ishod (`toFailure`). Ne baca izuzetke: svaka greska postaje vrednost (`invalid`, `unauthenticated`, `forbidden`, `notFound`...), isto kao Result obrazac na serveru.
+- `api/labTranslations.ts`: samo dodavanje prevoda (`addTranslation`), sa posebnim ishodom `notDraft` za 409 `REVISION_NOT_DRAFT`.
+- Komponente ne zovu `fetch` direktno; svaka forma radi jednu stvar. `messages.ts` je jedino mesto gde se ishod pretvara u poruku, `ResultMessage` jedino mesto gde se poruka prikazuje, `SignInPrompt` vodi na postojeci login ekran (IDN).
+- Lazni sadrzaj (`fakeLabContent.ts`) se ukljucuje samo izricito (`VITE_LAB07_FAKE_CONTENT=true`) i u testovima glumi server.
+
+```mermaid
+flowchart LR
+  subgraph FE["frontend/src (React)"]
+    SEC["LabsSection<br/>samo slaze panele"]
+    SEC --> CF["CreateLabForm"]
+    SEC --> RF["RenameLabForm"]
+    SEC --> LV["LabView<br/>sr/en"]
+    SEC --> TF["TranslationForm"]
+    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, samo LAB-01)"]
+    CF --> MSG["messages.ts + ResultMessage<br/>+ SignInPrompt"]
+    RF --> MSG
+    LV --> MSG
+    TF --> MSG
+    CF --> L["api/labs.ts"]
+    RF --> L
+    LV --> L
+    TF --> T["api/labTranslations.ts"]
+    T --> L
+    L --> CS["auth/csrf.ts (US-15)"]
+    T --> CS
+  end
+  L -->|"POST /, PATCH /{id}/title"| LAB01["LaboratoriesEndpoints<br/>LAB-01"]
+  L -->|"GET /{id}/content?lang"| LOC["LabLocalizationEndpoints<br/>LAB-07"]
+  T -->|"POST /{id}/revisions/{rev}/translations"| LOC
+  LOC --> REV[("Objavljene revizije<br/>REV")]
+  TU -.->|"uklanja se kad LAB-01 predje na sesiju"| LAB01
+```
+
+```mermaid
+flowchart LR
+  U["Nastavnik / student"] -->|"ID, naslov, jezik, prevod"| P1
+  subgraph B["Browser - nepouzdana zona"]
+    P1(("1 Unos i pomocna provera<br/>(samo pomoc)")) --> P2(("2 API sloj<br/>kolacic sesije + CSRF"))
+    P5(("5 Prikaz kao TEKST<br/>bez HTML-a"))
+  end
+  P2 -->|"zahtev"| G
+  subgraph S["Server - granica poverenja"]
+    G(("3 Sesija i pravo<br/>401 / 403 / 404")) -->|"dozvoljeno"| V(("4 Validacija i slucaj upotrebe<br/>400 / 409"))
+    V --> D[("Laboratorije, revizije, prevodi")]
+  end
+  G -->|"401, 403, 404"| P5
+  V -->|"200 / 201 ili 400 / 409"| P5
+  P5 -->|"poruka ili sadrzaj"| U
+```
+
+**Bezbednost i pristupacnost:**
+
+- Sav tekst sa servera (naslov, opis, uputstvo, prevod) prikazuje se kao tekst; nigde nema `dangerouslySetInnerHTML` (SEC-05).
+- Poruke o greskama su nase i fiksne: prevode se samo poznati kodovi (`INVALID_TITLE`, `INVALID_COURSE`, `INVALID_BODY`, `INVALID_LANGUAGE`...), tekst sa servera se ne prikazuje (OPS-07). Tudja i nepostojeca laboratorija daju istu poruku, kao i na serveru.
+- LAB-07 pozivi ne salju `X-Test-User`; nose samo kolacic sesije. Izmene idu kroz `csrfFetch` (US-15).
+- Klijent ne salje ID laboratorije, autora ni status; pri prevodu salje samo `en`, jer je srpski tekst deo revizije.
+- Svako polje ima `label`, opisi su vezani preko `aria-describedby`, neispravno polje dobija `aria-invalid`, uspeh je `role="status"`, greska `role="alert"`, engleska polja i prikazan tekst imaju `lang`. Sve radi tastaturom (Tab, strelice, Enter), bez `tabindex` vecih od 0; fokus ima vidljiv okvir; kontrast je iznad 4.5:1.
+
+**Negativni scenariji i testovi** (`frontend/src/components/labs/`):
+
+| Scenario | Ocekivano | Test |
+| --- | --- | --- |
+| Naslov `<script>alert(1)</script>` | prikazan kao tekst, nista se ne izvrsava | `LabView.test.tsx` (SEC-05) |
+| Bez prijave | 401, poruka i link na prijavu, bez sadrzaja | `LabView`, `RenameLabForm`, `TranslationForm` testovi |
+| Tudja ili nepostojeca laboratorija | ista poruka 404 | `LabView.test.tsx`, `RenameLabForm.test.tsx` |
+| Student menja naslov ili dodaje prevod | 403 sa servera | `RenameLabForm.test.tsx`, `TranslationForm.test.tsx` |
+| Neispravan naslov, kurs, telo ili jezik | 400 sa nasom porukom, polje oznaceno | `labsApi.test.ts`, forme |
+| Prevod objavljenoj reviziji | 409, jasna poruka | `labTranslationsApi.test.ts`, `TranslationForm.test.tsx` |
+| LAB-07 zahtev | ide na `/content`, bez `X-Test-User` | `labsApi.test.ts`, `LabView.test.tsx` |
+| Prazna polja | nista se ne salje serveru | forme |
+
+**Pokretanje i provera:**
+
+```powershell
+cd frontend
+npm ci
+npm test
+npm run build
+npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
+```
+
+Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
+
+**Zavisnosti i preostalo:** `TestUserPicker` se uklanja kad LAB-01 rute predju na pravu sesiju (prijava i demo); posle toga kreiranje i promena naslova koriste isti kolacic kao LAB-07.
+
 ## Dokazi rada i sledeci koraci
 
 - Kod: `backend/Platform.Api/Modules/Laboratories/`, testovi: `backend/Laboratories.Tests/`.

@@ -66,7 +66,7 @@ public sealed partial class AdministrationHttpTests
             catalog.Courses.Add(new Course("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin) { Id=DemoStore.OtherCourse });
             await catalog.SaveChangesAsync();
         }
-        await AdministrationSchema.MigrateAsync(connection);
+        Assert.That(await AdministrationSchema.MigrateAsync(connection), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         password = Guid.NewGuid().ToString("N"); // disposable test credentials, never project configuration
         var hash = new BCryptPasswordHasher().Hash(password);
         await using (var db = IdentityDb())
