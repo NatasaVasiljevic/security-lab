@@ -23,15 +23,24 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
 {
     public const string ChildArgument = "--attempt-api-child";
 
-    public static async Task RunAsync()
+    public static async Task<int> RunAsync()
     {
         // Only the isolated launcher supplies these demonstration fixtures.
-        var address = new Uri(Required("CourseworkAttempts__ProviderBaseUrl"));
-        var pin = Convert.FromHexString(Required("COURSEWORK_DEMO_ATT_PIN"));
-        var course = Guid.Parse(Required("COURSEWORK_DEMO_COURSE"));
+        var rawPin = Environment.GetEnvironmentVariable("COURSEWORK_DEMO_ATT_PIN");
+        if (!Uri.TryCreate(Environment.GetEnvironmentVariable("CourseworkAttempts__ProviderBaseUrl"), UriKind.Absolute, out var address) ||
+            address is not { Scheme: "https", Host: "127.0.0.1" } || rawPin is not { Length: 64 } || !rawPin.All(Uri.IsHexDigit) ||
+            !TryDemoId("COURSEWORK_DEMO_COURSE", out var course) ||
+            !TryDemoId("COURSEWORK_DEMO_OWNER", out var owner) ||
+            !TryDemoId("COURSEWORK_DEMO_OTHER_STUDENT", out var other) ||
+            !TryDemoId("COURSEWORK_DEMO_DRAFT", out var draftId))
+        {
+            Console.Error.WriteLine("Start the attempt demo using the isolated launcher.");
+            return 2;
+        }
+        var pin = Convert.FromHexString(rawPin);
         var memberships = new InMemoryMembershipReader();
-        foreach (var key in new[] { "COURSEWORK_DEMO_OWNER", "COURSEWORK_DEMO_OTHER_STUDENT" })
-            memberships.Set(new CourseMembership(Guid.Parse(Required(key)), course, CourseRole.Student,
+        foreach (var id in new[] { owner, other })
+            memberships.Set(new CourseMembership(id, course, CourseRole.Student,
                 MembershipStatus.Active, Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)));
 
         await using var factory = new LiveAttemptApi(address, pin, memberships);
@@ -40,7 +49,6 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
 
         // Warm the same named HTTP handler and the stub's metadata route before the
         // first access decision has to load them within the normal policy timeout.
-        var draftId = Guid.Parse(Required("COURSEWORK_DEMO_DRAFT"));
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var store = scope.ServiceProvider.GetRequiredService<HttpAttemptStore>();
@@ -48,7 +56,7 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
             if (probe.Status != PortStatus.Ok || probe.Value?.Id != draftId)
             {
                 Console.WriteLine($"ATT_DEMO_DIAG metadata_{probe.Status}");
-                throw new InvalidOperationException("The demo ATT metadata probe failed.");
+                return 1;
             }
         }
         var apiAddress = factory.Services.GetRequiredService<IServer>().Features
@@ -57,6 +65,7 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
         var stopping = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         try { await Task.Delay(Timeout.InfiniteTimeSpan, stopping); }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        return 0;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -70,7 +79,7 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
             services.Replace(ServiceDescriptor.Singleton(memberships));
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
             services.AddHttpClient<HttpAttemptStore>()
-                .ConfigurePrimaryHttpMessageHandler(() => LoopbackTls.CreateHandler(stubAddress, stubPin))
+                .ConfigurePrimaryHttpMessageHandler(() => LoopbackTls.CreateHandler(stubAddress.Port, stubPin))
                 .AddHttpMessageHandler(() => new AttemptTransportDiagnostics());
         });
     }
@@ -88,16 +97,11 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
             catch (HttpRequestException error)
             {
                 Console.WriteLine($"ATT_DEMO_DIAG att_transport_{error.HttpRequestError}");
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                Console.WriteLine("ATT_DEMO_DIAG att_request_cancelled");
-                throw;
+                return new(HttpStatusCode.ServiceUnavailable);
             }
         }
     }
 
-    private static string Required(string key) => Environment.GetEnvironmentVariable(key)
-        ?? throw new InvalidOperationException("Start the attempt demo using the launcher.");
+    private static bool TryDemoId(string key, out Guid id)
+        => Guid.TryParse(Environment.GetEnvironmentVariable(key), out id) && id != Guid.Empty;
 }

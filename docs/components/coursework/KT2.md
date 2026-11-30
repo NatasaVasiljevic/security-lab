@@ -111,6 +111,27 @@ NUnit cases. A general solution test run without `COURSEWORK_TEST_POSTGRES` skip
 PostgreSQL fixtures, so it is not proof those cases executed. Actual results and
 scope are recorded in `KT2-VALIDATION.md`; new remote CI must be checked separately.
 
+## Result Pattern for ACC-04 and ADM-08
+
+Normal failures are values. Reads use `PortResult<T>` (found, missing or
+unavailable); mutations use `WriteResult` or `AdminWriteResult` (updated, denied,
+conflict or unavailable). The HTTP contract and central Access policies are
+unchanged. An unavailable provider never authorizes an operation.
+
+ADM-08 returns separate results for opening the storage session, recording the
+audit and committing the transaction. If the audit does not match the mutation,
+the session cannot commit it. Database failures are translated at the adapter;
+closing the uncommitted session rolls back the mutation. Root provisioning
+reports a conflict with an existing root as a result, and the operator reports
+a nonzero exit code. Invalid Coursework startup configuration also exits
+without exposing the module routes.
+
+The live runners stop on the first failed check and save its result and stage.
+Typed catches translate failures reported by the .NET and database APIs at their
+boundaries; cancellation remains cooperative. The Result Pattern does not
+depend on a catch to express a missing resource, denial, conflict or invalid
+application input.
+
 ## Normal ADM-08 runtime configuration
 
 The repeatable live tool above supplies isolated fixture configuration automatically.

@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Options;
 
-namespace Platform.Identity;
+namespace Platform.Identity.Options.Mfa;
 
 /// <summary>
 /// US-18: lockout of the second factor after wrong TOTP codes, separate from the password lockout (IDN-05,

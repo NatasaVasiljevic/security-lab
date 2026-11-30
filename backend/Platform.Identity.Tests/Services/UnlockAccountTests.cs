@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Services.Identity;
@@ -108,7 +109,8 @@ public class UnlockAccountTests
     /// <summary>The student is locked until <see cref="StudentLockoutEnd"/>; a test may change that afterwards.</summary>
     private static (UnlockAccount Sut, UnlockTestState Store, AuditSetup Audit) Build(
         CallerIdentity? caller,
-        string? correlationId = "corr-1")
+        string? correlationId = "corr-1",
+        ILogger<UnlockAccount>? logger = null)
     {
         var store = new UnlockTestState();
         store.Accounts[StudentId] = new UserAccount(StudentId, StudentEmail);
@@ -129,9 +131,40 @@ public class UnlockAccountTests
         var clock = new Mock<TimeProvider>();
         clock.Setup(x => x.GetUtcNow()).Returns(Now);
         var sut = new UnlockAccount(identity.Object, access.Object, store.Store.Object,
-            audit.Writer.Object, correlation.Object, clock.Object, NullLogger<UnlockAccount>.Instance);
+            audit.Writer.Object, correlation.Object, clock.Object, logger ?? NullLogger<UnlockAccount>.Instance);
 
         return (sut, store, audit);
+    }
+
+    [Test]
+    public async Task Execute_StoreReturnsEmptyAccountId_ReturnsUnavailableWithoutAuditOrCommit()
+    {
+        // Arrange: a malformed store row must never become a successful unlock/audit record.
+        var logger = new Mock<ILogger<UnlockAccount>>();
+        var (sut, store, audit) = Build(Admin, logger: logger.Object);
+        store.Accounts[Guid.Empty] = new UserAccount(Guid.Empty, "invalid@example.com");
+        store.LockoutEnds[Guid.Empty] = StudentLockoutEnd;
+        store.FailedLogins[Guid.Empty] = StudentFailures;
+
+        // Act
+        var result = await sut.ExecuteAsync(Guid.Empty);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(UnlockAccountOutcome.Unavailable));
+            Assert.That(store.LockoutEnds[Guid.Empty], Is.EqualTo(StudentLockoutEnd));
+            Assert.That(store.FailedLogins[Guid.Empty], Is.EqualTo(StudentFailures));
+            Assert.That(store.Commits, Is.Zero);
+            Assert.That(store.Audit, Is.Empty);
+        });
+        audit.Writer.VerifyNoOtherCalls();
+        store.Work.Verify(x => x.CommitAsync(It.IsAny<CancellationToken>()), Times.Never());
+        logger.Verify(x => x.Log(LogLevel.Error, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state != null
+                && state.ToString()!.Contains(nameof(AuditRejectionCode.InvalidResource))
+                && state.ToString()!.Contains("corr-1")),
+            It.Is<Exception?>(e => e == null), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once());
     }
 
     [Test]

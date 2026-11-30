@@ -81,7 +81,9 @@ if (builder.Environment.IsDevelopment())
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
 
-var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
+var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
+if (attempts.Error is { } attemptError) return RejectCourseworkStartup(attemptError);
+var attemptsEnabled = attempts.Enabled;
 var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
@@ -229,7 +231,9 @@ builder.Services.AddSingleton<
 builder.Services.AddLabLocalizationModule();
 
 // Kreiranje aplikacije
-var administrationEnabled = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+var administration = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+if (administration.Error is { } administrationError) return RejectCourseworkStartup(administrationError);
+var administrationEnabled = administration.Enabled;
 builder.Services.AddSingleton(new AccessConfigurationOptions
 {
     RequirePolicyCoverage = true,
@@ -270,13 +274,16 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 builder.Services.AddDefaultContextualRules();
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-if (kt1Enabled) builder.Services.AddKt1RequestIdentity();
-if (attemptsEnabled) builder.Services.AddAttemptResourceResolution();
+if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before KT1.");
+if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
+    return RejectCourseworkStartup("ACC-04 requires a shared singleton resource resolver.");
 
 //AUT-06: register the resolver that identifies the caller from the validated session
 builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubjectResolver>("AuthoringSession");
 AuthoringAccessSubjectProvider.Register(builder.Services);
-if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministrationRequestIdentity();
+if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
 // ACC-08: decorate only after all identity provider decorators have selected the final subject.
 builder.Services.AddSystemRoleSubjectProvider();
@@ -438,6 +445,12 @@ static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError 
 {
     app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
     await app.DisposeAsync();
+    return 1;
+}
+
+static int RejectCourseworkStartup(string error)
+{
+    Console.Error.WriteLine(error);
     return 1;
 }
 
