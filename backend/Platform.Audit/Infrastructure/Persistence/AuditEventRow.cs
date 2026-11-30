@@ -50,10 +50,16 @@ internal sealed class AuditEventRow
                 ResourceType ?? throw new InvalidOperationException("Stored audit resource is incomplete."),
                 ResourceId ?? throw new InvalidOperationException("Stored audit resource is incomplete."));
 
-        return AuditEvent.Create(
+        var restored = AuditEvent.Create(
             Id, OccurredAt,
             new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id),
             new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId),
             SchemaVersion);
+
+        // Temporary (#336): keeps the current behaviour for a damaged row until the store part
+        // of #336 replaces every exception in this method with a result.
+        return restored is AuditEventResult.Success success
+            ? success.Event
+            : throw new InvalidOperationException("Stored audit record is invalid.");
     }
 }

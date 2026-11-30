@@ -1,6 +1,6 @@
 using OtpNet;
 
-namespace Platform.Identity.Helpers;
+namespace Platform.Identity.Helpers.Mfa;
 
 public static class TotpHelpers
 {

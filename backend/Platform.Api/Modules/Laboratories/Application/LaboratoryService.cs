@@ -10,7 +10,8 @@ public enum LabResultStatus
     InvalidCourse,
     Forbidden,
     NotFound,
-    Unauthenticated
+    Unauthenticated,
+    StorageFailed
 }
 
 public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = null)
@@ -21,6 +22,7 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
     public static readonly LabResult Forbidden = new(LabResultStatus.Forbidden);
     public static readonly LabResult NotFound = new(LabResultStatus.NotFound);
     public static readonly LabResult Unauthenticated = new(LabResultStatus.Unauthenticated);
+    public static readonly LabResult StorageFailed = new(LabResultStatus.StorageFailed);
 }
 
 // LAB-01 slucajevi upotrebe: kreiranje, citanje i preimenovanje laboratorije.
@@ -82,7 +84,15 @@ public sealed class LaboratoryService(
             return LabResult.InvalidTitle;
         }
 
-        await repository.AddAsync(laboratory, cancellationToken);
+        RepositoryResult added = await repository.AddAsync(laboratory, cancellationToken);
+        if (!added.IsSuccess)
+        {
+            // Skladiste nije sacuvalo laboratoriju (npr. isti Id vec postoji); klijent ne dobija detalje.
+            logger.LogWarning(
+                "Laboratory create not stored: laboratoryId={LaboratoryId} status={Status}",
+                laboratory.Id, added.Status);
+            return LabResult.StorageFailed;
+        }
 
         logger.LogInformation(
             "Laboratory created: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} createdBy={CreatedBy} reason={Reason}",
@@ -155,11 +165,8 @@ public sealed class LaboratoryService(
             return LabResult.InvalidTitle;
         }
 
-        try
-        {
-            await repository.UpdateAsync(laboratory, cancellationToken);
-        }
-        catch (LaboratoryNotFoundException)
+        RepositoryResult updated = await repository.UpdateAsync(laboratory, cancellationToken);
+        if (!updated.IsSuccess)
         {
             // Obrisana izmedju citanja i upisa.
             return LabResult.NotFound;

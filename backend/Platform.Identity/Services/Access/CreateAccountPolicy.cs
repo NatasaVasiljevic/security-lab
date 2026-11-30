@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Access;
 
 public sealed class CreateAccountPolicy(IConfiguration configuration) : IAccessPolicy
 {

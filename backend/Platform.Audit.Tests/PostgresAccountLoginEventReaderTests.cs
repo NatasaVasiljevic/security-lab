@@ -88,13 +88,13 @@ public sealed class PostgresAccountLoginEventReaderTests
         await store.AppendAsync(Login(Guid.NewGuid(), AccountB, Now.AddDays(-2), AuditOutcome.Failure));
 
         // A failed login of an unknown account has no resource and belongs to nobody.
-        await store.AppendAsync(AuditEvent.Create(Guid.NewGuid(), SameTime,
+        await store.AppendAsync(AuditEventExamples.ValidEvent(Guid.NewGuid(), SameTime,
             new AuditEventDraft(AuditEventTypes.AuthLogin, AuditOutcome.Failure,
                 Details: Details(("reasonCode", "invalid_credentials"))),
             AnonymousContext));
 
         // Another event type on account A is not a login.
-        await store.AppendAsync(AuditEvent.Create(Guid.NewGuid(), SameTime,
+        await store.AppendAsync(AuditEventExamples.ValidEvent(Guid.NewGuid(), SameTime,
             new AuditEventDraft(AuditEventTypes.AuthMfaBackupCodesGenerated, AuditOutcome.Success,
                 Resource: Account(AccountA)),
             new AuditContext(AuditActor.ForUser(AccountA), CorrelationId)));
@@ -375,14 +375,14 @@ public sealed class PostgresAccountLoginEventReaderTests
 
     private static AuditEvent Login(Guid id, Guid accountId, DateTimeOffset occurredAt,
         AuditOutcome outcome = AuditOutcome.Success) =>
-        AuditEvent.Create(id, occurredAt,
+        AuditEventExamples.ValidEvent(id, occurredAt,
             new AuditEventDraft(AuditEventTypes.AuthLogin, outcome, Resource: Account(accountId),
                 Details: outcome == AuditOutcome.Failure ? Details(("reasonCode", "invalid_credentials")) : null),
             new AuditContext(AuditActor.ForUser(accountId), CorrelationId));
 
     private static AuditEvent LoginWithSourceAddress(Guid id, Guid accountId, DateTimeOffset occurredAt,
         string sourceAddress = SourceAddress) =>
-        AuditEvent.Create(id, occurredAt,
+        AuditEventExamples.ValidEvent(id, occurredAt,
             new AuditEventDraft(AuditEventTypes.AuthLogin, AuditOutcome.Success, Resource: Account(accountId),
                 Details: Details(("sourceAddress", sourceAddress))),
             new AuditContext(AuditActor.ForUser(accountId), CorrelationId));
