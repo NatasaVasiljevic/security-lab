@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { archiveCourse, createCourse, getCourse, listCourses } from '../api/courses'
-import { toTeam21Error } from '../api/team21Http'
+import { ok } from '../api/team21Http'
 import type { Send, Team21ApiError } from '../api/team21Http'
 import CourseForm from '../components/courses/CourseForm'
 import CourseList from '../components/courses/CourseList'
@@ -99,7 +99,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
     const outcome = await run(signal => listCourses(send, signal))
     if (!outcome) return null
     if (outcome.ok) {
-      applyCourses(outcome.value)
+      applyCourses(outcome.data)
       return null
     }
     fail(outcome.error)
@@ -128,12 +128,8 @@ function CoursesWorkspace({ send }: { send: Send }) {
   // After a change the server's list is read again in the same request. A failed reread does not undo
   // the change, so it is reported apart from it: a "failed" create would invite a duplicate.
   async function refreshAfterChange(signal: AbortSignal): Promise<Refresh> {
-    try {
-      return { courses: await listCourses(send, signal), error: null }
-    } catch (error) {
-      if (signal.aborted) throw error
-      return { courses: null, error: toTeam21Error(error) }
-    }
+    const list = await listCourses(send, signal)
+    return list.ok ? { courses: list.data, error: null } : { courses: null, error: list.error }
   }
 
   // `done` names the course; `doneWithoutName` still confirms the change (so it is not sent again)
@@ -159,13 +155,14 @@ function CoursesWorkspace({ send }: { send: Send }) {
     setNotice(null)
     const outcome = await run(async signal => {
       const created = await createCourse(send, input, signal)
-      return { created, refresh: await refreshAfterChange(signal) }
+      if (!created.ok) return created
+      return ok({ created: created.data, refresh: await refreshAfterChange(signal) })
     })
     if (!outcome) return
     if (!outcome.ok) return afterFailedChange(outcome.error)
 
     setFormOpen(false)
-    showChanged(`Kurs "${outcome.value.created.name}" je kreiran.`, 'Kurs je kreiran.', outcome.value.refresh)
+    showChanged(`Kurs "${outcome.data.created.name}" je kreiran.`, 'Kurs je kreiran.', outcome.data.refresh)
   }
 
   async function confirmArchive() {
@@ -174,15 +171,16 @@ function CoursesWorkspace({ send }: { send: Send }) {
     const target = selected
     setNotice(null)
     const outcome = await run(async signal => {
-      await archiveCourse(send, target.id, signal)
-      return refreshAfterChange(signal)
+      const archived = await archiveCourse(send, target.id, signal)
+      if (!archived.ok) return archived
+      return ok(await refreshAfterChange(signal))
     })
     if (!outcome) return
     if (!outcome.ok) return afterFailedChange(outcome.error)
 
     setArchiveId(null)
     setDetails(current => current?.id === target.id ? null : current)
-    showChanged(`Kurs "${target.name}" je arhiviran.`, 'Kurs je arhiviran.', outcome.value)
+    showChanged(`Kurs "${target.name}" je arhiviran.`, 'Kurs je arhiviran.', outcome.data)
   }
 
   async function showDetails(courseId: string) {
@@ -191,7 +189,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
     if (!outcome) return
     if (!outcome.ok) return afterFailedChange(outcome.error)
 
-    setDetails(outcome.value)
+    setDetails(outcome.data)
   }
 
   return (

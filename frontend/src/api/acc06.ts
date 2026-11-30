@@ -1,13 +1,14 @@
-import { call, Team21ApiError, toTeam21Error } from './team21Http'
-import type { ErrorCatalog, Send, Team21ErrorKind } from './team21Http'
+import { callJson, callNoContent } from './team21Http'
+import type { ErrorCatalog, Send, Team21ApiError, Team21ErrorKind, Team21Result } from './team21Http'
 
 /**
- * ACC-06 API client over the shared Team 21 transport (session cookie, CSRF, 401 sign-out).
+ * ACC-06 API client over the shared Team 21 transport (session cookie, CSRF, 401 sign-out). Every
+ * function resolves to a Team21Result and never throws for an expected failure.
  * Courses come from the ACC-01 client in ./courses. The server decides every right; UI checks are
  * convenience only.
  */
-export type { Send }
-export { Team21ApiError as Acc06Error, toTeam21Error as toAcc06Error }
+export type { Send, Team21Result }
+export type Acc06Error = Team21ApiError
 export type Acc06ErrorKind = Team21ErrorKind
 
 export type Group = {
@@ -53,52 +54,50 @@ const groupsPath = (courseId: string) => `${coursePath(courseId)}/groups`
 const membersPath = (courseId: string, groupId: string) =>
   `${groupsPath(courseId)}/${encodeURIComponent(groupId)}/members`
 
-export async function listGroups(send: Send, courseId: string, signal?: AbortSignal): Promise<Group[]> {
-  return (await call(send, groupsPath(courseId), { signal }, catalog)).json()
+export function listGroups(send: Send, courseId: string, signal?: AbortSignal): Promise<Team21Result<Group[]>> {
+  return callJson<Group[]>(send, groupsPath(courseId), { signal }, catalog)
 }
 
-export async function createGroup(send: Send, courseId: string, name: string, signal?: AbortSignal): Promise<Group> {
-  const response = await call(send, groupsPath(courseId), {
+export function createGroup(send: Send, courseId: string, name: string, signal?: AbortSignal): Promise<Team21Result<Group>> {
+  return callJson<Group>(send, groupsPath(courseId), {
     method: 'POST',
     body: JSON.stringify({ name }),
     signal,
   }, catalog)
-  return response.json()
 }
 
-export async function listMembers(
+export function listMembers(
   send: Send, courseId: string, groupId: string, signal?: AbortSignal,
-): Promise<GroupMember[]> {
-  return (await call(send, membersPath(courseId, groupId), { signal }, catalog)).json()
+): Promise<Team21Result<GroupMember[]>> {
+  return callJson<GroupMember[]>(send, membersPath(courseId, groupId), { signal }, catalog)
 }
 
-export async function addMember(
+export function addMember(
   send: Send, courseId: string, groupId: string, studentId: string, signal?: AbortSignal,
-): Promise<GroupMember> {
-  const response = await call(send, membersPath(courseId, groupId), {
+): Promise<Team21Result<GroupMember>> {
+  return callJson<GroupMember>(send, membersPath(courseId, groupId), {
     method: 'POST',
     body: JSON.stringify({ userId: studentId }),
     signal,
   }, catalog)
-  return response.json()
 }
 
-export async function removeMember(
+export function removeMember(
   send: Send, courseId: string, groupId: string, studentId: string, signal?: AbortSignal,
-): Promise<void> {
-  await call(send, `${membersPath(courseId, groupId)}/${encodeURIComponent(studentId)}`, {
+): Promise<Team21Result<void>> {
+  return callNoContent(send, `${membersPath(courseId, groupId)}/${encodeURIComponent(studentId)}`, {
     method: 'DELETE',
     signal,
   }, catalog)
 }
 
-export async function listVisibleMaterials(send: Send, courseId: string, signal?: AbortSignal): Promise<Material[]> {
-  return (await call(send, `${coursePath(courseId)}/materials`, { signal }, catalog)).json()
+export function listVisibleMaterials(send: Send, courseId: string, signal?: AbortSignal): Promise<Team21Result<Material[]>> {
+  return callJson<Material[]>(send, `${coursePath(courseId)}/materials`, { signal }, catalog)
 }
 
-export async function readMaterial(send: Send, material: Material, signal?: AbortSignal): Promise<Material> {
+export function readMaterial(send: Send, material: Material, signal?: AbortSignal): Promise<Team21Result<Material>> {
   const path = `/api/materials/${encodeURIComponent(material.type)}/${encodeURIComponent(material.materialId)}`
-  return (await call(send, path, { signal }, catalog)).json()
+  return callJson<Material>(send, path, { signal }, catalog)
 }
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

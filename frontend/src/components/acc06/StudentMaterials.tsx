@@ -26,7 +26,7 @@ export default function StudentMaterials({ send, courseId }: Props) {
     if (!outcome) return
 
     if (outcome.ok) {
-      setMaterials(outcome.value)
+      setMaterials(outcome.data)
     } else {
       setMaterials(null)
       setError(outcome.error.kind === 'notFound' ? 'Kurs nije dostupan.' : outcome.error.message)
@@ -40,7 +40,7 @@ export default function StudentMaterials({ send, courseId }: Props) {
     if (!outcome) return
 
     if (outcome.ok) {
-      setOpened(outcome.value)
+      setOpened(outcome.data)
       return
     }
 

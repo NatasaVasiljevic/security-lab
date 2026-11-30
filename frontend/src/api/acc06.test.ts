@@ -3,15 +3,13 @@ import type { Mock } from 'vitest'
 import { apiFetch } from '../auth/apiClient'
 import { CSRF_COOKIE, CSRF_HEADER, CSRF_TOKEN_URL } from '../auth/csrf'
 import {
-  Acc06Error,
   addMember,
   createGroup,
   isAccountId,
   listGroups,
   removeMember,
-  toAcc06Error,
 } from './acc06'
-import type { Send } from './acc06'
+import type { Send, Team21Result } from './acc06'
 import { listCourses } from './courses'
 
 // ACC-06 API client over the app's real transport (apiFetch + csrfFetch): session cookie, CSRF header,
@@ -26,6 +24,13 @@ const student = '00000000-0000-0000-0000-00000000000a'
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const problem = (status: number, detail: string) => json(status, { status, detail })
+
+// Expected failures are values: the call resolves with ok: false and never rejects
+async function errorOf<T>(pending: Promise<Team21Result<T>>) {
+  const result = await pending
+  expect(result.ok).toBe(false)
+  return result.ok ? undefined : result.error
+}
 
 let calls: Call[]
 let onUnauthorized: Mock<() => void>
@@ -103,7 +108,7 @@ describe('session transport', () => {
       return json(201, { id: 'g1', courseId: course, name: 'A', status: 'Active' })
     })
 
-    await expect(createGroup(send, course, 'A')).resolves.toMatchObject({ id: 'g1' })
+    expect(await createGroup(send, course, 'A')).toMatchObject({ ok: true, data: { id: 'g1' } })
     expect(apiCalls().map(call => headers(call).get(CSRF_HEADER))).toEqual(['cookie-token', 'fresh-token'])
   })
 
@@ -121,14 +126,14 @@ describe('session transport', () => {
     controller.abort()
     answer()
 
-    await expect(pending).rejects.toMatchObject({ kind: 'network' })
+    expect(await errorOf(pending)).toMatchObject({ kind: 'network' })
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('reports a 401 to the session owner, which signs the user out', async () => {
     serve(() => problem(401, 'Sign in first.'))
 
-    await expect(listGroups(send, course)).rejects.toMatchObject({ kind: 'unauthorized' })
+    expect(await errorOf(listGroups(send, course))).toMatchObject({ kind: 'unauthorized' })
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 })
@@ -144,16 +149,15 @@ describe('errors', () => {
   ])('HTTP %i becomes a safe %s message', async (status, detail, kind, message) => {
     serve(() => problem(status, detail))
 
-    const error = await listGroups(send, course).catch((e: unknown) => e)
+    const error = await errorOf(listGroups(send, course))
 
-    expect(error).toBeInstanceOf(Acc06Error)
     expect(error).toMatchObject({ kind, message, status })
   })
 
   it('never shows an unknown server text, even inside a known status', async () => {
     serve(() => problem(409, '<img src=x onerror=alert(1)> internal state'))
 
-    const error = await listGroups(send, course).catch((e: unknown) => e)
+    const error = await errorOf(listGroups(send, course))
 
     expect(error).toMatchObject({ kind: 'conflict', message: 'Izmena nije moguća u trenutnom stanju.' })
   })
@@ -165,13 +169,13 @@ describe('errors', () => {
   ])('recognizes the server reason "%s"', async (detail, reason) => {
     serve(() => problem(detail === 'Group member not found.' ? 404 : 409, detail))
 
-    await expect(removeMember(send, course, group, student)).rejects.toMatchObject({ reason })
+    expect(await errorOf(removeMember(send, course, group, student))).toMatchObject({ reason })
   })
 
   it('does not accept a special reason under an unexpected status', async () => {
     serve(() => problem(500, 'Group member not found.'))
 
-    await expect(removeMember(send, course, group, student)).rejects.toMatchObject({
+    expect(await errorOf(removeMember(send, course, group, student))).toMatchObject({
       kind: 'unknown', reason: null, message: 'Zahtev nije uspeo. Pokušaj ponovo.',
     })
   })
@@ -179,12 +183,16 @@ describe('errors', () => {
   it('turns an unreachable API into a network error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
 
-    await expect(listCourses(send)).rejects.toMatchObject({ kind: 'network', message: 'API nije dostupan. Pokušaj ponovo.' })
+    expect(await errorOf(listCourses(send))).toMatchObject({ kind: 'network', message: 'API nije dostupan. Pokušaj ponovo.' })
   })
 
-  it('never passes a raw exception message through', () => {
-    expect(toAcc06Error(new Error('connection string Host=db;Password=x'))).toMatchObject({ kind: 'unknown' })
-    expect(toAcc06Error(new Error('connection string Host=db;Password=x')).message).not.toContain('Password')
+  it('never passes a raw exception message through', async () => {
+    const failing: Send = async () => { throw new Error('connection string Host=db;Password=x') }
+
+    const error = await errorOf(listGroups(failing, course))
+
+    expect(error).toMatchObject({ kind: 'network', status: 0 })
+    expect(error?.message).not.toContain('Password')
   })
 })
 

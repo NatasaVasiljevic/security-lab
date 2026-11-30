@@ -1,6 +1,6 @@
 import type { Course, CreateCourseRequest } from '../types/course'
-import { call } from './team21Http'
-import type { ErrorCatalog, Send } from './team21Http'
+import { callJson, callNoContent } from './team21Http'
+import type { ErrorCatalog, Send, Team21Result } from './team21Http'
 
 /**
  * ACC-01 course API, the only client of /api/courses in the frontend (ACC-06 reuses listCourses).
@@ -27,24 +27,23 @@ const catalog: ErrorCatalog = {
 
 const coursePath = (id: string) => `/api/courses/${encodeURIComponent(id)}`
 
-export async function listCourses(send: Send, signal?: AbortSignal): Promise<Course[]> {
-  return (await call(send, '/api/courses', { signal }, catalog)).json()
+export function listCourses(send: Send, signal?: AbortSignal): Promise<Team21Result<Course[]>> {
+  return callJson<Course[]>(send, '/api/courses', { signal }, catalog)
 }
 
-export async function getCourse(send: Send, id: string, signal?: AbortSignal): Promise<Course> {
-  return (await call(send, coursePath(id), { signal }, catalog)).json()
+export function getCourse(send: Send, id: string, signal?: AbortSignal): Promise<Team21Result<Course>> {
+  return callJson<Course>(send, coursePath(id), { signal }, catalog)
 }
 
-export async function createCourse(send: Send, request: CreateCourseRequest, signal?: AbortSignal): Promise<Course> {
-  const response = await call(send, '/api/courses', {
+export function createCourse(send: Send, request: CreateCourseRequest, signal?: AbortSignal): Promise<Team21Result<Course>> {
+  return callJson<Course>(send, '/api/courses', {
     method: 'POST',
     body: JSON.stringify(request),
     signal,
   }, catalog)
-  return response.json()
 }
 
 /** 204 No Content; archiving an already archived course also succeeds. */
-export async function archiveCourse(send: Send, id: string, signal?: AbortSignal): Promise<void> {
-  await call(send, `${coursePath(id)}/archive`, { method: 'POST', signal }, catalog)
+export function archiveCourse(send: Send, id: string, signal?: AbortSignal): Promise<Team21Result<void>> {
+  return callNoContent(send, `${coursePath(id)}/archive`, { method: 'POST', signal }, catalog)
 }

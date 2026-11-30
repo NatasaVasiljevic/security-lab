@@ -47,7 +47,7 @@ function Workspace({ send }: { send: Send }) {
     void run(signal => listCourses(send, signal)).then(outcome => {
       if (!outcome) return
       if (outcome.ok) {
-        setCourses(outcome.value)
+        setCourses(outcome.data)
       } else {
         setCourses(null)
         setError(outcome.error.message)

@@ -60,7 +60,7 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     if (!outcome) return
     if (!outcome.ok) return fail(outcome.error)
 
-    setGroups(outcome.value)
+    setGroups(outcome.data)
     setGroupId('')
     setMembers(null)
     setStatus({ text: 'Grupe su učitane.', error: false })
@@ -77,7 +77,7 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     if (!outcome) return
     if (!outcome.ok) return fail(outcome.error)
 
-    setMembers(outcome.value)
+    setMembers(outcome.data)
   }
 
   async function saveGroup() {
@@ -89,9 +89,9 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     if (!outcome) return
     if (!outcome.ok) return fail(outcome.error)
 
-    setGroups([...groups, outcome.value])
+    setGroups([...groups, outcome.data])
     setGroupName('')
-    setGroupId(outcome.value.id)
+    setGroupId(outcome.data.id)
     setMembers([])
     setStatus({ text: 'Grupa je kreirana.', error: false })
   }
@@ -105,7 +105,7 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     if (!outcome) return
     if (!outcome.ok) return fail(outcome.error)
 
-    setMembers(current => [...(current ?? []), outcome.value])
+    setMembers(current => [...(current ?? []), outcome.data])
     setStudentId('')
     setStatus({ text: 'Član je dodat.', error: false })
   }
