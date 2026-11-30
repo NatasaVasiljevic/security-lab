@@ -237,7 +237,7 @@ public class SessionManagerTests
     }
 
     [Test]
-    public async Task ListForUser_ThrowsArgumentExceptionWhenUserIdIsEmpty()
+    public async Task ListForUser_ReturnsEmptyListWhenUserIdIsEmpty()
     {
         // Arrange
         var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
@@ -248,10 +248,9 @@ public class SessionManagerTests
 
         var manager = new SessionManager(db, DefaultSessionOptions());
 
+        var list = await manager.ListForUser(Guid.Empty);
         // Act & Assert
-        Assert.That(
-            async () => await manager.ListForUser(Guid.Empty),
-            Throws.ArgumentException);
+        Assert.That(list, Is.Empty);
     }
 
     [Test]
