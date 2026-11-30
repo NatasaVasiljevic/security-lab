@@ -84,5 +84,6 @@ public static class IdentityAccessActions
             // LAB-07: sadržaj i prevodi laboratorije.
             LabLocalizationActions.Entry,
             CatalogReadPolicy.ActionId,
+            Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
         };
 }
