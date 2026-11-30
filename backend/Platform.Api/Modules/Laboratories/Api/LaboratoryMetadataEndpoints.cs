@@ -1,6 +1,6 @@
 
 using System.Text.Json;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Domain.Constants;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.LabMetadata;

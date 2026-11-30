@@ -1,5 +1,7 @@
 # Komponenta projekta: LAB-07, frontend i pristupačnost
 
+> **Stanje KT2:** aktuelan opis frontenda (pravi LAB-07 endpoint, promena naslova, engleski prevod, testovi) nalazi se u zajedničkom dokumentu tima, `LAB-01-LAB-07.md`, sekcija „Frontend i pristupacnost (LAB-07, stanje KT2)”. Ovaj dokument opisuje KT1 stanje.
+
 **Tim:** 14
 
 **Student:** Marija Krsmanović / PR 45/2023 (GitHub: marijjak)

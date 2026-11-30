@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
-using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Middleware;
 

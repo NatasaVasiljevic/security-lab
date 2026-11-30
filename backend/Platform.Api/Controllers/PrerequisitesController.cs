@@ -7,7 +7,7 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 
 namespace Platform.Api.Controllers;
 

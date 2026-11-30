@@ -1,5 +1,5 @@
 using Npgsql;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -7,6 +7,7 @@ using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Administration.Persistence;
 using Platform.Api.Services.Identity;
 using Platform.Api.Modules.Administration.Integration;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Administration.Api;
 
@@ -15,14 +16,23 @@ public static class AdministrationEndpoints
     public const string EnabledSetting = "CourseworkAdministration:Enabled";
     public const string ConnectionName = "CourseworkAdministration";
 
-    public static bool AddPersistentCourseAdministration(this IServiceCollection services, IConfiguration configuration)
+    public static CourseworkRegistration AddPersistentCourseAdministration(this IServiceCollection services, IConfiguration configuration)
     {
-        if (!configuration.GetValue<bool>(EnabledSetting)) return false;
+        var flag = CourseworkRegistration.ReadFlag(configuration, EnabledSetting);
+        if (!flag.Enabled) return flag;
         var connection = configuration.GetConnectionString(ConnectionName);
-        if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(configuration.GetConnectionString("Identity")))
-            throw new InvalidOperationException("ADM-08 requires configured Identity and CourseworkAdministration connections.");
-        _ = new NpgsqlConnectionStringBuilder(connection);
-        _ = new NpgsqlConnectionStringBuilder(configuration.GetConnectionString("Identity"));
+        var identity = configuration.GetConnectionString("Identity");
+        if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(identity))
+            return new(false, "ADM-08 requires configured Identity and CourseworkAdministration connections.");
+        try
+        {
+            _ = new NpgsqlConnectionStringBuilder(connection);
+            _ = new NpgsqlConnectionStringBuilder(identity);
+        }
+        catch (ArgumentException)
+        {
+            return new(false, "ADM-08 has an invalid PostgreSQL connection setting.");
+        }
         services.AddSingleton(new AdministrationDatabase(connection));
         services.AddSingleton<IdentityAdministrationAccounts>();
         services.AddSingleton<AdministrationSessions>();
@@ -36,7 +46,7 @@ public static class AdministrationEndpoints
             sp.GetRequiredService<IdentityAdministrationAccounts>(), sp.GetRequiredService<IAccessDecision>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<PersistentAdministrationService>>(),
             sp.GetRequiredService<ITrustedCourseDirectory>()));
-        return true;
+        return flag;
     }
 
     public static void MapPersistentCourseAdministration(this WebApplication app)

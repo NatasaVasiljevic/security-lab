@@ -1,11 +1,10 @@
 using Moq;
 using OtpNet;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums.Mfa;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 
@@ -30,7 +29,11 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyConsumedStep(TotpHelpers.Verify(code, secret).timeStepMatched);
         _work.Verify(work => work.TryReplaceWithActiveSessionAsync(
-            UserId, _sessionId, StoreSessionCreator.Lifetime, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()),
+            UserId,
+            _sessionId,
+            TimeSpan.FromMinutes(_sessionOptions.Value.AbsoluteLifetimeMinutes),
+            It.IsAny<DateTimeOffset>(),
+            It.IsAny<CancellationToken>()),
             Times.Once);
         Assert.That(session, Is.Not.Null);
         Assert.That(session!.Token, Is.EqualTo(NewToken));
@@ -95,6 +98,26 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
         VerifyReplaced(Times.Never());
         VerifyCommitted(false);
         VerifyDisposed();
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task Verify_WithMfaPendingSessionPastItsTimeout_IsUnauthorized_AndConsumesNothing()
+    {
+        // Arrange
+        // Within its absolute lifetime, but idle for the whole MFA-pending timeout. The strict mocks fail the
+        // test if the code is checked or a step is consumed.
+        SetupSession(
+            AuthLevel.MfaPending,
+            idleFor: TimeSpan.FromMinutes(_sessionOptions.Value.MfaPendingTimeoutMinutes));
+
+        // Act
+        var (result, session) = await _service.VerifyAsync(Token, "123456", "corr-idle", CancellationToken.None);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(session, Is.Null);
+        Assert.That(_auditWrites, Is.Empty);
     }
 
     [Test]

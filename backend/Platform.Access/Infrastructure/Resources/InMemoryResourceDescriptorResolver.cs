@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using System.Collections.Concurrent;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
@@ -11,33 +12,50 @@ public sealed class InMemoryResourceDescriptorResolver :
     private readonly ConcurrentDictionary<(string Type, string Id), Guid> resourceCourses = new();
     private readonly ConcurrentDictionary<(string Type, string Id), Guid> resourceOwners = new();
 
-    public void SetCourse(ResourceRef resource, Guid courseId)
+    public AccessResult SetCourse(ResourceRef? resource, Guid courseId)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        if (resource is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidInput, "A resource is required.");
+        }
+
         resourceCourses[(resource.Type, resource.Id)] = courseId;
+        return AccessResult.Success;
     }
 
-    public bool Remove(ResourceRef resource)
+    public bool Remove(ResourceRef? resource)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        if (resource is null)
+        {
+            return false;
+        }
+
         resourceOwners.TryRemove((resource.Type, resource.Id), out _);
         return resourceCourses.TryRemove((resource.Type, resource.Id), out _);
     }
 
-    public void SetOwner(ResourceRef resource, Guid ownerId)
+    public AccessResult SetOwner(ResourceRef? resource, Guid ownerId)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        if (ownerId == Guid.Empty) throw new ArgumentException("Owner ID must not be empty.", nameof(ownerId));
+        if (resource is null || ownerId == Guid.Empty)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidInput, "A resource and owner ID are required.");
+        }
+
         resourceOwners[(resource.Type, resource.Id)] = ownerId;
+        return AccessResult.Success;
     }
 
     public ValueTask<Guid?> ResolveCourseIdAsync(
         ResourceRef resource,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<Guid?>(cancellationToken);
+        }
+
         return ValueTask.FromResult<Guid?>(
-            resourceCourses.TryGetValue((resource.Type, resource.Id), out var courseId)
+            resource is not null && resourceCourses.TryGetValue((resource.Type, resource.Id), out var courseId)
                 ? courseId
                 : null);
     }
@@ -46,9 +64,13 @@ public sealed class InMemoryResourceDescriptorResolver :
         ResourceRef resource,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<Guid?>(cancellationToken);
+        }
+
         return ValueTask.FromResult<Guid?>(
-            resourceOwners.TryGetValue((resource.Type, resource.Id), out var ownerId)
+            resource is not null && resourceOwners.TryGetValue((resource.Type, resource.Id), out var ownerId)
                 ? ownerId
                 : null);
     }

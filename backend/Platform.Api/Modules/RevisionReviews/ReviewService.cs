@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Audit.Contracts;
+using Platform.Identity.Models.Audit;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -19,7 +20,8 @@ public sealed class ReviewService(
     IAccessDecision access,
     IPublicationSource publication,
     TimeProvider clock,
-    ITransactionalAuditWriter audit)
+    ITransactionalAuditWriter audit,
+    ILogger<ReviewService> logger)
 {
     public const string ReadAction = "revision.read";
     public const string PendingAction = "revision.pending.reviews";
@@ -119,7 +121,15 @@ public sealed class ReviewService(
             await db.SaveChangesAsync(ct);
             var draft = RevisionAuditEventFactory.CreateCompletedEvent(command.Action, operation.Id,
                 revision.Id, revision.CourseId, revision.AuthorId, command.Hash, operation.LaboratoryId, operation.Number);
-            var recorded = await audit.WriteAsync(draft, new AuditContext(AuditActor.ForUser(actor), traceId),
+            if (draft is not AuditMappingResult<AuditEventDraft>.Success createdDraft)
+            {
+                var reason = draft is AuditMappingResult<AuditEventDraft>.Failure failure
+                    ? failure.Reason : AuditRejectionCode.InvalidDetailValue;
+                logger.LogError("REV audit data could not be prepared. Reason: {Reason}. CorrelationId: {CorrelationId}",
+                    reason, traceId);
+                return Error(503, "audit_unavailable");
+            }
+            var recorded = await audit.WriteAsync(createdDraft.Value, new AuditContext(AuditActor.ForUser(actor), traceId),
                 transaction.GetDbTransaction(), ct);
             if (!recorded.IsRecorded)
                 return Error(503, "audit_unavailable");

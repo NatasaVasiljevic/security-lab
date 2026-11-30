@@ -10,7 +10,7 @@
 - **Logout (IDN-02): implemented.** The API revokes the session identified by the presented cookie and deletes the cookie. Calling logout without a usable session is idempotent.
 - **Session validation (IDN-02): implemented.** Protected endpoints validate the cookie against the session store; revoked, expired, unknown, or missing sessions receive `401`. Last activity is updated on successful validation.
 - **Identity context: implemented.** `IIdentityContext.Current` is populated from the session validated by middleware. A `MfaPending` identity is not authenticated, but middleware itself does not restrict it to MFA endpoints.
-- **MFA (IDN-06): enrollment and verification implemented (US-17, US-18), mandatory MFA policy not (US-19).** A user with an `Active` session can enroll TOTP (`POST /api/auth/mfa/enroll`, `.../enroll/confirm`). Login of an account with MFA enabled creates a `MfaPending` session, which `POST /api/auth/mfa/verify` replaces with a new `Active` session (new token, IDN-11) after a valid code. Replay protection and the MFA lockout are enforced with conditional `UPDATE`s. Details: [IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md).
+- **MFA (IDN-06): enrollment, verification and the mandatory MFA policy are implemented (US-17, US-18, US-19).** A user with an `Active` session can enroll TOTP (`POST /api/auth/mfa/enroll`, `.../enroll/confirm`) after re-entering the current password (step-up, #252: the same `ICredentialVerifier` as login, so a wrong password counts toward the IDN-05 lockout). A role listed in `Identity:Mfa:RequiredForRoles` (US-19, `IMfaPolicy`) must use MFA: an account of such a role without MFA enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm` with a `MfaPending` session only. Login of an account with MFA enabled, or of such a role, creates a `MfaPending` session, which `POST /api/auth/mfa/verify` replaces with a new `Active` session (new token, IDN-11) after a valid code. Replay protection and the MFA lockout are enforced with conditional `UPDATE`s. Details: [IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md), [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 
 ### Contracts and integrations
 
@@ -36,7 +36,7 @@ Not our responsibility: user registration (IDN-01), account status rules (IDN-03
 | Session entity, token generation, and database store | US-03 | Implemented. Raw tokens are returned only for the cookie; SHA-256 hashes are stored. |
 | Login, logout, and request session check | US-04, US-05, US-06 | Implemented. |
 | MFA enrollment and verification | US-17, US-18 | Implemented (`MfaService`, `identity.mfa_credentials`). |
-| Mandatory MFA policy for selected groups | US-19 | Not implemented. |
+| Mandatory MFA policy for selected groups | US-19 | Implemented (`IMfaPolicy`, `RoleMfaPolicy`, `Identity:Mfa:RequiredForRoles`; password and OIDC login). |
 
 ## Implemented component architecture
 
@@ -78,7 +78,7 @@ flowchart LR
   Audit --> AuditDB[("PostgreSQL: audit.audit_events")]
 ```
 
-`SessionCookie` centralizes cookie name and options: HttpOnly, Secure, SameSite Strict, path `/`, and the session expiration. `StoreSessionCreator` currently issues sessions with an eight-hour absolute lifetime. `SessionStore` generates a new token and stores its SHA-256 hash with the session. `SessionCheckMiddleware` reads the cookie, bypasses endpoints marked `AllowAnonymous`, and otherwise calls `ISessionManager.ValidateAsync`.
+`SessionCookie` centralizes cookie name and options: HttpOnly, Secure, SameSite Strict, path `/`, and the session expiration. `StoreSessionCreator` issues `Active` sessions with the configured absolute lifetime (8 hours by default) and `MfaPending` sessions with the configured pending timeout (5 minutes by default). Successful MFA verification replaces the pending session with a new `Active` session using the same configured absolute lifetime. Active sessions expire after 45 minutes of inactivity by default; `MfaPending` sessions expire after 5 minutes by default. Validation lazily revokes an inactive session. `SessionStore` generates a new token and stores its SHA-256 hash with the session. `SessionCheckMiddleware` reads the cookie, bypasses endpoints marked `AllowAnonymous`, and otherwise calls `ISessionManager.ValidateAsync`.
 
 The middleware places a `ValidateSession` in `HttpContext.Items`; `SessionIdentityContext` maps it to `CallerIdentity`. `IsAuthenticated` is true only for `Active`. Middleware accepts a valid `MfaPending` session as a validated session and does not apply endpoint-specific MFA policy.
 
@@ -111,10 +111,8 @@ The cookie token and its hash, passwords, and password hashes are not included i
 
 ### Not implemented or not enforced by this component yet
 
-- IDN-06 mandatory MFA for selected groups (US-19) is not implemented: MFA is opt-in.
 - `SessionCheckMiddleware` validates the session but does not enforce authentication level itself; endpoint authorization is the central ACC-05 middleware (`RequireAccess`).
 - CSRF (SEC-03) is in US-15: every state-changing request needs a token bound to the session, see [`IDN-02_CSRF.md`](./IDN-02_CSRF.md).
-- The session lifetime is currently an eight-hour absolute lifetime; configurable lifetime and inactivity expiration are not implemented.
 - `ISessionManager.RevokeAllForUser` accepts `reason` but currently does not use or audit it.
 
 ## Test evidence and local verification
@@ -130,6 +128,4 @@ dotnet test backend\Platform.Identity.Tests\Platform.Identity.Tests.csproj
 
 ## Next steps
 
-1. Implement the mandatory MFA policy for selected groups (US-19).
-2. Align session lifetime and inactivity behavior with US-14.
-3. Keep this document and the contract docs synchronized with code and tests.
+1. Keep this document and the contract docs synchronized with code and tests.

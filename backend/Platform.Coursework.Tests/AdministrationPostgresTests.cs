@@ -46,7 +46,7 @@ public sealed class AdministrationPostgresTests
         }
         var builder = new NpgsqlConnectionStringBuilder(input) { Database = databaseName, Timeout = 5, CommandTimeout = 5 };
         connectionString = builder.ConnectionString;
-        await AdministrationSchema.MigrateAsync(connectionString);
+        Assert.That(await AdministrationSchema.MigrateAsync(connectionString), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         accounts = new(NullLogger<DemoStore>.Instance);
         await Sql("""
             INSERT INTO coursework_admin.course_settings(course_id, administrative_label)
@@ -111,7 +111,7 @@ public sealed class AdministrationPostgresTests
     public async Task MigrationIsRepeatableAndDoesNotChangeAnotherSchema()
     {
         await Sql("CREATE SCHEMA neighbor; CREATE TABLE neighbor.marker(value text); INSERT INTO neighbor.marker VALUES ('preserve');");
-        await AdministrationSchema.MigrateAsync(connectionString);
+        Assert.That(await AdministrationSchema.MigrateAsync(connectionString), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.schema_versions"), Is.EqualTo(2L));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.grants"), Is.EqualTo(2L));
         Assert.That(await Sql("SELECT value FROM neighbor.marker"), Is.EqualTo("preserve"));
@@ -137,7 +137,9 @@ public sealed class AdministrationPostgresTests
     public async Task CachedGrantCannotReadOrWriteAfterRevocationCommits()
     {
         var grant = await Delegate();
-        await using var earlierRequest = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using var earlierRequest = opened.Value!;
         var captured = (await earlierRequest.FindAuthorityAsync(DemoStore.DelegateUser, DemoStore.Course)).Value!;
         await Run(DemoStore.Admin, AdministrationPolicy.Revoke, grantId: grant.Id, revoke: new(1));
         Assert.That((await earlierRequest.ReadAdministrationAsync(captured)).Status, Is.EqualTo(PortStatus.NotFound));
@@ -193,13 +195,17 @@ public sealed class AdministrationPostgresTests
     [Test]
     public async Task MissingOrMismatchedProducerAuditCannotCommitAMutation()
     {
-        await using (var session = await PostgresAdministrationSession.OpenAsync(connectionString, accounts))
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using (var session = opened.Value!)
         {
             var authority = (await session.FindAuthorityAsync(DemoStore.Admin, DemoStore.Course)).Value!;
             Assert.That((await session.RenameAsync(authority, new("cannot commit", 1))).Status, Is.EqualTo(WriteStatus.Updated));
-            Assert.ThrowsAsync<InvalidOperationException>(() => session.CommitAsync());
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await session.WriteAsync(new(DateTimeOffset.UtcNow, "wrong-target", DemoStore.Admin,
-                AdministrationPolicy.Rename, DemoStore.OtherCourse, DemoStore.Course, "ALLOW", "ADMIN_CHANGE", "adm08:v1", 1, 2)));
+            Assert.That(await session.CommitAsync(), Is.EqualTo(AdministrationCommitStatus.AuditRequired));
+            Assert.That(await session.WriteAsync(new(DateTimeOffset.UtcNow, "wrong-target", DemoStore.Admin,
+                AdministrationPolicy.Rename, DemoStore.OtherCourse, DemoStore.Course, "ALLOW", "ADMIN_CHANGE", "adm08:v1", 1, 2)),
+                Is.EqualTo(AuditWriteStatus.DoesNotMatchMutation));
+            Assert.That(await session.CommitAsync(), Is.EqualTo(AdministrationCommitStatus.AuditRequired));
         }
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));
@@ -272,7 +278,9 @@ public sealed class AdministrationPostgresTests
     public async Task AdministrativeGrantDoesNotGrantTeachingOrStudentAnswerAccess()
     {
         await Delegate();
-        await using var snapshot = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using var snapshot = opened.Value!;
         Assert.That((await snapshot.FindAuthorityAsync(DemoStore.DelegateUser, DemoStore.Course)).Status, Is.EqualTo(PortStatus.Ok));
         Assert.That(accounts.FindMembership(DemoStore.DelegateUser, DemoStore.Course).Status, Is.EqualTo(PortStatus.NotFound));
         var attempts = new AttemptPolicy(accounts, accounts, accounts);
@@ -311,7 +319,7 @@ public sealed class AdministrationPostgresTests
         // Generated hex only. These credentials live only in the disposable test cluster.
         var password = Guid.NewGuid().ToString("N");
         await Sql($"CREATE ROLE {runtimeRole} LOGIN PASSWORD '{password}'");
-        await AdministrationSchema.GrantRuntimeRoleAsync(connectionString, runtimeRole);
+        Assert.That(await AdministrationSchema.GrantRuntimeRoleAsync(connectionString, runtimeRole), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         var runtime = new NpgsqlConnectionStringBuilder(connectionString) { Username = runtimeRole, Password = password }.ConnectionString;
         var administration = connectionString;
         connectionString = runtime;
@@ -336,7 +344,7 @@ public sealed class AdministrationPostgresTests
     {
         using var cancellation = new CancellationTokenSource();
         service = NewService(new CancelDuringDecision(cancellation));
-        Assert.ThrowsAsync<OperationCanceledException>(() => service.Execute(DemoStore.Admin, DemoStore.Course,
+        Assert.CatchAsync<OperationCanceledException>(() => service.Execute(DemoStore.Admin, DemoStore.Course,
             AdministrationPolicy.Rename, "cancelled-transaction", rename: new("must roll back", 1), ct: cancellation.Token));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));
