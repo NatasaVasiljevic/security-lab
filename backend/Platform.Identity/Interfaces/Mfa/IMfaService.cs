@@ -1,7 +1,7 @@
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Mfa;
 using Platform.Identity.Models.Sessions;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Mfa;
 
 public interface IMfaService
 {

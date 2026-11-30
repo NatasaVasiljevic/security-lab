@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 

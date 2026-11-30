@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Moq;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Mfa;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
