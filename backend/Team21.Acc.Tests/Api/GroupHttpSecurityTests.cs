@@ -147,11 +147,14 @@ public class GroupHttpSecurityTests(bool postgres)
         }));
     }
 
-    // H02. ACC-06, SEC-01 (server side authorization). A student, a teacher of another course and an
-    // outsider, each with a valid session, CSRF token and a spoofed teacher header, change nothing.
+    // H02. ACC-06, SEC-01 (server side authorization). A student, a teacher of another course, an
+    // outsider and an assistant of the course, also one with the delegated review right (L4), each with
+    // a valid session, CSRF token and a spoofed teacher header, change nothing.
     [TestCase(GroupWorld.StudentAToken)]
     [TestCase(GroupWorld.OtherTeacherToken)]
     [TestCase(GroupWorld.OutsiderToken)]
+    [TestCase(GroupWorld.AssistantToken)]
+    [TestCase(GroupWorld.ReviewingAssistantToken)]
     public async Task NonTeacher_CannotCreateGroupOrChangeMembers(string token)
     {
         var before = await _world.SnapshotAsync();
@@ -325,6 +328,24 @@ public class GroupHttpSecurityTests(bool postgres)
             .CountAsync(m => m.GroupId == _world.GroupA && m.UserId == _world.StudentA && m.IsDeleted), Is.EqualTo(1));
     }
 
+    // H10 (L4). ACC-06, ACC-07 (delegated review). The review right lets an assistant see restricted
+    // material references for review, but never manage groups; an assistant without it sees neither.
+    [Test]
+    public async Task ReviewingAssistant_KeepsReviewVisibilityButCannotManageGroups()
+    {
+        var reviewerSeesMaterial = await SendAsync(HttpMethod.Get, MaterialPath(_world.MaterialA), GroupWorld.ReviewingAssistantToken);
+        var assistantSeesMaterial = await SendAsync(HttpMethod.Get, MaterialPath(_world.MaterialA), GroupWorld.AssistantToken);
+        var reviewerReadsGroups = await SendAsync(HttpMethod.Get, GroupsPath(_world.CourseA), GroupWorld.ReviewingAssistantToken);
+        var reviewerReadsMembers = await SendAsync(HttpMethod.Get, MembersPath(_world.CourseA, _world.GroupA), GroupWorld.ReviewingAssistantToken);
+
+        Assert.That(reviewerSeesMaterial.StatusCode, Is.EqualTo(HttpStatusCode.OK), "legitimate review visibility stays");
+        Assert.That(assistantSeesMaterial.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(reviewerReadsGroups.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "group management is teacher only");
+        Assert.That(reviewerReadsMembers.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        foreach (var denied in new[] { assistantSeesMaterial, reviewerReadsGroups, reviewerReadsMembers })
+            await AssertSafeBodyAsync(denied);
+    }
+
     // SEC-05, OPS-07: an error body names no other resource and carries no internals
     private async Task AssertSafeBodyAsync(HttpResponseMessage response)
     {
@@ -426,8 +447,11 @@ public class GroupHttpSecurityTests(bool postgres)
         public const string StudentAToken = "synthetic-m2-08-student-a";
         public const string StudentBToken = "synthetic-m2-08-student-b";
         public const string OutsiderToken = "synthetic-m2-08-outsider";
+        public const string AssistantToken = "synthetic-l4-assistant";
+        public const string ReviewingAssistantToken = "synthetic-l4-reviewing-assistant";
 
         private readonly Dictionary<(Guid, Guid), CourseRole> _roles = new();
+        private readonly HashSet<Guid> _reviewers = [];
 
         public Guid Teacher { get; } = Guid.NewGuid();
         public Guid OtherTeacher { get; } = Guid.NewGuid();
@@ -436,6 +460,8 @@ public class GroupHttpSecurityTests(bool postgres)
         public Guid StudentC { get; } = Guid.NewGuid();
         public Guid OtherStudent { get; } = Guid.NewGuid();
         public Guid Outsider { get; } = Guid.NewGuid();
+        public Guid Assistant { get; } = Guid.NewGuid();
+        public Guid ReviewingAssistant { get; } = Guid.NewGuid();
         public Guid CourseA { get; } = Guid.NewGuid();
         public Guid CourseB { get; } = Guid.NewGuid();
         public Guid ArchivedCourse { get; } = Guid.NewGuid();
@@ -461,9 +487,11 @@ public class GroupHttpSecurityTests(bool postgres)
                 (OtherTeacher, CourseB, CourseRole.Teacher),
                 (StudentA, CourseA, CourseRole.Student), (StudentB, CourseA, CourseRole.Student),
                 (StudentC, CourseA, CourseRole.Student), (StudentC, ArchivedCourse, CourseRole.Student),
-                (OtherStudent, CourseB, CourseRole.Student)
+                (OtherStudent, CourseB, CourseRole.Student),
+                (Assistant, CourseA, CourseRole.Assistant), (ReviewingAssistant, CourseA, CourseRole.Assistant)
             })
                 _roles[(user, course)] = role;
+            _reviewers.Add(ReviewingAssistant);
 
             var now = DateTimeOffset.UtcNow;
             await using (var identity = new PlatformIdentityDbContext(IdentityOptions))
@@ -471,7 +499,8 @@ public class GroupHttpSecurityTests(bool postgres)
                 foreach (var (token, user) in new[]
                 {
                     (TeacherToken, Teacher), (OtherTeacherToken, OtherTeacher), (StudentAToken, StudentA),
-                    (StudentBToken, StudentB), (OutsiderToken, Outsider)
+                    (StudentBToken, StudentB), (OutsiderToken, Outsider),
+                    (AssistantToken, Assistant), (ReviewingAssistantToken, ReviewingAssistant)
                 })
                 {
                     identity.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid"));
@@ -523,7 +552,7 @@ public class GroupHttpSecurityTests(bool postgres)
 
         public Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default) =>
             Task.FromResult(_roles.TryGetValue((accountId, courseId), out var role)
-                ? new CourseMembership(courseId, role, Active: true, CanReview: false)
+                ? new CourseMembership(courseId, role, Active: true, CanReview: _reviewers.Contains(accountId))
                 : null);
 
         public Task<CourseState?> GetStateAsync(Guid courseId, CancellationToken ct = default) =>
