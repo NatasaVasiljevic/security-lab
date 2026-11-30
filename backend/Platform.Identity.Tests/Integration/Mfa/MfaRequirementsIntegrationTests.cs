@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Web;
 using Platform.Api.Contracts.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
@@ -21,7 +20,6 @@ public sealed class MfaRequirementsIntegrationTests : MfaIntegrationTestBase
 {
     private const string MeUrl = "/api/auth/me";
     private const string VerifyUrl = "/api/auth/mfa/verify";
-    private const string EnrollUrl = "/api/auth/mfa/enroll";
 
     // A protected admin route. The account does not exist, so a request that gets through changes nothing. Who may use
     // the route is decided by IDN-05 and not by MFA, so these tests check only whether the session is accepted (401).
@@ -166,11 +164,17 @@ public sealed class MfaRequirementsIntegrationTests : MfaIntegrationTestBase
         var secret = await EnrollRequiredAndReadSecretAsync();
         await AssertNoAccessAsync("after the enrollment started");
 
+        var confirmCode = MfaTestData.CurrentCode(secret);
         var confirm = await Client.PostAsJsonAsync(
-            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+            "/api/auth/mfa/enroll/required/confirm", new { Code = confirmCode });
         Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await GetCredentialsAsync(admin.Id))!.MfaEnabled, Is.True);
         await AssertNoAccessAsync("after the enrollment was confirmed");
+
+        // Replay: the code that confirmed the enrollment is used up, so it is not a second factor too.
+        var replayed = await VerifyAsync(confirmCode);
+        Assert.That(replayed.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        await AssertNoAccessAsync("after the confirmation code was replayed");
 
         var verify = await VerifyAsync(MfaTestData.NextCode(secret));
         Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -194,7 +198,7 @@ public sealed class MfaRequirementsIntegrationTests : MfaIntegrationTestBase
         await LoginExistingAsync(email);
 
         // Act
-        var response = await Client.PostAsJsonAsync(EnrollUrl, new { Password });
+        var response = await EnrollAsync();
 
         // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
@@ -241,7 +245,7 @@ public sealed class MfaRequirementsIntegrationTests : MfaIntegrationTestBase
         SetSessionCookie(firstLogin);
 
         // Act
-        var enroll = await Client.PostAsJsonAsync(EnrollUrl, new { Password });
+        var enroll = await EnrollAsync();
         var stored = (await GetCredentialsAsync(user.Id))!;
         ClearSessionCookie();
         await LoginExistingAsync(email);
@@ -259,15 +263,6 @@ public sealed class MfaRequirementsIntegrationTests : MfaIntegrationTestBase
 
     private static async Task<HttpResponseMessage> VerifyAsync(string code) =>
         await Client.PostAsJsonAsync(VerifyUrl, new { Code = code });
-
-    /// <summary>Starts the enrollment that the role requires and returns the secret from the returned URI.</summary>
-    private static async Task<string> EnrollRequiredAndReadSecretAsync()
-    {
-        var response = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
-        return HttpUtility.ParseQueryString(new Uri(body!.Uri).Query)["secret"]!;
-    }
 
     private static async Task AssertNoAccessAsync(string step)
     {
