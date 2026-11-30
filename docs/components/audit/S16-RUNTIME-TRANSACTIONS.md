@@ -39,7 +39,7 @@ The Identity status update and session revocations share a transaction with
 `PostgresTransactionalAuditWriter`. No additional demo table, outbox or parallel producer
 is introduced.
 
-`AccountStatusChangeIntegrationTests.AuditFailure_RollsBackStatusSessionRevocationAndAuditRow`
+`AccountStatusChangeIntegrationTests.ChangeStatus_AuditWriterFails_ShouldReturn503_AndRollBackStatusSessionsAndAuditRow`
 checks three failure points against a real PostgreSQL database:
 
 - Audit reports Unavailable before writing.

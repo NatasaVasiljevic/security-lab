@@ -124,3 +124,46 @@ Set `Seed__DevelopmentPassword` in your local, git-ignored `.env` (or user-secre
 
 
 For tests, `TestUsers.Create(accounts, role, status, password)` creates a user in the in-memory account repository. `TestUsers.CreateAsync(context, role, status, password)` saves a user in the identity database used by credential verification and login tests. Without a password either helper creates an account with no hash, which cannot log in.
+
+## MFA for `admin@example.com` and `teacher@example.com` (US-19)
+
+`appsettings.Development.json` lists `Administrator` and `Teacher` in `Identity:Mfa:RequiredForRoles`, so these two accounts get a `MfaPending` session after login. Protected endpoints refuse it with `401`, and the login page ends with "Login succeeded, but the session could not be verified". The screens for enrolling and entering the code (US-20, US-21) are not there yet.
+
+To enable MFA through the API, call `mfa/enroll/required`, then `mfa/enroll/required/confirm`, then `mfa/verify` (see `ADR-US-19-mfa-role-policy.md`). `student@example.com` is not affected.
+
+To work through the UI until US-21 arrives, empty `RequiredForRoles` (`[]`) in your local `appsettings.Development.json` and do not enable MFA for these accounts; an environment variable cannot empty the list, because an empty value stops the start.
+
+## MFA key ring (IDN-06, US-22)
+
+TOTP secrets are encrypted with an ASP.NET Core Data Protection key ring. In Development you need nothing: without settings the API uses the default local key ring. Every other environment (Staging, Testing, Production) requires `Identity__DataProtection__KeysPath` and `Identity__DataProtection__CertificatePath`, otherwise the API does not start. The variables are listed with empty values in `.env.example`; leave them empty in Development. Setting only one of `KeysPath` and `CertificatePath` stops the start in every environment, Development included: keys in `KeysPath` without a certificate would lie on disk unencrypted.
+
+To run the API outside Development on your machine, make a local-only PFX with an RSA key (XML encryption of the key ring does not work with ECDSA) outside the repository:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=SecurityLab key ring" -keyout keyring.key -out keyring.crt
+openssl pkcs12 -export -inkey keyring.key -in keyring.crt -out keyring.pfx
+rm keyring.key keyring.crt
+```
+
+Then set `Identity__DataProtection__KeysPath` to a directory, `Identity__DataProtection__CertificatePath` to the PFX, and `Identity__DataProtection__CertificatePassword` to the export password as environment variables of the API process. Outside Development the API reads neither `.env` nor user-secrets (`Program.cs` adds both only in Development), so a value there does not reach a Staging or Production start. Never commit the PFX or its password, and keep both outside the repository folder.
+
+The user that runs the API needs read and write rights on `KeysPath`, for example the owner of a Docker volume. Data Protection writes the first key on first use and a new key about every 90 days, so the API checks both rights at start and does not start without them.
+
+- Keep the same PFX for as long as the key directory exists. A different certificate cannot decrypt the existing keys, and every stored TOTP secret becomes unreadable. Certificate rotation is not supported yet, see `docs/components/identity/IDN-02_TOTP_MFA.md`, section "Zamena sertifikata".
+- Tests need nothing: `backend/Directory.Build.props` compiles `backend/TestShared/MfaTestKeyRing.cs` into every project whose name ends in `Tests`, and its module initializer sets `Identity__DataProtection__*` once per test process (a temp key folder and a self-signed PFX). Variables you already set are kept.
+- Upgrading a `KeysPath` that was used without a certificate: empty it first. A key written without the certificate stops the start, and secrets stored with it have to be enrolled again.
+- The `openssl` commands above write `keyring.key` and `keyring.pfx` to the current folder; run them outside the repository. `.gitignore` ignores `*.pfx`, `*.p12` and `*.key` as a second line of defence.
+
+## Session timeouts (US-14)
+
+Every session has an absolute lifetime and an inactivity timeout, both checked on the server clock. A session that is past either one gets `401 session_invalid` on its next request; a session past its inactivity timeout that has not yet reached its absolute lifetime is also revoked. An `MfaPending` session (password accepted, TOTP code not yet given) has its own, shorter inactivity timeout.
+
+| Setting | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `Session:AbsoluteLifetimeMinutes` | `Session__AbsoluteLifetimeMinutes` | `480` (8 hours) | Lifetime of an `Active` session from login; activity does not extend it. |
+| `Session:ActivityTimeoutMinutes` | `Session__ActivityTimeoutMinutes` | `45` | An `Active` session without a request for this long ends. |
+| `Session:MfaPendingTimeoutMinutes` | `Session__MfaPendingTimeoutMinutes` | `5` | Lifetime and inactivity timeout of an `MfaPending` session. |
+
+- `appsettings.Development.json` sets the same values as the defaults. Outside Development there is no `Session` section, so the defaults in `Platform.Identity/Options/Sessions/SessionOptions.cs` apply unless the environment variables above are set.
+- The API does not start with an invalid combination: every value must be positive, `MfaPendingTimeoutMinutes` must be less than `ActivityTimeoutMinutes`, and `ActivityTimeoutMinutes` must not exceed `AbsoluteLifetimeMinutes` (`SessionOptionsValidator`).
+- A changed inactivity timeout applies to existing sessions on their next request, because it is checked at request time. A changed absolute lifetime applies only to new sessions, because `expires_at` is stored at login.

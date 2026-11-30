@@ -28,6 +28,7 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Laboratories.IntegrationTests;
 

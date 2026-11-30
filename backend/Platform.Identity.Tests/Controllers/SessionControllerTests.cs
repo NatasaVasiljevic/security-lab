@@ -4,11 +4,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Platform.Audit.Contracts;
 using Platform.Api.Controllers.Identity;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
-
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 namespace Platform.Identity.Tests.Controllers;
 
 [TestFixture]
@@ -31,6 +31,7 @@ public class SessionControllerTests
         _correlation = new StubCorrelationContext("corr-session-test");
         _audit = new IdentityAuditProducer(
             _auditWriter,
+            Mock.Of<ITransactionalAuditWriter>(),
             NullLogger<IdentityAuditProducer>.Instance);
 
         _controller = new SessionController(
@@ -70,7 +71,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             userId,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         _sessionManager
@@ -102,7 +103,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             userId,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         _sessionManager
@@ -143,7 +144,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             false,
             Guid.NewGuid(),
-            AuthenticationLevel.MfaPending,
+            AuthLevel.MfaPending,
             Guid.NewGuid()));
 
         var result = await _controller.GetMySessions(CancellationToken.None);
@@ -162,7 +163,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             null,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         var result = await _controller.GetMySessions(CancellationToken.None);
@@ -186,7 +187,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             userId,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         _sessionManager
@@ -227,7 +228,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             userId,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         _sessionManager
@@ -271,7 +272,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             false,
             hasUserId ? Guid.NewGuid() : null,
-            AuthenticationLevel.MfaPending,
+            AuthLevel.MfaPending,
             Guid.NewGuid()));
 
         var result = await _controller.RevokeSession(Guid.NewGuid(), CancellationToken.None);
@@ -293,7 +294,7 @@ public class SessionControllerTests
         CallerIs(new CallerIdentity(
             true,
             null,
-            AuthenticationLevel.Active,
+            AuthLevel.Active,
             Guid.NewGuid()));
 
         var result = await _controller.RevokeSession(Guid.NewGuid(), CancellationToken.None);

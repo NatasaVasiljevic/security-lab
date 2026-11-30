@@ -1,9 +1,10 @@
 using Microsoft.AspNetCore.Antiforgery;
-using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Middleware;
 

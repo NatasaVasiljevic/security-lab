@@ -6,9 +6,11 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length != 0)
+        if (args is [LiveAttemptApi.ChildArgument]) return await LiveAttemptApi.RunAsync();
+        var attemptDemo = args is ["--attempt-demo"];
+        if (args.Length != 0 && !attemptDemo)
         {
-            Console.Error.WriteLine("Run from the repository root using scripts/demo-coursework-live.ps1. No credentials belong in arguments.");
+            Console.Error.WriteLine("Run from the repository root using scripts/demo-coursework-live.ps1, optionally with -AttemptDemo.");
             return 2;
         }
         var root = Path.GetFullPath(Directory.GetCurrentDirectory());
@@ -18,10 +20,12 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(bootstrap))
         { Console.Error.WriteLine("Use the isolated launcher or an explicitly dedicated COURSEWORK_TEST_POSTGRES server."); return 2; }
 
-        var report = new LiveReport();
+        var runId = Guid.TryParseExact(Environment.GetEnvironmentVariable("COURSEWORK_LIVE_RUN_ID"), "N", out var id)
+            ? id.ToString("N") : Guid.NewGuid().ToString("N");
+        var report = new LiveReport(runId, attemptDemo);
         var results = Path.Combine(root, "TestResults", "coursework-live-" + report.RunId);
         Directory.CreateDirectory(results);
-        var evidence = Path.Combine(results, "live-administration.json");
+        var evidence = Path.Combine(results, attemptDemo ? "live-attempts.json" : "live-administration.json");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var interrupt = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; interrupt.Cancel(); };
@@ -29,29 +33,42 @@ internal static class Program
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, interrupt.Token);
         DemoFixture? fixture = null;
         LiveApiProcess? api = null;
-        try
+        AttemptDemoStub? stub = null;
+        async Task<bool> RunAsync()
         {
             report.Stage = "prepare-isolated-provider-state";
             fixture = new DemoFixture(root, bootstrap, report.RunId);
-            await fixture.InitializeAsync(linked.Token, stage => report.Stage = stage);
-            report.Stage = "start-production-https-kestrel";
-            api = new LiveApiProcess(root, fixture.Connection, fixture.PrivateDirectory);
-            await api.StartAsync(linked.Token);
-            await LiveScenario.RunAsync(fixture, api, report, linked.Token);
-            report.Succeeded = true;
+            if (!await fixture.InitializeAsync(linked.Token, stage => report.Stage = stage, includeAdministration: !attemptDemo))
+                return report.Fail("FixtureSetupFailed");
+            if (attemptDemo)
+            {
+                report.Stage = "start-loopback-att-stub";
+                stub = new AttemptDemoStub(fixture);
+                await stub.StartAsync(linked.Token);
+            }
+            report.Stage = "start-https-kestrel-api";
+            api = new LiveApiProcess(fixture, stub);
+            var started = await api.StartAsync(linked.Token);
+            if (started != ApiStartResult.Started) return report.Fail(started.ToString());
+            return stub is not null
+                ? await LiveAttemptScenario.RunAsync(fixture, api, stub, report, linked.Token)
+                : await LiveScenario.RunAsync(fixture, api, report, linked.Token);
         }
+
+        try { report.Succeeded = await RunAsync(); }
         catch (Exception ex)
         {
             // Never persist exception messages, HTTP bodies, connection strings or tokens.
             report.Succeeded = false;
             report.FailureType = ex.GetType().Name;
-            Console.Error.WriteLine($"Live demonstration failed at {report.Stage} ({report.FailureType}).");
         }
         finally
         {
             Console.CancelKeyPress -= cancel;
             try { if (api is not null) await api.DisposeAsync(); }
             catch (Exception ex) { report.CleanupErrors.Add("API:" + ex.GetType().Name); }
+            try { if (stub is not null) await stub.DisposeAsync(); }
+            catch (Exception ex) { report.CleanupErrors.Add("ATT stub:" + ex.GetType().Name); }
             try
             {
                 if (fixture is not null) { await fixture.DisposeAsync(); report.IsolatedStateRemoved = true; }
@@ -62,20 +79,30 @@ internal static class Program
             await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(report,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
         }
+        if (!report.Succeeded)
+        {
+            Console.Error.WriteLine($"Live demonstration failed at {report.Stage} ({report.FailureType ?? "CleanupFailed"}).");
+            if (attemptDemo && api is not null)
+                foreach (var item in api.AttemptDiagnostics)
+                    Console.Error.WriteLine("ACC-04 diagnostic: " + item);
+        }
         var passed = report.Checks.Count(c => c.Passed);
-        Console.WriteLine($"LIVE ADM08 {(report.Succeeded ? "PASS" : "FAIL")}: {passed}/{report.Checks.Count} checks; HTTP={report.Checks.Count(c => c.Kind == "http")}. Evidence: {evidence}");
+        Console.WriteLine($"LIVE {report.Scenario} {(report.Succeeded ? "PASS" : "FAIL")}: {passed}/{report.Checks.Count} checks; HTTP={report.Checks.Count(c => c.Kind == "http")}. Evidence: {evidence}");
         return report.Succeeded ? 0 : 1;
     }
 }
 
-internal sealed class LiveReport
+internal sealed class LiveReport(string runId, bool attemptDemo)
 {
     public int SchemaVersion { get; } = 1;
-    public string RunId { get; } = Guid.NewGuid().ToString("N");
+    public string RunId { get; } = runId;
+    public string Scenario { get; } = attemptDemo ? "ACC04" : "ADM08";
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
-    public string Mode { get; } = "Real HTTPS/Kestrel, Production host, disposable PostgreSQL providers";
-    public string[] Providers { get; } = ["Identity/session", "ACC-01 catalog", "Platform.Access", "ADM-08 PostgreSQL", "central Audit"];
+    public string Mode { get; } = "Real HTTPS/Kestrel and disposable PostgreSQL providers";
+    public string[] Providers { get; } = attemptDemo
+        ? ["Identity/session", "Platform.Access", "local HTTPS ATT stub", "synthetic course membership"]
+        : ["Identity/session", "ACC-01 catalog", "Platform.Access", "ADM-08 PostgreSQL", "central Audit"];
     public string[] UnclosedBoundaries { get; } = ["Actual ATT read/CAS provider", "Actual ACC-02 persistence on main", "Unmapped administrative audit types", "Human contract acceptance"];
     public string Stage { get; set; } = "initializing";
     public bool Succeeded { get; set; }
@@ -86,12 +113,14 @@ internal sealed class LiveReport
     public List<string> CleanupErrors { get; } = [];
     public List<LiveCheck> Checks { get; } = [];
 
-    public void Check(string name, bool passed, string kind = "state", int[]? expected = null, int? actual = null)
+    public bool Fail(string reason) { FailureType ??= reason; return false; }
+
+    public bool Check(string name, bool passed, string kind = "state", int[]? expected = null, int? actual = null)
     {
         Stage = name;
         Checks.Add(new(name, kind, expected, actual, passed));
         Console.WriteLine($"{(passed ? "PASS" : "FAIL")} {name}" + (actual is null ? "" : $" : HTTP {actual}"));
-        if (!passed) throw new InvalidOperationException("A live check failed.");
+        return passed || Fail("CheckFailed");
     }
 }
 internal sealed record LiveCheck(string Name, string Kind, int[]? ExpectedStatus, int? ActualStatus, bool Passed);

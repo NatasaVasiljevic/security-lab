@@ -1,11 +1,12 @@
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Moq;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Audit.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
+using Platform.Identity.Interfaces.Sessions;
+
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services;
 
@@ -25,7 +26,7 @@ public class LogoutTests
         _audit = new RecordingAudit();
         _logout = new LogoutService(
             _store,
-            new IdentityAuditProducer(_audit, NullLogger<IdentityAuditProducer>.Instance));
+            new IdentityAuditProducer(_audit, Mock.Of<ITransactionalAuditWriter>(), NullLogger<IdentityAuditProducer>.Instance));
     }
 
     [Test]

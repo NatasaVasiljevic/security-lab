@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NUnit.Framework;
-using Platform.Api.Services.Identity;
+using Microsoft.Extensions.Options;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
@@ -11,6 +11,9 @@ using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
+using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Services.Sessions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using static Platform.Audit.Tests.AuditDraftExamples;
 
 namespace Platform.Audit.Tests;
@@ -63,11 +66,12 @@ public sealed class AuditBackupRestoreTests
             await audit.Database.MigrateAsync();
             foreach (var (draft, context) in ValidPerEventType())
                 await new PostgresAuditEventStore(audit).AppendAsync(
-                    AuditEvent.Create(Guid.NewGuid(), DateTimeOffset.UtcNow, draft, context));
+                    AuditEventExamples.ValidEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, draft, context));
         }
         await using (var identity = Identity(source))
         {
-            await using var work = await new EfAccountStatusStore(identity).BeginAsync();
+            var sessions = new SessionManager(identity, Options.Create(new SessionOptions()), TimeProvider.System);
+            await using var work = await new EfAccountStatusStore(identity, sessions).BeginAsync();
             var account = await work.FindForUpdateAsync(TargetAccountId);
             Assert.That(await work.ApplyAsync(account!, AccountStatus.Blocked), Is.EqualTo(1));
             var result = await new PostgresTransactionalAuditWriter(TimeProvider.System).WriteAsync(
@@ -138,7 +142,7 @@ public sealed class AuditBackupRestoreTests
             await AssertDeniedAsync(Connection(destination, runtime), sql, "42501");
         await using var runtimeContext = Audit(destination, runtime);
         Assert.That(await runtimeContext.Events.CountAsync(), Is.EqualTo(expected.Count));
-        var next = AuditEvent.Create(Guid.NewGuid(), DateTimeOffset.UtcNow, StatusChange(), UserContext);
+        var next = AuditEventExamples.ValidEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, StatusChange(), UserContext);
         Assert.That(await new PostgresAuditEventStore(runtimeContext).AppendAsync(next), Is.EqualTo(AuditAppendStatus.Appended));
         // Reapplying migrations must not replace restored data or the trigger.
         await restored.Database.MigrateAsync();

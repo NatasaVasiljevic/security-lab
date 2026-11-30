@@ -31,6 +31,48 @@ public static class UserTestData
     }
 
     /// <summary>
+    /// An administrator with a fixed id. The id has to be one of <c>Stub:AdminIds</c> of the host's configuration,
+    /// so the administration endpoints accept the session created for it.
+    /// </summary>
+    public static async Task<UserAccount> AddAdministratorAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid id,
+        string email,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+
+        var admin = new UserAccount(id, email, AccountStatus.Active, AccountRole.Administrator);
+
+        db.Accounts.Add(admin);
+        await db.SaveChangesAsync(ct);
+
+        return admin;
+    }
+
+    /// <summary>
+    /// Sets the status of an existing account directly in the store, without the administration flow and its
+    /// audit, the way a status change that committed elsewhere would leave it.
+    /// </summary>
+    public static async Task SetStatusAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid id,
+        AccountStatus status,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+
+        var updated = await db.Accounts
+            .Where(user => user.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(user => user.Status, status), ct);
+
+        if (updated != 1)
+            throw new InvalidOperationException($"Account {id} does not exist.");
+    }
+
+    /// <summary>
     /// IDN-05: locks the account in the store until <paramref name="lockedFor"/> from now (15 minutes by default),
     /// without failed logins, so the per-IP login limiter plays no part in the arrangement.
     /// </summary>
@@ -55,6 +97,30 @@ public static class UserTestData
             throw new InvalidOperationException($"Account {id} does not exist.");
     }
 
+    /// <summary>
+    /// Sets the status and role of an existing account directly in the store, without the administration flow
+    /// and its audit, for tests that need an account in a changed state.
+    /// </summary>
+    public static async Task SetStatusAndRoleAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid id,
+        AccountStatus status,
+        AccountRole role,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+
+        var updated = await db.Accounts
+            .Where(user => user.Id == id)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(user => user.Status, status)
+                .SetProperty(user => user.Role, role), ct);
+
+        if (updated != 1)
+            throw new InvalidOperationException($"Account {id} does not exist.");
+    }
+
     public static async Task<UserAccount?> GetAsync(
         CustomWebApplicationFactory<Program> factory,
         Guid id,
@@ -63,5 +129,15 @@ public static class UserTestData
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
         return await db.Accounts.FirstOrDefaultAsync(user => user.Id == id, ct);
+    }
+
+    public static async Task<UserAccount?> GetByEmailAsync(
+        CustomWebApplicationFactory<Program> factory,
+        string email,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        return await db.Accounts.FirstOrDefaultAsync(user => user.Email == email, ct);
     }
 }
