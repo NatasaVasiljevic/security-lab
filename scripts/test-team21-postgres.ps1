@@ -33,18 +33,12 @@ $profiles = [ordered]@{
     }
 }
 
-function Stop-Runner([string]$Message) {
-    $failure = [InvalidOperationException]::new($Message)
-    $failure.Data['Team21SafeMessage'] = $true
-    throw $failure
+function New-RunnerFailure([string]$Message) {
+    return @{ ExitCode = 1; Failure = $Message }
 }
 
-function Write-RunnerFailure($ErrorRecord, [string]$Stage) {
-    if ($ErrorRecord.Exception.Data['Team21SafeMessage']) {
-        [Console]::Error.WriteLine($ErrorRecord.Exception.Message)
-    } else {
-        [Console]::Error.WriteLine("$Stage failed. Raw diagnostics are suppressed because they may contain secrets.")
-    }
+function Write-RunnerFailure([string]$Stage) {
+    [Console]::Error.WriteLine("$Stage failed. Raw diagnostics are suppressed because they may contain secrets.")
 }
 
 function Initialize-ChildContainment {
@@ -54,7 +48,6 @@ function Initialize-ChildContainment {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -86,6 +79,9 @@ namespace Team21.Testing
 
         private readonly SafeFileHandle job;
         private SafeFileHandle process;
+        private bool launchAttempted;
+        public bool IsReady { get { return !job.IsInvalid && !job.IsClosed; } }
+        public bool Started { get; private set; }
         public StreamWriter StandardInput { get; private set; }
         public StreamReader StandardOutput { get; private set; }
         public StreamReader StandardError { get; private set; }
@@ -93,48 +89,41 @@ namespace Team21.Testing
         public ContainedProcess()
         {
             job = CreateJobObject(IntPtr.Zero, null);
-            if (job.IsInvalid)
-            {
-                var error = Error("CreateJobObject");
-                job.Dispose();
-                throw error;
-            }
+            if (job.IsInvalid) return;
             var information = new JobLimits();
             information.Basic.LimitFlags = KillOnJobClose;
+            bool configured = false;
             try
             {
-                Check(SetInformationJobObject(job, ExtendedLimitInformation, ref information,
-                    Marshal.SizeOf(typeof(JobLimits))), "SetInformationJobObject");
+                configured = SetInformationJobObject(job, ExtendedLimitInformation, ref information,
+                    Marshal.SizeOf(typeof(JobLimits)));
             }
-            catch
-            {
-                job.Dispose();
-                throw;
-            }
+            finally { if (!configured) job.Dispose(); }
         }
 
         public void Start(ProcessStartInfo info)
         {
-            if (job.IsClosed || process != null)
-                throw new InvalidOperationException("A process job can launch only once.");
+            Started = false;
+            if (!IsReady || launchAttempted) return;
+            launchAttempted = true;
 
             using (var input = new Pipe(true))
             using (var output = new Pipe(false))
             using (var error = new Pipe(false))
             {
+                if (!input.IsReady || !output.IsReady || !error.IsReady) return;
                 StandardInput = new StreamWriter(input.TakeParentStream(), new UTF8Encoding(false));
                 StandardOutput = new StreamReader(output.TakeParentStream(), Encoding.UTF8);
                 StandardError = new StreamReader(error.TakeParentStream(), Encoding.UTF8);
-                Launch(info, input.Child, output.Child, error.Child);
+                Started = Launch(info, input.Child, output.Child, error.Child);
             }
         }
 
-        private void Launch(ProcessStartInfo info, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error)
+        private bool Launch(ProcessStartInfo info, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error)
         {
             IntPtr attributeBytes = IntPtr.Zero;
             InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref attributeBytes);
-            if (attributeBytes == IntPtr.Zero)
-                throw Error("Size process attributes");
+            if (attributeBytes == IntPtr.Zero) return false;
 
             var environment = new StringBuilder();
             var variables = new SortedDictionary<string, string>(info.Environment, StringComparer.OrdinalIgnoreCase);
@@ -150,18 +139,17 @@ namespace Team21.Testing
             try
             {
                 attributes = Marshal.AllocHGlobal(attributeBytes);
-                Check(InitializeProcThreadAttributeList(attributes, 2, 0, ref attributeBytes),
-                    "Initialize process attributes");
+                if (!InitializeProcThreadAttributeList(attributes, 2, 0, ref attributeBytes)) return false;
                 initialized = true;
                 handles = Marshal.AllocHGlobal(4 * IntPtr.Size);
                 Marshal.WriteIntPtr(handles, 0, input.DangerousGetHandle());
                 Marshal.WriteIntPtr(handles, IntPtr.Size, output.DangerousGetHandle());
                 Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, error.DangerousGetHandle());
                 Marshal.WriteIntPtr(handles, 3 * IntPtr.Size, job.DangerousGetHandle());
-                Check(UpdateProcThreadAttribute(attributes, 0, (IntPtr)HandleList, handles,
-                    (IntPtr)(3 * IntPtr.Size), IntPtr.Zero, IntPtr.Zero), "Set inherited pipe handles");
-                Check(UpdateProcThreadAttribute(attributes, 0, (IntPtr)JobList, IntPtr.Add(handles, 3 * IntPtr.Size),
-                    (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero), "Set creation-time job membership");
+                if (!UpdateProcThreadAttribute(attributes, 0, (IntPtr)HandleList, handles,
+                    (IntPtr)(3 * IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) return false;
+                if (!UpdateProcThreadAttribute(attributes, 0, (IntPtr)JobList, IntPtr.Add(handles, 3 * IntPtr.Size),
+                    (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero)) return false;
 
                 environmentBlock = Marshal.AllocHGlobal(environmentChars.Length * sizeof(char));
                 Marshal.Copy(environmentChars, 0, environmentBlock, environmentChars.Length);
@@ -175,11 +163,12 @@ namespace Team21.Testing
                 var commandLine = new StringBuilder("\"" + info.FileName + "\" " + info.Arguments);
                 ProcessInformation created;
                 // The kernel assigns the process to this job before it can execute.
-                Check(CreateProcess(info.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, true,
+                if (!CreateProcess(info.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, true,
                     UnicodeEnvironment | ExtendedStartupInfo | NoWindow, environmentBlock,
-                    info.WorkingDirectory, ref startup, out created), "Create process in job");
+                    info.WorkingDirectory, ref startup, out created)) return false;
                 process = new SafeFileHandle(created.Process, true);
                 using (var thread = new SafeFileHandle(created.Thread, true)) { }
+                return true;
             }
             finally
             {
@@ -201,45 +190,45 @@ namespace Team21.Testing
             await StandardInput.FlushAsync().ConfigureAwait(false);
         }
 
-        public bool WaitForExit(int milliseconds)
+        public enum WaitOutcome { Exited, Pending, Failed }
+
+        public WaitOutcome WaitForExit(int milliseconds)
         {
             uint state = WaitForSingleObject(process, (uint)milliseconds);
-            if (state == WaitSignalled) return true;
-            if (state == WaitTimeout) return false;
-            throw Error("Wait for direct child");
+            if (state == WaitSignalled) return WaitOutcome.Exited;
+            if (state == WaitTimeout) return WaitOutcome.Pending;
+            return WaitOutcome.Failed;
         }
 
-        public int ExitCode
+        public bool TryGetExitCode(out int code)
         {
-            get
-            {
-                int code;
-                Check(GetExitCodeProcess(process, out code), "Get direct child exit code");
-                return code;
-            }
+            return GetExitCodeProcess(process, out code);
         }
 
         public bool StopAndVerify()
         {
-            if (job.IsClosed) return false;
-            if (ActiveProcesses() == 0) return true;
+            uint active;
+            if (!IsReady || !TryGetActiveProcesses(out active)) return false;
+            if (active == 0) return true;
             var timer = Stopwatch.StartNew();
             var members = new List<SafeFileHandle>();
             try
             {
-                foreach (uint id in GetJobProcessIds(timer))
+                var ids = GetJobProcessIds(timer);
+                if (ids == null) return false;
+                foreach (uint id in ids)
                 {
                     var member = OpenProcess(SynchronizeAndQuery, false, id);
                     if (member.IsInvalid)
                     {
-                        var error = Error("Open an owned job member");
+                        int error = Marshal.GetLastWin32Error();
                         member.Dispose();
-                        if (error.NativeErrorCode != InvalidProcessId) throw error;
+                        if (error != InvalidProcessId) return false;
                         continue; // This member exited before its handle could be acquired.
                     }
                     members.Add(member);
                     bool belongs;
-                    Check(IsProcessInJob(member, job, out belongs), "Verify current job membership");
+                    if (!IsProcessInJob(member, job, out belongs)) return false;
                     if (!belongs)
                     {
                         // A recycled PID may identify a different process. Only retain verified handles.
@@ -247,20 +236,20 @@ namespace Team21.Testing
                         member.Dispose();
                     }
                 }
-                Check(TerminateJobObject(job, 1), "Terminate owned job");
+                if (!TerminateJobObject(job, 1)) return false;
                 foreach (var member in members)
                 {
                     uint remaining = (uint)Math.Max(0, 5000 - timer.ElapsedMilliseconds);
                     uint state = WaitForSingleObject(member, remaining);
-                    if (state == WaitTimeout) return false;
-                    if (state != WaitSignalled) throw Error("Wait for an owned job member");
+                    if (state != WaitSignalled) return false;
                 }
-                while (ActiveProcesses() != 0)
+                while (TryGetActiveProcesses(out active))
                 {
+                    if (active == 0) return true;
                     if (timer.ElapsedMilliseconds >= 5000) return false;
                     Thread.Sleep(25);
                 }
-                return true;
+                return false;
             }
             finally { foreach (var member in members) member.Dispose(); }
         }
@@ -268,35 +257,40 @@ namespace Team21.Testing
         private uint[] GetJobProcessIds(Stopwatch timer)
         {
             // The job list is used only to obtain exact wait handles. Termination always targets the job.
-            for (int capacity = 16; timer.ElapsedMilliseconds < 5000; capacity = checked(capacity * 2))
+            for (int capacity = 16; capacity <= (int.MaxValue - 8) / IntPtr.Size &&
+                timer.ElapsedMilliseconds < 5000; capacity *= 2)
             {
-                int bytes = checked(8 + capacity * IntPtr.Size);
+                int bytes = 8 + capacity * IntPtr.Size;
                 IntPtr buffer = Marshal.AllocHGlobal(bytes);
                 try
                 {
                     if (QueryJobProcessIds(job, BasicProcessIdList, buffer, bytes, IntPtr.Zero))
                     {
                         int count = Marshal.ReadInt32(buffer, 4);
-                        if (count < 0 || count > capacity) throw new InvalidOperationException("Invalid job process count.");
+                        if (count < 0 || count > capacity) return null;
                         var ids = new uint[count];
                         for (int i = 0; i < count; i++)
-                            ids[i] = checked((uint)Marshal.ReadIntPtr(buffer, 8 + i * IntPtr.Size).ToInt64());
+                        {
+                            long id = Marshal.ReadIntPtr(buffer, 8 + i * IntPtr.Size).ToInt64();
+                            if (id <= 0 || id > uint.MaxValue) return null;
+                            ids[i] = (uint)id;
+                        }
                         return ids;
                     }
-                    var error = Error("List owned job members");
-                    if (error.NativeErrorCode != MoreData) throw error;
+                    if (Marshal.GetLastWin32Error() != MoreData) return null;
                 }
                 finally { Marshal.FreeHGlobal(buffer); }
             }
-            throw new TimeoutException("Could not list owned job members within the cleanup deadline.");
+            return null;
         }
 
-        private uint ActiveProcesses()
+        private bool TryGetActiveProcesses(out uint active)
         {
             JobAccounting accounting;
-            Check(QueryInformationJobObject(job, BasicAccountingInformation, out accounting,
-                Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero), "Query owned job members");
-            return accounting.ActiveProcesses;
+            bool success = QueryInformationJobObject(job, BasicAccountingInformation, out accounting,
+                Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero);
+            active = accounting.ActiveProcesses;
+            return success;
         }
 
         public void Dispose()
@@ -308,35 +302,23 @@ namespace Team21.Testing
             using (StandardInput) { }
         }
 
-        private static void Check(bool success, string operation)
-        {
-            if (!success) throw Error(operation);
-        }
-
-        private static Win32Exception Error(string operation)
-        {
-            return new Win32Exception(Marshal.GetLastWin32Error(), operation);
-        }
-
         private sealed class Pipe : IDisposable
         {
             private SafeFileHandle parent;
             private readonly FileAccess access;
             public SafeFileHandle Child { get; private set; }
+            public bool IsReady { get { return parent != null && Child != null; } }
 
             public Pipe(bool childReads)
             {
-                SafeFileHandle read, write;
-                Check(CreatePipe(out read, out write, IntPtr.Zero, 0), "Create redirected pipe");
-                parent = childReads ? write : read;
-                Child = childReads ? read : write;
+                IntPtr read, write;
+                // Win32 leaves both outputs indeterminate on failure.
+                if (!CreatePipe(out read, out write, IntPtr.Zero, 0)) return;
+                parent = new SafeFileHandle(childReads ? write : read, true);
+                Child = new SafeFileHandle(childReads ? read : write, true);
                 access = childReads ? FileAccess.Write : FileAccess.Read;
                 if (!SetHandleInformation(Child, HandleInherit, HandleInherit))
-                {
-                    var error = Error("Mark child pipe inheritable");
                     Dispose();
-                    throw error;
-                }
             }
 
             public FileStream TakeParentStream()
@@ -348,8 +330,10 @@ namespace Team21.Testing
 
             public void Dispose()
             {
-                Child.Dispose();
+                if (Child != null) Child.Dispose();
                 if (parent != null) parent.Dispose();
+                Child = null;
+                parent = null;
             }
         }
 
@@ -414,7 +398,7 @@ namespace Team21.Testing
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool IsProcessInJob(SafeFileHandle process, SafeFileHandle job, out bool belongs);
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr attributes, int size);
+        private static extern bool CreatePipe(out IntPtr read, out IntPtr write, IntPtr attributes, int size);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -456,16 +440,19 @@ function Wait-LinuxProcessMarker($Child, [string]$Path, $Timer, [int]$TimeoutSec
     while ($Timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         if ([IO.File]::Exists($Path)) {
             $value = [IO.File]::ReadAllText($Path)
-            if ($value -cmatch '^\d{1,10}\n\z') { return [int]$value.Trim() }
+            $number = 0
+            if ($value -cmatch '^\d{1,10}\n\z' -and [int]::TryParse($value.Trim(), [ref]$number)) {
+                return @{ Value = $number }
+            }
         }
-        if ($Child.WaitForExit(30)) { Stop-Runner "$Operation lost its Linux process supervisor." }
+        if ($Child.WaitForExit(30)) { return New-RunnerFailure "$Operation lost its Linux process supervisor." }
     }
-    Stop-Runner "$Operation timed out after $TimeoutSeconds seconds."
+    return New-RunnerFailure "$Operation timed out after $TimeoutSeconds seconds."
 }
 
-function Assert-LinuxProcessGroupStopped($Child, [string]$Group, [string]$Operation) {
+function Get-LinuxCleanupFailure($Child, [string]$Group, [string]$Operation) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    if (-not $Child.WaitForExit(5000)) { Stop-Runner "The Linux process supervisor for $Operation did not exit during cleanup." }
+    if (-not $Child.WaitForExit(5000)) { return "The Linux process supervisor for $Operation did not exit during cleanup." }
     if (-not $Group) { return }
 
     # The in-group watchdog performs termination. /proc is only used for observation.
@@ -473,7 +460,7 @@ function Assert-LinuxProcessGroupStopped($Child, [string]$Group, [string]$Operat
     do {
         $live = $false
         foreach ($directory in [IO.Directory]::EnumerateDirectories('/proc')) {
-            if ($timer.Elapsed.TotalSeconds -ge 5) { Stop-Runner "Could not verify the Linux process group for $Operation terminated." }
+            if ($timer.Elapsed.TotalSeconds -ge 5) { return "Could not verify the Linux process group for $Operation terminated." }
             if ([IO.Path]::GetFileName($directory) -cnotmatch '^\d+$') { continue }
             $member = Read-LinuxProcessGroup ([IO.Path]::Combine($directory, 'stat'))
             if ($member.Group -ceq $Group -and $member.Session -ceq $Group -and $member.State -cnotin 'Z','X') {
@@ -523,6 +510,7 @@ wait "$watchdog"
     $inputPipe = $null
     $stdoutReader = $null
     $stderrReader = $null
+    $cleanupFailure = $null
     try {
         $Info.FileName = '/usr/bin/setsid'
         $Info.UseShellExecute = $false
@@ -534,45 +522,51 @@ wait "$watchdog"
             $Info.ArgumentList.Add($argument)
         }
         $child.StartInfo = $Info
-        try {
-            $started = $child.Start()
-            if (-not $started) { throw 'The supervisor did not start.' }
-        } catch {
-            Stop-Runner "$Operation could not start with Linux session containment."
-        }
-        $inputPipe = $child.StandardInput.BaseStream
-        $stdoutReader = $child.StandardOutput
-        $stderrReader = $child.StandardError
-        $stdout = $stdoutReader.ReadToEndAsync()
-        $stderr = $stderrReader.ReadToEndAsync()
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        $leader = Wait-LinuxProcessMarker $child (Join-Path $state 'leader') $timer $TimeoutSeconds $Operation
-        $identity = Read-LinuxProcessGroup "/proc/$leader/stat"
-        if ($leader -ne $child.Id -or $child.HasExited -or $identity.Group -cne "$leader" -or $identity.Session -cne "$leader") {
-            Stop-Runner "$Operation could not establish an owned Linux session."
-        }
-        $group = "$leader"
-        # Only the workload receives the decoded data on stdin. It cannot read the control pipe.
-        $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($InputText))
-        $child.StandardInput.AutoFlush = $true
-        $write = $child.StandardInput.WriteLineAsync($payload)
-        while (-not $write.Wait(50)) {
-            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                Stop-Runner "$Operation timed out after $TimeoutSeconds seconds while writing input."
+        # Capture one result while retaining ownership of the resources in this scope.
+        $result = . {
+            try {
+                $started = $child.Start()
+            } catch {
+                return New-RunnerFailure "$Operation could not start with Linux session containment."
             }
+            if (-not $started) { return New-RunnerFailure "$Operation could not start with Linux session containment." }
+            $inputPipe = $child.StandardInput.BaseStream
+            $stdoutReader = $child.StandardOutput
+            $stderrReader = $child.StandardError
+            $stdout = $stdoutReader.ReadToEndAsync()
+            $stderr = $stderrReader.ReadToEndAsync()
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $marker = Wait-LinuxProcessMarker $child (Join-Path $state 'leader') $timer $TimeoutSeconds $Operation
+            if ($marker.Failure) { return $marker }
+            $leader = $marker.Value
+            $identity = Read-LinuxProcessGroup "/proc/$leader/stat"
+            if ($leader -ne $child.Id -or $child.HasExited -or $identity.Group -cne "$leader" -or $identity.Session -cne "$leader") {
+                return New-RunnerFailure "$Operation could not establish an owned Linux session."
+            }
+            $group = "$leader"
+            # Only the workload receives the decoded data on stdin. It cannot read the control pipe.
+            $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($InputText))
+            $child.StandardInput.AutoFlush = $true
+            $write = $child.StandardInput.WriteLineAsync($payload)
+            while (-not $write.Wait(50)) {
+                if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                    return New-RunnerFailure "$Operation timed out after $TimeoutSeconds seconds while writing input."
+                }
+            }
+            $marker = Wait-LinuxProcessMarker $child (Join-Path $state 'exit') $timer $TimeoutSeconds $Operation
+            if ($marker.Failure) { return $marker }
+            if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)) {
+                return New-RunnerFailure "$Operation left its output streams open."
+            }
+            return @{ ExitCode = $marker.Value; Output = $stdout.Result.Trim() }
         }
-        $code = Wait-LinuxProcessMarker $child (Join-Path $state 'exit') $timer $TimeoutSeconds $Operation
-        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)) {
-            Stop-Runner "$Operation left its output streams open."
-        }
-        return @{ ExitCode = $code; Output = $stdout.Result.Trim() }
     } finally {
         try {
             if ($started) {
                 # EOF instructs the watchdog to signal its own group, with no numeric PID target.
                 if ($inputPipe) { $inputPipe.Dispose() }
                 else { $child.StandardInput.BaseStream.Dispose() }
-                Assert-LinuxProcessGroupStopped $child $group $Operation
+                $cleanupFailure = Get-LinuxCleanupFailure $child $group $Operation
             }
         } finally {
             if ($stdoutReader) { $stdoutReader.Dispose() }
@@ -582,6 +576,8 @@ wait "$watchdog"
             [IO.Directory]::Delete($state)
         }
     }
+    if ($cleanupFailure) { return New-RunnerFailure $cleanupFailure }
+    return $result
 }
 
 function Invoke-Child {
@@ -620,46 +616,58 @@ function Invoke-Child {
         '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
     }) -join ' '
     $child = $null
+    $cleanupFailed = $false
     try {
-        try {
-            Initialize-ChildContainment
-            $child = [Team21.Testing.ContainedProcess]::new()
-            $child.Start($info)
-        } catch {
-            Stop-Runner "$Operation could not start with Windows Job Object containment."
-        }
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        $stdout = $child.StandardOutput.ReadToEndAsync()
-        $stderr = $child.StandardError.ReadToEndAsync()
-        if ($InputText) {
-            $write = $child.WriteInputAsync($InputText)
-            while (-not $write.Wait(200)) {
-                if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                    Stop-Runner "$Operation timed out after $TimeoutSeconds seconds while writing input."
+        $result = . {
+            try {
+                Initialize-ChildContainment
+                $child = [Team21.Testing.ContainedProcess]::new()
+                $child.Start($info)
+            } catch {
+                return New-RunnerFailure "$Operation could not start with Windows Job Object containment."
+            }
+            if (-not $child.Started) { return New-RunnerFailure "$Operation could not start with Windows Job Object containment." }
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $stdout = $child.StandardOutput.ReadToEndAsync()
+            $stderr = $child.StandardError.ReadToEndAsync()
+            if ($InputText) {
+                $write = $child.WriteInputAsync($InputText)
+                while (-not $write.Wait(200)) {
+                    if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                        return New-RunnerFailure "$Operation timed out after $TimeoutSeconds seconds while writing input."
+                    }
                 }
             }
-        }
-        $child.StandardInput.Close()
-        while (-not $child.WaitForExit(200)) {
-            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                Stop-Runner "$Operation timed out after $TimeoutSeconds seconds."
+            $child.StandardInput.Close()
+            do {
+                $wait = $child.WaitForExit(200)
+                if ($wait -eq 'Failed') { return New-RunnerFailure "Could not wait for the Windows process for $Operation." }
+                if ($wait -eq 'Pending' -and $timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                    return New-RunnerFailure "$Operation timed out after $TimeoutSeconds seconds."
+                }
+            } while ($wait -eq 'Pending')
+            if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)) {
+                return New-RunnerFailure "$Operation left its output streams open."
             }
+            $code = 0
+            if (-not $child.TryGetExitCode([ref]$code)) {
+                return New-RunnerFailure "Could not read the Windows process exit code for $Operation."
+            }
+            return @{ ExitCode = $code; Output = $stdout.Result.Trim() }
         }
-        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)) {
-            Stop-Runner "$Operation left its output streams open."
-        }
-        return @{ ExitCode = $child.ExitCode; Output = $stdout.Result.Trim() }
     } finally {
         if ($child) {
             try {
-                if (-not $child.StopAndVerify()) { throw 'Job membership could not be verified empty.' }
+                $cleanupFailed = $child.IsReady -and -not $child.StopAndVerify()
             } catch {
-                Stop-Runner "Could not terminate or verify the Windows Job Object for $Operation."
+                $cleanupFailed = $true
             } finally {
                 $child.Dispose()
             }
         }
     }
+    if ($cleanupFailed) { return New-RunnerFailure "Could not terminate or verify the Windows Job Object for $Operation." }
+    return $result
 }
 
 function Invoke-Docker {
@@ -680,8 +688,9 @@ function Invoke-Docker {
         -TimeoutSeconds $TimeoutSeconds -Environment $Environment -InputText $InputText
 }
 
-function Assert-Exit($Result, [string]$Operation) {
-    if ($Result.ExitCode -ne 0) { Stop-Runner "$Operation exited with code $($Result.ExitCode)." }
+function Get-ChildFailure($Result, [string]$Operation) {
+    if ($Result.Failure) { return $Result.Failure }
+    if ($Result.ExitCode -ne 0) { return "$Operation exited with code $($Result.ExitCode)." }
 }
 
 function Resolve-LocalDocker {
@@ -689,15 +698,17 @@ function Resolve-LocalDocker {
         $context = $env:DOCKER_CONTEXT
         if (-not $context) {
             $selection = Invoke-Docker -Arguments @('context', 'show') -Operation 'Docker context selection'
-            Assert-Exit $selection 'Docker context selection'
+            $failure = Get-ChildFailure $selection 'Docker context selection'
+            if ($failure) { return New-RunnerFailure $failure }
             $context = $selection.Output
         }
         if ($context -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') {
-            Stop-Runner 'The effective Docker context is indeterminate.'
+            return New-RunnerFailure 'The effective Docker context is indeterminate.'
         }
         $inspect = Invoke-Docker -Arguments @('context', 'inspect', '--format',
             '{{.Endpoints.docker.Host}}', $context) -Operation 'Docker context inspection'
-        Assert-Exit $inspect 'Docker context inspection'
+        $failure = Get-ChildFailure $inspect 'Docker context inspection'
+        if ($failure) { return New-RunnerFailure $failure }
         $endpoint = $inspect.Output
     } else {
         $endpoint = $env:DOCKER_HOST
@@ -707,8 +718,8 @@ function Resolve-LocalDocker {
     } else {
         'unix:///var/run/docker.sock', 'unix:///run/docker.sock'
     }
-    if ($endpoint -cnotin $allowed) { Stop-Runner 'The effective Docker endpoint must be a supported local socket.' }
-    return $endpoint
+    if ($endpoint -cnotin $allowed) { return New-RunnerFailure 'The effective Docker endpoint must be a supported local socket.' }
+    return @{ Endpoint = $endpoint }
 }
 
 function Get-OwnedContainer([string]$Reference) {
@@ -717,41 +728,44 @@ function Get-OwnedContainer([string]$Reference) {
         '{{json .HostConfig.Privileged}}', '{{json .Mounts}}', '{{json .NetworkSettings.Ports}}') -join ',') + ']'
     $inspect = Invoke-Docker -Arguments @('inspect', '--type', 'container', '--format', $format, $Reference) `
         -Operation 'Disposable container inspection'
+    if ($inspect.Failure) { return $inspect }
     if ($inspect.ExitCode -ne 0) { return $null }
     $details = ConvertFrom-Json -InputObject ('{"fields":' + $inspect.Output + '}')
     $id, $name, $labels, $tmpfs, $privileged, $mounts, $ports = $details.fields
     if ($id -cnotmatch '^[a-f0-9]{64}$' -or ($Reference -cne $containerName -and $id -cne $Reference) -or
         $name -cne "/$containerName" -or $labels.'org.securitylab.team21.pg-run' -cne $runId) {
-        Stop-Runner "Container ownership verification failed for $Reference."
+        return New-RunnerFailure "Container ownership verification failed for $Reference."
     }
     return @{ Id = $id; Tmpfs = $tmpfs; Privileged = $privileged; Mounts = $mounts; Ports = $ports }
 }
 
 function Get-OwnedPort {
     $owned = Get-OwnedContainer $containerId
-    if (-not $owned) { Stop-Runner "Could not inspect the disposable container $containerId." }
+    if ($owned.Failure) { return $owned }
+    if (-not $owned) { return New-RunnerFailure "Could not inspect the disposable container $containerId." }
     if ($owned.Privileged -ne $false -or -not $owned.Tmpfs.PSObject.Properties['/var/lib/postgresql/data'] -or
         @($owned.Mounts | Where-Object { $_ -and $_.Type -ne 'tmpfs' }).Count -ne 0) {
-        Stop-Runner "Unexpected storage or privileges on container $containerId."
+        return New-RunnerFailure "Unexpected storage or privileges on container $containerId."
     }
     $bindings = @($owned.Ports.'5432/tcp')
     if (@($owned.Ports.PSObject.Properties).Count -ne 1 -or $bindings.Count -ne 1 -or
         $bindings[0].HostIp -cne '127.0.0.1' -or $bindings[0].HostPort -notmatch '^[0-9]{1,5}$' -or
         [int]$bindings[0].HostPort -lt 1 -or [int]$bindings[0].HostPort -gt 65535) {
-        Stop-Runner "Expected one IPv4 loopback PostgreSQL binding on container $containerId."
+        return New-RunnerFailure "Expected one IPv4 loopback PostgreSQL binding on container $containerId."
     }
-    return [int]$bindings[0].HostPort
+    return @{ Port = [int]$bindings[0].HostPort }
 }
 
 function Remove-OwnedContainer {
     $reference = if ($containerId) { $containerId } else { $containerName }
     try {
         $owned = Get-OwnedContainer $reference
+        if ($owned.Failure) { return $owned }
         if ($owned) {
             $remove = Invoke-Docker -Arguments @('rm', '--force', '--volumes', $owned.Id) -Operation 'Disposable container removal'
+            if ($remove.Failure) { return $remove }
             if ($remove.ExitCode -eq 0) {
-                Write-Output "Removed disposable container $($owned.Id)."
-                return
+                return @{ Message = "Removed disposable container $($owned.Id)." }
             }
             $reference = $owned.Id
         }
@@ -759,17 +773,17 @@ function Remove-OwnedContainer {
         $filter = if ($containerId) { "id=$containerId" } else { "name=^/$containerName$" }
         $remaining = Invoke-Docker -Arguments @('ps', '--all', '--no-trunc', '--filter', $filter,
             '--format', '{{.ID}}') -Operation 'Disposable container cleanup check'
+        if ($remaining.Failure) { return $remaining }
         if ($remaining.ExitCode -eq 0 -and -not $remaining.Output) {
-            Write-Output "No disposable container remains for $reference."
-            return
+            return @{ Message = "No disposable container remains for $reference." }
         }
         if ($remaining.ExitCode -eq 0 -and $remaining.Output -cmatch '^[a-f0-9]{64}$') {
             $reference = $remaining.Output
         }
     } catch {
-        Stop-Runner "Cleanup could not verify or remove container $reference (ownership label $runId)."
+        return New-RunnerFailure "Cleanup could not verify or remove container $reference (ownership label $runId)."
     }
-    Stop-Runner "Cleanup could not verify or remove container $reference (ownership label $runId)."
+    return New-RunnerFailure "Cleanup could not verify or remove container $reference (ownership label $runId)."
 }
 
 function New-TestDatabase($Definition, [string]$Password) {
@@ -783,7 +797,8 @@ REVOKE CONNECT ON DATABASE $name FROM PUBLIC;
 "@
     $psql = @('exec', '-i', $containerId, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'team21_bootstrap', '-d', 'postgres')
     $provision = Invoke-Docker -Arguments $psql -InputText $sql -Operation "$name provisioning"
-    Assert-Exit $provision "$name provisioning"
+    $failure = Get-ChildFailure $provision "$name provisioning"
+    if ($failure) { return New-RunnerFailure $failure }
 
     $check = @"
 SELECT current_database() = '$name' AND current_user = '$role' AND
@@ -795,36 +810,38 @@ WHERE r.rolname = current_user;
     $verify = Invoke-Docker -Arguments @('exec', '-i', '--env', 'PGPASSWORD', $containerId, 'psql', '-XAt',
         '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-U', $role, '-d', $name) -InputText $check `
         -Environment @{ PGPASSWORD = $Password } -Operation "$name role and ownership verification"
-    Assert-Exit $verify "$name role and ownership verification"
-    if ($verify.Output -cne 't') { Stop-Runner "Unexpected role privileges or database ownership for $name." }
-    Write-Output "Verified $name and $role (owner, NOSUPERUSER, NOCREATEDB, NOCREATEROLE)."
+    $failure = Get-ChildFailure $verify "$name role and ownership verification"
+    if ($failure) { return New-RunnerFailure $failure }
+    if ($verify.Output -cne 't') { return New-RunnerFailure "Unexpected role privileges or database ownership for $name." }
+    return @{ Message = "Verified $name and $role (owner, NOSUPERUSER, NOCREATEDB, NOCREATEROLE)." }
 }
 
-function Assert-NoHostSettings {
+function Get-HostSettingsFailure {
     # Default or Testing JSON could silently configure another module's database during host startup.
     $roots = @($repository, (Split-Path $project), (Split-Path $assembly),
         (Join-Path $repository 'backend'), (Join-Path $repository 'backend/Platform.Api'))
     foreach ($root in $roots) {
         foreach ($file in 'appsettings.json', 'appsettings.Testing.json') {
             if (Test-Path -LiteralPath (Join-Path $root $file)) {
-                Stop-Runner "Unexpected $file in a host startup directory. Verify its isolation before running PostgreSQL tests."
+                return "Unexpected $file in a host startup directory. Verify its isolation before running PostgreSQL tests."
             }
         }
     }
 }
 
-function Assert-PostgresInventory {
+function Get-PostgresInventory {
     $list = Invoke-Child -Executable $dotnet -Arguments ($testArguments + @('--list-tests', '--filter', 'TestCategory=PostgreSql')) `
         -Operation 'PostgreSQL test discovery' -TimeoutSeconds 60 -IsolatedEnvironment -Environment $testEnvironment
-    Assert-Exit $list 'PostgreSQL test discovery'
+    $failure = Get-ChildFailure $list 'PostgreSQL test discovery'
+    if ($failure) { return New-RunnerFailure $failure }
     $sections = $list.Output -split '(?m)^The following Tests are available:\s*$', 2
     $expected = @($profiles.Values | ForEach-Object { $_.Cases })
     if ($sections.Count -ne 2 -or
         (Compare-Object -ReferenceObject $expected `
             -DifferenceObject @($sections[-1].Trim() -split '\r?\n' | ForEach-Object { $_.Trim() }) -CaseSensitive)) {
-        Stop-Runner 'The PostgreSQL test inventory differs from the approved Course and Identity cases.'
+        return New-RunnerFailure 'The PostgreSQL test inventory differs from the approved Course and Identity cases.'
     }
-    Write-Output "Discovered the $($expected.Count) mandatory PostgreSQL cases."
+    return @{ Message = "Discovered the $($expected.Count) mandatory PostgreSQL cases." }
 }
 
 function Read-PassingResults([string]$Path, $Definition) {
@@ -840,7 +857,7 @@ function Read-PassingResults([string]$Path, $Definition) {
             $reader.Dispose()
         }
     } catch {
-        Stop-Runner "Missing or invalid TRX for $($Definition.Fixture)."
+        return New-RunnerFailure "Missing or invalid TRX for $($Definition.Fixture)."
     }
     $ns = [Xml.XmlNamespaceManager]::new($report.NameTable)
     $ns.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
@@ -853,9 +870,10 @@ function Read-PassingResults([string]$Path, $Definition) {
         $counters.executed -ne "$count" -or $counters.passed -ne "$count" -or
         $counters.failed -ne '0' -or $counters.notExecuted -ne '0' -or
         $results.Count -ne $count -or $definitions.Count -ne $count) {
-        Stop-Runner "TRX does not show exactly $count passing cases for $($Definition.Fixture)."
+        return New-RunnerFailure "TRX does not show exactly $count passing cases for $($Definition.Fixture)."
     }
     $seen = @()
+    $entries = @()
     foreach ($result in $results) {
         $name = $result.GetAttribute('testName')
         $testId = $result.GetAttribute('testId')
@@ -868,11 +886,12 @@ function Read-PassingResults([string]$Path, $Definition) {
             $test[0].TestMethod.className -cne $Definition.Fixture -or $test[0].TestMethod.name -cne $name -or
             $test[0].Execution.id -cne $executionId -or $testId -cnotmatch $guidPattern -or
             $executionId -cnotmatch $guidPattern) {
-            Stop-Runner "TRX case identity or outcome is unexpected for $($Definition.Fixture)."
+            return New-RunnerFailure "TRX case identity or outcome is unexpected for $($Definition.Fixture)."
         }
         $seen += $name
-        @{ Name = $name; TestId = $testId; ExecutionId = $executionId }
+        $entries += @{ Name = $name; TestId = $testId; ExecutionId = $executionId }
     }
+    return @{ Entries = $entries }
 }
 
 function Save-PassingResults([string]$Path, $Definition, $Entries) {
@@ -919,27 +938,38 @@ $stage = 'Configuration'
 
 try {
     if (-not ($windowsHost -or ($PSVersionTable.PSEdition -eq 'Core' -and $IsLinux))) {
-        Stop-Runner 'This runner requires Windows or Linux process containment.'
+        [Console]::Error.WriteLine('This runner requires Windows or Linux process containment.')
+        exit 1
     }
     if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion -lt [version]'7.4') {
-        Stop-Runner 'Use Windows PowerShell 5.1 or PowerShell 7.4+.'
+        [Console]::Error.WriteLine('Use Windows PowerShell 5.1 or PowerShell 7.4+.')
+        exit 1
     }
     if (-not $windowsHost) {
         foreach ($path in '/usr/bin/setsid','/bin/sh','/usr/bin/base64','/proc/self/stat') {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                Stop-Runner "Linux process containment requires $path."
+                [Console]::Error.WriteLine("Linux process containment requires $path.")
+                exit 1
             }
         }
         # Prove the startup handshake, group cleanup and readable /proc before invoking Docker or .NET.
         $probe = Invoke-Child -Executable '/bin/sh' -Arguments @('-c','exit 0') -Operation 'Linux containment preflight' -TimeoutSeconds 10
-        Assert-Exit $probe 'Linux containment preflight'
+        $failure = Get-ChildFailure $probe 'Linux containment preflight'
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
     }
-    $dotnet = (Get-Command -Name $DotnetPath -CommandType Application -TotalCount 1).Source
-    $docker = (Get-Command -Name docker -CommandType Application -TotalCount 1).Source
-    $dockerEndpoint = Resolve-LocalDocker
+    $dotnet = (Get-Command -Name $DotnetPath -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
+    $docker = (Get-Command -Name docker -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
+    if (-not $dotnet -or -not $docker) {
+        [Console]::Error.WriteLine('The .NET and Docker executables must be available.')
+        exit 1
+    }
+    $endpoint = Resolve-LocalDocker
+    if ($endpoint.Failure) { [Console]::Error.WriteLine($endpoint.Failure); exit 1 }
+    $dockerEndpoint = $endpoint.Endpoint
     $engine = Invoke-Docker -Arguments @('version', '--format', '{{.Server.Os}}') -Operation 'Local Docker engine check'
-    Assert-Exit $engine 'Local Docker engine check'
-    if ($engine.Output -cne 'linux') { Stop-Runner 'The Docker engine must run Linux containers.' }
+    $failure = Get-ChildFailure $engine 'Local Docker engine check'
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+    if ($engine.Output -cne 'linux') { [Console]::Error.WriteLine('The Docker engine must run Linux containers.'); exit 1 }
 
     $testEnvironment = @{
         DOTNET_ENVIRONMENT = 'Testing'
@@ -953,24 +983,30 @@ try {
     }
     $sdk = Invoke-Child -Executable $dotnet -Arguments @('--version') -Operation '.NET SDK check' `
         -IsolatedEnvironment -Environment $testEnvironment
-    Assert-Exit $sdk '.NET SDK check'
-    if ($sdk.Output -cnotmatch '^10\.0\.\d+$') { Stop-Runner 'A stable .NET 10 SDK is required.' }
+    $failure = Get-ChildFailure $sdk '.NET SDK check'
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+    if ($sdk.Output -cnotmatch '^10\.0\.\d+$') { [Console]::Error.WriteLine('A stable .NET 10 SDK is required.'); exit 1 }
     Write-Output "Verified local Linux Docker engine and .NET SDK $($sdk.Output)."
 
     if (-not $NoBuild) {
         $stage = 'Release build'
         $build = Invoke-Child -Executable $dotnet -Arguments @('build', $project, '--configuration', 'Release',
             '--nologo', '--disable-build-servers') -Operation $stage -TimeoutSeconds 600 -Environment $testEnvironment
-        Assert-Exit $build $stage
+        $failure = Get-ChildFailure $build $stage
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
         Write-Output 'Release build exited with code 0.'
     }
     if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
-        Stop-Runner 'Release test artifacts are missing. Build successfully before using -NoBuild.'
+        [Console]::Error.WriteLine('Release test artifacts are missing. Build successfully before using -NoBuild.')
+        exit 1
     }
     $stage = 'PostgreSQL discovery and host configuration'
-    Assert-NoHostSettings
+    $failure = Get-HostSettingsFailure
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
     $testArguments = @('test', $project, '--configuration', 'Release', '--no-build', '--no-restore', '--nologo')
-    Assert-PostgresInventory
+    $inventory = Get-PostgresInventory
+    if ($inventory.Failure) { [Console]::Error.WriteLine($inventory.Failure); exit 1 }
+    Write-Output $inventory.Message
 
     $stage = 'Results directory creation'
     $temp = if ($windowsHost) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp' } else { '/tmp' }
@@ -1002,28 +1038,45 @@ try {
         '--env', 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust',
         '--env', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', 'postgres:17-alpine') `
         -Environment @{ POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N') } -Operation $stage -TimeoutSeconds 180
-    Assert-Exit $create $stage
-    if ($create.Output -cnotmatch '^[a-f0-9]{64}$') { Stop-Runner 'Docker did not return a full container ID.' }
+    $failure = Get-ChildFailure $create $stage
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+    if ($create.Output -cnotmatch '^[a-f0-9]{64}$') {
+        [Console]::Error.WriteLine('Docker did not return a full container ID.')
+        exit 1
+    }
     $containerId = $create.Output
     Write-Output "Created disposable container $containerId."
-    if (-not (Get-OwnedContainer $containerId)) { Stop-Runner "Could not verify created container $containerId." }
+    $owned = Get-OwnedContainer $containerId
+    if ($owned.Failure) { [Console]::Error.WriteLine($owned.Failure); exit 1 }
+    if (-not $owned) { [Console]::Error.WriteLine("Could not verify created container $containerId."); exit 1 }
 
     $stage = 'Disposable container startup'
     $start = Invoke-Docker -Arguments @('start', $containerId) -Operation $stage -TimeoutSeconds 30
-    Assert-Exit $start $stage
-    $port = Get-OwnedPort
+    $failure = Get-ChildFailure $start $stage
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+    $binding = Get-OwnedPort
+    if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
+    $port = $binding.Port
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         $readiness = Invoke-Docker -Arguments @('exec', $containerId, 'pg_isready', '-h', '127.0.0.1',
             '-t', '2', '-U', 'team21_bootstrap', '-d', 'postgres') -Operation 'PostgreSQL readiness' -TimeoutSeconds 5
+        if ($readiness.Failure) { [Console]::Error.WriteLine($readiness.Failure); exit 1 }
         if ($readiness.ExitCode -eq 0) { break }
-        if ($deadline.Elapsed.TotalSeconds -ge 60) { Stop-Runner 'Disposable PostgreSQL did not become ready within 60 seconds.' }
+        if ($deadline.Elapsed.TotalSeconds -ge 60) {
+            [Console]::Error.WriteLine('Disposable PostgreSQL did not become ready within 60 seconds.')
+            exit 1
+        }
         Start-Sleep -Milliseconds 500
     } while ($true)
     $version = Invoke-Docker -Arguments @('exec', $containerId, 'psql', '-XAt', '-U', 'team21_bootstrap',
         '-d', 'postgres', '-c', 'SHOW server_version_num') -Operation 'PostgreSQL version check'
-    Assert-Exit $version 'PostgreSQL version check'
-    if ($version.Output -cnotmatch '^17\d{4}$') { Stop-Runner 'The disposable server must be PostgreSQL 17.' }
+    $failure = Get-ChildFailure $version 'PostgreSQL version check'
+    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+    if ($version.Output -cnotmatch '^17\d{4}$') {
+        [Console]::Error.WriteLine('The disposable server must be PostgreSQL 17.')
+        exit 1
+    }
     Write-Output "Verified PostgreSQL $($version.Output) at 127.0.0.1:$port."
 
     $selected = if ($Profile -eq 'All') { $profiles.Keys } else { $Profile }
@@ -1031,12 +1084,19 @@ try {
     foreach ($key in $selected) {
         $stage = "$key database provisioning"
         $passwords[$key] = [Guid]::NewGuid().ToString('N')
-        New-TestDatabase $profiles[$key] $passwords[$key]
+        $database = New-TestDatabase $profiles[$key] $passwords[$key]
+        if ($database.Failure) { [Console]::Error.WriteLine($database.Failure); exit 1 }
+        Write-Output $database.Message
     }
     foreach ($key in $selected) {
         $stage = "$key PostgreSQL test process"
         $definition = $profiles[$key]
-        if ((Get-OwnedPort) -ne $port) { Stop-Runner "Docker port ownership changed before $key tests." }
+        $binding = Get-OwnedPort
+        if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
+        if ($binding.Port -ne $port) {
+            [Console]::Error.WriteLine("Docker port ownership changed before $key tests.")
+            exit 1
+        }
         $name = $definition.Database
         $connection = [Data.Common.DbConnectionStringBuilder]::new()
         $connection['Host'] = '127.0.0.1'
@@ -1052,21 +1112,30 @@ try {
             "TestCategory=PostgreSql&FullyQualifiedName~$fixture", '--results-directory', $rawResults,
             '--logger', "trx;LogFileName=$key.trx")) -Operation $stage -TimeoutSeconds $TestTimeoutSeconds `
             -IsolatedEnvironment -Environment $environment
-        Assert-Exit $test $stage
-        $entries = @(Read-PassingResults $rawTrx $definition)
+        $failure = Get-ChildFailure $test $stage
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+        $report = Read-PassingResults $rawTrx $definition
+        if ($report.Failure) { [Console]::Error.WriteLine($report.Failure); exit 1 }
+        $entries = $report.Entries
         Save-PassingResults (Join-Path $results "$key.trx") $definition $entries
         foreach ($entry in $entries) { Write-Output "$key passed $($entry.Name)." }
         Write-Output "$key test process exited with code 0. Sanitized TRX: $results/$key.trx"
     }
     $exitCode = 0
 } catch {
-    Write-RunnerFailure $_ $stage
+    Write-RunnerFailure $stage
 } finally {
     if ($creationAttempted) {
         try {
-            Remove-OwnedContainer
+            $cleanup = Remove-OwnedContainer
+            if ($cleanup.Failure) {
+                [Console]::Error.WriteLine($cleanup.Failure)
+                $exitCode = 1
+            } else {
+                Write-Output $cleanup.Message
+            }
         } catch {
-            Write-RunnerFailure $_ 'Disposable Docker cleanup'
+            Write-RunnerFailure 'Disposable Docker cleanup'
             $exitCode = 1
         }
     }
@@ -1074,9 +1143,11 @@ try {
         try {
             $directory = Get-Item -LiteralPath $rawResults
             if ($directory.FullName -cne $rawResults -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                Stop-Runner 'Private scratch directory identity changed.'
+                [Console]::Error.WriteLine("Could not remove private scratch directory $rawResults because its identity changed.")
+                $exitCode = 1
+            } else {
+                [IO.Directory]::Delete($rawResults, $true)
             }
-            [IO.Directory]::Delete($rawResults, $true)
         } catch {
             [Console]::Error.WriteLine("Could not remove private scratch directory $rawResults.")
             $exitCode = 1
