@@ -18,8 +18,7 @@ internal sealed class PostgresAuditEventStore(AuditDbContext context) : IAuditEv
     {
         try { return await operation(); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (System.Data.Common.DbException) { return unavailable; }
-        catch (InvalidOperationException) { return unavailable; }
+        catch (Exception) { return unavailable; }
     }
 
     private async Task<AuditAppendStatus> AppendCoreAsync(

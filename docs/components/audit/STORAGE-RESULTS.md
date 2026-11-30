@@ -9,7 +9,10 @@ contracts, event types, schema version, migrations and runtime permissions are u
 - Read returns `Found`, `NotFound` or `Unavailable`. A damaged row is never treated as
   missing. Row mapping returns `AuditEventResult`, without carrying rejected data in a failure.
 - Mapping rejects malformed/non-object JSON, non-string or null detail values, incomplete
-  resources, invalid domain/catalog data and unsupported schema versions.
+  resources and invalid domain data (including nonpositive schema versions).
+  Reading does not reapply the current catalog or require the current schema version:
+  structurally valid historical event types, detail keys and positive schema versions
+  remain readable. Current catalog/schema checks apply only to new appends.
 - A duplicate ID is `AlreadyPresent` only when the stored record was successfully mapped
   and has the same content. Different valid content is `Conflict`; a damaged stored record
   is `Unavailable`. Existing data is never repaired or overwritten during a retry.
@@ -22,7 +25,7 @@ An unavailable result is not proof that an insert did not happen; retries retain
 ## Verification
 
 `AuditPersistenceMappingTests` covers damaged rows without a database.
-`AuditStoreFailureTests` covers an unreachable database, invalid input and cancellation.
+`AuditStoreFailureTests` covers an unreachable database, malformed/missing-host connection strings, invalid input and cancellation.
 `PostgresAuditEventStoreTests` covers real PostgreSQL retries, conflicts, concurrent inserts,
 rollback, catalog round trips and damaged rows. The damaged-row tests also require the real
 transactional writer to return `Unavailable` and preserve the original row.
@@ -48,3 +51,26 @@ Local Audit TRX: `TestResults/audit-s09-03075527686d4f2bbef74e616a8d62ec`
 
 IDN-03 regression verification on the same base: 41 passed, 0 failed, 0 skipped.
 TRX: `TestResults/storage336-after269-identity` (ignored).
+
+## Logging responsibility
+
+The internal store returns a result and does not emit an alarm itself. The producer or
+host adapter has the action and correlation context and must inspect that result.
+For Access denials, `CentralAccessAuditWriter` reports failure through `AccessAuditLog`
+and `AccessAuditEventIds.Lost` (6102). Identity's `IdentityAuditProducer` logs failed
+writes with the event type, status and correlation; `ChangeAccountStatus` logs a failed
+mandatory write and rolls back. These existing logs are not a claim of a configured
+monitoring/notification service. New producers must handle failures explicitly.
+
+## Review follow-up, 2026-12-01
+
+Configuration failures now use the same exception-to-result boundary as the writer,
+with caller cancellation propagated first. Added malformed/missing-host connection-string
+tests. Historical row mapping validates structure and domain invariants, without
+revalidating against today's catalog. PostgreSQL tests preserve historical fields and
+require Conflict, not Unavailable, when a different current event reuses their ID.
+
+After these changes: Release solution build passed (0 errors, 15 existing warnings).
+The isolated Audit PostgreSQL run passed 515 tests, 0 failed and 0 skipped, including T13.
+Evidence: `TestResults/audit-s09-3539160592994508953f71ad116fbbc4` (ignored).
+The full solution test suite was not rerun; published CI remains required.

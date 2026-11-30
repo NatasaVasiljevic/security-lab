@@ -226,8 +226,6 @@ public sealed class PostgresAuditEventStoreTests
     }
 
     [TestCase("DetailsJson", "{\"newStatus\":42}")]
-    [TestCase("SchemaVersion", 2)]
-    [TestCase("EventType", "unknown.event")]
     public async Task Retry_DamagedStoredRow_ReturnsUnavailableAndPreservesRow(string property, object value)
     {
         var record = NewEvent();
@@ -258,6 +256,33 @@ public sealed class PostgresAuditEventStoreTests
         else
             Assert.That(typeof(AuditEventRow).GetProperty(property)!.GetValue(preserved), Is.EqualTo(value));
         Assert.That(await context.Events.CountAsync(item => item.Id == record.Id), Is.EqualTo(1));
+    }
+    [TestCase("SchemaVersion", 2)]
+    [TestCase("EventType", "legacy.event")]
+    [TestCase("DetailsJson", "{\"legacyField\":\"legacy-value\"}")]
+    public async Task Retry_StructurallyValidRowOutsideCurrentCatalog_ReturnsConflictAndPreservesHistory(string property, object value)
+    {
+        var incoming = NewEvent();
+        var row = AuditEventRow.FromDomain(incoming);
+        typeof(AuditEventRow).GetProperty(property)!.SetValue(row, value);
+        var expected = row.ToDomain().StoredEvent();
+        await using (var seed = OpenContext())
+        {
+            seed.Events.Add(row);
+            await seed.SaveChangesAsync();
+        }
+        await using var context = OpenContext();
+        var store = new PostgresAuditEventStore(context);
+
+        var before = (await store.FindAsync(incoming.Id)) as AuditEventReadResult.Found;
+        Assert.That(before, Is.Not.Null);
+        Assert.That(before!.Event.HasSameContentAs(expected), Is.True);
+        Assert.That(await store.AppendAsync(incoming), Is.EqualTo(AuditAppendStatus.Conflict));
+        var after = (await store.FindAsync(incoming.Id)) as AuditEventReadResult.Found;
+        Assert.That(after, Is.Not.Null);
+        Assert.That(after!.Event.HasSameContentAs(expected), Is.True);
+        Assert.That(after.Event.OccurredAt, Is.EqualTo(expected.OccurredAt));
+        Assert.That(await context.Events.CountAsync(item => item.Id == incoming.Id), Is.EqualTo(1));
     }
     private AuditDbContext OpenContext() => new(options);
     private static AuditEvent NewEvent() => AuditEventExamples.ValidEvent(Guid.NewGuid(), OccurredAt, StatusChange(), UserContext);

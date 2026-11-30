@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Domain;
 
@@ -62,14 +61,7 @@ internal sealed class AuditEventRow
         var resource = ResourceType is null ? null : new AuditResourceRef(ResourceType, ResourceId!);
         var draft = new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id);
         var context = new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId);
-        var creation = AuditEvent.Create(Id, OccurredAt, draft, context, SchemaVersion);
-        if (creation is AuditEventResult.Failure) return creation;
-        var rejection = new AuditDraftValidator().Validate(draft, context);
-        if (rejection != AuditRejectionCode.None)
-            return new AuditEventResult.Failure(rejection);
-        if (SchemaVersion != AuditEventCatalog.SchemaVersion)
-            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
-
-        return creation;
+        // Rehydrate history structurally; current catalog rules apply only to new appends.
+        return AuditEvent.Create(Id, OccurredAt, draft, context, SchemaVersion);
     }
 }
