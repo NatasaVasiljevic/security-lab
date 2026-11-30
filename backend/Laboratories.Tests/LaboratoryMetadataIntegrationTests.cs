@@ -51,9 +51,7 @@ public sealed class LaboratoryMetadataIntegrationTests
             services.AddSingleton<ILaboratoryMetadataRepository>(repository);
         });
         using var client = factory.CreateClient();
-        MetadataTestData.ConfigureAccess(
-            factory.Services.GetRequiredService<InMemoryMembershipReader>(),
-            factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>());
+        MetadataTestData.ConfigureAccess(factory.Services.GetRequiredService<InMemoryMembershipReader>(), factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>(), factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
         await factory.Services.GetRequiredService<ILaboratoryRepository>().AddAsync(
             Laboratory.Rehydrate(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
                 "Concurrent metadata", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
