@@ -48,7 +48,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 
 - No CSRF token (US-15) yet. Per-account lockout (IDN-05) is in `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md).
 - No MFA: every successful login is `Active` until an MFA policy (IDN-06, US-12) exists.
-- No registration (IDN-01): accounts exist only through seeding or direct database work.
+- Account registration (IDN-01): administrators create accounts through `POST /api/admin/accounts` in the same `identity.accounts` table used by login. Public registration is not available.
 - The login does not revoke a session that was sent with the request.
 - `SessionCheckMiddleware` (US-06) validates the session, but `IIdentityContext` is still the stub.
 - The DFD said "ASP.NET Core Identity" for the hash check. This implementation uses BCrypt (`BCrypt.Net-Next`) directly, as decided by the team member working on US-04. Confirm with the team (US-12 ADR).

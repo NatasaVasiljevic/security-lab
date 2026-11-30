@@ -22,7 +22,7 @@ public sealed class AccountRegistrationService(PlatformIdentityDbContext db, IPa
         ArgumentNullException.ThrowIfNull(command);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var email = (command.Email ?? string.Empty).Trim().ToLowerInvariant();
+        var email = CredentialVerifier.NormalizeEmail(command.Email ?? string.Empty);
         if (!IsValidEmail(email))
             return RegisterAccountResult.Invalid("Email adresa nije validna.");
 

@@ -44,7 +44,6 @@ flowchart LR
     D1[("D1 identity.accounts: email, status, role, password_hash, failed_login_count, lockout_end")]
     D2[("D2 identity.sessions: token_hash, auth_level, expiry, revoked_at")]
     D3[("D3 Audit log - login/logout via IAuditWriter (application log); IDN-03 via audit.audit_events")]
-    D5[("D5 identity.AspNetUsers - IDN-01 registration, not shared with D1")]
   end
 
   E1 <-->|"F1 email, password / session cookie or generic error"| P1
@@ -75,7 +74,7 @@ flowchart LR
   OM <-->|"F19 lock account, write status, revoke sessions, write Audit record - one transaction"| D1
   OM -->|"F19 revoke all sessions"| D2
   OM -->|"F19 account.status.changed"| D3
-  OM -->|"F20 create account"| D5
+  OM -->|"F20 create account"| D1
 
   classDef planned stroke-dasharray: 5 3,fill:#f5f5f5,color:#000;
   classDef stub fill:#fff3cd,color:#000;
@@ -84,7 +83,7 @@ flowchart LR
   class P2,P5 planned;
   class P1,P3,P4,P6,D1,D2 implemented;
   class D3 stub;
-  class OM,D5 neighbour;
+  class OM neighbour;
 ```
 
 Legend: circle = process, rectangle = external actor or module, cylinder = data store, double-headed arrow = request and response of one named flow, dotted line = out-of-band channel or planned flow. Dashed grey = planned, not implemented yet. Yellow = working but temporary (audit goes to the application log). Green = implemented. Blue-grey = owned by another module, shown because it touches our data or contracts.
@@ -121,8 +120,7 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | D2 | `identity.sessions` (entity `Session`) | `id`, `user_id` (FK to D1, cascade), `token_hash` (SHA-256, unique, never the token), `session_handle` (public, unique), `auth_level` (`MfaPending` or `Active`), `created_at`, `expires_at`, `last_activity_at`, `revoked_at` (concurrency token) | implemented (migration `AddSessions`), accessed through `ISessionStore` and `SessionManager` |
 | D3 | Audit log | actor, action, target, time, outcome, correlation ID, detail | Login and logout: `LoggerAuditWriter` writes to the application log. IDN-03 status changes: `audit.audit_events` through `ITransactionalAuditWriter`, in the same transaction as D1 and D2 |
 | D4 | (removed) | `InMemoryAccountRepository` no longer exists | IDN-03 writes to D1 |
-| D5 | `identity.AspNetUsers` (`AccountDbContext`, ASP.NET Core Identity) | accounts created by IDN-01 registration | implemented by IDN-01, **not the same data as D1**, not migrated on startup |
-
+| F20 | E3 -> D1 | IDN-01 creates an account for the administrator-only endpoint | `POST /api/admin/accounts`, `IAccountRegistration` | `identity.accounts` | implemented by IDN-01. Stores normalized email, BCrypt password hash, status `Active` and role `Student`. |
 ## Data flows
 
 | Flow | Direction | Data | Endpoint or contract | Store / table | Status |
@@ -203,7 +201,7 @@ The phone (E2) is outside all boundaries. The TOTP secret would leave the server
 
 These are the places where the code and the intended single data model differ. They matter for the diagram because several stores hold account data:
 
-- **Two account stores.** Login, the seeder and the IDN-03 status change use D1 (`identity.accounts`); IDN-01 registration uses D5 (`identity.AspNetUsers`). An account created through `POST /api/admin/accounts` cannot log in. Resolved when registration uses D1 (ADM-02). An account blocked through `PUT /api/admin/accounts/{id}/status` can no longer log in and its sessions are revoked.
+
 - **Administrator check is a stub.** `ConfigAdminDirectory` reads `Stub:AdminIds` from configuration. The `role` column in D1 is not used for authorization yet.
 - **`POST /api/admin/accounts` resolves the caller from `Identity:DevSubjectId`** (`DevelopmentSubjectResolver`), not from the session. Outside Development the caller is always unauthenticated.
 - **Login and logout audit goes to the application log** (D3), not to a store owned by AUD. IDN-03 already writes to `audit.audit_events`.
@@ -226,7 +224,7 @@ Present in the repository now:
 
 Planned (this DFD describes them, but the code does not exist yet): P2 MFA verify, P5 MFA enroll, `IMfaPolicy`, MFA columns in D1, CSRF token, endpoints for revoke one and list sessions.
 
-Open decisions that can change this diagram (to confirm with the assistant): which groups have mandatory MFA, physical names of the MFA columns, exact MFA endpoint names, when D5 is merged into D1.
+Open decisions that can change this diagram (to confirm with the assistant): which groups have mandatory MFA, physical names of the MFA columns, exact MFA endpoint names, when `AccountDbContext` is removed (IDN-04 still depends on it).
 
 ## Evidence of work
 

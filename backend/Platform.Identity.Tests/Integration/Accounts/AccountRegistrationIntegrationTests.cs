@@ -6,8 +6,8 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
+namespace Platform.Identity.Tests.Integration.Accounts;
 
-namespace Platform.Identity.Tests.Integration;
 
 /// <summary>
 /// IDN-01 against a real PostgreSQL through the real host. The account must land in identity.accounts, the store that
@@ -109,6 +109,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         // Assert
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
         Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
     }
 
     [TestCase("")]
@@ -238,11 +239,8 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         return await service.RegisterAsync(new RegisterAccountCommand(email, password));
     }
 
-    private static async Task<int> CountByEmailAsync(string email)
-    {
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        var normalized = email.Trim().ToLowerInvariant();
-        return await db.Accounts.CountAsync(a => a.Email == normalized);
-    }
+    private static Task<int> CountByEmailAsync(string email)
+{
+    return UserTestData.CountByEmailAsync(Factory, email);
+}
 }

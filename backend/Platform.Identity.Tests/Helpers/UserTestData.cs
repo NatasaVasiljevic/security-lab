@@ -29,7 +29,21 @@ public static class UserTestData
 
         return user;
     }
+    public static async Task<int> CountByEmailAsync(
+    CustomWebApplicationFactory<Program> factory,
+    string email)
+{
+    using var scope = factory.Services.CreateScope();
 
+    var db = scope.ServiceProvider
+        .GetRequiredService<PlatformIdentityDbContext>();
+
+    var normalized = Platform.Identity.Services
+        .CredentialVerifier.NormalizeEmail(email);
+
+    return await db.Accounts.CountAsync(
+        a => a.Email == normalized);
+}
     public static async Task<UserAccount?> GetAsync(
         CustomWebApplicationFactory<Program> factory,
         Guid id,
