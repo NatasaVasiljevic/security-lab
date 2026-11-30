@@ -4,12 +4,12 @@ param()
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or $PSVersionTable.PSEdition -ne 'Desktop') {
-    throw 'This probe requires Windows PowerShell 5.1 to compile its console fixture.'
+    [Console]::Error.WriteLine('This probe requires Windows PowerShell 5.1 to compile its console fixture.')
+    exit 1
 }
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $runner = Join-Path $repository 'scripts/test-team21-postgres.ps1'
 $temp = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) "team21-win-probe-$([Guid]::NewGuid().ToString('N'))"))
-$null = New-Item -ItemType Directory -Path $temp
 $exe = Join-Path $temp 'OwnedChildProbe.exe'
 $source = @'
 using System;
@@ -67,22 +67,31 @@ public class OwnedChildProbe
 }
 '@
 
+function New-ProbeFailure([string]$Message) {
+    return @{ ExitCode = 1; Failure = $Message }
+}
+
 function Get-PinnedProcess([string]$Marker) {
     $path = Join-Path $temp $Marker
-    if (-not (Test-Path -LiteralPath $path)) { return $null }
-    if ((Get-Content -LiteralPath $path -Raw) -notmatch '^(\d+)\|(\d+)$') { throw "Invalid identity marker $Marker" }
-    $id = [int]$Matches[1]
-    $start = [long]$Matches[2]
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $id = 0
+    $start = 0L
+    if ((Get-Content -LiteralPath $path -Raw) -notmatch '^(\d+)\|(\d+)$' -or
+        -not [int]::TryParse($Matches[1], [ref]$id) -or -not [long]::TryParse($Matches[2], [ref]$start) -or $id -lt 1) {
+        return New-ProbeFailure "Invalid identity marker $Marker."
+    }
     $process = Get-Process -Id $id -ErrorAction SilentlyContinue
-    if (-not $process) { return $null }
+    if (-not $process) { return }
+    $pinned = $false
     try {
         $null = $process.Handle
-        if ($process.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $start -and $process.Path -ceq $exe) {
-            return $process
-        }
-    } catch { }
-    $process.Dispose()
-    return $null
+        $pinned = $process.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $start -and $process.Path -ceq $exe
+        if ($pinned) { return @{ Process = $process } }
+    } catch [InvalidOperationException], [ComponentModel.Win32Exception] {
+        # A process that cannot be pinned is never eligible for cleanup.
+    } finally {
+        if (-not $pinned) { $process.Dispose() }
+    }
 }
 
 function New-ProbeStartInfo([string]$Arguments) {
@@ -108,7 +117,7 @@ $entry = {
         TimeoutSeconds = $Timeout; IsolatedEnvironment = $true; InputText = $Payload
         Environment = @{ TEAM21_C1_MARKER = 'child-value' }
     }
-    try { Invoke-Child @parameters } catch { @{ Failure = $_.Exception.Message } }
+    try { Invoke-Child @parameters } catch { @{ ExitCode = 1; Failure = 'Controlled process probe infrastructure failed.' } }
 }
 
 function Invoke-Probe {
@@ -123,120 +132,197 @@ function Invoke-Probe {
     $release = $null
     $argument = 'quoted value "and" \ slash\'
     $payload = "input line one$([char]10)input line two"
+    $cleanupFailure = $null
     try {
-        if ($Mode -in 'orphan','tree') {
-            $release = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $releaseName)
-        }
-        $argsForProbe = [string[]]@($Mode, $temp, $Name, $Pipe, $releaseName, $argument)
-        $null = $hostRunspace.AddScript($entry.ToString()).AddArgument($runner).AddArgument($repository).AddArgument($exe)
-        $null = $hostRunspace.AddArgument($argsForProbe).AddArgument($Timeout).AddArgument($(if ($Mode -eq 'success') { $payload } else { '' }))
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $pending = $hostRunspace.BeginInvoke()
-        if ($Descendants.Count -gt 0) {
-            while ($owned.Count -lt $markers.Count -and -not $pending.IsCompleted -and $clock.Elapsed.TotalSeconds -lt 8) {
-                foreach ($marker in $markers) {
-                    if (-not $owned.ContainsKey($marker)) {
-                        $process = Get-PinnedProcess $marker
-                        if ($process) { $owned[$marker] = $process }
+        $outcome = . {
+            if ($Mode -in 'orphan','tree') {
+                $release = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $releaseName)
+            }
+            $argsForProbe = [string[]]@($Mode, $temp, $Name, $Pipe, $releaseName, $argument)
+            $null = $hostRunspace.AddScript($entry.ToString()).AddArgument($runner).AddArgument($repository).AddArgument($exe)
+            $null = $hostRunspace.AddArgument($argsForProbe).AddArgument($Timeout).AddArgument($(if ($Mode -eq 'success') { $payload } else { '' }))
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $pending = $hostRunspace.BeginInvoke()
+            if ($Descendants.Count -gt 0) {
+                while ($owned.Count -lt $markers.Count -and -not $pending.IsCompleted -and $clock.Elapsed.TotalSeconds -lt 8) {
+                    foreach ($marker in $markers) {
+                        if ($owned.ContainsKey($marker)) { continue }
+                        $pin = Get-PinnedProcess $marker
+                        if ($pin.Failure) { return $pin }
+                        if ($pin.Process) { $owned[$marker] = $pin.Process }
                     }
+                    Start-Sleep -Milliseconds 15
                 }
-                Start-Sleep -Milliseconds 15
+                if ($owned.Count -ne $markers.Count) {
+                    $missing = $markers | Where-Object { -not $owned.ContainsKey($_) }
+                    return New-ProbeFailure "$Name could not pin the expected processes: $($missing -join ', ')."
+                }
             }
-            if ($owned.Count -ne $markers.Count) {
-                $missing = $markers | Where-Object { -not $owned.ContainsKey($_) }
-                throw "$Name could not pin the expected processes: $($missing -join ', ')"
+            if ($release) {
+                if ($owned[$Name].WaitForExit(0)) { return New-ProbeFailure "$Name parent exited before the readiness release." }
+                $null = $release.Set()
             }
-        }
-        if ($release) {
-            if ($owned[$Name].WaitForExit(0)) { throw "$Name parent exited before the readiness release." }
-            $null = $release.Set()
-        }
-        if ($Cancel) { $hostRunspace.Stop() }
-        if (-not $pending.AsyncWaitHandle.WaitOne(15000)) { throw "$Name exceeded the verification bound." }
-        $result = @()
-        try { $result = @($hostRunspace.EndInvoke($pending)) }
-        catch [Management.Automation.PipelineStoppedException] { if (-not $Cancel) { throw } }
+            if ($Cancel) { $hostRunspace.Stop() }
+            if (-not $pending.AsyncWaitHandle.WaitOne(15000)) { return New-ProbeFailure "$Name exceeded the verification bound." }
+            $result = @()
+            try { $result = @($hostRunspace.EndInvoke($pending)) }
+            catch [Management.Automation.PipelineStoppedException] {
+                if (-not $Cancel) { return New-ProbeFailure "$Name stopped without a cancellation request." }
+            }
 
-        # Measure the exact pinned handles before any emergency cleanup.
-        $survivors = @($owned.Keys | Where-Object { -not $owned[$_].WaitForExit(0) })
-        "Observed $Name before teardown. owned=$($owned.Count), survivors=$($survivors.Count), controlAlive=$(-not $control.WaitForExit(0)), elapsedMs=$([int]$clock.Elapsed.TotalMilliseconds)"
-        if ($survivors.Count -gt 0 -or $control.WaitForExit(0)) {
-            throw "$Name failed process ownership verification. Active markers $($survivors -join ', '). Result $($result[0].Failure)"
+            # Measure the exact pinned handles before any emergency cleanup.
+            $survivors = @($owned.Keys | Where-Object { -not $owned[$_].WaitForExit(0) })
+            Write-Host "Observed $Name before teardown. owned=$($owned.Count), survivors=$($survivors.Count), controlAlive=$(-not $control.WaitForExit(0)), elapsedMs=$([int]$clock.Elapsed.TotalMilliseconds)"
+            if ($survivors.Count -gt 0 -or $control.WaitForExit(0)) {
+                return New-ProbeFailure "$Name failed process ownership verification. Active markers $($survivors -join ', '). Result $($result[0].Failure)"
+            }
+            if ($release -and $owned[$Name].ExitCode -ne 0) { return New-ProbeFailure "$Name parent did not exit normally after readiness release." }
+            if ($Cancel) {
+                if ($hostRunspace.InvocationStateInfo.State -ne 'Stopped') { return New-ProbeFailure "$Name was not cancelled." }
+            } elseif ($ExpectedFailure) {
+                if ($result.Count -ne 1 -or $result[0].ExitCode -ne 1 -or $result[0].Failure -notlike $ExpectedFailure) {
+                    return New-ProbeFailure "$Name had an unexpected failure result."
+                }
+            } elseif ($result.Count -ne 1 -or $result[0].ExitCode -ne $ExpectedExit -or $result[0].Failure -or
+                ($Mode -eq 'success' -and $result[0].Output -cne "child-value|$argument|$payload")) {
+                return New-ProbeFailure "$Name returned an unexpected exit code or output."
+            }
+            return @{ ExitCode = 0 }
         }
-        if ($release -and $owned[$Name].ExitCode -ne 0) { throw "$Name parent did not exit normally after readiness release." }
-        if ($Cancel) {
-            if ($hostRunspace.InvocationStateInfo.State -ne 'Stopped') { throw "$Name was not cancelled." }
-        } elseif ($ExpectedFailure) {
-            if ($result.Count -ne 1 -or $result[0].Failure -notlike $ExpectedFailure) { throw "$Name had an unexpected failure result." }
-        } elseif ($result.Count -ne 1 -or $result[0].ExitCode -ne $ExpectedExit -or
-            ($Mode -eq 'success' -and $result[0].Output -cne "child-value|$argument|$payload")) {
-            throw "$Name returned an unexpected exit code or output."
-        }
-        "PASS $Name"
     } finally {
-        if ($hostRunspace.InvocationStateInfo.State -eq 'Running') { $hostRunspace.Stop() }
-        $hostRunspace.Dispose()
-        if ($release) { $release.Dispose() }
+        try {
+            if ($hostRunspace.InvocationStateInfo.State -eq 'Running') { $hostRunspace.Stop() }
+        } catch {
+            $cleanupFailure = "Could not stop the runspace for $Name."
+        } finally {
+            $hostRunspace.Dispose()
+            if ($release) { $release.Dispose() }
+        }
         # A readiness failure may have left a valid marker we had not reached yet.
         foreach ($marker in $markers) {
-            if (-not $owned.ContainsKey($marker)) {
-                $process = Get-PinnedProcess $marker
-                if ($process) { $owned[$marker] = $process }
+            if ($owned.ContainsKey($marker)) { continue }
+            try {
+                $pin = Get-PinnedProcess $marker
+                if ($pin.Process) { $owned[$marker] = $pin.Process }
+                if ($pin.Failure) { $cleanupFailure = $pin.Failure }
+            } catch {
+                $cleanupFailure = "Could not verify the process marker $marker during cleanup."
             }
         }
         foreach ($process in $owned.Values) {
             try {
-                if (-not $process.WaitForExit(0)) { $process.Kill(); $null = $process.WaitForExit(5000) }
+                if (-not $process.WaitForExit(0)) {
+                    $process.Kill()
+                    if (-not $process.WaitForExit(5000)) { $cleanupFailure = "$Name fixture did not exit after emergency cleanup." }
+                }
+            } catch {
+                $cleanupFailure = "Could not clean up a pinned fixture process for $Name."
             } finally { $process.Dispose() }
         }
     }
+    if ($cleanupFailure) { return New-ProbeFailure $cleanupFailure }
+    return $outcome
 }
 
 $control = $null
+$ownsTemp = $false
+$exitCode = 1
 $saved = [Environment]::GetEnvironmentVariable('TEAM21_C1_MARKER')
 try {
-    Add-Type -TypeDefinition $source -OutputType ConsoleApplication -OutputAssembly $exe
-    $warmup = & $entry $runner $repository $exe @('success', $temp, 'warmup', 'both', 'unused', 'warmup') 8 ''
-    if ($warmup.ExitCode -ne 0) { throw "Warmup failed. $($warmup.Failure)" }
-    $control = [Diagnostics.Process]::Start((New-ProbeStartInfo "control ""$temp"" control both"))
-    $null = $control.Handle
-    [Environment]::SetEnvironmentVariable('TEAM21_C1_MARKER', 'caller-value')
+    $outcome = . {
+        $null = New-Item -ItemType Directory -Path $temp
+        $ownsTemp = $true
+        Add-Type -TypeDefinition $source -OutputType ConsoleApplication -OutputAssembly $exe
+        $warmup = & $entry $runner $repository $exe @('success', $temp, 'warmup', 'both', 'unused', 'warmup') 8 ''
+        if ($warmup.ExitCode -ne 0 -or $warmup.Failure) { return New-ProbeFailure "Warmup failed. $($warmup.Failure)" }
+        $control = [Diagnostics.Process]::Start((New-ProbeStartInfo "control ""$temp"" control both"))
+        if (-not $control) { return New-ProbeFailure 'Could not start the control fixture.' }
+        $null = $control.Handle
+        [Environment]::SetEnvironmentVariable('TEAM21_C1_MARKER', 'caller-value')
 
-    Invoke-Probe -Name 'success' -Mode success -ExpectedExit 0
-    Invoke-Probe -Name 'nonzero' -Mode nonzero -ExpectedExit 23
-    Invoke-Probe -Name 'orphan-stdout' -Mode orphan -Pipe stdout -Descendants 'child' -ExpectedFailure '*output streams open*'
-    Invoke-Probe -Name 'orphan-stderr' -Mode orphan -Pipe stderr -Descendants 'child' -ExpectedFailure '*output streams open*'
-    Invoke-Probe -Name 'nested-descendants' -Mode tree -Descendants @('child','child-child') -ExpectedFailure '*output streams open*'
-    Invoke-Probe -Name 'direct-timeout' -Mode timeout -Timeout 2 -Descendants 'child' -ExpectedFailure '*timed out after 2 seconds*'
-    Invoke-Probe -Name 'cancellation' -Mode timeout -Descendants 'child' -Cancel
-
-    $job = [Team21.Testing.ContainedProcess]::new()
-    $member = $null
-    try {
-        $job.Start((New-ProbeStartInfo "hold ""$temp"" repeat both"))
-        for ($attempt = 0; -not $member -and $attempt -lt 100; $attempt++) {
-            $member = Get-PinnedProcess 'repeat'
-            if (-not $member) { Start-Sleep -Milliseconds 20 }
+        $cases = @(
+            @{ Name = 'success'; Mode = 'success'; ExpectedExit = 0 }
+            @{ Name = 'nonzero'; Mode = 'nonzero'; ExpectedExit = 23 }
+            @{ Name = 'orphan-stdout'; Mode = 'orphan'; Pipe = 'stdout'; Descendants = 'child'; ExpectedFailure = '*output streams open*' }
+            @{ Name = 'orphan-stderr'; Mode = 'orphan'; Pipe = 'stderr'; Descendants = 'child'; ExpectedFailure = '*output streams open*' }
+            @{ Name = 'nested-descendants'; Mode = 'tree'; Descendants = @('child','child-child'); ExpectedFailure = '*output streams open*' }
+            @{ Name = 'direct-timeout'; Mode = 'timeout'; Timeout = 2; Descendants = 'child'; ExpectedFailure = '*timed out after 2 seconds*' }
+            @{ Name = 'cancellation'; Mode = 'timeout'; Descendants = 'child'; Cancel = $true }
+        )
+        foreach ($case in $cases) {
+            $result = Invoke-Probe @case
+            if ($result.ExitCode -ne 0) { return $result }
+            Write-Host "PASS $($case.Name)"
         }
-        if (-not $member -or -not $job.StopAndVerify() -or -not $job.StopAndVerify() -or
-            -not $member.WaitForExit(0) -or $control.WaitForExit(0)) { throw 'Repeated cleanup failed.' }
-        'PASS repeated cleanup returned verified empty twice'
-    } finally {
-        $job.Dispose()
-        if ($member) { $member.Dispose() }
-    }
 
-    "$($control.Id)|$($control.StartTime.ToUniversalTime().ToFileTimeUtc() - 1)" |
-        Set-Content -NoNewline -LiteralPath (Join-Path $temp 'mismatched-identity')
-    if ((Get-PinnedProcess 'mismatched-identity') -or $control.WaitForExit(0)) { throw 'Mismatched identity was accepted.' }
-    'PASS synthetic PID reuse and ownership mismatch rejected without touching control'
-    if ([Environment]::GetEnvironmentVariable('TEAM21_C1_MARKER') -cne 'caller-value') { throw 'Caller environment changed.' }
-    'PASS caller environment preserved'
+        $job = [Team21.Testing.ContainedProcess]::new()
+        $member = $null
+        try {
+            $job.Start((New-ProbeStartInfo "hold ""$temp"" repeat both"))
+            if (-not $job.Started) { return New-ProbeFailure 'Could not start the repeated cleanup fixture.' }
+            for ($attempt = 0; -not $member -and $attempt -lt 100; $attempt++) {
+                $pin = Get-PinnedProcess 'repeat'
+                if ($pin.Failure) { return $pin }
+                $member = $pin.Process
+                if (-not $member) { Start-Sleep -Milliseconds 20 }
+            }
+            if (-not $member -or -not $job.StopAndVerify() -or -not $job.StopAndVerify() -or
+                -not $member.WaitForExit(0) -or $control.WaitForExit(0)) { return New-ProbeFailure 'Repeated cleanup failed.' }
+            Write-Host 'PASS repeated cleanup returned verified empty twice'
+        } finally {
+            $job.Dispose()
+            if ($member) { $member.Dispose() }
+        }
+
+        "$($control.Id)|$($control.StartTime.ToUniversalTime().ToFileTimeUtc() - 1)" |
+            Set-Content -NoNewline -LiteralPath (Join-Path $temp 'mismatched-identity')
+        $mismatched = Get-PinnedProcess 'mismatched-identity'
+        if ($mismatched.Failure) { return $mismatched }
+        if ($mismatched.Process) {
+            $mismatched.Process.Dispose()
+            return New-ProbeFailure 'Mismatched identity was accepted.'
+        }
+        if ($control.WaitForExit(0)) { return New-ProbeFailure 'The unowned control process did not remain live.' }
+        Write-Host 'PASS synthetic PID reuse and ownership mismatch rejected without touching control'
+        if ([Environment]::GetEnvironmentVariable('TEAM21_C1_MARKER') -cne 'caller-value') {
+            return New-ProbeFailure 'Caller environment changed.'
+        }
+        Write-Host 'PASS caller environment preserved'
+        return @{ ExitCode = 0 }
+    }
+    $exitCode = $outcome.ExitCode
+    if ($outcome.Failure) { [Console]::Error.WriteLine($outcome.Failure) }
+} catch {
+    [Console]::Error.WriteLine('Windows probe infrastructure failed.')
 } finally {
     [Environment]::SetEnvironmentVariable('TEAM21_C1_MARKER', $saved)
     if ($control) {
-        try { if (-not $control.WaitForExit(0)) { $control.Kill(); $null = $control.WaitForExit(5000) } }
-        finally { $control.Dispose() }
+        try {
+            if (-not $control.WaitForExit(0)) {
+                $control.Kill()
+                if (-not $control.WaitForExit(5000)) {
+                    [Console]::Error.WriteLine('The control fixture did not exit during cleanup.')
+                    $exitCode = 1
+                }
+            }
+        } catch {
+            [Console]::Error.WriteLine('Could not clean up the control fixture.')
+            $exitCode = 1
+        } finally { $control.Dispose() }
     }
-    if ((Get-Item -LiteralPath $temp).FullName -ceq $temp) { [IO.Directory]::Delete($temp, $true) }
+    if ($ownsTemp) {
+        try {
+            $directory = Get-Item -LiteralPath $temp
+            if ($directory.FullName -cne $temp -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                [Console]::Error.WriteLine('Probe scratch directory identity changed.')
+                $exitCode = 1
+            } else {
+                [IO.Directory]::Delete($temp, $true)
+            }
+        } catch {
+            [Console]::Error.WriteLine('Could not remove the probe scratch directory.')
+            $exitCode = 1
+        }
+    }
 }
+exit $exitCode

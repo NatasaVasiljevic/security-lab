@@ -3,12 +3,18 @@
 param([string]$RunnerPath = (Join-Path (Split-Path $PSScriptRoot) 'test-team21-postgres.ps1'))
 
 $ErrorActionPreference = 'Stop'
-if (-not $IsLinux) { throw 'This probe requires Linux.' }
-$runner = (Resolve-Path -LiteralPath $RunnerPath).Path
+if (-not $IsLinux) {
+    [Console]::Error.WriteLine('This probe requires Linux.')
+    exit 1
+}
+$runner = (Resolve-Path -LiteralPath $RunnerPath -ErrorAction SilentlyContinue).Path
+if (-not $runner) {
+    [Console]::Error.WriteLine('The probe runner could not be resolved.')
+    exit 1
+}
 $repository = [IO.Path]::GetFullPath((Join-Path (Split-Path $runner) '..'))
 $root = Join-Path '/tmp' "team21-linux-probe-$([Guid]::NewGuid().ToString('N'))"
 $mode = [IO.UnixFileMode]'UserRead, UserWrite, UserExecute'
-$null = [IO.Directory]::CreateDirectory($root, $mode)
 $workload = Join-Path $root 'workload.sh'
 $source = @'
 set -f
@@ -53,20 +59,37 @@ esac
 exit 0
 '@
 
+function New-ProbeFailure([string]$Message) {
+    return @{ ExitCode = 1; Failure = $Message }
+}
+
 function Get-Stamp([int]$Id) {
     try { $stat = [IO.File]::ReadAllText("/proc/$Id/stat") }
-    catch [IO.IOException] { return }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
+    catch [IO.IOException], [UnauthorizedAccessException] {
+        $cause = $_.Exception
+        if ($cause -is [Management.Automation.MethodInvocationException]) { $cause = $cause.InnerException }
+        # .NET preserves the Unix errno. ESRCH (3) means the process exited during the read.
+        if ($cause -is [IO.IOException] -and $cause.HResult -eq 3) { return }
+        return New-ProbeFailure "Could not read the identity of PID $Id."
+    }
     $end = $stat.LastIndexOf(') ')
-    if ($end -lt 0) { throw "Invalid stat record for PID $Id" }
+    if ($end -lt 0) { return New-ProbeFailure "Invalid stat record for PID $Id." }
     $fields = $stat.Substring($end + 2).Split(' ')
+    if ($fields.Count -lt 20 -or $fields[19] -cnotmatch '^\d+$') {
+        return New-ProbeFailure "Invalid stat record for PID $Id."
+    }
     return @{ Start = $fields[19]; State = $fields[0]; Group = $fields[2]; Session = $fields[3] }
 }
 
 function Get-Survivors($Tracked) {
+    $ids = @()
     foreach ($member in $Tracked.Values) {
         $current = Get-Stamp $member.Id
-        if ($current.Start -ceq $member.Start -and $current.State -cnotin 'Z','X') { $member.Id }
+        if ($current.Failure) { return $current }
+        if ($current.Start -ceq $member.Start -and $current.State -cnotin 'Z','X') { $ids += $member.Id }
     }
+    return @{ ProcessIds = $ids }
 }
 
 $entry = {
@@ -83,7 +106,7 @@ $entry = {
         Executable = '/bin/sh'; Arguments = $ProbeArgs; Operation = 'Linux process probe'; TimeoutSeconds = $Deadline
         IsolatedEnvironment = $true; InputText = $Payload; Environment = $environment
     }
-    try { Invoke-Child @parameters } catch { @{ Failure = $_.Exception.Message } }
+    try { Invoke-Child @parameters } catch { @{ ExitCode = 1; Failure = 'Linux process probe infrastructure failed.' } }
 }
 
 function Invoke-Probe {
@@ -98,92 +121,119 @@ function Invoke-Probe {
     $argument = 'quoted value "and" \ slash'
     $payload = "input line one$([char]10)input line two"
     $stop = Join-Path $root "$Name-stop"
+    $cleanupFailure = $null
     try {
-        $argv = [string[]]@($workload, $Kind, $root, $Name, $Pipe, $argument, $stop)
-        $null = $instance.AddScript($entry.ToString()).AddArgument($runner).AddArgument($repository).AddArgument($argv)
-        $null = $instance.AddArgument($Deadline).AddArgument($(if ($Kind -eq 'success') { $payload } else { '' })).AddArgument(@{})
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $async = $instance.BeginInvoke()
-        if ($Descendants.Count -gt 0) {
-            $markers = @($Name) + @($Descendants | ForEach-Object { "$Name-$_" })
-            while ($tracked.Count -lt $markers.Count -and -not $async.IsCompleted -and $clock.Elapsed.TotalSeconds -lt 8) {
-                foreach ($marker in $markers) {
-                    if ($tracked.ContainsKey($marker)) { continue }
-                    $path = Join-Path $root $marker
-                    if (-not [IO.File]::Exists($path)) { continue }
-                    if ([IO.File]::ReadAllText($path).Trim() -notmatch '^(\d+)\|(\d+)$') { throw "Invalid identity marker $marker" }
-                    $idValue = [int]$Matches[1]
-                    $start = $Matches[2]
-                    $stamp = Get-Stamp $idValue
-                    if ($stamp.Start -ceq $start -and $stamp.State -cnotin 'Z','X') {
-                        $tracked[$marker] = @{ Id = $idValue; Start = $start; Group = $stamp.Group; Session = $stamp.Session }
+        $outcome = . {
+            $argv = [string[]]@($workload, $Kind, $root, $Name, $Pipe, $argument, $stop)
+            $null = $instance.AddScript($entry.ToString()).AddArgument($runner).AddArgument($repository).AddArgument($argv)
+            $null = $instance.AddArgument($Deadline).AddArgument($(if ($Kind -eq 'success') { $payload } else { '' })).AddArgument(@{})
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $async = $instance.BeginInvoke()
+            if ($Descendants.Count -gt 0) {
+                $markers = @($Name) + @($Descendants | ForEach-Object { "$Name-$_" })
+                while ($tracked.Count -lt $markers.Count -and -not $async.IsCompleted -and $clock.Elapsed.TotalSeconds -lt 8) {
+                    foreach ($marker in $markers) {
+                        if ($tracked.ContainsKey($marker)) { continue }
+                        $path = Join-Path $root $marker
+                        if (-not [IO.File]::Exists($path)) { continue }
+                        $idValue = 0
+                        if ([IO.File]::ReadAllText($path).Trim() -notmatch '^(\d+)\|(\d+)$' -or
+                            -not [int]::TryParse($Matches[1], [ref]$idValue) -or $idValue -lt 1) {
+                            return New-ProbeFailure "Invalid identity marker $marker."
+                        }
+                        $start = $Matches[2]
+                        $stamp = Get-Stamp $idValue
+                        if ($stamp.Failure) { return $stamp }
+                        if ($stamp.Start -ceq $start -and $stamp.State -cnotin 'Z','X') {
+                            $tracked[$marker] = @{ Id = $idValue; Start = $start; Group = $stamp.Group; Session = $stamp.Session }
+                        }
+                    }
+                    Start-Sleep -Milliseconds 15
+                }
+                if ($tracked.Count -ne $markers.Count) {
+                    $missing = $markers | Where-Object { -not $tracked.ContainsKey($_) }
+                    return New-ProbeFailure "$Name did not observe the expected live processes: $($missing -join ', ')."
+                }
+                $group = $tracked[$Name].Group
+                $observer = Get-Stamp $PID
+                if ($observer.Failure) { return $observer }
+                if (-not $observer -or $group -cnotmatch '^[1-9]\d*$' -or $group -ceq $observer.Group -or
+                    @($tracked.Values | Where-Object { $_.Group -cne $group -or $_.Session -cne $group }).Count -ne 0) {
+                    return New-ProbeFailure "$Name did not start processes in one owned session and group."
+                }
+                # Compare pipe identities. A shell may reuse descriptor 3 for its script.
+                $controlPipe = [IO.FileInfo]::new("/proc/$group/fd/3").LinkTarget
+                if ($controlPipe -notmatch '^pipe:\[\d+\]$') {
+                    return New-ProbeFailure "$Name could not identify the supervisor control pipe."
+                }
+                foreach ($member in $tracked.Values) {
+                    foreach ($descriptor in [IO.Directory]::EnumerateFileSystemEntries("/proc/$($member.Id)/fd")) {
+                        if ([IO.FileInfo]::new($descriptor).LinkTarget -ceq $controlPipe) {
+                            return New-ProbeFailure "$Name workload inherited the supervisor control pipe."
+                        }
                     }
                 }
-                Start-Sleep -Milliseconds 15
+                # Check the supervisor's actual scratch path, without scanning other invocations.
+                $argvBytes = [IO.File]::ReadAllBytes("/proc/$group/cmdline")
+                $paths = @([Text.Encoding]::UTF8.GetString($argvBytes).Split([char]0) -cmatch '^/tmp/team21-pg-process-[a-f0-9]{32}$')
+                if ($paths.Count -ne 1) { return New-ProbeFailure "$Name could not identify the supervisor scratch directory." }
+                $scratch = $paths[0]
             }
-            if ($tracked.Count -ne $markers.Count) {
-                $missing = $markers | Where-Object { -not $tracked.ContainsKey($_) }
-                throw "$Name did not observe the expected live processes: $($missing -join ', ')"
+            if ($release) { [IO.File]::WriteAllText((Join-Path $root "$Name-release"), '') }
+            if ($Cancel) { $instance.Stop() }
+            if (-not $async.AsyncWaitHandle.WaitOne(15000)) { return New-ProbeFailure "$Name exceeded the lifecycle budget." }
+            $results = @()
+            try { $results = @($instance.EndInvoke($async)) }
+            catch [Management.Automation.PipelineStoppedException] {
+                if (-not $Cancel) { return New-ProbeFailure "$Name stopped without a cancellation request." }
             }
-            $group = $tracked[$Name].Group
-            if ($group -ceq (Get-Stamp $PID).Group -or
-                @($tracked.Values | Where-Object { $_.Group -cne $group -or $_.Session -cne $group }).Count -ne 0) {
-                throw "$Name did not start processes in one owned session and group."
-            }
-            # Compare pipe identities. A shell may reuse descriptor 3 for its script.
-            $controlPipe = [IO.FileInfo]::new("/proc/$group/fd/3").LinkTarget
-            if ($controlPipe -notmatch '^pipe:\[\d+\]$') { throw "$Name could not identify the supervisor control pipe." }
-            foreach ($member in $tracked.Values) {
-                foreach ($descriptor in [IO.Directory]::EnumerateFileSystemEntries("/proc/$($member.Id)/fd")) {
-                    if ([IO.FileInfo]::new($descriptor).LinkTarget -ceq $controlPipe) {
-                        throw "$Name workload inherited the supervisor control pipe."
-                    }
-                }
-            }
-            # Check the supervisor's actual scratch path, without scanning other invocations.
-            $argvBytes = [IO.File]::ReadAllBytes("/proc/$group/cmdline")
-            $paths = @([Text.Encoding]::UTF8.GetString($argvBytes).Split([char]0) -cmatch '^/tmp/team21-pg-process-[a-f0-9]{32}$')
-            if ($paths.Count -ne 1) { throw "$Name could not identify the supervisor scratch directory." }
-            $scratch = $paths[0]
-        }
-        if ($release) {
-            [IO.File]::WriteAllText((Join-Path $root "$Name-release"), '')
-        }
-        if ($Cancel) { $instance.Stop() }
-        if (-not $async.AsyncWaitHandle.WaitOne(15000)) { throw "$Name exceeded the lifecycle budget." }
-        $results = @()
-        try { $results = @($instance.EndInvoke($async)) }
-        catch [Management.Automation.PipelineStoppedException] { if (-not $Cancel) { throw } }
 
-        # Compare recorded process identities before disposing the runspace or the test container.
-        $survivors = @(Get-Survivors $tracked)
-        "Observed $Name before teardown. owned=$($tracked.Count), survivors=$($survivors.Count), controlAlive=$(-not $control.HasExited), elapsedMs=$([int]$clock.Elapsed.TotalMilliseconds)"
-        if ($survivors.Count -ne 0 -or $control.HasExited) { throw "$Name failed process verification. $($results[0].Failure)" }
-        if ($scratch -and [IO.Directory]::Exists($scratch)) { throw "$Name left its supervisor scratch directory." }
-        if ($release -and -not [IO.File]::Exists((Join-Path $root "$Name-exiting"))) {
-            throw "$Name parent did not reach its normal exit after readiness release."
+            # Compare recorded process identities before disposing the runspace or the test container.
+            $survivors = Get-Survivors $tracked
+            if ($survivors.Failure) { return $survivors }
+            Write-Host "Observed $Name before teardown. owned=$($tracked.Count), survivors=$($survivors.ProcessIds.Count), controlAlive=$(-not $control.HasExited), elapsedMs=$([int]$clock.Elapsed.TotalMilliseconds)"
+            if ($survivors.ProcessIds.Count -ne 0 -or $control.HasExited) {
+                return New-ProbeFailure "$Name failed process verification. $($results[0].Failure)"
+            }
+            if ($scratch -and [IO.Directory]::Exists($scratch)) { return New-ProbeFailure "$Name left its supervisor scratch directory." }
+            if ($release -and -not [IO.File]::Exists((Join-Path $root "$Name-exiting"))) {
+                return New-ProbeFailure "$Name parent did not reach its normal exit after readiness release."
+            }
+            if ($Cancel) {
+                if ($instance.InvocationStateInfo.State -ne 'Stopped') { return New-ProbeFailure 'Cancellation was not observed.' }
+            } elseif ($Failure) {
+                if ($results.Count -ne 1 -or $results[0].ExitCode -ne 1 -or $results[0].Failure -notlike $Failure) {
+                    return New-ProbeFailure "$Name had an unexpected failure result. $($results[0].Failure)"
+                }
+            } elseif ($results.Count -ne 1 -or $results[0].ExitCode -ne $Exit -or $results[0].Failure -or
+                ($Kind -eq 'success' -and $results[0].Output -cne "child-value|$argument|$payload")) {
+                return New-ProbeFailure "$Name returned an unexpected status or payload. $($results[0].Failure)"
+            }
+            return @{ ExitCode = 0 }
         }
-        if ($Cancel) {
-            if ($instance.InvocationStateInfo.State -ne 'Stopped') { throw 'Cancellation was not observed.' }
-        } elseif ($Failure) {
-            if ($results.Count -ne 1 -or $results[0].Failure -notlike $Failure) { throw "$Name returned $($results[0].Failure)" }
-        } elseif ($results.Count -ne 1 -or $results[0].ExitCode -ne $Exit -or
-            ($Kind -eq 'success' -and $results[0].Output -cne "child-value|$argument|$payload")) {
-            throw "$Name returned an unexpected status or payload. $($results[0].Failure)"
-        }
-        "PASS $Name"
     } finally {
         # Release only this probe's fixture processes, and only after observing the runner's result.
-        [IO.File]::WriteAllText($stop, '')
+        try { [IO.File]::WriteAllText($stop, '') }
+        catch { $cleanupFailure = "Could not release the fixture for $Name during cleanup." }
         try {
             if ($instance.InvocationStateInfo.State -eq 'Running') { $instance.Stop() }
+        } catch {
+            $cleanupFailure = "Could not stop the runspace for $Name."
         } finally { $instance.Dispose() }
         $teardown = [Diagnostics.Stopwatch]::StartNew()
-        while (@(Get-Survivors $tracked).Count -ne 0) {
-            if ($teardown.ElapsedMilliseconds -ge 2000) { throw "$Name fixture did not settle after emergency stop." }
+        while ($true) {
+            $survivors = Get-Survivors $tracked
+            if ($survivors.Failure) { $cleanupFailure = $survivors.Failure; break }
+            if ($survivors.ProcessIds.Count -eq 0) { break }
+            if ($teardown.ElapsedMilliseconds -ge 2000) {
+                $cleanupFailure = "$Name fixture did not settle after emergency stop."
+                break
+            }
             Start-Sleep -Milliseconds 25
         }
     }
+    if ($cleanupFailure) { return New-ProbeFailure $cleanupFailure }
+    return $outcome
 }
 
 function Test-StartupEndpointGate {
@@ -205,41 +255,87 @@ function Test-StartupEndpointGate {
         DOCKER_CONTEXT = $null; TEAM21_D1_STARTUP_MARKER = $marker
     }
     $result = & $entry $runner $repository $arguments 15 '' $environment
-    if ($result.ExitCode -ne 1 -or [IO.File]::Exists($marker) -or
+    if ($result.ExitCode -ne 1 -or $result.Failure -or [IO.File]::Exists($marker) -or
         $result.Output -notlike '*effective Docker endpoint must be a supported local socket*') {
-        throw "Startup endpoint gate failed. $($result.Output) $($result.Failure)"
+        return New-ProbeFailure 'Startup endpoint gate did not reject TCP before invoking Docker or .NET.'
     }
-    'PASS runner startup rejects a TCP Docker endpoint before invoking Docker or .NET'
+    return @{ ExitCode = 0 }
 }
 
 $control = $null
+$ownsRoot = $false
+$exitCode = 1
 $saved = [Environment]::GetEnvironmentVariable('TEAM21_D1_MARKER')
 try {
-    [IO.File]::WriteAllText($workload, $source.Replace([string][char]13, ''))
-    $controlInfo = [Diagnostics.ProcessStartInfo]::new('/bin/sh')
-    $controlInfo.UseShellExecute = $false
-    $controlInfo.RedirectStandardInput = $true
-    $controlInfo.ArgumentList.Add('-c')
-    $controlInfo.ArgumentList.Add('IFS= read -r ignored || :')
-    $control = [Diagnostics.Process]::Start($controlInfo)
-    [Environment]::SetEnvironmentVariable('TEAM21_D1_MARKER', 'caller-value')
-    "PowerShell $($PSVersionTable.PSVersion); Linux $(uname -r)"
-    Invoke-Probe -Name 'success-argv-stdin-environment' -Kind success -Exit 0
-    Invoke-Probe -Name 'nonzero' -Kind nonzero -Exit 23
-    Invoke-Probe -Name 'orphan-stdout' -Kind orphan -Pipe stdout -Descendants 'child' -Failure '*output streams open*'
-    Invoke-Probe -Name 'orphan-stderr' -Kind orphan -Pipe stderr -Descendants 'child' -Failure '*output streams open*'
-    Invoke-Probe -Name 'nested-descendants' -Kind tree -Descendants @('child','child-child') -Failure '*output streams open*'
-    Invoke-Probe -Name 'timeout' -Kind timeout -Descendants 'child' -Deadline 2 -Failure '*timed out after 2 seconds*'
-    Invoke-Probe -Name 'cancellation' -Kind timeout -Descendants 'child' -Cancel
-    Test-StartupEndpointGate
-    if ([Environment]::GetEnvironmentVariable('TEAM21_D1_MARKER') -cne 'caller-value') { throw 'Caller environment changed.' }
-    'PASS caller environment preserved'
+    $outcome = . {
+        if (Test-Path -LiteralPath $root) { return New-ProbeFailure 'The probe scratch directory already exists.' }
+        $null = [IO.Directory]::CreateDirectory($root, $mode)
+        $ownsRoot = $true
+        [IO.File]::WriteAllText($workload, $source.Replace([string][char]13, ''))
+        $controlInfo = [Diagnostics.ProcessStartInfo]::new('/bin/sh')
+        $controlInfo.UseShellExecute = $false
+        $controlInfo.RedirectStandardInput = $true
+        $controlInfo.ArgumentList.Add('-c')
+        $controlInfo.ArgumentList.Add('IFS= read -r ignored || :')
+        $control = [Diagnostics.Process]::Start($controlInfo)
+        if (-not $control) { return New-ProbeFailure 'Could not start the control fixture.' }
+        [Environment]::SetEnvironmentVariable('TEAM21_D1_MARKER', 'caller-value')
+        Write-Host "PowerShell $($PSVersionTable.PSVersion); Linux $(uname -r)"
+
+        $cases = @(
+            @{ Name = 'success-argv-stdin-environment'; Kind = 'success'; Exit = 0 }
+            @{ Name = 'nonzero'; Kind = 'nonzero'; Exit = 23 }
+            @{ Name = 'orphan-stdout'; Kind = 'orphan'; Pipe = 'stdout'; Descendants = 'child'; Failure = '*output streams open*' }
+            @{ Name = 'orphan-stderr'; Kind = 'orphan'; Pipe = 'stderr'; Descendants = 'child'; Failure = '*output streams open*' }
+            @{ Name = 'nested-descendants'; Kind = 'tree'; Descendants = @('child','child-child'); Failure = '*output streams open*' }
+            @{ Name = 'timeout'; Kind = 'timeout'; Deadline = 2; Descendants = 'child'; Failure = '*timed out after 2 seconds*' }
+            @{ Name = 'cancellation'; Kind = 'timeout'; Descendants = 'child'; Cancel = $true }
+        )
+        foreach ($case in $cases) {
+            $result = Invoke-Probe @case
+            if ($result.ExitCode -ne 0) { return $result }
+            Write-Host "PASS $($case.Name)"
+        }
+        $gate = Test-StartupEndpointGate
+        if ($gate.ExitCode -ne 0) { return $gate }
+        Write-Host 'PASS runner startup rejects a TCP Docker endpoint before invoking Docker or .NET'
+        if ([Environment]::GetEnvironmentVariable('TEAM21_D1_MARKER') -cne 'caller-value') {
+            return New-ProbeFailure 'Caller environment changed.'
+        }
+        Write-Host 'PASS caller environment preserved'
+        return @{ ExitCode = 0 }
+    }
+    $exitCode = $outcome.ExitCode
+    if ($outcome.Failure) { [Console]::Error.WriteLine($outcome.Failure) }
+} catch {
+    [Console]::Error.WriteLine('Linux probe infrastructure failed.')
 } finally {
     [Environment]::SetEnvironmentVariable('TEAM21_D1_MARKER', $saved)
     if ($control) {
-        $control.StandardInput.Close()
-        if (-not $control.WaitForExit(5000)) { throw 'Control process did not exit after its stdin closed.' }
-        $control.Dispose()
+        try {
+            $control.StandardInput.Close()
+            if (-not $control.WaitForExit(5000)) {
+                [Console]::Error.WriteLine('Control process did not exit after its stdin closed.')
+                $exitCode = 1
+            }
+        } catch {
+            [Console]::Error.WriteLine('Could not clean up the control fixture.')
+            $exitCode = 1
+        } finally { $control.Dispose() }
     }
-    if ((Get-Item -LiteralPath $root).FullName -ceq $root) { [IO.Directory]::Delete($root, $true) }
+    if ($ownsRoot) {
+        try {
+            $directory = Get-Item -LiteralPath $root
+            if ($directory.FullName -cne $root -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                [Console]::Error.WriteLine('Probe scratch directory identity changed.')
+                $exitCode = 1
+            } else {
+                [IO.Directory]::Delete($root, $true)
+            }
+        } catch {
+            [Console]::Error.WriteLine('Could not remove the probe scratch directory.')
+            $exitCode = 1
+        }
+    }
 }
+exit $exitCode
