@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Tests.Helpers;
 

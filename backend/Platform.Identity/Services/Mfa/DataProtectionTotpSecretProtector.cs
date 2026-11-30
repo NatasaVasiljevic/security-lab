@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Platform.Identity.Interfaces.Mfa;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Mfa;
 
 /// <summary>ASP.NET Core Data Protection with a purpose that only the TOTP secret uses.</summary>
 public sealed class DataProtectionTotpSecretProtector(IDataProtectionProvider provider) : ITotpSecretProtector

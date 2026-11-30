@@ -1,8 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Mfa;
 
-namespace Platform.Identity.Tests;
+namespace Platform.Identity.Tests.Options;
 
 // US-18: MFA lockout settings, separate from the IDN-05 password lockout. No database needed.
 [TestFixture]

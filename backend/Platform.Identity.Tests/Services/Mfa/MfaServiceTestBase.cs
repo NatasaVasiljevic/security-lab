@@ -10,8 +10,9 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Options.Mfa;
 using Platform.Identity.Models;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Services.Mfa;
