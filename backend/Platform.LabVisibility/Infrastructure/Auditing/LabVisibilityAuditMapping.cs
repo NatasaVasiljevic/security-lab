@@ -14,8 +14,8 @@ public static partial class LabVisibilityAuditMapping
     [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z")]
     private static partial Regex ValidCorrelationId();
 
-    // Samo radnje iz LabVisibilityActions.All idu u AUD. Nepoznata radnja se ne upisuje, ni kao tekst (AUD-03).
-    private static readonly HashSet<string> KnownActions = new(LabVisibilityActions.All, StringComparer.Ordinal);
+    // Samo radnje iz LabVisibilityActions.Audited idu u AUD. Nepoznata radnja se ne upisuje, ni kao tekst (AUD-03).
+    private static readonly HashSet<string> KnownActions = new(LabVisibilityActions.Audited, StringComparer.Ordinal);
 
     // Fiksno mapiranje poznatih ishoda modula na ishod AUD-a i reasonCode.
     // U zapis nikad ne ide tekst ishoda koji je poslao kod: oblik stringa ne garantuje da ne nosi poverljiv podatak.
@@ -99,6 +99,7 @@ public static partial class LabVisibilityAuditMapping
         {
             null => AuditActor.Anonymous,
             EvaluatorPrincipal.Id => AuditActor.ForService(EvaluatorPrincipal.ServiceActorId),
+            PublicationSyncPrincipal.Id => AuditActor.ForService(PublicationSyncPrincipal.ServiceActorId),
             var id when Guid.TryParse(id, out var userId) && userId != Guid.Empty => AuditActor.ForUser(userId),
             // Subjekat koji nije ni korisnik ni evaluator: zapis bez identiteta, nikad tuđi ID.
             _ => AuditActor.Anonymous

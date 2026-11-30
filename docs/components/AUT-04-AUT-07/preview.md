@@ -162,7 +162,7 @@ stateDiagram-v2
 - **Nedozvoljeni prelazi** (arhivirana → objavljena, objavljena → nacrt, nacrt → arhivirana) se odbijaju kodom `invalid_transition` i idu u audit.
 - **Audit** (`lab.publication.publish`, `lab.publication.archive`) nosi samo radnju, laboratoriju, aktera, ishod i `correlationId`.
 - **Arhivirana laboratorija:** student dobija isti 404 kao za nepostojeću, nastavnik i dalje ima pregled.
-- **Neaktivan nastavnik:** blokiran ili arhiviran nalog inače nema sesiju (401). Ako mu sesija još važi, `LabCaller` čita trenutni status naloga i pregled vraća 404 (T30).
+- **Neaktivan nastavnik:** blokiran ili arhiviran nalog inače nema sesiju (401). Ako mu sesija još važi, `LabCaller` čita trenutni status naloga i pregled vraća 404 (T31).
 
 Za sada `ApplyLabPublication` poziva samo test. Pravi poziv dolazi kad AUT-01/AUT-06 ili REV naprave adapter ili događaj o objavi.
 
@@ -190,7 +190,7 @@ Fajl `backend/Platform.Tests/LabVisibility/LabPreviewHttpTests.cs`: `InactiveCou
 - `backend/Platform.LabVisibility/Infrastructure/Persistence/EfEvaluatorKeyCoverage.cs`, `EfLabPublicationStateStore.cs`, `InMemoryEvaluatorKeyStore.cs`, `InMemoryLabPublicContentReader.cs`
 - `backend/Platform.LabVisibility/Composition/LabVisibilityServiceCollectionExtensions.cs`
 - `backend/Platform.Tests/LabVisibility/ApplyLabPublicationTests.cs`, `LabPublicationFlowHttpTests.cs`, `LabPreviewHttpTests.cs`, `LabPreviewHostFactory.cs`
-- `docs/contracts/LabVisibility-KT2.md`, `docs/components/AUT-04-AUT-07/threat-model.md` (T20–T23, T27, T30)
+- `docs/contracts/LabVisibility-KT2.md`, `docs/components/AUT-04-AUT-07/threat-model.md` (T20–T23, T27, T31)
 
 Pokretanje:
 

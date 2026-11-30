@@ -27,10 +27,11 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
 
@@ -429,7 +430,7 @@ public sealed partial class AdministrationHttpTests
     }
 
     private sealed class AdministrationFactory(string connection, bool enabled = true, string environment = "Production", bool kt1 = false,
-        bool attempts = false, bool membershipProvider = true)
+        bool attempts = false, bool membershipProvider = true, bool persistentMembership = false)
         : WebApplicationFactory<Program>
     {
         public Func<AccessRequest, Task>? AfterAllow { get; set; }
@@ -449,6 +450,7 @@ public sealed partial class AdministrationHttpTests
             builder.UseSetting("ConnectionStrings:Identity", connection);
             builder.UseSetting("ConnectionStrings:Team21", connection);
             builder.UseSetting("ConnectionStrings:Audit", connection);
+            if (persistentMembership) builder.UseSetting("ConnectionStrings:Membership", connection);
             builder.UseSetting("RateLimiting:Login:PermitLimit", "100");
             builder.UseSetting("Kt1Demo:Enabled", kt1.ToString());
             builder.ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));

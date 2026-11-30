@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Sessions;
 using Platform.LabVisibility.Application.Publication;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;

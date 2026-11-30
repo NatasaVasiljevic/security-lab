@@ -160,9 +160,13 @@ public sealed class ApplyLabPublicationTests
     [Test]
     public void PublicationAuditActions_AreKnownLabVisibilityActions()
     {
-        // Trajni audit upisuje samo radnje iz LabVisibilityActions.All; ostale odbacuje uz alarm.
-        Assert.That(LabVisibilityActions.All, Does.Contain(LabPublicationAuditActions.Publish));
-        Assert.That(LabVisibilityActions.All, Does.Contain(LabPublicationAuditActions.Archive));
+        // Trajni audit upisuje samo radnje iz LabVisibilityActions.Audited; ostale odbacuje uz alarm.
+        Assert.That(LabVisibilityActions.Audited, Does.Contain(LabPublicationAuditActions.Publish));
+        Assert.That(LabVisibilityActions.Audited, Does.Contain(LabPublicationAuditActions.Archive));
+
+        // Nisu radnje pristupa tima 3.
+        Assert.That(LabVisibilityActions.All, Does.Not.Contain(LabPublicationAuditActions.Publish));
+        Assert.That(LabVisibilityActions.All, Does.Not.Contain(LabPublicationAuditActions.Archive));
     }
 
     // Događaji objave prolaze kroz trajni audit (#226) sa pravim ishodom i kodom razloga,
@@ -194,6 +198,37 @@ public sealed class ApplyLabPublicationTests
                 Is.EqualTo(expectedReason));
             Assert.That(schema!.ActorsByOutcome[draft.Outcome], Does.Contain(context.Actor.Kind));
             Assert.That(draft.Details.Keys, Is.SubsetOf(schema.Details.Keys));
+        });
+    }
+
+    // Objava bez korisnika (sinhronizacija sa REV-om) se upisuje kao servisni akter, ne kao Anonymous,
+    // pa je AUD katalog prihvata i za uspeh (Success) i za odbijanje (Denied).
+    [TestCase(true, AuditOutcome.Success)]
+    [TestCase(false, AuditOutcome.Denied)]
+    public async Task WithoutUser_IsAuditedAsPublicationSyncService(bool completeKey, AuditOutcome expectedOutcome)
+    {
+        var content = SaveContent(LabVisibilityState.Draft, "t1");
+        if (completeKey)
+            await SaveKeyAsync(content);
+        SetSource(LabPublicationStatus.Published);
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApplyLabPublication>()
+                .ExecuteAsync(labId, null, Guid.NewGuid().ToString("N"));
+        }
+
+        var auditEvent = audit.Events.Single();
+        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var context = LabVisibilityAuditMapping.ToContext(auditEvent);
+
+        Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(auditEvent.ActorId, Is.EqualTo(PublicationSyncPrincipal.Id));
+            Assert.That(context.Actor, Is.EqualTo(AuditActor.ForService(PublicationSyncPrincipal.ServiceActorId)));
+            Assert.That(draft.Outcome, Is.EqualTo(expectedOutcome));
+            Assert.That(schema!.ActorsByOutcome[draft.Outcome], Does.Contain(AuditActorKind.Service));
         });
     }
 

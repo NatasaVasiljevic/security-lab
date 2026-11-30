@@ -16,9 +16,13 @@ public static class LabVisibilityActions
     public const string Entry = "lab.visibility.entry";
 
     // KT2 (AUT-07-2, Cvetojević): promena stanja objave. Nisu radnje pristupa tima 3 (stanje javlja
-    // vlasnik objave), ali su u All da bi ih trajni audit (LabVisibilityAuditMapping) prepoznao i upisao.
+    // vlasnik objave), pa nisu u All, nego samo u Audited.
     public const string Publish = "lab.publication.publish";
     public const string Archive = "lab.publication.archive";
 
-    public static readonly IReadOnlyList<string> All = [StudentView, Preview, KeyRead, KeyWrite, Publish, Archive];
+    // Radnje pristupa nad laboratorijom (politike tima 3).
+    public static readonly IReadOnlyList<string> All = [StudentView, Preview, KeyRead, KeyWrite];
+
+    // Radnje koje trajni audit (LabVisibilityAuditMapping) upisuje: radnje pristupa i promene stanja objave.
+    public static readonly IReadOnlyList<string> Audited = [.. All, Publish, Archive];
 }

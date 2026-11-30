@@ -107,7 +107,7 @@ public interface ILabPublicationSource
 | `IEvaluatorKeyCoverage.GetCoveredTaskIdsAsync(labId)` | vraća samo ID-jeve zadataka koji imaju odgovor; odgovori se ne čitaju |
 | `ILabPublicationStateStore.TryChangeStateAsync(labId, expected, next)` | menja stanje samo ako je trenutno `expected` (`UPDATE … WHERE state = expected`); vraća `false` ako nije |
 
-Rezultat i audit nose samo ishod i kod razloga, nikad sadržaj ni odgovore. Testovi: `ApplyLabPublicationTests`, `LabPublicationFlowHttpTests`.
+Rezultat i audit nose samo ishod i kod razloga, nikad sadržaj ni odgovore. Kad promenu ne pokreće korisnik (adapter ili događaj od vlasnika objave), akter u auditu je servis `PublicationSyncPrincipal` (`system:publication-sync`), ne Anonymous. `ApplyLabPublication` još nema produkcioni poziv: dobija ga kad REV potvrdi ugovor i nastane adapter. Testovi: `ApplyLabPublicationTests`, `LabPublicationFlowHttpTests`.
 
 ### Stub dok adapter ne postoji
 

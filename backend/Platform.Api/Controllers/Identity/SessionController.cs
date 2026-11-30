@@ -2,9 +2,9 @@
 using System.Text.RegularExpressions;
 using Platform.Access.AspNet;
 using Platform.Audit.Contracts;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Controllers.Identity;
 

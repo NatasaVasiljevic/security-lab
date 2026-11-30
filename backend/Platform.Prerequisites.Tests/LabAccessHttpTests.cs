@@ -5,10 +5,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.Domain.Enums;
-using Platform.Access.AspNet;
-using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -18,6 +17,9 @@ using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -40,6 +42,8 @@ public class LabAccessHttpTests
         membership.Set(courseId, studentId, Platform.LabVisibility.Contracts.CourseRole.Student);
 
         using var client = factory.CreateClient();
+
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
 
         var response = await client.GetAsync(
             $"/api/laboratories/{laboratoryId}/access");
@@ -78,6 +82,8 @@ public class LabAccessHttpTests
         Assert.That(addResult, Is.EqualTo(AddPrerequisiteResult.Added));
 
         using var client = factory.CreateClient();
+
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
 
         var response = await client.GetAsync(
             $"/api/laboratories/{laboratoryId}/access");
@@ -139,6 +145,8 @@ public class LabAccessHttpTests
 
         using var client = factory.CreateClient();
 
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
+
         var response = await client.GetAsync(
             $"/api/laboratories/{laboratoryId}/access");
 
@@ -151,8 +159,9 @@ public class LabAccessHttpTests
 
     private sealed record ErrorResponse(string Code);
 
-    private static WebApplicationFactory<Program> CreateFactory(Guid? subjectId,
-            bool prerequisiteStorageUnavailable = false)
+    private static WebApplicationFactory<Program> CreateFactory(
+    Guid? subjectId,
+    bool prerequisiteStorageUnavailable = false)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -160,15 +169,14 @@ public class LabAccessHttpTests
 
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<IAccessSubjectProvider>();
+                services.RemoveAll<ISessionManager>();
+                services.AddSingleton<ISessionManager>(
+                    new TestSessionManager(subjectId));
 
-                services.AddSingleton<IAccessSubjectProvider>(
-                    new TestAccessSubjectProvider(subjectId));
+                services.RemoveAll<IAccountStatusReader>();
+                services.AddSingleton<IAccountStatusReader>(
+                    new TestAccounts(subjectId, AccountStatus.Active));
 
-                services.RemoveAll<IRequestSubjectResolver>();
-
-                services.AddSingleton<IRequestSubjectResolver>(
-                    new TestRequestSubjectResolver(subjectId));
                 if (prerequisiteStorageUnavailable)
                 {
                     services.RemoveAll<IPrerequisiteRepository>();
@@ -176,22 +184,6 @@ public class LabAccessHttpTests
                 }
             });
         });
-    }
-    private sealed class TestAccessSubjectProvider(Guid? subjectId)
-    : IAccessSubjectProvider
-    {
-        public ValueTask<SubjectRef?> GetSubjectAsync(
-            HttpContext httpContext,
-            CancellationToken cancellationToken = default)
-        {
-            if (subjectId is null)
-                return ValueTask.FromResult<SubjectRef?>(null);
-
-            return ValueTask.FromResult<SubjectRef?>(
-                new SubjectRef(
-                    subjectId.Value.ToString(),
-                    AccountState.Active));
-        }
     }
 
     private static void SeedPublishedLaboratory(
@@ -219,17 +211,57 @@ public class LabAccessHttpTests
         bool IsUnlocked,
         IReadOnlyList<Guid> MissingPrerequisites);
 
-    private sealed class TestRequestSubjectResolver(Guid? subjectId)
-    : IRequestSubjectResolver
-    {
-        public SubjectRef? Resolve(HttpContext context)
-        {
-            if (subjectId is null)
-                return null;
 
-            return new SubjectRef(
-                subjectId.Value.ToString(),
-                AccountState.Active);
+    private sealed class TestAccounts(
+    Guid? subjectId,
+    AccountStatus? status) : IAccountStatusReader
+    {
+        public Task<AccountSnapshot?> FindAsync(
+            Guid accountId,
+            CancellationToken cancellationToken = default)
+        {
+            AccountSnapshot? snapshot =
+                subjectId == accountId && status.HasValue
+                    ? new AccountSnapshot(accountId, status.Value)
+                    : null;
+
+            return Task.FromResult(snapshot);
         }
+    }
+
+    private sealed class TestSessionManager(Guid? subjectId) : ISessionManager
+    {
+        public Task<ValidateSession?> ValidateAsync(
+            string token,
+            CancellationToken cancellationToken = default)
+        {
+            var isValid = subjectId.HasValue &&
+                          token == subjectId.Value.ToString();
+
+            return Task.FromResult<ValidateSession?>(
+                isValid
+                    ? new ValidateSession(
+                        Guid.NewGuid(),
+                        subjectId!.Value,
+                        AuthLevel.Active)
+                    : null);
+        }
+
+        public Task<int> RevokeAllForUser(
+            Guid userId,
+            string reason,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> RevokeSession(
+            Guid ownerUserId,
+            Guid sessionHandle,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(
+            Guid userId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

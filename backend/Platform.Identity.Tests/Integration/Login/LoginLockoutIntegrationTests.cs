@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Login;
 

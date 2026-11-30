@@ -15,7 +15,7 @@ public enum LabPublicationOutcome
 // ReasonCode je samo kod (npr. "key_incomplete"), nikad sadržaj ni odgovor.
 public sealed record LabPublicationResult(LabPublicationOutcome Outcome, string? ReasonCode = null);
 
-// Nazivi radnji u auditu za promenu stanja. Isti su kao u LabVisibilityActions.All,
+// Nazivi radnji u auditu za promenu stanja. Isti su kao u LabVisibilityActions.Audited,
 // jer trajni audit upisuje samo radnje iz te liste.
 public static class LabPublicationAuditActions
 {
@@ -49,6 +49,10 @@ public sealed class ApplyLabPublication(
         string correlationId,
         CancellationToken cancellationToken = default)
     {
+        // Bez korisnika (sinhronizacija sa vlasnikom objave) akter je servis, ne Anonymous:
+        // AUD katalog za lab.visibility.accessed ne prima Anonymous uz Success.
+        actorId ??= PublicationSyncPrincipal.Id;
+
         var publication = await source.GetAsync(labId, cancellationToken);
         var content = await reader.GetAsync(labId, cancellationToken);
 
