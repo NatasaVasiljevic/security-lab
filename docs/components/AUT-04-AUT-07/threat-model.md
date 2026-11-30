@@ -118,7 +118,7 @@ Kolona „Zahtev“ je bezbednosni zahtev iz specifikacije koji kontrola ispunja
 | T13 | F3 | A1 | Odgovor na upis vrati ključ ili ga browser ili proxy sačuva u kešu | AUT-04 | `PUT /evaluator-key` vraća `204` bez tela; `Cache-Control: no-store` | _upisuje Stojanović_ | HTTP test | Plan KT2 (AUT-04-5) | Stojanović |
 | T14 | F1 | A2 | Napadač razlikuje „zabranjeno“ od „ne postoji“ i tako nabraja laboratorije | AUT-04 | Isti `404` i isto telo za odbijen i nepostojeći zahtev, na API-ju i na ekranu | `Forbidden_And_Missing_LookTheSame`, `EnrolledStudent_RequestingMissingLab_GetsNotFound`, `UserOutsideCourse_GetsNotFound`; Vitest „jednako prikazuje odbijen pristup i nepostojeću laboratoriju“ | NUnit, Vitest | Urađeno | Stojanović, Cvetojević, Ferjuc |
 | T15 | F1, F2 | A6 | Klijent pošalje lažan identitet (zaglavlje, razvojni nalog u produkciji) | IDN, ACC-05 | Ulazna radnja je vezana za sesiju; razvojni identitet postoji samo u Development režimu | `EntryAction_IsSessionBound_AndLabActionsUseRealPolicies`, `InvalidSession_GetsUnauthorized`, `RequestWithoutIdentity_GetsUnauthorized`; Vitest „izostavlja razvojni identitet u produkciji“ | NUnit, Vitest | Urađeno | Stojanović, Ferjuc |
-| T16 | F5 | A6 | Razvojni stub članstva radi i van testova, pa uloge nisu prave; opozvana sesija ili uklonjen član i dalje vidi laboratoriju | ACC-05 | `AccCourseMembership` preko `Platform.Access.IMembershipReader`; prikaz i pregled kroz `SessionIdentityContext` | _upisuje Stojanović (opozvana sesija → 401, uklonjen sa kursa → 404)_ | NUnit, HTTP test | Plan KT2 (AUT-04-5) | Stojanović |
+| T16 | F5 | A6 | Razvojni stub članstva radi i van testova, pa uloge nisu prave; opozvana sesija ili uklonjen član i dalje vidi laboratoriju | ACC-05 | `AccCourseMembership` preko `Platform.Access.Contracts.IMembershipReader` (ACC-02) van Development-a i Testing-a; samo aktivan student ili nastavnik dobija ulogu, uloga se čita pri svakom zahtevu; prikaz i pregled kroz `SessionIdentityContext` | `Membership_MapsToLabRole`, `Environment_ChoosesMembershipSource`, `Production_KeyAccessFollowsAcc02Membership`, `Production_IgnoresInMemoryMembership`; _opozvana sesija → 401 upisuje Stojanović_ | NUnit | Članstvo: U PR-u; sesija: Plan | Kovačević, Stojanović |
 | T17 | F5 | A1 | Nepoznata laboratorija ili neregistrovana radnja dobije podrazumevanu dozvolu | ACC-05 | Podrazumevano odbijanje kod tima 3; dupla registracija radnje ruši pokretanje | `UnknownLab_IsDeniedForEveryAction`, `UnregisteredLabAction_IsDeniedAsUnknown`, `RegisteringTwice_FailsAtStartup` | NUnit, CI | Urađeno | Kovačević |
 | T27 | F3, F6 | A1 | Trka: nastavnik upisuje ključ u istom trenutku kad se laboratorija objavljuje, pa se ključ promeni posle objave | AUT-04 | Provera stanja i upis ključa u istoj transakciji, uz proveru verzije reda stanja; objava čita ključ u istoj transakciji | _upisuju Gajić i Cvetojević (istovremena objava i upis: posle objave ključ je onaj koji je objava videla)_ | NUnit nad bazom | Plan KT2 (AUT-04-4, AUT-07-2) | Gajić, Cvetojević |
 | T28 | F5 | A1, A3 | Ispad Access, IDN ili ACC modula (izuzetak, timeout) se pretvori u dozvolu | ACC-05 | Svaki izuzetak u odluci ili čitanju članstva daje odbijanje (`404` ili `null`), bez delimičnog odgovora | _upisuje Stojanović (ispad članstva → odbijanje za studentski prikaz, pregled i ključ)_ | NUnit | Plan KT2 (AUT-04-5) | Stojanović |
@@ -162,7 +162,7 @@ Pravilo iz vežbe 4 (`ThreatRiskCalculator`): **rizik = verovatnoća (1–5) × 
 | T13 | 5 | 2 | da | 20 | ne, tretirano | 1 | 10 | — |
 | T14 | 2 | 4 | da | 16 | ne, tretirano | 1 | 4 | vreme odgovora može da se razlikuje |
 | T15 | 4 | 4 | da | 32 | da | 1 | 8 | — |
-| T16 | 4 | 4 | da | 32 | da | 1 | 8 | do AUT-04-5 važi razvojni stub |
+| T16 | 4 | 4 | da | 32 | da | 1 | 8 | asistent nema ulogu dok se ne definiše drugačije (#299) |
 | T17 | 5 | 2 | da | 20 | ne, tretirano | 1 | 10 | — |
 | T18 | 3 | 4 | da | 24 | da | 1 | 6 | — |
 | T19 | 5 | 3 | da | 30 | da | 1 | 10 | — |
@@ -182,7 +182,7 @@ Najveći rizik pre kontrole (40) imaju T1, T5 i T10, odnosno izlazak, čitanje i
 
 ### Preostali rizici koje prihvatamo do kraja KT2
 
-- **Članstvo je razvojni stub** dok se ne spoji AUT-04-5 (T16).
+- **Asistent na kursu nema ulogu** u LabVisibility (`None`) dok se ne definiše drugačije (#299, T16).
 - **Upis ključa i audit nisu u istoj transakciji.** Upis ključa je privilegovana promena, pa po pravilima AUD tima treba da padne ako zapis ne uspe. To se rešava u AUT-04-4; do tada važi samo alarm (T9).
 - **Uspešan studentski prikaz nije u trajnom auditu**, samo u aplikacionom logu (dogovor sa timom 12, D6). Odbijanja i greške jesu.
 - **Stanje objave dolazi iz stub-a** dok AUT-01/AUT-06 i REV ne potvrde ugovor i ne naprave adapter (T23).

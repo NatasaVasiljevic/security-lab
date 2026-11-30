@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -73,6 +74,10 @@ public sealed class LabLocalizationHttpTests
                 services.AddLaboratoryPersistence(new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?> { ["ConnectionStrings:Authoring"] = connection }).Build());
                 services.AddScoped<ILaboratoryRepository, PostgresLaboratoryRepository>();
+                // #299: van Development-a i Testing-a ICourseMembership čita ACC-02; ovaj test zadaje
+                // članstvo direktno, pa eksplicitno koristi in-memory članstvo.
+                services.RemoveAll<ICourseMembership>();
+                services.AddSingleton<ICourseMembership>(sp => sp.GetRequiredService<InMemoryCourseMembership>());
             });
         });
         using var scope = host.Services.CreateScope();

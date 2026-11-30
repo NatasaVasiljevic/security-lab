@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -18,6 +19,12 @@ namespace Platform.LabVisibility.Composition;
 
 public static class LabVisibilityServiceCollectionExtensions
 {
+    // Bez host okruženja (unit testovi sa ServiceCollection) ostaje in-memory članstvo.
+    public static bool UsesInMemoryMembership(IHostEnvironment? environment) =>
+        environment is null
+        || environment.IsDevelopment()
+        || environment.IsEnvironment("Testing");
+
     public static IServiceCollection AddLabVisibility(
         this IServiceCollection services)
     {
@@ -54,9 +61,16 @@ public static class LabVisibilityServiceCollectionExtensions
             return sp.GetRequiredService<InMemoryEvaluatorKeyStore>();
         });
 
+        // Članstvo na kursu (#299): van Development-a i Testing-a jedini izvor je ACC-02,
+        // kroz AccCourseMembership nad IMembershipReader. In-memory članstvo ostaje samo za lokalni
+        // razvoj i testove: u Development-u laboratorije prave IMembershipReader nad ovim ugovorom
+        // (DevelopmentLaboratoryMembershipReader), pa bi adapter tamo napravio krug.
         services.AddSingleton<InMemoryCourseMembership>();
-        services.AddSingleton<ICourseMembership>(
-            sp => sp.GetRequiredService<InMemoryCourseMembership>());
+        services.AddSingleton<AccCourseMembership>();
+        services.AddSingleton<ICourseMembership>(sp =>
+            UsesInMemoryMembership(sp.GetService<IHostEnvironment>())
+                ? sp.GetRequiredService<InMemoryCourseMembership>()
+                : sp.GetRequiredService<AccCourseMembership>());
 
         services.AddLogging();
         // KT2 (kartica 2): trajni audit kroz AUD modul kada ga host registruje (AddAudit),
