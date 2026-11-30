@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Audit.Contracts;
+using Platform.Api.Services.Audit;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -119,7 +120,9 @@ public sealed class ReviewService(
             await db.SaveChangesAsync(ct);
             var draft = RevisionAuditEventFactory.CreateCompletedEvent(command.Action, operation.Id,
                 revision.Id, revision.CourseId, revision.AuthorId, command.Hash, operation.LaboratoryId, operation.Number);
-            var recorded = await audit.WriteAsync(draft, new AuditContext(AuditActor.ForUser(actor), traceId),
+            if (draft is not AuditMappingResult<AuditEventDraft>.Success createdDraft)
+                return Error(503, "audit_unavailable");
+            var recorded = await audit.WriteAsync(createdDraft.Value, new AuditContext(AuditActor.ForUser(actor), traceId),
                 transaction.GetDbTransaction(), ct);
             if (!recorded.IsRecorded)
                 return Error(503, "audit_unavailable");

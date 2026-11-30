@@ -135,6 +135,31 @@ public class UnlockAccountTests
     }
 
     [Test]
+    public async Task Execute_StoreReturnsEmptyAccountId_ReturnsUnavailableWithoutAuditOrCommit()
+    {
+        // Arrange: a malformed store row must never become a successful unlock/audit record.
+        var (sut, store, audit) = Build(Admin);
+        store.Accounts[Guid.Empty] = new UserAccount(Guid.Empty, "invalid@example.com");
+        store.LockoutEnds[Guid.Empty] = StudentLockoutEnd;
+        store.FailedLogins[Guid.Empty] = StudentFailures;
+
+        // Act
+        var result = await sut.ExecuteAsync(Guid.Empty);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(UnlockAccountOutcome.Unavailable));
+            Assert.That(store.LockoutEnds[Guid.Empty], Is.EqualTo(StudentLockoutEnd));
+            Assert.That(store.FailedLogins[Guid.Empty], Is.EqualTo(StudentFailures));
+            Assert.That(store.Commits, Is.Zero);
+            Assert.That(store.Audit, Is.Empty);
+        });
+        audit.Writer.VerifyNoOtherCalls();
+        store.Work.Verify(x => x.CommitAsync(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task Admin_UnlocksLockedAccount_LockoutCleared_CommittedOnce_AuditRecorded()
     {
         // Arrange

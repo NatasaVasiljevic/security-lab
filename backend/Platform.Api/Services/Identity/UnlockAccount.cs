@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Platform.Api.Services.Audit;
 using Platform.Api.Enums.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Interfaces.Accounts;
@@ -61,8 +62,14 @@ public sealed partial class UnlockAccount(
             }
             else
             {
+                var draftResult = IdentityAuditProducer.CreateAccountUnlockedDraft(targetId, clearedEnd, null);
+                if (draftResult is not AuditMappingResult<AuditEventDraft>.Success created)
+                {
+                    logger.LogError("Account unlock was rolled back: audit data could not be prepared.");
+                    return UnlockAccountOutcome.Unavailable;
+                }
                 var recorded = await audit.WriteAsync(
-                    IdentityAuditProducer.CreateAccountUnlockedDraft(targetId, clearedEnd, null),
+                    created.Value,
                     new AuditContext(actor, correlationId),
                     work.Transaction, ct);
 

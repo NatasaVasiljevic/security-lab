@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using Platform.Api.Services.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Microsoft.Extensions.Logging;
@@ -35,27 +36,27 @@ public sealed class IdentityAuditProducer(
     /// this draft with ITransactionalAuditWriter in the unlock transaction and commit only after IsRecorded.
     /// lockoutEnd is the latest cleared end, preserving the existing timestamp field for older readers.
     /// </summary>
-    public static AuditEventDraft CreateAccountUnlockedDraft(
+    public static AuditMappingResult<AuditEventDraft> CreateAccountUnlockedDraft(
         Guid targetId,
         DateTimeOffset? passwordLockoutEnd,
         DateTimeOffset? mfaLockoutEnd)
     {
         if (targetId == Guid.Empty)
-            throw new ArgumentException("A confirmed account ID is required.", nameof(targetId));
+            return new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.InvalidResource);
         if (passwordLockoutEnd is null && mfaLockoutEnd is null)
-            throw new ArgumentException("At least one cleared lockout is required.", nameof(passwordLockoutEnd));
+            return new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.InvalidDetailValue);
 
         var kind = passwordLockoutEnd is null ? "mfa" : mfaLockoutEnd is null ? "password" : "both";
         var end = passwordLockoutEnd ?? mfaLockoutEnd!.Value;
         if (mfaLockoutEnd is { } mfaEnd && mfaEnd > end)
             end = mfaEnd;
-        return new AuditEventDraft(
+        return new AuditMappingResult<AuditEventDraft>.Success(new AuditEventDraft(
             AuditEventTypes.AccountUnlocked,
             AuditOutcome.Success,
             Resource: Account(targetId),
             Details: Details(
                 ("lockoutKind", kind),
-                ("lockoutEnd", end.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture))));
+                ("lockoutEnd", end.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture)))));
     }
 
     public ValueTask<AuditWriteResult> LoginThrottledAsync(
@@ -252,18 +253,25 @@ public sealed class IdentityAuditProducer(
         AccountStatus newStatus,
         string correlationId,
         Guid? eventId = null,
-        CancellationToken cancellationToken = default) =>
-        WriteAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var oldValue = Status(oldStatus);
+        var newValue = Status(newStatus);
+        if (oldValue is null || newValue is null)
+            return ValueTask.FromResult(AuditWriteResult.Rejected(AuditRejectionCode.InvalidDetailValue));
+
+        return WriteAsync(
             new AuditEventDraft(
                 AuditEventTypes.AccountStatusChanged,
                 AuditOutcome.Success,
                 Resource: Account(targetId),
                 Details: Details(
-                    ("oldStatus", Status(oldStatus)),
-                    ("newStatus", Status(newStatus))),
+                    ("oldStatus", oldValue),
+                    ("newStatus", newValue)),
                 EventId: eventId),
             UserContext(actorId, correlationId),
             cancellationToken);
+    }
 
     public ValueTask<AuditWriteResult> AccountStatusRejectedAsync(
         Guid targetId,
@@ -374,11 +382,11 @@ public sealed class IdentityAuditProducer(
         return new IPAddress(address.GetAddressBytes()).ToString();
     }
 
-    private static string Status(AccountStatus status) => status switch
+    private static string? Status(AccountStatus status) => status switch
     {
         AccountStatus.Active => "active",
         AccountStatus.Blocked => "blocked",
         AccountStatus.Archived => "archived",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), "Unsupported account status.")
+        _ => null
     };
 }
