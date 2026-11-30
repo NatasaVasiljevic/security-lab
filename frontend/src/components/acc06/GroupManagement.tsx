@@ -8,7 +8,7 @@ import {
   removeMember,
 } from '../../api/acc06'
 import type { Acc06Error, Group, GroupMember, Send } from '../../api/acc06'
-import { useAcc06Action } from './useAcc06Action'
+import { useTeam21Action } from '../../hooks/useTeam21Action'
 
 type Props = {
   send: Send
@@ -30,7 +30,7 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
   const [studentId, setStudentId] = useState('')
   const [archived, setArchived] = useState(courseArchived)
   const [status, setStatus] = useState<Status>(null)
-  const { busy, run } = useAcc06Action()
+  const { busy, run } = useTeam21Action()
 
   const selectedGroup = groups?.find(group => group.id === groupId)
   const canEditGroup = !archived && selectedGroup?.status === 'Active' && members !== null

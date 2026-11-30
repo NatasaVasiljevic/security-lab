@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { listVisibleMaterials, readMaterial } from '../../api/acc06'
 import type { Material, Send } from '../../api/acc06'
-import { useAcc06Action } from './useAcc06Action'
+import { useTeam21Action } from '../../hooks/useTeam21Action'
 
 type Props = {
   send: Send
@@ -17,7 +17,7 @@ export default function StudentMaterials({ send, courseId }: Props) {
   const [materials, setMaterials] = useState<Material[] | null>(null)
   const [opened, setOpened] = useState<Material | null>(null)
   const [error, setError] = useState('')
-  const { busy, run } = useAcc06Action()
+  const { busy, run } = useTeam21Action()
 
   async function loadMaterials() {
     setOpened(null)

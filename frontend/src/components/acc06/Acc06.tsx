@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
-import { listCourses } from '../../api/acc06'
-import type { Send } from '../../api/acc06'
+import { listCourses } from '../../api/courses'
+import type { Send } from '../../api/team21Http'
 import type { Course } from '../../types/course'
 import GroupManagement from './GroupManagement'
 import StudentMaterials from './StudentMaterials'
-import { useAcc06Action } from './useAcc06Action'
+import { useTeam21Action } from '../../hooks/useTeam21Action'
 
 /**
  * ACC-06 for the signed-in user. Identity comes from the session; the server decides every right.
@@ -41,7 +41,7 @@ function Workspace({ send }: { send: Send }) {
   const [courses, setCourses] = useState<Course[] | null>(null)
   const [courseId, setCourseId] = useState('')
   const [error, setError] = useState('')
-  const { busy, run } = useAcc06Action()
+  const { busy, run } = useTeam21Action()
 
   useEffect(() => {
     void run(signal => listCourses(send, signal)).then(outcome => {

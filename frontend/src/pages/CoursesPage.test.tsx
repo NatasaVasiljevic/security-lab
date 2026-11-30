@@ -1,0 +1,315 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider, useAuth } from '../auth/AuthContext'
+import { CSRF_COOKIE, CSRF_HEADER, CSRF_TOKEN_URL } from '../auth/csrf'
+import CoursesPage from './CoursesPage'
+
+// ACC-01 page with the real AuthProvider, apiFetch and csrfFetch. The global fetch plays the server.
+
+type Call = { url: string; method: string; init?: RequestInit }
+type Handler = (call: Call) => Response | Promise<Response>
+
+const teacher = { userId: '00000000-0000-0000-0000-000000000001', level: 'Active' }
+const oib = course('21000000-0000-0000-0000-000000000001', 'OIB-2026', 'Osnove bezbednosti', 'Active')
+const web = course('21000000-0000-0000-0000-000000000002', 'WEB-2026', 'Veb bezbednost', 'Active')
+const old = course('21000000-0000-0000-0000-000000000003', 'OIB-2025', 'Prethodna generacija', 'Archived')
+const created = course('21000000-0000-0000-0000-000000000004', 'NEW-2027', 'Novi kurs', 'Active')
+
+function course(id: string, code: string, name: string, status: 'Active' | 'Archived') {
+  return {
+    id, code, name, description: `Opis ${code}`, status,
+    createdAt: '2026-11-01T00:00:00Z', archivedAt: status === 'Archived' ? '2026-11-20T00:00:00Z' : null,
+  }
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const problem = (status: number, detail: string) => json(status, { status, detail })
+
+let calls: Call[]
+let routes: Record<string, Handler>
+let serverCourses: ReturnType<typeof course>[]
+
+function serve(extra: Record<string, Handler> = {}, me: Handler = () => json(200, teacher)) {
+  serverCourses = [oib, web, old]
+  routes = {
+    'GET /api/auth/me': me,
+    [`GET ${CSRF_TOKEN_URL}`]: () => json(200, { token: 'fresh-token' }),
+    'POST /api/auth/logout': () => new Response(null, { status: 204 }),
+    'GET /api/courses': () => json(200, serverCourses),
+    ...extra,
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), method: (init?.method ?? 'GET').toUpperCase(), init }
+    calls.push(call)
+    const handler = routes[`${call.method} ${call.url}`]
+    if (!handler) throw new Error(`Unexpected request: ${call.method} ${call.url}`)
+    return handler(call)
+  }))
+}
+
+function LogoutButton() {
+  const { logout, user } = useAuth()
+  return user ? <button type="button" onClick={() => void logout()}>Odjava</button> : null
+}
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <CoursesPage />
+        <LogoutButton />
+      </AuthProvider>
+    </MemoryRouter>,
+  )
+}
+
+function deferred() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+const courseCalls = (method?: string) =>
+  calls.filter(call => call.url.startsWith('/api/courses') && (!method || call.method === method))
+const card = (name: string) => screen.getByRole('heading', { name }).closest('article')!
+
+async function fillAndSave(code: string, name: string) {
+  fireEvent.click(screen.getByRole('button', { name: '+ Novi kurs' }))
+  fireEvent.change(screen.getByLabelText('Šifra kursa *'), { target: { value: code } })
+  fireEvent.change(screen.getByLabelText('Naziv kursa *'), { target: { value: name } })
+  fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj kurs' }))
+}
+
+beforeEach(() => {
+  calls = []
+  Object.defineProperty(document, 'cookie', { configurable: true, get: () => `${CSRF_COOKIE}=cookie-token` })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(document, 'cookie')
+})
+
+it('asks a signed-out visitor to sign in and loads no courses', async () => {
+  serve({}, () => json(401, {}))
+  renderPage()
+
+  expect(await screen.findByRole('link', { name: 'Prijavi se' })).toBeTruthy()
+  expect(courseCalls()).toHaveLength(0)
+})
+
+it('shows persisted courses from the server, with search and filter, and no demo notes', async () => {
+  serve()
+  renderPage()
+
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+  expect(screen.getByText('Prikazano: 3 / 3')).toBeTruthy()
+  expect(screen.queryByText(/tokom ove sesije|nema GET endpoint/i)).toBeNull()
+  expect(within(card('Prethodna generacija')).queryByRole('button', { name: /Arhiviraj/ })).toBeNull()
+
+  fireEvent.change(screen.getByLabelText('Pretraga'), { target: { value: 'veb' } })
+  expect(screen.getByText('Prikazano: 1 / 3')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Pretraga'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Archived' } })
+  expect(screen.getByText('Prikazano: 1 / 3')).toBeTruthy()
+
+  const get = courseCalls('GET')[0]
+  expect(new Headers(get.init?.headers).has('X-Test-User')).toBe(false)
+  expect(get.init?.credentials).toBe('same-origin')
+})
+
+it('creates a course with CSRF and shows the list the server returns afterwards', async () => {
+  serve({
+    'POST /api/courses': () => {
+      serverCourses = [...serverCourses, created]
+      return json(201, created)
+    },
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+
+  await fillAndSave('new-2027', 'Novi kurs')
+
+  expect(await screen.findByText('Kurs "Novi kurs" je kreiran.')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Novi kurs' })).toBeTruthy()
+  expect(screen.queryByLabelText('Šifra kursa *')).toBeNull()
+  const post = courseCalls('POST')[0]
+  expect(JSON.parse(String(post.init?.body))).toMatchObject({ code: 'NEW-2027', name: 'Novi kurs' })
+  expect(new Headers(post.init?.headers).get(CSRF_HEADER)).toBe('cookie-token')
+  expect(new Headers(post.init?.headers).has('X-Test-User')).toBe(false)
+  expect(courseCalls('GET')).toHaveLength(2)
+})
+
+it('reports a created course as created when only the list refresh fails, so it is not sent again', async () => {
+  let listReads = 0
+  serve({
+    'GET /api/courses': () => (++listReads === 2 ? problem(500, 'boom') : json(200, serverCourses)),
+    'POST /api/courses': () => {
+      serverCourses = [...serverCourses, created]
+      return json(201, created)
+    },
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+
+  await fillAndSave('NEW-2027', 'Novi kurs')
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Kurs "Novi kurs" je kreiran.')
+  expect(alert.textContent).toContain('Lista nije osvežena')
+  expect(screen.queryByRole('button', { name: 'Sačuvaj kurs' })).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+  expect(await screen.findByRole('heading', { name: 'Novi kurs' })).toBeTruthy()
+  expect(courseCalls('POST')).toHaveLength(1)
+})
+
+it('reports an archive as done but drops the list when the refresh is forbidden', async () => {
+  let listReads = 0
+  serve({
+    'GET /api/courses': () => (++listReads === 2 ? problem(403, 'forbidden') : json(200, serverCourses)),
+    [`POST /api/courses/${web.id}/archive`]: () => new Response(null, { status: 204 }),
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Veb bezbednost' })
+
+  fireEvent.click(within(card('Veb bezbednost')).getByRole('button', { name: 'Arhiviraj kurs WEB-2026' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi arhiviranje' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Kurs "Veb bezbednost" je arhiviran.')
+  expect(alert.textContent).toContain('Nemaš dozvolu za ovu radnju.')
+  expect(screen.queryByRole('heading', { name: 'Osnove bezbednosti' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('creates once even when the form is submitted twice', async () => {
+  const pending = deferred()
+  serve({ 'POST /api/courses': () => pending.promise })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Novi kurs' }))
+  fireEvent.change(screen.getByLabelText('Šifra kursa *'), { target: { value: 'NEW-2027' } })
+  fireEvent.change(screen.getByLabelText('Naziv kursa *'), { target: { value: 'Novi kurs' } })
+  const form = screen.getByLabelText('Šifra kursa *').closest('form')!
+  fireEvent.submit(form)
+  fireEvent.submit(form)
+  serverCourses = [...serverCourses, created]
+  await act(async () => pending.resolve(json(201, created)))
+
+  await screen.findByText('Kurs "Novi kurs" je kreiran.')
+  expect(courseCalls('POST')).toHaveLength(1)
+})
+
+it('keeps the form and the list when the server refuses a duplicate code', async () => {
+  serve({ 'POST /api/courses': () => problem(409, 'Course code already exists.') })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+
+  await fillAndSave('OIB-2026', 'Dupli')
+
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Kurs sa tom šifrom već postoji.')
+  expect(screen.getByLabelText('Šifra kursa *')).toBeTruthy()
+  expect(screen.getByText('Prikazano: 3 / 3')).toBeTruthy()
+})
+
+it('rereads the list when creating is not allowed, so only allowed data stays', async () => {
+  serve({ 'POST /api/courses': () => problem(403, 'Not allowed to create courses.') })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+  serverCourses = [oib]
+
+  await fillAndSave('NEW-2027', 'Novi kurs')
+
+  expect(await screen.findByText('Nemaš pravo da kreiraš kurs.')).toBeTruthy()
+  await screen.findByText('Prikazano: 1 / 1')
+  expect(screen.queryByRole('heading', { name: 'Veb bezbednost' })).toBeNull()
+})
+
+it('archives with CSRF and shows the server state afterwards', async () => {
+  serve({
+    [`POST /api/courses/${web.id}/archive`]: () => {
+      serverCourses = serverCourses.map(c => c.id === web.id ? { ...c, status: 'Archived' as const } : c)
+      return new Response(null, { status: 204 })
+    },
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Veb bezbednost' })
+
+  fireEvent.click(within(card('Veb bezbednost')).getByRole('button', { name: 'Arhiviraj kurs WEB-2026' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi arhiviranje' }))
+
+  expect(await screen.findByText('Kurs "Veb bezbednost" je arhiviran.')).toBeTruthy()
+  expect(within(card('Veb bezbednost')).getByText('Arhiviran')).toBeTruthy()
+  expect(within(card('Veb bezbednost')).queryByRole('button', { name: /Arhiviraj/ })).toBeNull()
+  const post = courseCalls('POST')[0]
+  expect(new Headers(post.init?.headers).get(CSRF_HEADER)).toBe('cookie-token')
+})
+
+it.each([
+  [404, 'Course not found.', 'Kurs nije dostupan.'],
+  [409, 'Course was modified concurrently. Please retry.', 'Kurs je u međuvremenu izmenjen. Lista je osvežena, pokušaj ponovo.'],
+])('rereads the list after archive answers %i', async (status, detail, message) => {
+  serve({ [`POST /api/courses/${web.id}/archive`]: () => problem(status, detail) })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Veb bezbednost' })
+  serverCourses = [oib, old]
+
+  fireEvent.click(within(card('Veb bezbednost')).getByRole('button', { name: 'Arhiviraj kurs WEB-2026' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi arhiviranje' }))
+
+  expect(await screen.findByText(message)).toBeTruthy()
+  await screen.findByText('Prikazano: 2 / 2')
+  expect(screen.queryByRole('heading', { name: 'Veb bezbednost' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('shows course details from the server', async () => {
+  serve({ [`GET /api/courses/${old.id}`]: () => json(200, old) })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Prethodna generacija' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Detalji kursa OIB-2025' }))
+
+  const details = await screen.findByRole('region', { name: 'Detalji kursa' })
+  expect(within(details).getByText('OIB-2025')).toBeTruthy()
+  expect(within(details).getAllByText('Arhiviran').length).toBeGreaterThan(0)
+})
+
+it('never shows a raw server error', async () => {
+  serve({ 'GET /api/courses': () => problem(500, 'Npgsql.PostgresException at Host=db;Password=secret') })
+  renderPage()
+
+  expect(await screen.findByText('Zahtev nije uspeo. Pokušaj ponovo.')).toBeTruthy()
+  expect(screen.queryByText(/Password|Npgsql/)).toBeNull()
+})
+
+it('clears the courses when the session ends with a 401', async () => {
+  serve({ [`GET /api/courses/${oib.id}`]: () => json(401, {}) })
+  renderPage()
+  await screen.findByRole('heading', { name: 'Osnove bezbednosti' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Detalji kursa OIB-2026' }))
+
+  expect(await screen.findByRole('link', { name: 'Prijavi se' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Osnove bezbednosti' })).toBeNull()
+})
+
+it('clears the courses on logout and drops a list that arrives late', async () => {
+  const late = deferred()
+  serve({ 'GET /api/courses': () => late.promise })
+  renderPage()
+  await vi.waitFor(() => expect(courseCalls('GET').length).toBeGreaterThan(0))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Odjava' }))
+  await screen.findByRole('link', { name: 'Prijavi se' })
+  await act(async () => late.resolve(json(200, [oib, web, old])))
+
+  expect(courseCalls('GET').every(call => call.init?.signal?.aborted)).toBe(true)
+  expect(screen.queryByRole('heading', { name: 'Osnove bezbednosti' })).toBeNull()
+})

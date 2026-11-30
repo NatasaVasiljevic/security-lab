@@ -7,12 +7,12 @@ import {
   addMember,
   createGroup,
   isAccountId,
-  listCourses,
   listGroups,
   removeMember,
   toAcc06Error,
 } from './acc06'
 import type { Send } from './acc06'
+import { listCourses } from './courses'
 
 // ACC-06 API client over the app's real transport (apiFetch + csrfFetch): session cookie, CSRF header,
 // no client-chosen identity, and only safe, known messages from the server.
@@ -166,6 +166,14 @@ describe('errors', () => {
     serve(() => problem(detail === 'Group member not found.' ? 404 : 409, detail))
 
     await expect(removeMember(send, course, group, student)).rejects.toMatchObject({ reason })
+  })
+
+  it('does not accept a special reason under an unexpected status', async () => {
+    serve(() => problem(500, 'Group member not found.'))
+
+    await expect(removeMember(send, course, group, student)).rejects.toMatchObject({
+      kind: 'unknown', reason: null, message: 'Zahtev nije uspeo. Pokušaj ponovo.',
+    })
   })
 
   it('turns an unreachable API into a network error', async () => {

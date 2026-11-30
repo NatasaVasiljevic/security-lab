@@ -5,12 +5,14 @@ interface Props {
   course: Course
   busy: boolean
   onArchive: (id: string) => void
+  onDetails: (id: string) => void
 }
 
 export default function CourseCard({
   course,
   busy,
   onArchive,
+  onDetails,
 }: Props) {
   const isArchived = course.status === 'Archived'
 
@@ -41,11 +43,22 @@ export default function CourseCard({
           {new Date(course.createdAt).toLocaleDateString('sr-RS')}
         </span>
 
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy}
+          aria-label={`Detalji kursa ${course.code}`}
+          onClick={() => onDetails(course.id)}
+        >
+          Detalji
+        </button>
+
         {!isArchived && (
           <button
             type="button"
             className="archive-button"
             disabled={busy}
+            aria-label={`Arhiviraj kurs ${course.code}`}
             onClick={() => onArchive(course.id)}
           >
             Arhiviraj
