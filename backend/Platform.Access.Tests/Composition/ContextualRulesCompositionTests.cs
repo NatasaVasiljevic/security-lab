@@ -127,6 +127,80 @@ public sealed class ContextualRulesCompositionTests
     }
 
     [Test]
+    public async Task ACC08_ComposedAttemptCreate_CourseStatusMustBeKnownActive()
+    {
+        using var harness = CreateHarness();
+        var active = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d5");
+        var archived = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d6");
+        var missing = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d7");
+        var wrongType = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d8");
+        var unknown = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d9");
+
+        harness.SetAssignment(active, Now.AddHours(1), 0, 3, courseStatus: "Active");
+        harness.SetAssignment(archived, Now.AddHours(1), 0, 3, courseStatus: "Archived");
+        harness.SetAssignment(missing, Now.AddHours(1), 0, 3, includeCourseStatus: false);
+        harness.SetAssignment(wrongType, Now.AddHours(1), 0, 3, courseStatus: 1);
+        harness.SetAssignment(unknown, Now.AddHours(1), 0, 3, courseStatus: "Retired");
+
+        var activeDecision = await harness.Decide(AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, active);
+        var archivedDecision = await harness.Decide(AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, archived);
+        var missingDecision = await harness.Decide(AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, missing);
+        var wrongTypeDecision = await harness.Decide(AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, wrongType);
+        var unknownDecision = await harness.Decide(AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, unknown);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(activeDecision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(archivedDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(archivedDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(missingDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(missingDecision.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
+            Assert.That(wrongTypeDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(wrongTypeDecision.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
+            Assert.That(unknownDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(unknownDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+        });
+    }
+
+    [Test]
+    public async Task ACC08_ComposedAttemptCreate_DeniesArchivedAssignmentAndUnavailableAssignment()
+    {
+        using var harness = CreateHarness();
+        var archivedAssignment = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000da");
+        var unavailableAssignment = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000db");
+
+        harness.SetAssignment(
+            archivedAssignment,
+            Now.AddHours(1),
+            attemptsUsed: 0,
+            maxAttempts: 3,
+            assignmentStatus: ResourceAttributeKeys.AssignmentStatuses.Archived);
+        harness.SetAssignment(
+            unavailableAssignment,
+            Now.AddHours(1),
+            attemptsUsed: 0,
+            maxAttempts: 3,
+            availability: ResourceAttributeKeys.AssignmentAvailabilities.Expired);
+
+        var archivedDecision = await harness.Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptCreate.Id,
+            archivedAssignment);
+        var unavailableDecision = await harness.Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptCreate.Id,
+            unavailableAssignment);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(archivedDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(archivedDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(unavailableDecision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(unavailableDecision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+        });
+    }
+
+    [Test]
     public async Task ACC08_ComposedAttemptSubmit_RequiresInProgressAttempt()
     {
         using var harness = CreateHarness();
@@ -273,28 +347,36 @@ public sealed class ContextualRulesCompositionTests
             DateTimeOffset deadline,
             int attemptsUsed,
             int maxAttempts,
-            bool archived = false)
+            bool archived = false,
+            object? courseStatus = null,
+            bool includeCourseStatus = true,
+            string assignmentStatus = ResourceAttributeKeys.AssignmentStatuses.Active,
+            string availability = ResourceAttributeKeys.AssignmentAvailabilities.Available)
         {
             resources.SetCourse(resource, AccessDevelopmentSeed.CourseA);
             resources.SetOwner(resource, AccessDevelopmentSeed.StudentA);
+            var attributes = new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.Availability] = AttributeValue.Of(availability),
+                [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(deadline),
+                [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(attemptsUsed),
+                [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(maxAttempts)
+            };
+            if (includeCourseStatus)
+            {
+                var status = courseStatus ?? (archived
+                    ? ResourceAttributeKeys.CourseStatuses.Archived
+                    : ResourceAttributeKeys.CourseStatuses.Active);
+                attributes[ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(status);
+            }
+
             assignments.Set(new ResourceDescriptor(
                 resource.Type,
                 resource.Id,
                 AccessDevelopmentSeed.CourseA,
                 AccessDevelopmentSeed.StudentA,
-                ResourceAttributeKeys.AssignmentStatuses.Active,
-                new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
-                {
-                    [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
-                        archived
-                            ? ResourceAttributeKeys.CourseStatuses.Archived
-                            : ResourceAttributeKeys.CourseStatuses.Active),
-                    [ResourceAttributeKeys.Availability] = AttributeValue.Of(
-                        ResourceAttributeKeys.AssignmentAvailabilities.Available),
-                    [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(deadline),
-                    [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(attemptsUsed),
-                    [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(maxAttempts)
-                }));
+                assignmentStatus,
+                attributes));
         }
 
         public void SetReviewAttempt()

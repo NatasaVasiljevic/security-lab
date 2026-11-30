@@ -71,6 +71,6 @@ public sealed class ContextualAccessRulesTests
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.assignment-active"));
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.deadline"));
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.attempts-remaining"));
-        Assert.That(ruleIds, Does.Contain("rule.attempt.create.course-not-archived"));
+        Assert.That(ruleIds, Does.Contain("rule.attempt.create.course-active"));
     }
 }

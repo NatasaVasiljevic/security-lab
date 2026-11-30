@@ -44,14 +44,13 @@ public static class ContextualAccessRules
                         "rule.attempt.create.attempts-remaining",
                         SnapshotConditions.LessThan(
                             ResourceAttributeKeys.AttemptsUsed,
-                            ResourceAttributeKeys.MaxAttempts))
-                ],
-                [
+                            ResourceAttributeKeys.MaxAttempts)),
+
                     CreateRule(
-                        "rule.attempt.create.course-not-archived",
+                        "rule.attempt.create.course-active",
                         SnapshotConditions.AttrEquals(
                             ResourceAttributeKeys.CourseStatus,
-                            ResourceAttributeKeys.CourseStatuses.Archived))
+                            ResourceAttributeKeys.CourseStatuses.Active))
                 ]),
 
             // attempt.submit:
