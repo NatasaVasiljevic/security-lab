@@ -24,8 +24,7 @@ public sealed class SharedMembershipAdapter(IServiceScopeFactory scopes) : IMemb
             return role is null ? PortResult<MembershipSnapshot>.Missing() :
                 PortResult<MembershipSnapshot>.Found(new(actorId, courseId, role.Value, m.Status == MembershipStatus.Active));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception)
+        catch (Exception) when (!ct.IsCancellationRequested)
         { return PortResult<MembershipSnapshot>.Offline(); }
     }
 }

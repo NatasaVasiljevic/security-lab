@@ -79,7 +79,9 @@ if (builder.Environment.IsDevelopment())
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
 
-var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
+var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
+if (attempts.Error is { } attemptError) { CourseworkStartupFailed(attemptError); return; }
+var attemptsEnabled = attempts.Enabled;
 builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
@@ -228,7 +230,9 @@ builder.Services.AddSingleton<
 builder.Services.AddLabLocalizationModule();
 
 // Kreiranje aplikacije
-var administrationEnabled = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+var administration = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+if (administration.Error is { } administrationError) { CourseworkStartupFailed(administrationError); return; }
+var administrationEnabled = administration.Enabled;
 builder.Services.AddSingleton(new AccessConfigurationOptions
 {
     RequirePolicyCoverage = true,
@@ -266,13 +270,16 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-if (kt1Enabled) builder.Services.AddKt1RequestIdentity();
-if (attemptsEnabled) builder.Services.AddAttemptResourceResolution();
+if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
+{ CourseworkStartupFailed("Register the shared subject provider before KT1."); return; }
+if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
+{ CourseworkStartupFailed("ACC-04 requires a shared singleton resource resolver."); return; }
 
 //AUT-06: register the resolver that identifies the caller from the validated session
 builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubjectResolver>("AuthoringSession");
 AuthoringAccessSubjectProvider.Register(builder.Services);
-if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministrationRequestIdentity();
+if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
+{ CourseworkStartupFailed("Register the shared subject provider before Coursework."); return; }
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
@@ -411,5 +418,11 @@ if (app.Environment.IsDevelopment())
 }
 
 app.Run();
+
+static void CourseworkStartupFailed(string error)
+{
+    Console.Error.WriteLine(error);
+    Environment.ExitCode = 1;
+}
 
 public partial class Program { }

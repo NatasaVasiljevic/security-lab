@@ -17,10 +17,10 @@ public static class AdministrationRequestIdentity
     public static bool AppliesTo(HttpContext http) => http.GetEndpoint()?.Metadata.GetMetadata<AdministrationEndpointMetadata>() is not null ||
         http.GetEndpoint()?.Metadata.GetMetadata<Platform.Api.Modules.Access.Api.AttemptEndpointMetadata>() is not null;
 
-    public static IServiceCollection AddAdministrationRequestIdentity(this IServiceCollection services)
+    public static bool AddAdministrationRequestIdentity(this IServiceCollection services)
     {
-        var original = services.LastOrDefault(d => d.ServiceType == typeof(IAccessSubjectProvider))
-            ?? throw new InvalidOperationException("Register the platform subject provider before ADM-08 identity.");
+        var original = services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(IAccessSubjectProvider));
+        if (original is null) return false;
         services.Remove(original);
         services.Add(new ServiceDescriptor(typeof(OriginalProvider), sp => new OriginalProvider(
             (IAccessSubjectProvider)(original.ImplementationInstance ?? original.ImplementationFactory?.Invoke(sp) ??
@@ -28,7 +28,7 @@ public static class AdministrationRequestIdentity
         services.AddScoped<IAccessSubjectProvider>(sp => new AdministrationSubjectProvider(
             sp.GetRequiredService<OriginalProvider>().Value, sp.GetRequiredService<AdministrationSessions>(),
             sp.GetRequiredService<ILogger<AdministrationSubjectProvider>>()));
-        return services;
+        return true;
     }
 
     private sealed class OriginalProvider(IAccessSubjectProvider value, bool ownsValue) : IDisposable
@@ -52,7 +52,6 @@ public sealed class AdministrationSubjectProvider(IAccessSubjectProvider inner, 
             http.Items[AdministrationRequestIdentity.ActorKey] = session.UserId;
             return new(session.UserId.ToString("D"), AccountState.Active);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException)
         {
             http.Items[AdministrationRequestIdentity.IdentityUnavailableKey] = true;
