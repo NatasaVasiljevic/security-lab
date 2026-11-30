@@ -8,9 +8,11 @@ flowchart LR
     SESS["SessionCheckMiddleware, per route group\nBefore Access for identity, catalog and authoring routes\nAfter Access for other routes; actor is never taken from the client"]
     ACCESS["UseAccessControl\nDefault deny; decision per action"]
     HANDLERS["Business handlers\nIdentity, Review, Membership, Administration and others"]
-    IDP["IdentityAuditProducer\nLogin, logout, throttled login, MFA, session revocation\nLogout and throttled login are best effort"]
-    FWD["CentralAccessAuditWriter\nWrites denials only; best effort, failure is logged, decision unchanged"]
-    TXW["PostgresTransactionalAuditWriter\nStatus change, unlock, revision review, course enrollment"]
+    IDP["IdentityAuditProducer\nLogin, logout, throttled login, MFA, session revocation\nBest effort: failed login, throttled login, logout, MFA failures and enrollment start, user-requested session revocation"]
+    FWD["CentralAccessAuditWriter and RevisionAccessAuditWriter\nWrite denials only; best effort, failure is logged, decision unchanged"]
+    SESSROT["SessionSecurity audit writer\nsession.rotated; fails closed, no token without a record"]
+    LABV["LabVisibility audit\nOwn 1 s timeout, alarm 6201; best effort"]
+    TXW["PostgresTransactionalAuditWriter\nStatus change, unlock, MFA enable and verify, revision review, course enrollment"]
     CTX["ServerAuditContextProvider\nActor from session, correlation from middleware\nAmbient writer path has no production caller"]
     WRITER["AuditWriter\nIAuditWriter and ITrustedAuditWriter"]
     VALIDATE["AuditDraftValidator\nEvent catalog, detail allowlist, secret-like keys rejected"]
@@ -38,9 +40,13 @@ flowchart LR
   ACCESS -->|"Deny decision"| FWD
   ACCESS -->|"Decides audit.events.read"| POLICY
   HANDLERS --> IDP
+  HANDLERS --> SESSROT
+  HANDLERS --> LABV
   HANDLERS -->|"Business change"| TXW
   IDP -->|"Draft + explicit server context"| WRITER
   FWD -->|"Draft + server context"| WRITER
+  SESSROT -->|"Draft + server context"| WRITER
+  LABV -->|"Draft + server context"| WRITER
   CTX -.->|"Ambient context; no production caller"| WRITER
   WRITER --> VALIDATE
   VALIDATE -->|"Rejected: stable code, nothing written"| HANDLERS
@@ -59,5 +65,5 @@ flowchart LR
 
   classDef implemented fill:#e8f5e9,stroke:#2e7d32,color:#111
   classDef partial fill:#fff8e1,stroke:#f9a825,color:#111
-  class CLIENT,CORR,SESS,ACCESS,HANDLERS,IDP,FWD,TXW,WRITER,VALIDATE,DOMAIN,STORE,POLICY,DB,OUTBOX,MIG,RELAY,RWRITE implemented
+  class CLIENT,CORR,SESS,ACCESS,HANDLERS,IDP,FWD,SESSROT,LABV,TXW,WRITER,VALIDATE,DOMAIN,STORE,POLICY,DB,OUTBOX,MIG,RELAY,RWRITE implemented
   class CTX,QUERY partial
