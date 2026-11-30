@@ -130,13 +130,13 @@ public class LaboratoryPersistenceIntegrationTests
                 await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db)).AddAsync(lab);
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .AddRevisionAsync(lab.Id)).Number, Is.EqualTo(1));
+                    .AddRevisionAsync(lab.Id)).Value!.Number, Is.EqualTo(1));
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .AddRevisionAsync(lab.Id)).Number, Is.EqualTo(2));
+                    .AddRevisionAsync(lab.Id)).Value!.Number, Is.EqualTo(2));
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .GetRevisionsAsync(lab.Id)).Select(x => x.Number), Is.EqualTo(new[] { 1, 2 }));
+                    .GetRevisionsAsync(lab.Id)).Value!.Select(x => x.Number), Is.EqualTo(new[] { 1, 2 }));
         }
         finally { await DeleteLabs(lab.Id); }
     }
