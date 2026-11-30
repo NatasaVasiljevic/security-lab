@@ -2,7 +2,8 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Api.Services.Identity;
+using Platform.Prerequisites.Application;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
@@ -16,11 +17,11 @@ namespace Platform.Api.Controllers;
 public sealed class PrerequisitesController(
     IPrerequisiteRepository repository,
     Platform.Access.Contracts.IAccessDecision accessDecision,
-    IRequestSubjectResolver subjectResolver,
+    LabCaller labCaller,
     ILaboratoryRepository laboratories) : ControllerBase
 {
     [HttpGet]
-    [RequireAccess("prerequisites.read", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Read, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Get(
     Guid laboratoryId,
     CancellationToken cancellationToken)
@@ -28,7 +29,7 @@ public sealed class PrerequisitesController(
         if (laboratoryId == Guid.Empty)
             return BadRequest(new { code = "invalid_laboratory_id" });
 
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -38,7 +39,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.read",
+                PrerequisiteActions.Read,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
             cancellationToken);
@@ -68,13 +69,13 @@ public sealed class PrerequisitesController(
     }
 
     [HttpPost]
-    [RequireAccess("prerequisites.add", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Add, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Add(
     Guid laboratoryId,
     [FromBody] AddPrerequisiteRequest request,
     CancellationToken cancellationToken)
     {
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -83,7 +84,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.add",
+                PrerequisiteActions.Add,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
         cancellationToken);
@@ -153,13 +154,13 @@ public sealed class PrerequisitesController(
     }
 
     [HttpDelete("{requiredLaboratoryId:guid}")]
-    [RequireAccess("prerequisites.remove", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Remove, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Remove(
     Guid laboratoryId,
     Guid requiredLaboratoryId,
     CancellationToken cancellationToken)
     {
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -169,7 +170,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.remove",
+                PrerequisiteActions.Remove,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
             cancellationToken);
