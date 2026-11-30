@@ -277,7 +277,11 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-builder.Services.AddTeam21SessionAccess();
+if (builder.Services.AddTeam21SessionAccess().Error is { } team21AccessError)
+{
+    Console.Error.WriteLine(team21AccessError.Message);
+    return 1;
+}
 if (kt1Enabled) builder.Services.AddKt1RequestIdentity();
 if (attemptsEnabled) builder.Services.AddAttemptResourceResolution();
 
@@ -288,6 +292,12 @@ if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministration
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team21IdentityError)
+{
+    Console.Error.WriteLine(team21IdentityError.Message);
+    await app.DisposeAsync();
+    return 1;
+}
 
 app.UseRouting();
 
@@ -425,5 +435,6 @@ if (app.Environment.IsDevelopment())
 }
 
 app.Run();
+return 0;
 
 public partial class Program { }

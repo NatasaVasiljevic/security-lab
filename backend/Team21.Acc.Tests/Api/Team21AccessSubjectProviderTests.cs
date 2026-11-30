@@ -3,8 +3,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.AspNet;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Api.Interfaces.Identity;
+using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Team21.Integration;
 using Team21.Acc.Api;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
@@ -104,8 +107,8 @@ public class Team21AccessSubjectProviderTests
         var services = Services();
         services.AddSingleton(disposals);
         services.Add(new ServiceDescriptor(typeof(IAccessSubjectProvider), typeof(OriginalProvider), lifetime));
-        services.AddTeam21SessionAccess();
-        services.AddTeam21SessionAccess();
+        Assert.That(services.AddTeam21SessionAccess().IsSuccess, Is.True);
+        Assert.That(services.AddTeam21SessionAccess().IsSuccess, Is.True);
         Assert.That(services.Count(d => d.ServiceType == typeof(IAccessSubjectProvider) && !d.IsKeyedService), Is.EqualTo(1));
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         try
@@ -138,7 +141,7 @@ public class Team21AccessSubjectProviderTests
         var inner = new OriginalProvider(new DisposalCounter());
         if (instanceRegistration) services.AddSingleton<IAccessSubjectProvider>(inner);
         else services.AddScoped<IAccessSubjectProvider>(_ => inner);
-        services.AddTeam21SessionAccess();
+        Assert.That(services.AddTeam21SessionAccess().IsSuccess, Is.True);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var result = await scope.ServiceProvider.GetRequiredService<IAccessSubjectProvider>().GetSubjectAsync(Context(false));
@@ -146,8 +149,39 @@ public class Team21AccessSubjectProviderTests
     }
 
     [Test]
-    public void MissingOriginalRegistrationIsRejected() =>
-        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddTeam21SessionAccess());
+    public void MissingOriginalRegistrationReturnsFailureWithoutChangingRegistrations()
+    {
+        var services = Services();
+        var registrations = services.ToArray();
+
+        var result = services.AddTeam21SessionAccess();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsFailure, Is.True);
+            Assert.That(result.Error?.Type, Is.EqualTo(ErrorType.Internal));
+            Assert.That(services, Is.EqualTo(registrations));
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task StartupDistinguishesANullContextFromAnAnonymousSession(bool hasContext)
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<IIdentityContext>(_ => hasContext ? new AnonymousIdentityContext() : null!);
+        services.AddScoped<ICurrentActor, SessionCurrentActor>();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+
+        var result = await provider.ValidateTeam21SessionIdentityAsync();
+
+        Assert.That(result.IsSuccess, Is.EqualTo(hasContext));
+        Assert.That(result.Error?.Type, Is.EqualTo(hasContext ? (ErrorType?)null : ErrorType.Internal));
+    }
 
     private static IServiceCollection Services()
     {
@@ -169,6 +203,11 @@ public class Team21AccessSubjectProviderTests
     {
         public Guid? UserId => userId;
         public bool IsAuthenticated { get; set; } = userId is not null;
+    }
+
+    private sealed class AnonymousIdentityContext : IIdentityContext
+    {
+        public CallerIdentity? Current => null;
     }
 
     private sealed class Accounts : IAccountStatusReader

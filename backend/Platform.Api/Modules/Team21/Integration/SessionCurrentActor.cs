@@ -14,7 +14,6 @@ public sealed class SessionCurrentActor : ICurrentActor
 
     public SessionCurrentActor(IIdentityContext identity)
     {
-        ArgumentNullException.ThrowIfNull(identity);
         _identity = identity;
     }
 

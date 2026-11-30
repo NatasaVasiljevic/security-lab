@@ -79,6 +79,31 @@ public class SessionAccountStatusReaderTests
         Assert.That(error!.CancellationToken, Is.EqualTo(cancellation.Token));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void GetStatusAsync_AlreadyCancelled_ReturnsCancelledTaskWithoutLookup(bool emptyAccountId)
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var called = false;
+        var identity = new IdentityReader((_, _) =>
+        {
+            called = true;
+            return Task.FromResult<AccountSnapshot?>(null);
+        });
+
+        var accountId = emptyAccountId ? Guid.Empty : Guid.NewGuid();
+        var task = new SessionAccountStatusReader(identity).GetStatusAsync(accountId, cancellation.Token);
+        var error = Assert.CatchAsync<OperationCanceledException>(() => task);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(task.IsCanceled, Is.True);
+            Assert.That(error!.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(called, Is.False);
+        });
+    }
+
     private sealed class IdentityReader(
         Func<Guid, CancellationToken, Task<AccountSnapshot?>> lookup) : IdentityAccountStatusReader
     {

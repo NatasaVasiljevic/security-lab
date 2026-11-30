@@ -57,7 +57,7 @@ public class Team21SessionAccessPipelineTests
         builder.Services.AddSingleton<ISessionManager>(_sessions);
         builder.Services.AddSingleton<IAccountStatusReader>(_accounts);
         builder.Services.AddScoped<IAccessSubjectProvider>(_ => new OriginalSubject(_order));
-        builder.Services.AddTeam21SessionAccess();
+        Assert.That(builder.Services.AddTeam21SessionAccess().IsSuccess, Is.True);
         _app = builder.Build();
         _app.UseRouting();
         _app.UseTeam21SessionBeforeAccess();
