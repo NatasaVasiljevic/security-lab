@@ -20,7 +20,6 @@ using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Accounts;
@@ -182,18 +181,11 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
                 return result;
 
             // The base Factory has no interceptor, so this is an ordinary, separate request.
-            using var scope = Factory.Services.CreateScope();
-            validatedDuringTheRace = await scope.ServiceProvider.GetRequiredService<ISessionManager>()
-                .ValidateAsync(idle.RawToken, ct);
+            validatedDuringTheRace = await GetService<ISessionManager>().ValidateAsync(idle.RawToken, ct);
             return result;
         }
 
-        using var racing = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
-            services.AddDbContext<PlatformIdentityDbContext>(options =>
-                options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor.Object));
-        }));
+        using var racing = HostWithIdentityInterceptor(interceptor.Object);
         using var client = racing.CreateCsrfClient();
 
         // Act
