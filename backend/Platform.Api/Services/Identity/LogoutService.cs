@@ -1,6 +1,6 @@
 using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Interfaces.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Services.Identity;
 
 /// <summary>

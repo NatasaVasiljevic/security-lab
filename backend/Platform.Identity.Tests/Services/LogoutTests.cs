@@ -6,6 +6,8 @@ using Platform.Audit.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Identity.Interfaces.Sessions;
 
+using Platform.Identity.Services.Audit;
+
 namespace Platform.Identity.Tests.Services;
 
 [TestFixture]

@@ -39,6 +39,31 @@ public sealed partial class DecisionTraceAccessAuditWriter(
         DecisionTrace trace,
         CancellationToken cancellationToken = default)
     {
+        LogTrace(request, decision, trace);
+        return inner.WriteAsync(request, decision, trace, cancellationToken);
+    }
+
+    public ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        CancellationToken cancellationToken = default)
+    {
+        LogPrivilegedAllow(request, decision, trace: null);
+        return inner.WriteResultAsync(request, decision, cancellationToken);
+    }
+
+    public ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace trace,
+        CancellationToken cancellationToken = default)
+    {
+        LogTrace(request, decision, trace);
+        return inner.WriteResultAsync(request, decision, trace, cancellationToken);
+    }
+
+    private void LogTrace(AccessRequest request, AccessDecision decision, DecisionTrace trace)
+    {
         if (decision.Outcome == AccessOutcome.Allow)
         {
             LogPrivilegedAllow(request, decision, trace);
@@ -52,8 +77,6 @@ public sealed partial class DecisionTraceAccessAuditWriter(
                 SafeCorrelationId(decision.CorrelationId),
                 formatter.Format(trace));
         }
-
-        return inner.WriteAsync(request, decision, trace, cancellationToken);
     }
 
     private void LogPrivilegedAllow(AccessRequest request, AccessDecision decision, DecisionTrace? trace)

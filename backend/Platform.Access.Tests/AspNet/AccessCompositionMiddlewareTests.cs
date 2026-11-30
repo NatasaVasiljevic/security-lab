@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Application.Options;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;

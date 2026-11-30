@@ -39,6 +39,7 @@ public sealed class DecisionTraceAccessAuditWriterTests
     private sealed class RecordingInner : IAccessAuditWriter
     {
         public List<(AccessDecision Decision, DecisionTrace? Trace, CancellationToken Token)> Writes { get; } = [];
+        public AccessAuditWriteOutcome Outcome { get; set; } = AccessAuditWriteOutcome.Recorded;
 
         public ValueTask WriteAsync(
             AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default)
@@ -53,6 +54,14 @@ public sealed class DecisionTraceAccessAuditWriterTests
         {
             Writes.Add((decision, trace, cancellationToken));
             return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+            AccessRequest request, AccessDecision decision, DecisionTrace trace,
+            CancellationToken cancellationToken = default)
+        {
+            Writes.Add((decision, trace, cancellationToken));
+            return ValueTask.FromResult(Outcome);
         }
     }
 
@@ -85,6 +94,19 @@ public sealed class DecisionTraceAccessAuditWriterTests
             LogLevel.Information,
             TraceEvent,
             "access.decision.trace action=results.sensitive.read outcome=Deny correlationId=corr-1 trace=subject.administrator=passed,grant.holder=failed")));
+    }
+
+    [Test]
+    public async Task TypedAuditFailure_PreservesTraceAndOutcome()
+    {
+        var (writer, inner, logger) = Create();
+        inner.Outcome = AccessAuditWriteOutcome.Unavailable;
+
+        var outcome = await writer.WriteResultAsync(Request("results.sensitive.read"), Denied(), Trace);
+
+        Assert.That(outcome, Is.EqualTo(AccessAuditWriteOutcome.Unavailable));
+        Assert.That(inner.Writes.Single().Trace, Is.SameAs(Trace));
+        Assert.That(logger.Entries.Single().EventId, Is.EqualTo(TraceEvent));
     }
 
     [Test]

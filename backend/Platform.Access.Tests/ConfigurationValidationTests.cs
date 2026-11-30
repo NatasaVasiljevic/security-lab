@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Builder;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Composition;
@@ -135,16 +135,15 @@ public class ConfigurationValidationTests
     {
         var services = new ServiceCollection();
 
-        Assert.That(
-            () => services.AddAccessAction<RegisteredPolicy>(AccessActions.LabRead),
-            Throws.InstanceOf<InvalidOperationException>());
-        Assert.That(
-            () => services.AddAccessPolicy<RegisteredPolicy>("unknown.action"),
-            Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(
-            () => services.AddAccessPolicy<RegisteredPolicy>("audit.events.read")
-                .AddAccessPolicy<RegisteredPolicy>("audit.events.read"),
-            Throws.InstanceOf<InvalidOperationException>());
+        Assert.That(services.TryAddAccessAction<RegisteredPolicy>(AccessActions.LabRead).Error?.Code,
+            Is.EqualTo(AccessErrorCode.DuplicateAction));
+        Assert.That(services.TryAddAccessPolicy<RegisteredPolicy>("unknown.action").Error?.Code,
+            Is.EqualTo(AccessErrorCode.UnknownAction));
+        Assert.That(services.TryAddAccessPolicy<RegisteredPolicy>("audit.events.read").Error, Is.Null);
+        var count = services.Count;
+        Assert.That(services.TryAddAccessPolicy<RegisteredPolicy>("audit.events.read").Error?.Code,
+            Is.EqualTo(AccessErrorCode.DuplicatePolicy));
+        Assert.That(services.Count, Is.EqualTo(count));
     }
 
     [Test]
@@ -192,7 +191,7 @@ public class ConfigurationValidationTests
             MembershipStatus.Active,
             new HashSet<string>(StringComparer.Ordinal)));
         var resources = new InMemoryResourceDescriptorResolver();
-        resources.SetCourse(resource, courseId);
+        Assert.That(resources.SetCourse(resource, courseId).Error, Is.Null);
 
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(memberships);
@@ -218,8 +217,8 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(() => catalog.Register(AccessActions.LabRead),
-            Throws.InstanceOf<InvalidOperationException>());
+        Assert.That(catalog.Register(AccessActions.LabRead).Error?.Code,
+            Is.EqualTo(AccessErrorCode.DuplicateAction));
     }
 
     [TestCase("Lab.Create")]
@@ -231,8 +230,8 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(() => catalog.Register(new ActionDefinition(action, ActionScope.System, null, false)),
-            Throws.InstanceOf<ActionCatalogValidationException>());
+        Assert.That(catalog.Register(new ActionDefinition(action, ActionScope.System, null, false)).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidDefinition));
         Assert.That(catalog.Contains(action), Is.False);
     }
 
@@ -241,8 +240,8 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(() => catalog.Register(new ActionDefinition("lab.export", ActionScope.Course, null, false)),
-            Throws.InstanceOf<ActionCatalogValidationException>());
+        Assert.That(catalog.Register(new ActionDefinition("lab.export", ActionScope.Course, null, false)).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidDefinition));
     }
 
     [Test]
@@ -250,27 +249,25 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(
-            () => catalog.Register(new ActionDefinition("lab.unknown.scope", ActionScope.Unknown, null, false)),
-            Throws.InstanceOf<ActionCatalogValidationException>());
+        Assert.That(catalog.Register(new ActionDefinition("lab.unknown.scope", ActionScope.Unknown, null, false)).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidDefinition));
     }
 
     [Test]
-    public void ACC05_Catalog_RejectsInvalidResourceTypeUsingMetadataRules()
+    public async Task ACC05_Catalog_RejectsInvalidResourceTypeUsingMetadataRules()
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(
-            () => catalog.Register(new ActionDefinition(
+        Assert.That(catalog.Register(new ActionDefinition(
                 "lab.invalid.resource",
                 ActionScope.Course,
                 new string('a', 65),
-                false)),
-            Throws.InstanceOf<ActionCatalogValidationException>());
+                false)).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidDefinition));
 
-        var app = WebApplication.CreateBuilder().Build();
-        Assert.Throws<ArgumentException>(
-            () => app.MapGet("/a", () => "x").RequireAccess("lab.read", new string('a', 65), "id"));
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapGet("/a", () => "x").RequireAccess("lab.read", new string('a', 65), "id");
+        Assert.That(app.ValidateAccessEndpoints().Error?.Code, Is.EqualTo(AccessErrorCode.InvalidEndpoint));
     }
 
     
@@ -280,8 +277,8 @@ public class ConfigurationValidationTests
         var registry = new InMemoryAccessPolicyRegistry();
         registry.Register("lab.read", FakePolicy.Permit());
 
-        Assert.That(() => registry.Register("lab.read", FakePolicy.Refuse()),
-            Throws.InstanceOf<InvalidOperationException>());
+        Assert.That(registry.Register("lab.read", FakePolicy.Refuse()).Error?.Code,
+            Is.EqualTo(AccessErrorCode.DuplicatePolicy));
     }
 
     [TestCase("Lab.Read")]
@@ -291,8 +288,8 @@ public class ConfigurationValidationTests
     {
         var registry = new InMemoryAccessPolicyRegistry();
 
-        Assert.That(() => registry.Register(action, FakePolicy.Permit()),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(registry.Register(action, FakePolicy.Permit()).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidPolicy));
     }
 
     [Test]
@@ -300,11 +297,12 @@ public class ConfigurationValidationTests
     {
         var registry = new InMemoryAccessPolicyRegistry();
 
-        Assert.That(() => registry.Register("lab.read", null!), Throws.InstanceOf<ArgumentNullException>());
-        Assert.That(() => registry.Register("lab.read", new FakePolicy((_, _) => ValueTask.FromResult(true), id: " ")),
-            Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => registry.Register("lab.read", new FakePolicy((_, _) => ValueTask.FromResult(true), version: "")),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(registry.Register("lab.read", null!).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidPolicy));
+        Assert.That(registry.Register("lab.read", new FakePolicy((_, _) => ValueTask.FromResult(true), id: " ")).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidPolicy));
+        Assert.That(registry.Register("lab.read", new FakePolicy((_, _) => ValueTask.FromResult(true), version: "")).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidPolicy));
     }
 
     
@@ -314,9 +312,8 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(
-            () => AccessConfigurationValidator.Validate(catalog, ["attempt.export"], new AccessConfigurationOptions()),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(AccessConfigurationValidator.Validate(catalog, ["attempt.export"], new AccessConfigurationOptions()).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -324,9 +321,8 @@ public class ConfigurationValidationTests
     {
         var catalog = new InMemoryActionCatalog();
 
-        Assert.That(
-            () => AccessConfigurationValidator.Validate(catalog, ["Lab.Read"], new AccessConfigurationOptions()),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(AccessConfigurationValidator.Validate(catalog, ["Lab.Read"], new AccessConfigurationOptions()).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -335,8 +331,8 @@ public class ConfigurationValidationTests
         var catalog = new InMemoryActionCatalog();
         var options = new AccessConfigurationOptions { ActionsWithoutPolicy = new HashSet<string> { "nope.nothing" } };
 
-        Assert.That(() => AccessConfigurationValidator.Validate(catalog, [], options),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(AccessConfigurationValidator.Validate(catalog, [], options).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -345,8 +341,8 @@ public class ConfigurationValidationTests
         var catalog = new InMemoryActionCatalog();
         var options = new AccessConfigurationOptions { ActionsWithoutPolicy = new HashSet<string> { "lab.read" } };
 
-        Assert.That(() => AccessConfigurationValidator.Validate(catalog, ["lab.read"], options),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(AccessConfigurationValidator.Validate(catalog, ["lab.read"], options).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -356,8 +352,9 @@ public class ConfigurationValidationTests
 
         var uncovered = AccessConfigurationValidator.Validate(catalog, ["lab.read"], new AccessConfigurationOptions());
 
-        Assert.That(uncovered.Contains("lab.read"), Is.False);
-        Assert.That(uncovered.Count, Is.EqualTo(AccessActions.All.Count - 1));
+        Assert.That(uncovered.Error, Is.Null);
+        Assert.That(uncovered.Value!.Contains("lab.read"), Is.False);
+        Assert.That(uncovered.Value!.Count, Is.EqualTo(AccessActions.All.Count - 1));
     }
 
     [Test]
@@ -366,8 +363,8 @@ public class ConfigurationValidationTests
         var catalog = new InMemoryActionCatalog();
         var options = new AccessConfigurationOptions { RequirePolicyCoverage = true };
 
-        Assert.That(() => AccessConfigurationValidator.Validate(catalog, ["lab.read"], options),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(AccessConfigurationValidator.Validate(catalog, ["lab.read"], options).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -383,7 +380,7 @@ public class ConfigurationValidationTests
 
         var uncovered = AccessConfigurationValidator.Validate(catalog, [all[0]], options);
 
-        Assert.That(uncovered.Count, Is.EqualTo(0));
+        Assert.That(uncovered.Value!.Count, Is.EqualTo(0));
     }
 
     
@@ -391,46 +388,75 @@ public class ConfigurationValidationTests
     public async Task ACC05_Startup_WithExplicitPolicyExemptions_Succeeds()
     {
         await using var provider = BuildProvider(ConfigureCoursePolicyCoverage);
-
-        await StartCheckAsync(provider);
+        Assert.That(provider.ValidateAccessConfiguration().Error, Is.Null);
     }
 
     [Test]
     public async Task ACC05_Startup_FreezesActionAndPolicyRegistration()
     {
         await using var provider = BuildProvider(ConfigureCoursePolicyCoverage);
-        await StartCheckAsync(provider);
+        Assert.That(provider.ValidateAccessConfiguration().Error, Is.Null);
 
         var catalog = provider.GetRequiredService<InMemoryActionCatalog>();
         var registry = provider.GetRequiredService<InMemoryAccessPolicyRegistry>();
 
-        Assert.That(
-            () => catalog.Register(new ActionDefinition("module.extra", ActionScope.Authenticated, null, false)),
-            Throws.InstanceOf<InvalidOperationException>());
-        Assert.That(
-            () => registry.Register("module.extra", FakePolicy.Permit()),
-            Throws.InstanceOf<InvalidOperationException>());
+        Assert.That(catalog.Register(new ActionDefinition("module.extra", ActionScope.Authenticated, null, false)).Error?.Code,
+            Is.EqualTo(AccessErrorCode.RegistrationClosed));
+        Assert.That(registry.Register("module.extra", FakePolicy.Permit()).Error?.Code,
+            Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 
     [Test]
     public async Task ACC05_Startup_PolicyForUnknownAction_PreventsStart()
     {
-        var services = new ServiceCollection();
-        Assert.That(
-            () => services.AddAccessPolicy<RegisteredPolicy>("attempt.export"),
-            Throws.InstanceOf<AccessConfigurationException>());
+        await using var provider = BuildProvider(services =>
+            services.AddAccessPolicy<RegisteredPolicy>("attempt.export"));
+
+        Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.UnknownAction));
     }
 
     [Test]
-    public async Task ACC05_Startup_StrictCoverageWithMissingPolicies_PreventsStart()
+    public async Task ACC05_Startup_LateRegistrationIsRejectedWithoutAddingPolicy()
     {
-        await using var provider = BuildProvider(s =>
-            s.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = true }));
+        await using var provider = BuildProvider(services =>
+        {
+            ConfigureCoursePolicyCoverage(services);
+            services.AddAccessControl();
+            services.AddAccessPolicy<RegisteredPolicy>("audit.events.read");
+        });
 
-        Assert.ThrowsAsync<AccessConfigurationException>(async () => await StartCheckAsync(provider));
+        Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
+        Assert.That(provider.GetRequiredService<IAccessPolicyRegistry>().TryGet("audit.events.read", out _), Is.False);
     }
 
-    
+    [Test]
+    public void ACC05_Startup_StrictCoverageWithMissingPolicies_PreventsStart()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = true });
+        var startupProbe = new StartupProbe();
+        builder.Services.AddSingleton<IHostedService>(startupProbe);
+        builder.Services.AddAccessControl();
+
+        using var host = builder.Build();
+        Assert.That(host.Services.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        // The Generic Host lifecycle requires a faulted task when a host calls StartAsync directly.
+        Assert.ThrowsAsync<AccessConfigurationException>(() => host.StartAsync());
+        Assert.That(startupProbe.Started, Is.False);
+    }
+
+    private sealed class StartupProbe : IHostedService
+    {
+        public bool Started { get; private set; }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            Started = true;
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     [Test]
     public async Task ACC05_Composition_ResolvedEngine_DeniesUnknownAction()
@@ -531,13 +557,6 @@ public class ConfigurationValidationTests
         });
     }
 
-    private static async Task StartCheckAsync(IServiceProvider provider)
-    {
-        foreach (var service in provider.GetServices<IHostedService>())
-        {
-            await service.StartAsync(CancellationToken.None);
-        }
-    }
     private sealed class TestResourceAttributeResolver
     : IResourceAttributeResolver
     {

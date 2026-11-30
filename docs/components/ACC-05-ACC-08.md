@@ -10,7 +10,7 @@
 
 ## Ugovor za druge module
 
-Drugi moduli pozivaju samo javni ugovor:
+Drugi moduli donose odluku o pristupu preko javnog ugovora `IAccessDecision`:
 
 ```csharp
 ValueTask<AccessDecision> DecideAsync(
@@ -79,8 +79,12 @@ services.AddAccessAction<MyPolicy>(
 Za politiku koja implementira već poznatu centralnu akciju koristi se
 `AddAccessPolicy<TPolicy>(actionId)`, npr.
 `services.AddAccessPolicy<CourseAuditReadPolicy>("audit.events.read")`.
-Poziv se radi u composition fazi, pre `Build()`. Hook odbija duplikate,
-nepoznate akcije i nesingleton registraciju politike. Nove akcije se dodaju uz
+Poziv se radi pre `AddAccessControl()` i `Build()`. Ulančani pozivi beleže
+neuspelu registraciju za proveru pri pokretanju. Pozivalac koji sam obrađuje
+grešku može koristiti `TryAddAccessAction<TPolicy>` ili `TryAddAccessPolicy<TPolicy>`.
+One vraćaju `AccessResult`, sa `Error.Code` za duplikat, nepoznatu akciju,
+neispravnu politiku ili zatvorenu registraciju. Neuspela registracija ne dodaje
+akciju ni politiku. Nove akcije se dodaju uz
 eksplicitnu `ActionDefinition` kroz `AddAccessAction<TPolicy>(definition)`;
 njihovo uvođenje zahteva code review centralnog ugovora. Nepoznata akcija daje
 `UnknownAction`, a akcija bez politike `NoPolicy`.
@@ -150,6 +154,26 @@ vlasnika stvarnog `IMembershipReader` adaptera.
 
 ## Implementacija
 
+Validacija i očekivane operativne greške koriste `AccessResult` ili
+`AccessResult<T>`. `Error` je prisutan kada operacija ne uspe, a generički
+rezultat nosi `Value` kada uspe. Odluke autorizacije ostaju `AccessDecision`.
+ACC-05 očekivane greške vraća kao tipizirane rezultate. ACC-08 validacija pravila i dalje može koristiti izuzetke. Na granicama frameworka
+i postojećih adaptera obrađuju se izuzeci koje njihov ugovor može da proizvede.
+[Issue #323](https://github.com/owlCoder/security-lab/issues/323)
+
+API posle `Build()` proverava Access registracije, pokrivenost politikama i
+vremenska ograničenja kroz `ValidateAccessConfiguration()`. Po mapiranju ruta
+`ValidateAccessEndpoints()` proverava deklarisanu akciju i par tip resursa /
+parametar rute. Ako provera ne uspe, API završava sa izlaznim kodom 1 pre
+`RunAsync()`. Direktan poziv `StartAsync()` takođe je zaštićen. Kada validacija
+ne uspe, Generic Host dobija neuspešan `Task` sa `AccessConfigurationException`
+u fazi `StartingAsync()`, pre pokretanja servisa.
+
+HTTP integracija je u namespace-u `Platform.Access.Middleware`. Ekstenzije
+za rute, metapodaci i izvori subjekta grupisani su u `Middleware/Endpoints`,
+`Middleware/Metadata` i `Middleware/Subjects`. DI registracija pripada
+`Platform.Access.Composition`.
+
 Host registruje akcije, politike i kontekstualna pravila pre `AddAccessControl()`.
 `UseRouting()` i postavljanje korelacije prethode Access middleware-u. CSRF
 provera i sesijske provere za Identity, Catalog i Authoring mogu završiti
@@ -200,9 +224,11 @@ Audit u engine-u i pre-decision middleware denial-u koristi nezavisan
 `CancellationTokenSource` sa istim `AccessDecisionOptions.AuditTimeout`; token
 nije povezan sa `HttpContext.RequestAborted`. Timeout token se prosleđuje kroz
 Access adapter, `ITrustedAuditWriter`, `AuditWriter` i PostgreSQL store, koji ga
-prosleđuje EF Core komandi. Timeout ili neuspešan zapis ne menja odluku niti izbor 401 ili 403.
-Alarm `access.audit.lost` sadrži tip događaja, status i correlation ID.
-To je zaseban log od dijagnostike grešaka pri evaluaciji ili određivanju subjekta. Kada je klijent prekinuo zahtev,
+prosleđuje EF Core komandi. Timeout ili neuspešan/nepotpun zapis ne menja
+odluku o pristupu ili HTTP status odbijanja. Jedan neuspešan zapis emituje tačno
+jedan `LogError` sa stabilnim EventId `access.audit.lost`; sadržaj obuhvata
+samo tip događaja, status i correlation ID, nikada exception, identitet
+subjekta, akciju ili rejection detalje. To je zaseban log od dijagnostike grešaka pri evaluaciji ili određivanju subjekta. Kada je klijent prekinuo zahtev,
 Audit operacija se i dalje može izvršavati do nezavisnog timeout-a.
 
 Poziv writer-a predstavlja pokušaj upisa. Centralni adapter proverava
@@ -225,7 +251,7 @@ mapirati na događaj odbijanja.
 `LoggerAccessAuditWriter` je lokalni fallback preko host `ILogger` ugovora. Centralni
 `Platform.Audit` ugovor je integrisan za odbijanja kroz `CentralAccessAuditWriter`;
 za uspešne odluke još nije definisan odgovarajući Audit event. Testovi koriste eksplicitne recording/throwing
-audit fake-ove. `EmptyMembershipReader`
+audit fake-ove za proveru upisa i grešaka na granici zavisnosti. `EmptyMembershipReader`
 i `EmptyResourceDescriptorResolver` ostaju namerni fail-closed fallback-i za slučaj
 da domenski adapteri nisu registrovani; ne predstavljaju placeholder poslovnu
 logiku i ne mogu odobriti zahtev.
@@ -292,7 +318,7 @@ flowchart TB
     LOADER["Snapshot loader i mapa resolvera po tipu"]
     CHECK["Startup validacija politika i obaveznih G8 skupova"]
     READY["Kompozicija spremna"]
-    ERROR["Greška pri pokretanju"]
+    ERROR["Tipizirana greška<br/>API se ne pokreće"]
   end
   DEFS -->|"GP-2 · definicije i validacija"| CATALOG
   POLICIES -->|"GP-2 · politike"| REG

@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Infrastructure.Membership;
@@ -22,6 +22,9 @@ using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Development;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Access.Tests;
 

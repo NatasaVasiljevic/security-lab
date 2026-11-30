@@ -13,7 +13,7 @@ using Platform.Membership.Tests.Testing;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Access.Domain.Enums;
 using Platform.Membership.Contracts;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 
 namespace Platform.Membership.Tests.Application;
 

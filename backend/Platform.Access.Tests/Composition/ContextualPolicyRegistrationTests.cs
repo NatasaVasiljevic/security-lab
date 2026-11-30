@@ -1,5 +1,6 @@
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Platform.Access.Application.Rules;
 using Platform.Access.Application.Snapshots;
 using Platform.Access.Composition;
@@ -140,13 +141,16 @@ public sealed class ContextualPolicyRegistrationTests
     }
 
     [Test]
-    public async Task ACC08_StartupRejectsMissingRequiredG8Rules()
+    public void ACC08_StartupRejectsMissingRequiredG8Rules()
     {
         using var provider = BuildProvider(omitRequiredAction: AccessActions.AttemptSubmit.Id);
-        var startupCheck = provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Single();
+        var error = provider.ValidateAccessConfiguration().Error;
+        Assert.That(error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(error?.Message, Does.Contain(AccessActions.AttemptSubmit.Id));
+        var startupCheck = (IHostedLifecycleService)provider.GetServices<IHostedService>().Single();
 
         Assert.ThrowsAsync<Platform.Access.Application.Services.AccessConfigurationException>(
-            async () => await startupCheck.StartAsync(CancellationToken.None));
+            () => startupCheck.StartingAsync(CancellationToken.None));
     }
 
     private static ServiceProvider BuildProvider(string? omitRequiredAction = null)

@@ -1,12 +1,12 @@
 using System.Data.Common;
 using Moq;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
+using Platform.Identity.Services.Audit;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Audit;
 
 [TestFixture]
 public sealed class IdentityAuditProducerTests

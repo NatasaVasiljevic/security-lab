@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Microsoft.Extensions.Logging;
 using Platform.Access.Domain.Models;
 
@@ -23,4 +24,23 @@ public interface IAccessAuditWriter
         DecisionTrace trace,
         CancellationToken cancellationToken = default) =>
         WriteAsync(request, decision, cancellationToken);
+
+    async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        CancellationToken cancellationToken = default)
+    {
+        await WriteAsync(request, decision, cancellationToken).ConfigureAwait(false);
+        return AccessAuditWriteOutcome.Recorded;
+    }
+
+    async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace trace,
+        CancellationToken cancellationToken = default)
+    {
+        await WriteAsync(request, decision, trace, cancellationToken).ConfigureAwait(false);
+        return AccessAuditWriteOutcome.Recorded;
+    }
 }

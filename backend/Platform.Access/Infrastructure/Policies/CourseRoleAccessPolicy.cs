@@ -18,7 +18,8 @@ public sealed class CourseRoleAccessPolicy(
         AccessRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(request.Action, definition.Action.Id, StringComparison.Ordinal) ||
+        if (request is null || cancellationToken.IsCancellationRequested ||
+            !string.Equals(request.Action, definition.Action.Id, StringComparison.Ordinal) ||
             request.Subject is null || request.Resource is null)
         {
             return false;

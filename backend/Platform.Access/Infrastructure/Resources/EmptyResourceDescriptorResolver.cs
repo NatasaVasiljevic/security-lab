@@ -8,8 +8,7 @@ public sealed class EmptyResourceDescriptorResolver : IResourceDescriptorResolve
     public ValueTask<Guid?> ResolveCourseIdAsync(
         ResourceRef resource,
         CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<Guid?>(null);
-    }
+        => cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled<Guid?>(cancellationToken)
+            : ValueTask.FromResult<Guid?>(null);
 }

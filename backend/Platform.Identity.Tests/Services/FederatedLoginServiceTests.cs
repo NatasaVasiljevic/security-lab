@@ -13,7 +13,7 @@ using Platform.Identity.Models;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Identity.Tests.Services;
 
 /// <summary>IDN-08: validated OIDC principal -> one account -> the same session and audit as password login.</summary>

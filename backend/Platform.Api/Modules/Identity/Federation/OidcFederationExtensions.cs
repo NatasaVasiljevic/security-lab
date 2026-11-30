@@ -7,7 +7,7 @@ using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Modules.Identity.Federation;
 
 /// <summary>
