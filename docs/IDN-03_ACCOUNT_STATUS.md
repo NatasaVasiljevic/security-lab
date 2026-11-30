@@ -100,19 +100,19 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 |-|-|-|
 |Forged request (no valid CSRF token) with an administrator's session|`403 csrf_invalid` before every other check, nothing changes, the session is not extended|`AdminStatusChange_WithoutToken_IsRefused_AndChangesNoStatusOrSession`, `RefusedRequest_DoesNotExtendTheSession` (`CsrfProtectionIntegrationTests`)|
 |Forged request with a non-administrator's session|`403 csrf_invalid`, the same answer for an existing and an unknown account|`NonAdminStatusChange_WithoutToken_GetsTheSameAnswerForAnExistingAndAnUnknownAccount`|
-|Student or non-admin blocks an account|403, nothing changes, denial audited|`Student_IsForbidden_NothingChanges_DenialIsAudited`, `Student_CannotChangeStatus_NothingChanges_DenialIsAudited` (integration)|
+|Student or non-admin blocks an account|403, nothing changes, denial audited|`Student_IsForbidden_NothingChanges_DenialIsAudited`, `ChangeStatus_CallerIsStudent_ShouldReturn403_AndChangeNothing_AndAuditTheDenial` (integration)|
 |Request without a caller|401, nothing changes|`Anonymous_IsUnauthenticated_NothingChanges_DenialIsAuditedWithoutActor`|
 |Invalid or numeric status|strict parsing, 400|`InvalidStatusValue_IsRejected_NothingChanges` (7 cases)|
-|Unknown account|404, failure audited|`UnknownAccount_ReturnsNotFound_AndIsAudited`, `UnknownAccount_ReturnsNotFound_AndLeavesNoOtherRows`|
+|Unknown account|404, failure audited|`UnknownAccount_ReturnsNotFound_AndIsAudited`, `ChangeStatus_UnknownAccount_ShouldReturn404_AndRecordOnlyTheFailure`|
 |Administrator blocks themselves|409, audited|`Admin_CannotChangeOwnStatus`|
 |Same status again|409, sessions stay|`SameStatus_IsInvalidTransition_SessionsStay`|
-|Blocked account keeps a session|sessions revoked in the same transaction|`Block_RevokesActiveSession_RefusesNextRequestAndLogin_AndRecordsAudit`, `Archive_RevokesAllSessionsOfTheAccount`|
+|Blocked account keeps a session|sessions revoked in the same transaction|`ChangeStatus_BlockActiveStudent_ShouldRevokeSessionAndRefuseLogin_AndRecordAudit`, `ChangeStatus_ArchiveStudentWithTwoSessions_ShouldRevokeBothSessions`|
 | Inactive session races with account blocking|concurrent revocation is treated as invalid; next request returns `401 session_invalid`|`ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid`|
 |Blocked account signs in|login reads `identity.accounts`|same integration test (login returns 401)|
-|Session created behind the revocation|refused at issue (row lock), and status checked on every request|`LoginThatStartedBeforeTheBlock_IsRefusedAtIssue_SoReactivationCannotRevive_ItsToken`, `LoginsRacingWithABlock_NeverLeaveATokenThatWorksAfterReactivation`, `SessionOfAccountBlockedBehindTheRevocation_IsStillRefused`, `AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited`|
-|Audit unavailable|whole change rolled back, 503|`AuditNotRecorded_RollsBackStatusAndSessions`, `AuditFailure_RollsBackStatusSessionRevocationAndAuditRow`|
+|Session created behind the revocation|refused at issue (row lock), and status checked on every request|`CreateSession_LoginStartedBeforeTheBlock_ShouldThrow_AndStoreNothingReactivationCouldRevive`, `ChangeStatus_BlockRacesWithLogins_ShouldLeaveNoTokenThatWorksAfterReactivation`, `Me_SessionOfBlockedAccountWithoutRevocation_ShouldReturn401`, `AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited`|
+|Audit unavailable|whole change rolled back, 503|`AuditNotRecorded_RollsBackStatusAndSessions`, `ChangeStatus_AuditWriterFails_ShouldReturn503_AndRollBackStatusSessionsAndAuditRow`|
 |Database failure|nothing stored, 503|`DatabaseFailure_ReturnsUnavailable_AndStoresNothing`|
-|Excessive requests (SEC-04)|controlled 429 with `Retry-After`, nothing changes|`ExcessiveStatusChanges_AreRefusedWith429_AndChangeNothing`|
+|Excessive requests (SEC-04)|controlled 429 with `Retry-After`, nothing changes|`ChangeStatus_LimitExceeded_ShouldReturn429_AndChangeNothing`|
 |Secrets or session ids in the Audit record|details limited to status names|`AuditRecord_HasNoFreeTextOrIdentifiersOfSessions`|
 |Reactivation wrongly revokes sessions|revoke only for Blocked and Archived|`Admin_ActivatesBlockedAccount_DoesNotTouchSessions`|
 
