@@ -65,15 +65,16 @@ public class StoreSessionCreatorTests
     }
 
     [Test]
-    public async Task Create_UndefinedLevel_ReturnsNullAndStoresNoSession()
+    public async Task Create_UndefinedLevel_ReturnsNull_AndStoresNoSession()
     {
         // Arrange
+        var userId = Guid.NewGuid();
         var store = new Mock<ISessionStore>(MockBehavior.Strict);
         var logger = new Mock<ILogger<StoreSessionCreator>>();
         var creator = new StoreSessionCreator(store.Object, _options, logger.Object);
 
         // Act
-        var issued = await creator.CreateAsync(Guid.NewGuid(), (AuthLevel)99);
+        var issued = await creator.CreateAsync(userId, (AuthLevel)99);
 
         // Assert
         Assert.That(issued, Is.Null);
@@ -81,7 +82,8 @@ public class StoreSessionCreatorTests
         logger.Verify(l => l.Log(
             LogLevel.Error,
             It.IsAny<EventId>(),
-            It.Is<It.IsAnyType>((state, _) => state != null && state.ToString()!.Contains("99")),
+            It.Is<It.IsAnyType>((state, _) => state != null && state.ToString()!.Contains("99")
+                && !state.ToString()!.Contains(userId.ToString())),
             null,
             It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
