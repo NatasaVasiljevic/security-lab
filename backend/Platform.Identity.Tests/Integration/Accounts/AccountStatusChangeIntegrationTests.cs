@@ -1,7 +1,6 @@
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -9,20 +8,19 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Npgsql;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Accounts;
@@ -31,127 +29,129 @@ namespace Platform.Identity.Tests.Integration.Accounts;
 /// IDN-03 / UC-05 / SEC-03 against a real PostgreSQL database: the status written by the admin endpoint is the
 /// status login reads, sessions are revoked in the same transaction, and the Audit record is atomic with both.
 /// </summary>
+[TestFixture]
+[NonParallelizable]
 [Category("IDN-03")]
 public class AccountStatusChangeIntegrationTests : IntegrationTestBase
 {
     // Must be an id in Stub:AdminIds of appsettings.Development.json.
     private static readonly Guid AdminId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private const string Password = "Password123!";
+    private const string StatusChangedEvent = "account.status.changed";
 
     [OneTimeSetUp]
     public async Task MigrateAuditSchema() =>
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(TestDatabaseFixture.ConnectionString);
 
     [Test]
-    public async Task Block_RevokesActiveSession_RefusesNextRequestAndLogin_AndRecordsAudit()
+    public async Task ChangeStatus_BlockActiveStudent_ShouldRevokeSessionAndRefuseLogin_AndRecordAudit()
     {
+        // Arrange
         var (admin, student) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
         var studentSession = await SessionTestData.CreateAsync(Factory, student.Id);
-        Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken)).StatusCode,
-            Is.EqualTo(HttpStatusCode.OK));
+        var beforeBlock = await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken);
+        Assert.That(beforeBlock.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the student's session works before the block");
 
+        // Act
         var response = await SendAsync(HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
+        var afterBlock = await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken);
+        var login = await Client.PostAsJsonAsync("/api/auth/login", new { Email = student.Email, Password });
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Blocked));
-        Assert.That(await RevokedAtAsync(studentSession.Session.Id), Is.Not.Null);
-        Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken)).StatusCode,
-            Is.EqualTo(HttpStatusCode.Unauthorized));
-        var login = await Client.PostAsJsonAsync("/api/auth/login", new { Email = student.Email, Password });
+        Assert.That((await SessionTestData.GetAsync(Factory, studentSession.Session.Id))!.RevokedAt, Is.Not.Null);
+        Assert.That(afterBlock.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
 
-        var record = (await AuditRowsAsync(student.Id)).Single();
+        var record = (await AuditTestData.RowsAsync(student.Id, StatusChangedEvent)).Single();
         Assert.That(record.Outcome, Is.EqualTo("Success"));
         Assert.That(record.ActorId, Is.EqualTo(admin.Id));
-        Assert.That(record.Details, Does.Contain("blocked").And.Not.Contain(studentSession.RawToken));
+        Assert.That(record.Raw, Does.Contain("blocked").And.Not.Contain(studentSession.RawToken));
     }
 
     [Test]
-    public async Task Archive_RevokesAllSessionsOfTheAccount()
+    public async Task ChangeStatus_ArchiveStudentWithTwoSessions_ShouldRevokeBothSessions()
     {
+        // Arrange
         var (admin, student) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
         var first = await SessionTestData.CreateAsync(Factory, student.Id);
         var second = await SessionTestData.CreateAsync(Factory, student.Id);
 
+        // Act
         var response = await SendAsync(HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "archived" });
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await RevokedAtAsync(first.Session.Id), Is.Not.Null);
-        Assert.That(await RevokedAtAsync(second.Session.Id), Is.Not.Null);
+        Assert.That((await SessionTestData.GetAsync(Factory, first.Session.Id))!.RevokedAt, Is.Not.Null);
+        Assert.That((await SessionTestData.GetAsync(Factory, second.Session.Id))!.RevokedAt, Is.Not.Null);
     }
 
     [Test]
-    public async Task ExcessiveStatusChanges_AreRefusedWith429_AndChangeNothing()
+    public async Task ChangeStatus_LimitExceeded_ShouldReturn429_AndChangeNothing()
     {
         // SEC-04: the limit sits on PUT /api/admin/accounts/{id}/status; a refused request never reaches the handler.
+        // Arrange
         var (admin, student) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
-
-        using var limited = Factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("RateLimiting:AccountStatusChange:PermitLimit", "2");
-            builder.UseSetting("RateLimiting:AccountStatusChange:WindowSeconds", "60");
-        });
+        using var limited = HostWithStatusChangeLimit(permitLimit: 2);
         using var client = limited.CreateCsrfClient();
 
-        async Task<HttpResponseMessage> PutAsync(string status)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Put, StatusUrl(student.Id))
-            {
-                Content = JsonContent.Create(new { status })
-            };
-            request.Headers.Add("Cookie", $"{SessionCookie.Name}={adminSession.RawToken}");
-            return await client.SendAsync(request);
-        }
+        // Act
+        var first = await SendAsync(client, HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
+        var second = await SendAsync(client, HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "ACTIVE" });
+        var refused = await SendAsync(client, HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
 
-        Assert.That((await PutAsync("BLOCKED")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That((await PutAsync("ACTIVE")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-
-        var refused = await PutAsync("BLOCKED");
-
+        // Assert
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
         Assert.That(refused.Headers.RetryAfter?.Delta, Is.Not.Null);
         Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("rate_limited"));
         Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Active));
-        Assert.That(await AuditRowsAsync(student.Id), Has.Count.EqualTo(2), "only the two permitted changes are recorded");
+        Assert.That(await AuditTestData.RowsAsync(student.Id, StatusChangedEvent), Has.Count.EqualTo(2),
+            "only the two permitted changes are recorded");
     }
 
+    // failurePoint 0: the writer refuses before it writes anything.
+    // failurePoint 1: the row is written inside the transaction, then the writer reports it unavailable.
+    // failurePoint 2: the row is written inside the transaction, then the database fails.
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(2)]
-    public async Task AuditFailure_RollsBackStatusSessionRevocationAndAuditRow(int failurePoint)
+    public async Task ChangeStatus_AuditWriterFails_ShouldReturn503_AndRollBackStatusSessionsAndAuditRow(int failurePoint)
     {
+        // Arrange
         var (admin, student) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
         var studentSession = await SessionTestData.CreateAsync(Factory, student.Id);
-
-        using var failing = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton<ITransactionalAuditWriter>(new UnavailableAuditWriter(failurePoint));
-        }));
+        var observations = new List<AuditWriteObservation>();
+        using var failing = HostWithFailingStatusAudit(failurePoint, observations);
         using var client = failing.CreateCsrfClient();
-        using var request = new HttpRequestMessage(HttpMethod.Put, StatusUrl(student.Id))
-        {
-            Content = JsonContent.Create(new { status = "BLOCKED" })
-        };
-        request.Headers.Add("Cookie", $"{SessionCookie.Name}={adminSession.RawToken}");
 
-        var response = await client.SendAsync(request);
+        // Act
+        var response = await SendAsync(client, HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
+        var sessionAfter = await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken);
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Active));
-        Assert.That(await RevokedAtAsync(studentSession.Session.Id), Is.Null);
-        Assert.That(await AuditRowsAsync(student.Id), Is.Empty);
-        Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", studentSession.RawToken)).StatusCode,
-            Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await SessionTestData.GetAsync(Factory, studentSession.Session.Id))!.RevokedAt, Is.Null);
+        Assert.That(await AuditTestData.RowsAsync(student.Id, StatusChangedEvent), Is.Empty);
+        Assert.That(sessionAfter.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        // The rollback only means something if the audit row existed inside the transaction first.
+        if (failurePoint == 0)
+            Assert.That(observations, Is.Empty);
+        else
+            Assert.That(observations, Is.EqualTo(new[] { new AuditWriteObservation(Recorded: true, RowsInTransaction: 1) }));
     }
 
     [Test]
     [Category("US-14")]
-    public async Task Block_SessionRevokedForInactivityDuringTheRevocation_Returns503_AndRollsBackEverything()
+    public async Task ChangeStatus_IdleSessionRevokedDuringTheBlock_ShouldReturn503_AndRollBackEverything()
     {
         // Arrange
         // The student has an idle session (past the 45-minute activity timeout) and a fresh one.
@@ -195,14 +195,9 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
                 options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor.Object));
         }));
         using var client = racing.CreateCsrfClient();
-        using var request = new HttpRequestMessage(HttpMethod.Put, StatusUrl(student.Id))
-        {
-            Content = JsonContent.Create(new { status = "BLOCKED" })
-        };
-        request.Headers.Add("Cookie", $"{SessionCookie.Name}={adminSession.RawToken}");
 
         // Act
-        var response = await client.SendAsync(request);
+        var response = await SendAsync(client, HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
 
         // Assert
         // Fail-closed: 503, and the block, the revocation of the fresh session and the Audit row are rolled back.
@@ -211,112 +206,114 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("unavailable"));
         Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Active));
-        Assert.That(await AuditRowsAsync(student.Id), Is.Empty);
-        Assert.That(await RevokedAtAsync(idle.Session.Id), Is.Not.Null, "committed by the racing request");
-        Assert.That(await RevokedAtAsync(fresh.Session.Id), Is.Null);
+        Assert.That(await AuditTestData.RowsAsync(student.Id, StatusChangedEvent), Is.Empty);
+        Assert.That((await SessionTestData.GetAsync(Factory, idle.Session.Id))!.RevokedAt, Is.Not.Null, "committed by the racing request");
+        Assert.That((await SessionTestData.GetAsync(Factory, fresh.Session.Id))!.RevokedAt, Is.Null);
 
         // The administrator can simply repeat the request: nothing races now, so the block goes through.
         var retry = await SendAsync(HttpMethod.Put, StatusUrl(student.Id), adminSession.RawToken, new { status = "BLOCKED" });
         Assert.That(retry.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await UserTestData.GetAsync(Factory, student.Id))!.Status, Is.EqualTo(AccountStatus.Blocked));
-        Assert.That(await RevokedAtAsync(fresh.Session.Id), Is.Not.Null);
+        Assert.That((await SessionTestData.GetAsync(Factory, fresh.Session.Id))!.RevokedAt, Is.Not.Null);
     }
 
     [Test]
-    public async Task Student_CannotChangeStatus_NothingChanges_DenialIsAudited()
+    public async Task ChangeStatus_CallerIsStudent_ShouldReturn403_AndChangeNothing_AndAuditTheDenial()
     {
+        // Arrange
         var (_, student) = await ArrangeAdminAndStudentAsync();
         var other = await UserTestData.AddAsync(Factory, "other@example.com", Password);
         var studentSession = await SessionTestData.CreateAsync(Factory, student.Id);
-
-        // #113: the shared factory replaces ITrustedAuditWriter with a fake that stores nothing. This test reads
-        // the real access.denied row, so it restores the real writer; ConnectionStrings:Audit is the test database.
-        using var audited = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITrustedAuditWriter>();
-            services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
-        }));
+        using var audited = HostWithRealTrustedAuditWriter();
         using var client = audited.CreateCsrfClient();
-        using var request = new HttpRequestMessage(HttpMethod.Put, StatusUrl(other.Id))
-        {
-            Content = JsonContent.Create(new { status = "BLOCKED" })
-        };
-        request.Headers.Add("Cookie", $"{SessionCookie.Name}={studentSession.RawToken}");
 
-        var response = await client.SendAsync(request);
+        // Act
+        var response = await SendAsync(client, HttpMethod.Put, StatusUrl(other.Id), studentSession.RawToken, new { status = "BLOCKED" });
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That((await UserTestData.GetAsync(Factory, other.Id))!.Status, Is.EqualTo(AccountStatus.Active));
 
         // ACC-05: the central Access middleware denies a non-administrator before the handler runs, so the
         // denial is recorded as access.denied for the caller; ChangeAccountStatus never starts and writes no
         // account.status.changed row (its own Denied record stays the second line, see ChangeAccountStatusTests).
-        Assert.That(await AuditRowsAsync(other.Id), Is.Empty);
-        var denial = (await AccessDeniedRowsAsync(student.Id)).Single();
+        Assert.That(await AuditTestData.RowsAsync(other.Id, StatusChangedEvent), Is.Empty);
+        var denial = (await AuditTestData.ActorRowsAsync(student.Id, "access.denied")).Single();
         Assert.That(denial.Outcome, Is.EqualTo("Denied"));
-        Assert.That(denial.Details, Does.Contain("account.status.change"));
+        Assert.That(denial.Raw, Does.Contain("account.status.change"));
     }
 
     [Test]
-    public async Task SessionOfAccountBlockedBehindTheRevocation_IsStillRefused()
+    public async Task Me_SessionOfBlockedAccountWithoutRevocation_ShouldReturn401()
     {
         // Defense in depth: even a session row that exists for a blocked account (created without the issuing
         // check) is refused on use. Issuing such a session is refused too, see the tests below.
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "raced@example.com", Password, AccountStatus.Blocked);
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
 
+        // Act
         var response = await SendAsync(HttpMethod.Get, "/api/auth/me", session.RawToken);
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
-    public async Task IssuingASession_ForAnActiveAccount_StoresOneThatWorks()
+    public async Task CreateSession_ActiveAccount_ShouldStoreSessionThatWorks()
     {
+        // Arrange
         var student = await UserTestData.AddAsync(Factory, "active@example.com", Password);
 
+        // Act
         var issued = await IssueSessionAsync(student.Id);
+        var response = await SendAsync(HttpMethod.Get, "/api/auth/me", issued?.Token ?? string.Empty);
 
+        // Assert
         Assert.That(issued, Is.Not.Null);
-        Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", issued!.Token)).StatusCode,
-            Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
     [Test]
-    public async Task LoginThatStartedBeforeTheBlock_IsRefusedAtIssue_SoReactivationCannotRevive_ItsToken()
+    public async Task CreateSession_LoginStartedBeforeTheBlock_ShouldThrow_AndStoreNothingReactivationCouldRevive()
     {
         // The status change holds the account lock (as ChangeAccountStatus does) while a login that already
         // passed its status check tries to store a session. The login waits; once the block commits it must
         // see Blocked and store nothing, so there is no token a later reactivation could bring back to life.
+        // Arrange
         var student = await UserTestData.AddAsync(Factory, "racer@example.com", Password);
-
-        using var statusScope = Factory.Services.CreateScope();
-        var statusStore = new EfAccountStatusStore(
-            statusScope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>(),
-            statusScope.ServiceProvider.GetRequiredService<ISessionManager>());
-        await using var unitOfWork = await statusStore.BeginAsync();
+        await using var unitOfWork = await GetService<IAccountStatusStore>().BeginAsync();
         var account = await unitOfWork.FindForUpdateAsync(student.Id);
         await unitOfWork.ApplyAsync(account!, AccountStatus.Blocked);
 
+        // Act
         var login = IssueSessionAsync(student.Id);
         await Task.Delay(500);
-        Assert.That(login.IsCompleted, Is.False, "the login must wait for the status change that holds the lock");
-
+        var waitedForTheLock = !login.IsCompleted;
         await unitOfWork.CommitAsync();
+        Exception? outcome = null;
+        try { await login; }
+        catch (Exception exception) { outcome = exception; }
+        var sessionsAfterBlock = await SessionTestData.GetForUserAsync(Factory, student.Id);
+        await UserTestData.SetStatusAsync(Factory, student.Id, AccountStatus.Active);
+        var sessionsAfterReactivation = await SessionTestData.GetForUserAsync(Factory, student.Id);
 
-        await Assert.ThrowsAsync<AccountNotActiveException>(async () => await login);
-        Assert.That(await SessionCountAsync(student.Id), Is.Zero);
-
-        await SetStatusAsync(student.Id, AccountStatus.Active);
-        Assert.That(await SessionCountAsync(student.Id), Is.Zero, "nothing is left that reactivation could revive");
+        // Assert
+        Assert.That(waitedForTheLock, Is.True, "the login must wait for the status change that holds the lock");
+        Assert.That(outcome, Is.InstanceOf<AccountNotActiveException>());
+        Assert.That(sessionsAfterBlock, Is.Empty);
+        Assert.That(sessionsAfterReactivation, Is.Empty, "nothing is left that reactivation could revive");
     }
 
     [Test]
-    public async Task LoginsRacingWithABlock_NeverLeaveATokenThatWorksAfterReactivation()
+    public async Task ChangeStatus_BlockRacesWithLogins_ShouldLeaveNoTokenThatWorksAfterReactivation()
     {
+        // Arrange
         var (admin, _) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+        var outcomes = new List<RaceOutcome>();
 
+        // Act
         for (var attempt = 0; attempt < 10; attempt++)
         {
             var student = await UserTestData.AddAsync(Factory, $"racer{attempt}@example.com", Password);
@@ -331,147 +328,137 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
 
             await Task.WhenAll(login, block);
             var token = await login;
+            await UserTestData.SetStatusAsync(Factory, student.Id, AccountStatus.Active);
 
-            Assert.That((await block).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            await SetStatusAsync(student.Id, AccountStatus.Active);
+            HttpStatusCode? tokenStatus = token is null
+                ? null
+                : (await SendAsync(HttpMethod.Get, "/api/auth/me", token)).StatusCode;
+            outcomes.Add(new RaceOutcome(attempt, (await block).StatusCode, tokenStatus));
+        }
 
-            // Whichever came first: either the block revoked the new session or the login was refused.
-            if (token is not null)
-                Assert.That((await SendAsync(HttpMethod.Get, "/api/auth/me", token)).StatusCode,
-                    Is.EqualTo(HttpStatusCode.Unauthorized), $"attempt {attempt}: a token outlived the block");
+        // Assert
+        // Whichever came first: either the block revoked the new session or the login was refused.
+        foreach (var outcome in outcomes)
+        {
+            Assert.That(outcome.BlockStatus, Is.EqualTo(HttpStatusCode.OK), $"attempt {outcome.Attempt}: the block failed");
+            if (outcome.TokenStatus is not null)
+                Assert.That(outcome.TokenStatus, Is.EqualTo(HttpStatusCode.Unauthorized),
+                    $"attempt {outcome.Attempt}: a token outlived the block");
         }
     }
 
     [Test]
-    public async Task UnknownAccount_ReturnsNotFound_AndLeavesNoOtherRows()
+    public async Task ChangeStatus_UnknownAccount_ShouldReturn404_AndRecordOnlyTheFailure()
     {
+        // Arrange
         var (admin, _) = await ArrangeAdminAndStudentAsync();
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
         var unknown = Guid.NewGuid();
 
+        // Act
         var response = await SendAsync(HttpMethod.Put, StatusUrl(unknown), adminSession.RawToken, new { status = "BLOCKED" });
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-        Assert.That((await AuditRowsAsync(unknown)).Single().Outcome, Is.EqualTo("Failure"));
+        Assert.That((await AuditTestData.RowsAsync(unknown, StatusChangedEvent)).Single().Outcome, Is.EqualTo("Failure"));
     }
 
-    private sealed class UnavailableAuditWriter(int failurePoint) : ITransactionalAuditWriter
-    {
-        public async ValueTask<AuditWriteResult> WriteAsync(AuditEventDraft draft, AuditContext context,
-            DbTransaction transaction, CancellationToken cancellationToken = default)
+    #region Host variants
+    // SEC-04: a lower limit for this class's rate-limit test only; the shared host keeps the configured one.
+    private static WebApplicationFactory<Program> HostWithStatusChangeLimit(int permitLimit) =>
+        Factory.WithWebHostBuilder(builder =>
         {
-            if (failurePoint == 0)
-                return AuditWriteResult.Unavailable();
+            builder.UseSetting("RateLimiting:AccountStatusChange:PermitLimit", permitLimit.ToString());
+            builder.UseSetting("RateLimiting:AccountStatusChange:WindowSeconds", "60");
+        });
 
-            var result = await new PostgresTransactionalAuditWriter(TimeProvider.System)
-                .WriteAsync(draft, context, transaction, cancellationToken);
-            Assert.That(result.IsRecorded, Is.True);
-            await using var check = transaction.Connection!.CreateCommand();
-            check.Transaction = transaction;
-            check.CommandText = "SELECT count(*) FROM audit.audit_events WHERE resource_id = @target";
-            var target = check.CreateParameter();
-            target.ParameterName = "target";
-            target.Value = draft.Resource!.Id;
-            check.Parameters.Add(target);
-            Assert.That(Convert.ToInt64(await check.ExecuteScalarAsync(cancellationToken)), Is.EqualTo(1));
+    // #113: the shared factory replaces ITrustedAuditWriter with a writer that stores nothing. A test that reads
+    // the real access.denied row restores the real writer; ConnectionStrings:Audit is the test database.
+    private static WebApplicationFactory<Program> HostWithRealTrustedAuditWriter() =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITrustedAuditWriter>();
+            services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
+        }));
 
-            if (failurePoint == 2)
-            {
-                await using var failure = transaction.Connection.CreateCommand();
-                failure.Transaction = transaction;
-                failure.CommandText = "SELECT 1 / 0";
-                await failure.ExecuteNonQueryAsync(cancellationToken);
-            }
+    private static WebApplicationFactory<Program> HostWithFailingStatusAudit(
+        int failurePoint, List<AuditWriteObservation> observations)
+    {
+        var writer = new Mock<ITransactionalAuditWriter>();
+        writer.Setup(w => w.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
+            .Returns((AuditEventDraft draft, AuditContext context, DbTransaction transaction, CancellationToken ct) =>
+                WriteThenFailAsync(failurePoint, draft, context, transaction, observations, ct));
 
+        return Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(writer.Object);
+        }));
+    }
+
+    // The real writer does the write, so the row really is inside the transaction when the failure comes.
+    private static async ValueTask<AuditWriteResult> WriteThenFailAsync(
+        int failurePoint, AuditEventDraft draft, AuditContext context, DbTransaction transaction,
+        List<AuditWriteObservation> observations, CancellationToken ct)
+    {
+        if (failurePoint == 0)
             return AuditWriteResult.Unavailable();
+
+        var result = await new PostgresTransactionalAuditWriter(TimeProvider.System)
+            .WriteAsync(draft, context, transaction, ct);
+
+        await using var check = transaction.Connection!.CreateCommand();
+        check.Transaction = transaction;
+        check.CommandText = "SELECT count(*) FROM audit.audit_events WHERE resource_id = @target";
+        var target = check.CreateParameter();
+        target.ParameterName = "target";
+        target.Value = draft.Resource!.Id;
+        check.Parameters.Add(target);
+        var rowsInTransaction = Convert.ToInt64(await check.ExecuteScalarAsync(ct));
+        observations.Add(new AuditWriteObservation(result.IsRecorded, rowsInTransaction));
+
+        if (failurePoint == 2)
+        {
+            await using var failure = transaction.Connection.CreateCommand();
+            failure.Transaction = transaction;
+            failure.CommandText = "SELECT 1 / 0";
+            await failure.ExecuteNonQueryAsync(ct);
         }
-    }
 
-    private static async Task<IssuedSession?> IssueSessionAsync(Guid accountId)
-    {
-        // Own scope = own DbContext and connection, like a separate login request.
-        using var scope = Factory.Services.CreateScope();
-        var creator = scope.ServiceProvider.GetRequiredService<ISessionCreator>();
-        return await creator.CreateAsync(accountId, AuthLevel.Active);
+        return AuditWriteResult.Unavailable();
     }
+    #endregion
 
-    private static async Task<int> SessionCountAsync(Guid accountId)
-    {
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        return await db.Sessions.AsNoTracking().CountAsync(session => session.UserId == accountId);
-    }
+    #region Helper methods
+    private sealed record AuditWriteObservation(bool Recorded, long RowsInTransaction);
 
-    private static async Task SetStatusAsync(Guid accountId, AccountStatus status)
-    {
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        var account = await db.Accounts.SingleAsync(candidate => candidate.Id == accountId);
-        account.Status = status;
-        await db.SaveChangesAsync();
-    }
+    private sealed record RaceOutcome(int Attempt, HttpStatusCode BlockStatus, HttpStatusCode? TokenStatus);
+
+    // Every GetService call opens its own scope, so each call has its own DbContext and connection, like a
+    // separate login request. The base [TearDown] disposes the scopes.
+    private static Task<IssuedSession?> IssueSessionAsync(Guid accountId) =>
+        GetService<ISessionCreator>().CreateAsync(accountId, AuthLevel.Active);
 
     private static string StatusUrl(Guid accountId) => $"/api/admin/accounts/{accountId}/status";
 
     private static async Task<(UserAccount Admin, UserAccount Student)> ArrangeAdminAndStudentAsync()
     {
-        var admin = new UserAccount(AdminId, "admin@example.com", AccountStatus.Active, AccountRole.Administrator);
-        await InsertAsync(admin);
+        var admin = await UserTestData.AddAdministratorAsync(Factory, AdminId, "admin@example.com");
         var student = await UserTestData.AddAsync(Factory, "student@example.com", Password);
         return (admin, student);
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string token, object? body = null)
+    private static Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string token, object? body = null) =>
+        SendAsync(Client, method, url, token, body);
+
+    private static async Task<HttpResponseMessage> SendAsync(
+        HttpClient client, HttpMethod method, string url, string token, object? body = null)
     {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
         if (body is not null) request.Content = JsonContent.Create(body);
-        return await Client.SendAsync(request);
+        return await client.SendAsync(request);
     }
-
-    private static async Task<DateTimeOffset?> RevokedAtAsync(Guid sessionId)
-    {
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        return await db.Sessions.AsNoTracking()
-            .Where(session => session.Id == sessionId)
-            .Select(session => session.RevokedAt)
-            .SingleAsync();
-    }
-
-    private sealed record AuditRow(string Outcome, Guid? ActorId, string Details);
-
-    private static async Task<List<AuditRow>> AuditRowsAsync(Guid accountId)
-    {
-        await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("""
-            SELECT outcome, actor_id, details::text FROM audit.audit_events
-            WHERE event_type = 'account.status.changed' AND resource_id = @id
-            """, connection);
-        command.Parameters.AddWithValue("id", accountId.ToString("D"));
-
-        var rows = new List<AuditRow>();
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-            rows.Add(new AuditRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2)));
-        return rows;
-    }
-
-    private static async Task<List<AuditRow>> AccessDeniedRowsAsync(Guid actorId)
-    {
-        await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("""
-            SELECT outcome, actor_id, details::text FROM audit.audit_events
-            WHERE event_type = 'access.denied' AND actor_id = @id
-            """, connection);
-        command.Parameters.AddWithValue("id", actorId);
-
-        var rows = new List<AuditRow>();
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-            rows.Add(new AuditRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2)));
-        return rows;
-    }
+    #endregion
 }
