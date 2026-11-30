@@ -15,6 +15,12 @@ public sealed class IdentityRateLimitOptions
     public WindowLimit PasswordReset { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit AccountStatusChange { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 
+    /// <summary>
+    /// Per client IP, across all accounts. The per-account MFA lockout (<c>Identity:Mfa:Lockout</c>) stays the
+    /// guard for one account; this limit stops one client from trying codes for many pending sessions.
+    /// </summary>
+    public WindowLimit MfaVerify { get; set; } = new() { PermitLimit = 10, WindowSeconds = 300 };
+
     /// <summary>Tačne IP adrese reverse proxy-ja čiji se X-Forwarded-For prihvata.</summary>
     public string[] KnownProxies { get; set; } = [];
 
@@ -40,6 +46,7 @@ public sealed class IdentityRateLimitOptionsValidator : IValidateOptions<Identit
         CheckLimit(errors, nameof(options.Login), options.Login);
         CheckLimit(errors, nameof(options.PasswordReset), options.PasswordReset);
         CheckLimit(errors, nameof(options.AccountStatusChange), options.AccountStatusChange);
+        CheckLimit(errors, nameof(options.MfaVerify), options.MfaVerify);
 
         foreach (var proxy in options.KnownProxies)
             if (!IPAddress.TryParse(proxy, out _))
