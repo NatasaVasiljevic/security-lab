@@ -8,9 +8,8 @@ export default function AppShell() {
 
   async function handleLogout() {
     setLogoutError('')
-    try {
-      await logout()
-    } catch {
+    const result = await logout()
+    if (!result.ok) {
       setLogoutError('Log out failed. The session is still active.')
     }
   }

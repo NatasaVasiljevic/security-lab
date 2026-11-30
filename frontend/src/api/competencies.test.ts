@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../auth/apiClient'
-import { NetworkError } from '../models/ApiErrors'
 import {
   addLaboratoryCompetency,
   CompetencyApiError,
@@ -152,11 +151,11 @@ describe('PRG-04 competency API', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
-  it('preserves cancellation when AuthContext wraps a fetch abort as NetworkError', async () => {
+  it('preserves cancellation when the request aborts', async () => {
     const controller = new AbortController()
-    const request = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+    const request = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => {
       controller.abort()
-      throw new NetworkError(controller.signal.reason)
+      return Promise.reject(new TypeError('Request aborted'))
     })
 
     await expect(loadCompetencyCatalog(request, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })

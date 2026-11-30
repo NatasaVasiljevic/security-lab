@@ -33,11 +33,14 @@ function LoginRoute() {
     <LoginPage onSuccess={() => {
       setError('')
       void refreshUser()
-        .then(() => {
-          const from: unknown = location.state?.from
+        .then(result => {
+          if (!result.ok) {
+            setError('Login succeeded, but the session could not be verified. Please try again.')
+            return
+          }
+          const from = location.state?.from
           navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
         })
-        .catch(() => setError('Login succeeded, but the session could not be verified. Please try again.'))
       return true
     }} />
     {error && <p className="login-error" role="alert">{error}</p>}
