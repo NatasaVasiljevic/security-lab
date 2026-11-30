@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Audit.Contracts;
+using Platform.Identity.Models.Audit;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Platform.Api.Security.RevisionAuthorization;
@@ -67,11 +68,17 @@ public sealed class RevisionAuditForwarder(IAccessAuditWriter inner, IServiceSco
                     }
                     else
                     {
-                        var context = scope.ServiceProvider.GetRequiredService<IRevisionAuditContextProvider>().GetContext();
-                        var result = await writer.WriteAsync(draft, context, timeout.Token);
-                        if (!result.IsRecorded)
-                            logger.LogError("REV-05 audit was not recorded. Status: {Status}. CorrelationId: {CorrelationId}",
-                                result.Status, context.CorrelationId);
+                        var contextResult = scope.ServiceProvider.GetRequiredService<IRevisionAuditContextProvider>().GetContext();
+                        if (contextResult is AuditMappingResult<AuditContext>.Success created)
+                        {
+                            var result = await writer.WriteAsync(draft, created.Value, timeout.Token);
+                            if (!result.IsRecorded)
+                                logger.LogError("REV-05 audit was not recorded. Status: {Status}. CorrelationId: {CorrelationId}",
+                                    result.Status, created.Value.CorrelationId);
+                        }
+                        else
+                            logger.LogError("REV-05 audit context unavailable. CorrelationId: {CorrelationId}",
+                                decision.CorrelationId);
                     }
                 }
                 catch (Exception)

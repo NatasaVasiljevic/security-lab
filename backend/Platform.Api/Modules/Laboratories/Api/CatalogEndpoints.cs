@@ -1,5 +1,5 @@
 ﻿
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Identity.Enums;

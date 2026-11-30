@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Tests.Helpers;

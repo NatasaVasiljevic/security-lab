@@ -1,4 +1,4 @@
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
  using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
  using Platform.Api.Contracts.Identity;

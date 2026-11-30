@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Identity.Enums;
