@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Models.Identity;
 using Platform.Identity;
@@ -30,10 +31,14 @@ public static class DevelopmentAccountSeeder
 
     public static async Task SeedDevelopmentAccountsAsync(this WebApplication app, CancellationToken ct = default)
     {
-        RequireDevelopment(app.Environment);
-
         var logger = app.Services.GetRequiredService<ILoggerFactory>()
             .CreateLogger(nameof(DevelopmentAccountSeeder));
+
+        if (!IsDevelopmentEnvironment(app.Environment))
+        {
+            logger.LogInformation("Development accounts are skipped outside Development.");
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)))
         {
@@ -58,6 +63,12 @@ public static class DevelopmentAccountSeeder
             var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
             var result = await SeedAsync(context, hasher, password, app.Environment, timeout.Token);
 
+            if (result.Outcome != SeedOutcome.Seeded)
+            {
+                logger.LogWarning("Development accounts were not seeded ({Outcome}).", result.Outcome.ToString());
+                return;
+            }
+
             logger.LogInformation(
                 "Development accounts: {Added} added, {Updated} updated, {PasswordsSet} passwords set, {Total} defined.",
                 result.Added, result.Updated, result.PasswordsSet, All.Count);
@@ -73,15 +84,18 @@ public static class DevelopmentAccountSeeder
     public static async Task<SeedResult> SeedAsync(
         PlatformIdentityDbContext context,
         IPasswordHasher hasher,
-        string password,
+        string? password,
         IHostEnvironment environment,
         CancellationToken ct = default)
     {
-        RequireDevelopment(environment);
-        ValidatePassword(password);
+        if (!IsDevelopmentEnvironment(environment))
+            return SeedResult.Failed(SeedOutcome.NotDevelopment);
+
+        if (!IsValidPassword(password))
+            return SeedResult.Failed(SeedOutcome.InvalidPassword);
 
         if ((await context.Database.GetPendingMigrationsAsync(ct)).Any())
-            throw new InvalidOperationException("Identity migrations are not applied. Start the API in Development or run scripts/reset-identity-db.ps1.");
+            return SeedResult.Failed(SeedOutcome.MigrationsPending);
 
         return await SeedWithoutMigrationCheckAsync(context, hasher, password, environment, ct);
     }
@@ -89,12 +103,15 @@ public static class DevelopmentAccountSeeder
     internal static async Task<SeedResult> SeedWithoutMigrationCheckAsync(
         PlatformIdentityDbContext context,
         IPasswordHasher hasher,
-        string password,
+        string? password,
         IHostEnvironment environment,
         CancellationToken ct = default)
     {
-        RequireDevelopment(environment);
-        ValidatePassword(password);
+        if (!IsDevelopmentEnvironment(environment))
+            return SeedResult.Failed(SeedOutcome.NotDevelopment);
+
+        if (!IsValidPassword(password))
+            return SeedResult.Failed(SeedOutcome.InvalidPassword);
 
         var emails = All.Select(account => account.Email).ToArray();
         var accounts = await context.Accounts
@@ -132,18 +149,8 @@ public static class DevelopmentAccountSeeder
         return new SeedResult(added, updated, passwordsSet);
     }
 
-    public static void RequireDevelopment(IHostEnvironment environment)
-    {
-        if (!environment.IsDevelopment())
-            throw new InvalidOperationException("Development accounts are seeded only in the Development environment.");
-    }
+    public static bool IsDevelopmentEnvironment(IHostEnvironment environment) => environment.IsDevelopment();
 
-    private static void ValidatePassword(string password)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(password);
-        if (password.Length > CredentialVerifier.MaxPasswordLength)
-            throw new ArgumentException(
-                $"Password must be no more than {CredentialVerifier.MaxPasswordLength} characters.",
-                nameof(password));
-    }
+    private static bool IsValidPassword([NotNullWhen(true)] string? password) =>
+        !string.IsNullOrWhiteSpace(password) && password.Length <= CredentialVerifier.MaxPasswordLength;
 }

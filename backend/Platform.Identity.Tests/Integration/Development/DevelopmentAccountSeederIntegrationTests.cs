@@ -25,10 +25,13 @@ public sealed class DevelopmentAccountSeederIntegrationTests : IntegrationTestBa
     [Test]
     public async Task SeedAsync_EmptyDatabase_ShouldAddAllFourAccounts_WithExpectedRoleAndStatus()
     {
+        // Arrange
+
         // Act
         var result = await SeedAsync(TestHasher(), SeedPassword);
 
         // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.Seeded));
         Assert.That(result.Added, Is.EqualTo(4));
         Assert.That(result.Updated, Is.Zero);
         foreach (var expected in DevelopmentAccountSeeder.All)
