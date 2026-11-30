@@ -66,6 +66,8 @@ public static class MembershipApiExtensions
 
         // ACC-02-3: POST /api/courses/{courseId}/members
         app.MapMembershipEndpoints();
+        // ACC-07-6: /api/courses/{courseId}/delegations
+        app.MapDelegationEndpoints();
 
         // Samo lokalno: probni nastavnici u probnim kursevima (ako je baza podesena).
         if (app.Environment.IsDevelopment())
