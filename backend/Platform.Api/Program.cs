@@ -61,6 +61,7 @@ using Platform.Prerequisites.Infrastructure;
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 using Team21AccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
+using Team21MembershipReader = Team21.Acc.Core.Groups.Visibility.Interfaces.ICourseMembershipReader;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddTeam21Acc();
@@ -200,6 +201,10 @@ builder.Services.Replace(
 builder.Services.Replace(
     ServiceDescriptor.Scoped<Team21AccountStatusReader, SessionAccountStatusReader>());
 
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.Replace(ServiceDescriptor.Scoped<Team21MembershipReader, Team21CourseMembershipReader>());
+}
 
 builder.Services.AddScoped<LabCaller>();
 
