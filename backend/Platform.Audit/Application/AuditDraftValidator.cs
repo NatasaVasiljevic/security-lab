@@ -22,10 +22,10 @@ internal sealed partial class AuditDraftValidator
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ResourceIdPattern();
 
-    public AuditRejectionCode Validate(AuditEventDraft draft, AuditContext context)
+    public AuditRejectionCode Validate(AuditEventDraft? draft, AuditContext? context)
     {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(context);
+        if (draft is null || context is null)
+            return AuditRejectionCode.InvalidContext;
 
         if (!AuditEventCatalog.TryGet(draft.EventType, out var schema))
             return AuditRejectionCode.UnknownEventType;

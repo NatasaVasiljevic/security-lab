@@ -61,6 +61,32 @@ public sealed class AuditWriterTests
     }
 
     [Test]
+    public async Task WriteAsync_WhenDraftIsNull_RejectsBeforeClockAndStore()
+    {
+        var store = new RecordingStore();
+        var clock = new CountingTimeProvider(FixedUtcTime);
+        IAuditWriter writer = CreateWriter(store, clock);
+
+        var result = await writer.WriteAsync(null!);
+
+        AssertRejectedWithoutSideEffects(result, AuditRejectionCode.InvalidContext, store, clock);
+    }
+
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task TrustedWriteAsync_WhenInputIsNull_RejectsBeforeClockAndStore(bool nullDraft, bool nullContext)
+    {
+        var store = new RecordingStore();
+        var clock = new CountingTimeProvider(FixedUtcTime);
+        ITrustedAuditWriter writer = CreateWriter(store, clock);
+
+        var result = await writer.WriteAsync(nullDraft ? null! : StatusChange(), nullContext ? null! : UserContext);
+
+        AssertRejectedWithoutSideEffects(result, AuditRejectionCode.InvalidContext, store, clock);
+    }
+
+    [Test]
     public async Task WriteAsync_WhenContextIsUnavailable_RejectsBeforeClockAndStore()
     {
         var store = new RecordingStore();
