@@ -6,6 +6,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Identity.Federation;
 

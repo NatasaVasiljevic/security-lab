@@ -1,10 +1,11 @@
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using SessionIdentityContextContract = Platform.Api.Interfaces.Identity.IIdentityContext;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
+using SessionIdentityContextContract = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
 namespace Platform.Api.Modules.Competencies;
 

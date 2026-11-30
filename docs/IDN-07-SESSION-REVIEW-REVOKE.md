@@ -172,7 +172,7 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   | Revoke with another user's handle (IDOR, SEC-01) | `404 session_not_found`, same body as an unknown handle, nothing revoked | `RevokeSessionOfAnotherUser_Returns404_IndistinguishableFromUnknown_AndRevokesNothing` |
   | Successful revoke | `auth.session.revoked` is `Success` with `revocationCause=user_request` and the revoked handle | `RevokeSession_OwnedSession_Returns204AndUsesCallerId` (`SessionControllerTests`), `SessionRevoked_UsesSuccessCauseHandleAccountResourceAndUserActor` (`IdentityAuditProducerTests`), `LoginAndRevokeHttpFlow_ValidSession_PersistsSessionRevokedWithRequestCorrelation` (`IdentityAuditIntegrationTests`) |
   | Unknown or foreign handle | Audited as `Failure` with `reasonCode=not_found`; still returns `404 session_not_found` | `RevokeSession_UnknownOrForeignHandle_ReturnsSame404` (`SessionControllerTests`), `SessionRevokeFailed_UsesFailureReasonAndAccountResource` (`IdentityAuditProducerTests`) |
-  | Audit event contains credentials or secrets | No session cookie, token, password, or other credential material is accepted or written | `ProducerMethods_DoNotAcceptOrWriteCredentialMaterial` (`IdentityAuditProducerTests`) |
+  | Audit event contains credentials or secrets | No session cookie, token, password, or other credential material is accepted or written | `ProducerMethods_EveryMethodCalled_ShouldNotAcceptOrWriteCredentialMaterial` (`IdentityAuditProducerTests`) |
 
 ## Evidence of work
 
@@ -180,7 +180,7 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
 
   - `backend/Platform.Api/Controllers/Identity/SessionController.cs`
   - `backend/Platform.Api/Middleware/SessionCheckMiddleware.cs`
-  - `backend/Platform.Api/Services/Identity/SessionManager.cs`
+  - `backend/Platform.Identity/Services/Sessions/SessionManager.cs`
   - `backend/Platform.Identity/Entities/Session.cs`
   - `backend/Platform.Api/Security/IdentityAccess/` (`IdentityAccessActions.cs`, `IdentitySessionAccessRegistration.cs`, `IdentitySessionSubjectProvider.cs`, `SessionSelfServicePolicy.cs`) and `backend/Platform.Api/Program.cs` (ACC-05 alignment, #185 and #200)
   - `backend/Platform.Identity.Tests/Controllers/SessionControllerTests.cs`
@@ -188,11 +188,11 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   - `backend/Platform.Identity.Tests/Integration/Audit/IdentityAuditIntegrationTests.cs`
   - `docs/components/audit/CONTRACTS.md`
   - `backend/Platform.Identity.Tests/Middleware/SessionCheckMiddlewareTests.cs`
-  - `backend/Platform.Identity.Tests/Services/SessionManagerTests.cs`
-  - `backend/Platform.Identity.Tests/Services/SessionManagerValidationTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Sessions/SessionManagerTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Sessions/SessionManagerValidationTests.cs`
   - `backend/Platform.Identity.Tests/Integration/Persistence/Sessions/SessionManagerListForUserTests.cs` (US-14)
-  - `backend/Platform.Identity.Tests/Services/ChangeAccountStatusTests.cs`
-  - `backend/Platform.Identity.Tests/Integration/SessionReviewRevokeIntegrationTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Accounts/ChangeAccountStatusTests.cs`
+  - `backend/Platform.Identity.Tests/Integration/Sessions/SessionReviewRevokeIntegrationTests.cs`
   - `docs/IDN-07-SESSION-REVIEW-REVOKE.md`
   - Pull request: [#129](https://github.com/owlCoder/security-lab/pull/129).
 
