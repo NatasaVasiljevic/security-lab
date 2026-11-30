@@ -12,6 +12,8 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 
 // IDN-22 TIM 09
+using Platform.Identity.Services.Audit;
+
 namespace Platform.Identity.Tests.Services.Login;
 
 /// <summary>

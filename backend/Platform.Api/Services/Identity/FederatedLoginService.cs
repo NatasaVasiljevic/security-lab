@@ -11,7 +11,7 @@ using Platform.Identity.Models;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Services.Identity;
 
 /// <summary>

@@ -184,7 +184,7 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   - `backend/Platform.Identity/Entities/Session.cs`
   - `backend/Platform.Api/Security/IdentityAccess/` (`IdentityAccessActions.cs`, `IdentitySessionAccessRegistration.cs`, `IdentitySessionSubjectProvider.cs`, `SessionSelfServicePolicy.cs`) and `backend/Platform.Api/Program.cs` (ACC-05 alignment, #185 and #200)
   - `backend/Platform.Identity.Tests/Controllers/SessionControllerTests.cs`
-  - `backend/Platform.Identity.Tests/Services/IdentityAuditProducerTests.cs`
+  - `backend/Platform.Identity.Tests/Services/Audit/IdentityAuditProducerTests.cs`
   - `backend/Platform.Identity.Tests/Integration/Audit/IdentityAuditIntegrationTests.cs`
   - `docs/components/audit/CONTRACTS.md`
   - `backend/Platform.Identity.Tests/Middleware/SessionCheckMiddlewareTests.cs`

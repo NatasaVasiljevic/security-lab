@@ -15,6 +15,8 @@ using Platform.Identity.Models;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 
+using Platform.Identity.Services.Audit;
+
 namespace Platform.Identity.Tests.Services.Mfa;
 
 /// <summary>IDN-06: MfaService with strict Moq mocks of the stores, the unit of work, the clock and both Audit writers.</summary>

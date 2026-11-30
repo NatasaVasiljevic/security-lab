@@ -6,7 +6,7 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Accounts;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Services.Identity;
 
 /// <summary>

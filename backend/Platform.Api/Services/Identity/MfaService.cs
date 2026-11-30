@@ -13,6 +13,7 @@ using Platform.Identity.Services;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;

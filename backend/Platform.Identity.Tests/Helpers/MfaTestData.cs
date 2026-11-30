@@ -60,4 +60,12 @@ public static class MfaTestData
     /// <summary>The code of the next step; still accepted (clock drift tolerance) and newer than the current one.</summary>
     public static string NextCode(string secret) =>
         new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(DateTime.UtcNow.AddSeconds(30));
+
+    /// <summary>A six-digit code that is valid in no step around now, so it is always refused.</summary>
+    public static string WrongCode(string secret)
+    {
+        var totp = new Totp(Base32Encoding.ToBytes(secret));
+        var valid = Enumerable.Range(-2, 5).Select(step => totp.ComputeTotp(DateTime.UtcNow.AddSeconds(30 * step)));
+        return Enumerable.Range(0, 1_000_000).Select(n => n.ToString("D6")).First(code => !valid.Contains(code));
+    }
 }
