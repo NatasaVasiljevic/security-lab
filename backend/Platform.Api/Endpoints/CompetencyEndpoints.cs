@@ -1,4 +1,4 @@
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.Competencies;
 using Platform.Competencies.Domain;
 

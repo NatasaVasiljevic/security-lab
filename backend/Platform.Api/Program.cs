@@ -19,7 +19,7 @@ using Platform.Api.Modules.Laboratories;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -80,7 +80,7 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddMembership(builder.Environment);
 
 var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
-builder.Services.AddCentralAccessAudit();
+var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
@@ -276,6 +276,10 @@ if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministration
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
+{
+    return await RejectAccessStartupAsync(app, configurationError);
+}
 
 app.UseRouting();
 
@@ -410,6 +414,19 @@ if (app.Environment.IsDevelopment())
     .RequireAccess(AccessActions.PublicInfoRead.Id);
 }
 
-app.Run();
+if (app.ValidateAccessEndpoints().Error is { } endpointError)
+{
+    return await RejectAccessStartupAsync(app, endpointError);
+}
+
+await app.RunAsync();
+return 0;
+
+static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError error)
+{
+    app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
+    await app.DisposeAsync();
+    return 1;
+}
 
 public partial class Program { }

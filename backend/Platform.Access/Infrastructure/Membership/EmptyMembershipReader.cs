@@ -9,8 +9,7 @@ public sealed class EmptyMembershipReader : IMembershipReader
         Guid accountId,
         Guid courseId,
         CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<CourseMembership?>(null);
-    }
+        => cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled<CourseMembership?>(cancellationToken)
+            : ValueTask.FromResult<CourseMembership?>(null);
 }

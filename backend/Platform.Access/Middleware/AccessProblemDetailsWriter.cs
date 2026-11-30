@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Platform.Access.AspNet;
+namespace Platform.Access.Middleware;
 
 public static class AccessProblemDetailsWriter
 {
@@ -32,7 +32,10 @@ public static class AccessProblemDetailsWriter
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/problem+json";
         context.Response.Headers.CacheControl = "no-store";
-
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            return;
+        }
 
         await JsonSerializer.SerializeAsync(
             context.Response.Body,

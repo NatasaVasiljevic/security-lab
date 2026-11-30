@@ -1,7 +1,8 @@
 using Microsoft.AspNetCore.Builder;
-using Platform.Access.Domain.ValueObjects;
+using Microsoft.AspNetCore.Routing;
+using Platform.Access.Contracts;
 
-namespace Platform.Access.AspNet;
+namespace Platform.Access.Middleware;
 
 public static class AccessEndpointExtensions
 {
@@ -12,27 +13,33 @@ public static class AccessEndpointExtensions
         string? idRouteParam = null)
         where TBuilder : IEndpointConventionBuilder
     {
-        ArgumentNullException.ThrowIfNull(builder);
-
-        if (!ActionId.IsValid(action))
-            throw new ArgumentException("Invalid access action.", nameof(action));
-
-        if ((resourceType is null) != (idRouteParam is null))
-            throw new ArgumentException("ResourceType and IdRouteParam must be provided together.");
-
-        if (resourceType is not null && !AccessMetadataRules.IsValidResourceType(resourceType))
-            throw new ArgumentException("Invalid resource type.", nameof(resourceType));
-
-        if (idRouteParam is not null && string.IsNullOrWhiteSpace(idRouteParam))
-            throw new ArgumentException("Invalid route parameter name.", nameof(idRouteParam));
-
-        builder.WithMetadata(new RequireAccessAttribute(action)
+        builder?.WithMetadata(new RequireAccessAttribute(action)
         {
             ResourceType = resourceType,
             IdRouteParam = idRouteParam
         });
 
-        return builder;
+        return builder!;
+    }
+
+    public static AccessResult ValidateAccessEndpoints(this IEndpointRouteBuilder routes)
+    {
+        foreach (var source in routes.DataSources)
+        {
+            foreach (var endpoint in source.Endpoints)
+            {
+                foreach (var requirement in endpoint.Metadata.GetOrderedMetadata<IAccessRequirementMetadata>())
+                {
+                    var result = AccessMetadataRules.Validate(requirement);
+                    if (result.Error is not null)
+                    {
+                        return result;
+                    }
+                }
+            }
+        }
+
+        return AccessResult.Success;
     }
 
     [Obsolete(
@@ -41,9 +48,8 @@ public static class AccessEndpointExtensions
     public static TBuilder DelegateAuthorization<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
-        ArgumentNullException.ThrowIfNull(builder);
-        builder.WithMetadata(new DelegatedAuthorizationAttribute());
-        return builder;
+        builder?.WithMetadata(new DelegatedAuthorizationAttribute());
+        return builder!;
     }
 
     [Obsolete(
@@ -52,8 +58,7 @@ public static class AccessEndpointExtensions
     public static TBuilder AllowPublic<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
-        ArgumentNullException.ThrowIfNull(builder);
-        builder.WithMetadata(new PublicEndpointMetadata());
-        return builder;
+        builder?.WithMetadata(new PublicEndpointMetadata());
+        return builder!;
     }
 }

@@ -15,29 +15,55 @@ public sealed class CentralAccessAuditWriter(
         AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
+        var outcome = await WriteResultAsync(request, decision, cancellationToken);
+        var status = outcome switch
+        {
+            AccessAuditWriteOutcome.Recorded or AccessAuditWriteOutcome.Skipped => null,
+            AccessAuditWriteOutcome.InvalidSubjectId => "invalid_subject_id",
+            AccessAuditWriteOutcome.Rejected or AccessAuditWriteOutcome.Unavailable => outcome.ToString(),
+            _ => "failed"
+        };
+        if (status is not null)
+        {
+            LogAuditLost(status, decision.CorrelationId);
+        }
+    }
+
+    public async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        CancellationToken cancellationToken = default)
+    {
         if (decision.Outcome == AccessOutcome.Allow)
         {
-            return;
+            return AccessAuditWriteOutcome.Skipped;
         }
 
-        if (request.Subject is { } subject
-            && (!Guid.TryParse(subject.Id, out var userId) || userId == Guid.Empty))
-        {
-            LogAuditLost("invalid_subject_id", decision.CorrelationId);
-            return;
-        }
-
-        var draft = mapper.CreateDraft(request, decision);
         var context = mapper.CreateContext(request, decision);
+        if (context.Error?.Code == AccessErrorCode.InvalidSubject)
+        {
+            return AccessAuditWriteOutcome.InvalidSubjectId;
+        }
+
+        if (context.Value is not { } auditContext || mapper.CreateDraft(request, decision).Value is not { } draft)
+        {
+            return AccessAuditWriteOutcome.Failed;
+        }
 
         await using var scope = scopes.CreateAsyncScope();
-        var writer = scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>();
-        var result = await writer.WriteAsync(draft, context, cancellationToken);
-
-        if (!result.IsRecorded)
+        if (scope.ServiceProvider.GetService<ITrustedAuditWriter>() is not { } writer)
         {
-            LogAuditLost(result.Status.ToString(), decision.CorrelationId);
+            return AccessAuditWriteOutcome.Unavailable;
         }
+        var result = await writer.WriteAsync(draft, auditContext, cancellationToken);
+
+        return result.Status switch
+        {
+            AuditWriteStatus.Recorded => AccessAuditWriteOutcome.Recorded,
+            AuditWriteStatus.Rejected => AccessAuditWriteOutcome.Rejected,
+            AuditWriteStatus.Unavailable => AccessAuditWriteOutcome.Unavailable,
+            _ => AccessAuditWriteOutcome.Failed
+        };
     }
 
     private void LogAuditLost(string status, string correlationId) =>
