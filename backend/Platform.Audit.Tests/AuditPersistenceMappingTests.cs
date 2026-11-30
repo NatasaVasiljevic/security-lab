@@ -10,6 +10,30 @@ namespace Platform.Audit.Tests;
 [TestFixture]
 public sealed class AuditPersistenceMappingTests
 {
+    [TestCase("DetailsJson", "null")]
+    [TestCase("DetailsJson", "[]")]
+    [TestCase("DetailsJson", "{broken")]
+    [TestCase("DetailsJson", "{\"newStatus\":123}")]
+    [TestCase("DetailsJson", "{\"newStatus\":null}")]
+    [TestCase("DetailsJson", "{\"password\":\"synthetic-secret\"}")]
+    [TestCase("ResourceType", null)]
+    [TestCase("ResourceId", null)]
+    [TestCase("EventType", null)]
+    [TestCase("EventType", "unknown.event")]
+    [TestCase("CorrelationId", " ")]
+    [TestCase("SchemaVersion", 0)]
+    [TestCase("SchemaVersion", 2)]
+    public void ToDomain_DamagedRow_ReturnsFailureWithoutData(string property, object? value)
+    {
+        var row = AuditEventRow.FromDomain(AuditEventExamples.ValidEvent(Guid.NewGuid(),
+            DateTimeOffset.UtcNow, StatusChange(), UserContext));
+        typeof(AuditEventRow).GetProperty(property)!.SetValue(row, value);
+
+        var result = row.ToDomain();
+
+        Assert.That(result, Is.InstanceOf<AuditEventResult.Failure>());
+        Assert.That(result.ToString(), Does.Not.Contain("synthetic-secret"));
+    }
     [Test]
     public void MappingRoundTrip_PreservesEventContentTimeAndSchemaVersion()
     {
@@ -17,7 +41,7 @@ public sealed class AuditPersistenceMappingTests
             new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero),
             StatusChange(), UserContext);
 
-        var restored = AuditEventRow.FromDomain(original).ToDomain();
+        var restored = AuditEventRow.FromDomain(original).ToDomain().StoredEvent();
 
         using (Assert.EnterMultipleScope())
         {
@@ -34,7 +58,7 @@ public sealed class AuditPersistenceMappingTests
             new AuditEventDraft(AuditEventTypes.AuthLoginThrottled, AuditOutcome.Denied),
             AnonymousContext);
 
-        var restored = AuditEventRow.FromDomain(original).ToDomain();
+        var restored = AuditEventRow.FromDomain(original).ToDomain().StoredEvent();
 
         using (Assert.EnterMultipleScope())
         {

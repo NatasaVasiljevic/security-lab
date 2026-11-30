@@ -278,12 +278,14 @@ public sealed class AuditWriterTests
                 : AuditAppendStatus.Conflict);
         }
 
-        public Task<AuditEvent?> FindAsync(
+        public Task<AuditEventReadResult> FindAsync(
             Guid id,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(Events.SingleOrDefault(item => item.Id == id));
+            var record = Events.SingleOrDefault(item => item.Id == id);
+            return Task.FromResult<AuditEventReadResult>(record is null
+                ? new AuditEventReadResult.NotFound() : new AuditEventReadResult.Found(record));
         }
     }
 

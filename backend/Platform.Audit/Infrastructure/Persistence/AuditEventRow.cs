@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Domain;
 
@@ -22,7 +23,6 @@ internal sealed class AuditEventRow
 
     public static AuditEventRow FromDomain(AuditEvent record)
     {
-        ArgumentNullException.ThrowIfNull(record);
         return new AuditEventRow
         {
             Id = record.Id,
@@ -40,26 +40,36 @@ internal sealed class AuditEventRow
         };
     }
 
-    public AuditEvent ToDomain()
+    public AuditEventResult ToDomain()
     {
-        var details = JsonSerializer.Deserialize<Dictionary<string, string>>(DetailsJson)
-            ?? throw new InvalidOperationException("Stored audit details must be a JSON object.");
-        var resource = ResourceType is null && ResourceId is null
-            ? null
-            : new AuditResourceRef(
-                ResourceType ?? throw new InvalidOperationException("Stored audit resource is incomplete."),
-                ResourceId ?? throw new InvalidOperationException("Stored audit resource is incomplete."));
+        Dictionary<string, string>? details;
+        try
+        {
+            if (DetailsJson is null)
+                return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+            details = JsonSerializer.Deserialize<Dictionary<string, string>>(DetailsJson);
+        }
+        catch (JsonException)
+        {
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+        }
 
-        var restored = AuditEvent.Create(
-            Id, OccurredAt,
-            new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id),
-            new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId),
-            SchemaVersion);
+        if (details is null || details.Values.Any(value => value is null))
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+        if ((ResourceType is null) != (ResourceId is null))
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidResource);
 
-        // Temporary (#336): keeps the current behaviour for a damaged row until the store part
-        // of #336 replaces every exception in this method with a result.
-        return restored is AuditEventResult.Success success
-            ? success.Event
-            : throw new InvalidOperationException("Stored audit record is invalid.");
+        var resource = ResourceType is null ? null : new AuditResourceRef(ResourceType, ResourceId!);
+        var draft = new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id);
+        var context = new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId);
+        var creation = AuditEvent.Create(Id, OccurredAt, draft, context, SchemaVersion);
+        if (creation is AuditEventResult.Failure) return creation;
+        var rejection = new AuditDraftValidator().Validate(draft, context);
+        if (rejection != AuditRejectionCode.None)
+            return new AuditEventResult.Failure(rejection);
+        if (SchemaVersion != AuditEventCatalog.SchemaVersion)
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
+
+        return creation;
     }
 }
