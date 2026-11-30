@@ -69,4 +69,4 @@ Identity tests cover validation/revocation/listing, middleware handling of missi
 | 0.1 | 2026-10 | Initial proposal using `ISessionManagement` |
 | 1.0 | 2026-11 | Updated method/type names and behavior to match the implemented `ISessionManager` |
 | 1.1 | 2026-11-25 | Added `PeekAsync` with a default implementation, so existing implementations keep compiling (US-15, PR #228) |
-| 1.2 | 2026-11-30 | Empty identifiers return `0`, `false`, or an empty list instead of throwing (PR #325) |
+| 1.2 | 2026-11-30 | Empty identifiers return `0`, `false`, or an empty list instead of throwing (#325, PR #333) |
