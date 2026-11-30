@@ -41,7 +41,7 @@ internal sealed partial class AuditDraftValidator
         if (courseResult != AuditRejectionCode.None)
             return courseResult;
 
-        if (!IsValidResource(schema, draft.Resource))
+        if (!IsValidResource(schema, draft.Outcome, draft.Resource))
             return AuditRejectionCode.InvalidResource;
 
         if (schema.RequiredDetails is not null && schema.RequiredDetails.Any(key =>
@@ -79,21 +79,24 @@ internal sealed partial class AuditDraftValidator
         _ => AuditRejectionCode.None
     };
 
-    private static bool IsValidResource(AuditEventSchema schema, AuditResourceRef? resource)
+    private static bool IsValidResource(AuditEventSchema schema, AuditOutcome outcome, AuditResourceRef? resource)
     {
         if (resource is null)
-            return schema.Resource != AuditPresence.Required;
+            return schema.Resource != AuditPresence.Required
+                && schema.RequiredResourceForOutcomes?.Contains(outcome) != true;
 
         if (schema.Resource == AuditPresence.Forbidden)
             return false;
 
+        // Group is accepted only by schemas that explicitly name it.
         var typeAllowed = schema.ResourceType is null
             ? resource.Type is AuditResourceTypes.Account or AuditResourceTypes.Course or AuditResourceTypes.Delegation or AuditResourceTypes.Revision
             : string.Equals(resource.Type, schema.ResourceType, StringComparison.Ordinal);
 
         return typeAllowed
             && resource.Id is not null
-            && ResourceIdPattern().IsMatch(resource.Id);
+            && ResourceIdPattern().IsMatch(resource.Id)
+            && (schema.ResourceIdFormat is not { } format || AuditDetailFormats.IsValid(format, resource.Id));
     }
 
     private static AuditRejectionCode CheckDetails(

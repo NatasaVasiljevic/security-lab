@@ -97,7 +97,8 @@ A technical failure is never recorded as `Success`.
 
 ### `AuditResourceRef`
 
-`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`.
+`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`, `Group`.
+Only schemas that explicitly name `Group` accept that resource type.
 `Id` has at most 64 characters: ASCII letters, digits, `-` and `_`.
 
 ### `AuditContext` and `AuditActor`
@@ -208,6 +209,11 @@ rejected backup code or an attempt-limit denial.
 | `account.status.changed` | Identity (IDN-03), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `oldStatus`, `newStatus`, `reasonCode` |
 | `account.unlocked` | Identity (IDN-05, administrator unlock) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `lockoutEnd`, optional `lockoutKind` = `password`, `mfa`, `both` (both fields Success only), `reasonCode` |
 | `session.rotated` | Session security, Team 09 (IDN-11) | Success, Denied, Failure | `User` | forbidden | `Account` (required) | `trigger`, `reasonCode` |
+| `course.created` | Team 21 (ACC-01), proposed | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Course`, required on Success | `reasonCode` |
+| `course.archived` | Team 21 (ACC-01), proposed | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Course` (required) | `reasonCode` |
+| `course.group.created` | Team 21 (ACC-06), proposed | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Group`, required on Success | `reasonCode` |
+| `course.group.member.added` | Team 21 (ACC-06), proposed | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Account` of the member (required) | `groupId` (required), `reasonCode` |
+| `course.group.member.removed` | Team 21 (ACC-06), proposed | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Account` of the member (required) | `groupId` (required), `reasonCode` |
 | `course.member.role.changed` | Memberships, Team 10 (ACC-02 enrollment), Memberships (ACC-03) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `oldRole`, `newRole`, `reasonCode` |
 | `course.delegation.granted` | Memberships (ACC-07) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `action`, `delegationId`, `reasonCode` |
 | `course.delegation.revoked` | Memberships (ACC-07) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `action`, `delegationId`, `reasonCode` |
@@ -241,6 +247,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | `policyId` | `^[a-z][a-z0-9_.-]{0,63}$` |
 | `policyVersion` | `^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}$` |
 | `delegationId` | UUID |
+| `groupId` | Non-empty UUID in hyphenated form |
 | `laboratoryId` | UUID |
 | `filterOutcome` | one of `success`, `denied`, `failure` |
 | `filterFrom`, `filterTo`, `lockoutEnd` | UTC timestamp, ISO 8601, ending with `Z` |
@@ -283,10 +290,28 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 |-|-|-|
 | Identity, Teams 1 and 2 (IDN-02, IDN-03, IDN-05, IDN-06) | `auth.*`, `account.status.changed`, `account.unlocked` | Uses this contract. `IdentityAuditProducer` maps login, logout and MFA outcomes (`ITrustedAuditWriter`; MFA enabled and MFA verified through `ITransactionalAuditWriter` in the identity transaction). Status change and unlock write through `ITransactionalAuditWriter`. The old `LoggerAuditWriter` is removed. |
 | Access, Team 3 (ACC-05, ACC-08) | `access.denied` | Calls `IAccessAuditWriter`; today `NullAccessAuditWriter`. Connected by the host adapter (S-13). |
+| Courses and groups, Team 21 (ACC-01, ACC-06) | `course.created`, `course.archived`, `course.group.created`, `course.group.member.added`, `course.group.member.removed`, proposed reuse of `access.denied` | Catalog extension for Team 12 review. Producer mappings and deployment topology are pending. |
 | Memberships and delegation (ACC-03, ACC-07) | `course.*` | Not on `main` yet. |
 | Revision publishing (AUD-02) | not in this version | Can add its event type through a catalog change. |
 | Audit query (AUD-06) | `audit.events.viewed` | Our own story S-14/S-15. |
 | Lab visibility, Team 6 (AUT-04, AUT-07) | `lab.visibility.accessed` | `AuditWriterLabVisibilityAudit` calls `ITrustedAuditWriter` with its own 1 s timeout (PR #226). |
+
+### Proposed Team 21 producer contract
+
+All five mutation events require a non-empty `CourseId` from trusted business data.
+Supplied resource IDs and the required `groupId` detail are non-empty UUIDs in
+hyphenated form. A denied or failed creation with a known course can omit
+its resource when the target does not exist. `reasonCode` is optional and allowed
+only on Denied or Failure. Names, material content and free text are excluded.
+Use the validated server session for the actor and platform `ICorrelationContext`
+for the correlation ID. Audit supplies the timestamp.
+
+The denial mapping before a trusted course ID exists, including denied course
+creation, needs Team 12 approval. Reuse of `access.denied` for `material.read`
+also needs confirmation of the policy ID, reason mapping and trusted course
+resolution. The current `access.denied` schema is unchanged. The shared database
+and runtime grants for the transactional writer, or an outbox if needed, remain
+pending under D3. [Team 12 proposal in #321](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7275032851)
 
 
 ## Test double
@@ -339,6 +364,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-11-26 | US-23: required outcome-specific MFA `reasonCode` values and closed MFA/revocation cause lists. Additive change; schema version stays 1 |
 | 0.1 | 2026-11-28 | #270 proposal for Team 12 review: `auth.mfa.throttled` and optional Success-only `account.unlocked.lockoutKind` (`password`, `mfa`, `both`). Existing producers remain valid; schema version stays 1. HTTP limiter and MFA unlock integration are separate follow-ups |
 | 0.1 | 2026-11-28 | `course.member.role.changed`: Memberships, Team 10 (ACC-02 enrollment) added as a producer (`oldRole=none`, `newRole=student`), in the same PostgreSQL transaction as the membership (S11-06). Confirmed by Team 12 on PR #172. Additive change: existing event types and producers are not affected, the schema version stays 1 |
+| 0.1 | 2026-11-30 | #321 proposal for Team 12 review adds five ACC-01/ACC-06 mutation events and the `Group` resource type. Schema version stays 1. Producer wiring and unconfirmed denial mappings remain pending. |
 
 ## REV-05 integration (2026-11-06)
 
