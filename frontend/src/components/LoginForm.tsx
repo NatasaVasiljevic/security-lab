@@ -6,6 +6,8 @@ import { formatSeconds, useCountdown } from '../hooks/useCountdown'
 type Props = {
   onSuccess: () => boolean
   onMfaRequired: () => void
+  onMfaEnrollmentRequired: () => void
+  onLoginAttempt: () => void
 }
 
 const GENERIC_ERROR = 'Incorrect email or password.'
@@ -17,6 +19,7 @@ const CSRF_ERROR = 'Security check failed. Refresh the page and try again.'
 type LoginResponse = {
   userId: string
   mfaRequired: boolean
+  mfaEnrollmentRequired?: boolean
 }
 
 function isLoginResponse(value: unknown): value is LoginResponse {
@@ -26,9 +29,10 @@ function isLoginResponse(value: unknown): value is LoginResponse {
     && typeof value.userId === 'string'
     && 'mfaRequired' in value
     && typeof value.mfaRequired === 'boolean'
+    && (!('mfaEnrollmentRequired' in value) || typeof value.mfaEnrollmentRequired === 'boolean')
 }
 
-export default function LoginForm({ onSuccess, onMfaRequired }: Props) {
+export default function LoginForm({ onSuccess, onMfaRequired, onMfaEnrollmentRequired, onLoginAttempt }: Props) {
   const { request } = useAuth()
   const [email, setEmail] = useState('')
 	const [password, setPassword] = useState('')
@@ -46,6 +50,7 @@ export default function LoginForm({ onSuccess, onMfaRequired }: Props) {
 		inFlight.current = true
 		setLoading(true)
 		setError('')
+		onLoginAttempt()
 
 		const result = await request('/api/auth/login', {
 			method: 'POST',
@@ -68,6 +73,10 @@ export default function LoginForm({ onSuccess, onMfaRequired }: Props) {
 			if (!isLoginResponse(body)) {
 				setError(RESPONSE_ERROR)
 				return false
+			}
+			if (body.mfaEnrollmentRequired) {
+				onMfaEnrollmentRequired()
+				return true
 			}
 			if (body.mfaRequired) {
 				onMfaRequired()

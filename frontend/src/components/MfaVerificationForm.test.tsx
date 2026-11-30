@@ -13,9 +13,13 @@ function setup(response: () => Response | Promise<Response>) {
     expect.fail(`Unexpected request: ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
-  const onSuccess = vi.fn(() => true)
-  render(<AuthProvider><MfaVerificationForm onSuccess={onSuccess} /></AuthProvider>)
-  return { fetchMock, onSuccess }
+  const onSuccess = vi.fn(async () => {})
+  const onAttempt = vi.fn()
+  const onSessionExpired = vi.fn()
+  render(<AuthProvider>
+    <MfaVerificationForm onSuccess={onSuccess} onAttempt={onAttempt} onSessionExpired={onSessionExpired} />
+  </AuthProvider>)
+  return { fetchMock, onSuccess, onAttempt, onSessionExpired }
 }
 
 afterEach(() => {
@@ -180,15 +184,89 @@ describe('MfaVerificationForm', () => {
     expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
   })
 
-  it('shows a safe invalid-code and attempt-limit message after a 401', async () => {
-    const { onSuccess } = setup(() => new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 }))
+  it('clears the rejected code and focuses the first field after an invalid-code 401', async () => {
+    let attempts = 0
+    const { fetchMock, onSuccess } = setup(() => {
+      attempts += 1
+      return attempts === 1
+        ? new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 })
+        : new Response(null, { status: 200 })
+    })
+    await act(async () => {})
+    const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement
+    fireEvent.change(firstDigit, { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('code was not accepted')
+    expect(alert.textContent).toContain('attempts are locked')
+    expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+      .map(element => (element as HTMLInputElement).value).join('')).toBe('')
+    expect(document.activeElement).toBe(firstDigit)
+
+    fireEvent.change(firstDigit, { target: { value: '987654' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')).toHaveLength(2)
+  })
+
+  it('returns to password sign-in when the pending session is no longer valid', async () => {
+    const { onSessionExpired, onSuccess } = setup(() =>
+      new Response(JSON.stringify({ code: 'session_invalid' }), { status: 401 }))
     await act(async () => {})
     fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
 
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('attempt limit')
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce())
     expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('shows a CSRF-specific error for a 403 response', async () => {
+    setup(() => new Response(JSON.stringify({ code: 'csrf_invalid' }), { status: 403 }))
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Security check failed')
+  })
+
+  it('shows a useful error when the verification request has a network failure', async () => {
+    setup(() => Promise.reject(new TypeError('network failure')))
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be completed')
+  })
+
+  it('does not submit a second verification while the first is in flight', async () => {
+    let resolveResponse: (response: Response) => void = () => {}
+    const pendingResponse = new Promise<Response>(resolve => { resolveResponse = resolve })
+    const { fetchMock } = setup(() => pendingResponse)
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+    const form = screen.getByRole('button', { name: 'Verify code' }).closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')).toHaveLength(1)
+    })
+    expect((screen.getByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement).disabled).toBe(true)
+    resolveResponse(new Response(JSON.stringify({ code: 'mfa_unavailable' }), { status: 503 }))
+    expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
+  })
+
+  it('announces an incomplete keyboard paste visibly', async () => {
+    const { fetchMock, onSuccess } = setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    fireEvent.paste(screen.getByLabelText('Authenticator code digit 1 of 6'), {
+      clipboardData: { getData: () => '12345' }
+    })
+
+    expect((await screen.findByRole('status')).textContent).toContain('exactly six digits')
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/auth/mfa/verify')).toBe(false)
   })
 
   it('shows a temporary-service message for server errors', async () => {

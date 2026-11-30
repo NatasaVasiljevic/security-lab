@@ -12,21 +12,54 @@ function LocationProbe() {
   return <output aria-label="Trenutna putanja">{location.pathname}</output>
 }
 
-function server(initiallyAuthenticated: boolean, mfaRequired = false) {
+type ServerOptions = {
+  mfaRequired?: boolean
+  mfaEnrollmentRequired?: boolean
+  logoutStatus?: number
+  verificationResponse?: () => Response | Promise<Response>
+  failMeAfterVerification?: boolean
+}
+
+function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
   let authenticated = initiallyAuthenticated
+  let mfaVerified = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
-    if (url === '/api/auth/me') return json(authenticated ? 200 : 401, authenticated ? user : {})
-    if (url === '/api/auth/login' && init?.method === 'POST') {
-      authenticated = !mfaRequired
-      return json(200, { userId: user.userId, mfaRequired })
+    if (url === '/api/auth/me') {
+      if (options.failMeAfterVerification && mfaVerified) return json(503, { code: 'session_unavailable' })
+      return json(authenticated ? 200 : 401, authenticated ? user : {})
     }
-    if (url === '/api/auth/logout' && init?.method === 'POST') { authenticated = false; return json(200, {}) }
+    if (url === '/api/auth/login' && init?.method === 'POST') {
+      authenticated = !options.mfaRequired && !options.mfaEnrollmentRequired
+      return json(200, {
+        userId: user.userId,
+        mfaRequired: options.mfaRequired ?? false,
+        mfaEnrollmentRequired: options.mfaEnrollmentRequired ?? false
+      })
+    }
+    if (url === '/api/auth/mfa/verify' && init?.method === 'POST') {
+      if (options.verificationResponse) {
+        const response = await options.verificationResponse()
+        if (response.ok) {
+          authenticated = true
+          mfaVerified = true
+        }
+        return response
+      }
+      authenticated = true
+      mfaVerified = true
+      return json(200, {})
+    }
+    if (url === '/api/auth/logout' && init?.method === 'POST') {
+      if (options.logoutStatus) return json(options.logoutStatus, { code: 'logout_unavailable' })
+      authenticated = false
+      return json(200, {})
+    }
     if (url === `/api/laboratories/${laboratoryId}/competencies`) return json(200, {
       laboratoryId, laboratoryTitle: 'Laboratorija za proveru rutiranja', canManage: false, competencies: [],
     })
-    throw new Error(`Unexpected request: ${url}`)
+    expect.fail(`Unexpected request: ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -66,7 +99,7 @@ it('removes the protected competency page after logout', async () => {
 })
 
 it('keeps MFA pending and blocks protected routes after direct navigation', async () => {
-  const fetchMock = server(false, true)
+  const fetchMock = server(false, { mfaRequired: true })
   openPage('/login')
   await screen.findByRole('heading', { name: 'Log in' })
   fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
@@ -84,4 +117,76 @@ it('keeps MFA pending and blocks protected routes after direct navigation', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Start sign-in again' }))
   await screen.findByLabelText('Password:')
   expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/auth/logout')).toBe(true)
+})
+
+it('completes MFA and returns to the originally requested protected page', async () => {
+  const fetchMock = server(false, { mfaRequired: true })
+  openPage()
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+  await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
+
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe(path)
+  expect(fetchMock.mock.calls.some(([url, init]) =>
+    String(url) === '/api/auth/mfa/verify' && init?.method === 'POST')).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+  await screen.findByLabelText('Password:')
+})
+
+it('shows enrollment-required guidance instead of requesting a TOTP code', async () => {
+  const fetchMock = server(false, { mfaRequired: true, mfaEnrollmentRequired: true })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+  expect(await screen.findByRole('heading', { name: 'MFA setup required' })).not.toBeNull()
+  expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/auth/mfa/verify')).toBe(false)
+})
+
+it('returns to password sign-in after restart logout fails, and clears that error on retry', async () => {
+  const fetchMock = server(false, { mfaRequired: true, logoutStatus: 503 })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+
+  const restart = screen.getByRole('button', { name: 'Start sign-in again' })
+  fireEvent.click(restart)
+  fireEvent.click(restart)
+  await screen.findByLabelText('Password:')
+  expect(screen.getByRole('alert').textContent).toContain('Could not end the previous sign-in')
+  expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/logout')).toHaveLength(1)
+
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('leaves MFA pending until session refresh finishes, then shows recovery if it fails', async () => {
+  server(false, { mfaRequired: true, failMeAfterVerification: true })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+  await screen.findByLabelText('Password:')
+  expect(screen.getByRole('alert').textContent).toContain('session could not be verified')
 })

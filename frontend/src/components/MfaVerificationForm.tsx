@@ -1,15 +1,36 @@
-import { SubmitEvent, type ClipboardEvent as ReactClipboardEvent, useRef, useState } from 'react'
+import { SubmitEvent, type ClipboardEvent as ReactClipboardEvent, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 
 type Props = {
-  onSuccess: () => boolean
+  onSuccess: () => Promise<void>
+  onAttempt: () => void
+  onSessionExpired: () => void
 }
 
-const INVALID_CODE_ERROR = 'The code could not be verified. Your sign-in may have expired or reached its attempt limit. Start sign-in again; if attempts are locked, wait before retrying.'
+const INVALID_CODE_ERROR = 'The code was not accepted. Enter a new code. If attempts are locked, wait before retrying.'
+const CSRF_ERROR = 'Security check failed. Refresh the page and try again.'
+const SESSION_REFRESH_ERROR = 'Login succeeded, but the session could not be verified. Please try again.'
 const UNAVAILABLE_ERROR = 'MFA verification is temporarily unavailable. Please try again.'
 const REQUEST_ERROR = 'MFA verification could not be completed. Please try again.'
 
-export default function MfaVerificationForm({ onSuccess }: Props) {
+function responseCode(value: unknown): string | null {
+  return typeof value === 'object'
+    && value !== null
+    && 'code' in value
+    && typeof value.code === 'string'
+    ? value.code
+    : null
+}
+
+async function getResponseCode(response: Response): Promise<string | null> {
+  try {
+    return responseCode(await response.json())
+  } catch {
+    return null
+  }
+}
+
+export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExpired }: Props) {
   const { request } = useAuth()
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
   const [error, setError] = useState('')
@@ -19,6 +40,10 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
   const inputRefs = useRef<Array<HTMLInputElement | null>>([])
   const code = digits.join('')
   const codeComplete = digits.every(digit => /^\d$/.test(digit))
+
+  useEffect(() => {
+    if (error === INVALID_CODE_ERROR) inputRefs.current[0]?.focus()
+  }, [error])
 
   const fillCode = (value: string) => {
     const pastedDigits = value.replace(/\D/g, '')
@@ -52,7 +77,9 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
   const handlePaste = (event: ReactClipboardEvent<HTMLInputElement>) => {
     const pasted = event.clipboardData.getData('text')
     event.preventDefault()
+    setError('')
     if (fillCode(pasted)) setClipboardInvalid(false)
+    else setClipboardInvalid(true)
   }
 
   const handleClipboardPaste = async () => {
@@ -63,6 +90,7 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
 
     try {
       const clipboardText = await navigator.clipboard.readText()
+      setError('')
       setClipboardInvalid(!fillCode(clipboardText))
     } catch {
       setError('Clipboard access was denied. Paste the code into a digit field instead.')
@@ -76,6 +104,8 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
     inFlight.current = true
     setLoading(true)
     setError('')
+    setClipboardInvalid(false)
+    onAttempt()
 
     let response: Response
     try {
@@ -91,17 +121,38 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
       return
     }
 
-    inFlight.current = false
-    setLoading(false)
-
     if (response.ok) {
       setDigits(Array(6).fill(''))
-      onSuccess()
+      try {
+        await onSuccess()
+      } catch {
+        setError(SESSION_REFRESH_ERROR)
+      } finally {
+        inFlight.current = false
+        setLoading(false)
+      }
     } else if (response.status === 401) {
+      const code = await getResponseCode(response)
+      inFlight.current = false
+      setLoading(false)
+      setDigits(Array(6).fill(''))
+      if (code === 'session_invalid') {
+        setError('')
+        onSessionExpired()
+        return
+      }
       setError(INVALID_CODE_ERROR)
+    } else if (response.status === 403) {
+      inFlight.current = false
+      setLoading(false)
+      setError(CSRF_ERROR)
     } else if (response.status >= 500) {
+      inFlight.current = false
+      setLoading(false)
       setError(UNAVAILABLE_ERROR)
     } else {
+      inFlight.current = false
+      setLoading(false)
       setError(REQUEST_ERROR)
     }
   }
@@ -121,9 +172,11 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
             maxLength={index === 0 ? 6 : 1}
             required
             autoFocus={index === 0}
+            disabled={loading}
             aria-label={`Authenticator code digit ${index + 1} of 6`}
             aria-invalid={error !== '' || undefined}
             value={digits[index]}
+            onFocus={event => event.currentTarget.select()}
             onChange={event => handleDigitChange(event.target.value, index)}
             onPaste={handlePaste}
             onKeyDown={event => {
@@ -156,6 +209,9 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
       >
         Paste code from clipboard
       </button>
+      {clipboardInvalid && <p className="mfa-clipboard-feedback" role="status">
+        The clipboard must contain exactly six digits.
+      </p>}
     </div>
 
     {error && <p id="mfa-code-error" className="login-error" role="alert">{error}</p>}
