@@ -27,11 +27,11 @@ public sealed class CourseRoleAccessPolicyTests
     {
         memberships = new InMemoryMembershipReader();
         resources = new InMemoryResourceDescriptorResolver();
-        resources.SetCourse(laboratory, courseId);
-        resources.SetCourse(assignment, courseId);
-        resources.SetCourse(attempt, courseId);
-        resources.SetOwner(assignment, accountId);
-        resources.SetOwner(attempt, accountId);
+        Assert.That(resources.SetCourse(laboratory, courseId).Error, Is.Null);
+        Assert.That(resources.SetCourse(assignment, courseId).Error, Is.Null);
+        Assert.That(resources.SetCourse(attempt, courseId).Error, Is.Null);
+        Assert.That(resources.SetOwner(assignment, accountId).Error, Is.Null);
+        Assert.That(resources.SetOwner(attempt, accountId).Error, Is.Null);
     }
 
     [TestCase(CourseRole.Student, "lab.read", true)]
@@ -78,6 +78,24 @@ public sealed class CourseRoleAccessPolicyTests
         Assert.That(await Evaluate(action), Is.True);
     }
 
+    [Test]
+    public async Task MembershipReader_SnapshotsDelegatedActionsOnSet()
+    {
+        var delegatedActions = new HashSet<string>(StringComparer.Ordinal) { "lab.read" };
+        memberships.Set(new CourseMembership(
+            accountId,
+            courseId,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            delegatedActions));
+
+        delegatedActions.Clear();
+        delegatedActions.Add("attempt.read.course");
+
+        Assert.That(await Evaluate("lab.read"), Is.True);
+        Assert.That(await Evaluate("attempt.read.course"), Is.False);
+    }
+
     [TestCase("lab.draft.manage")]
     [TestCase("lab.revision.publish")]
     [TestCase("lab.criteria.hidden.read")]
@@ -100,6 +118,7 @@ public sealed class CourseRoleAccessPolicyTests
 
     [TestCase(MembershipStatus.Left)]
     [TestCase(MembershipStatus.Suspended)]
+    [TestCase(MembershipStatus.Unknown)]
     public async Task NonActiveMembership_IsDenied(MembershipStatus status)
     {
         AddMembership(CourseRole.Teacher, status: status);
@@ -132,7 +151,7 @@ public sealed class CourseRoleAccessPolicyTests
         Assert.That(await Evaluate("attempt.read"), Is.True);
         Assert.That(await Evaluate("attempt.submit"), Is.True);
 
-        resources.SetOwner(attempt, Guid.NewGuid());
+        Assert.That(resources.SetOwner(attempt, Guid.NewGuid()).Error, Is.Null);
         Assert.That(await Evaluate("attempt.read"), Is.False);
         Assert.That(await Evaluate("attempt.submit"), Is.False);
     }
@@ -143,7 +162,7 @@ public sealed class CourseRoleAccessPolicyTests
         AddMembership(CourseRole.Student);
         Assert.That(await Evaluate("assignment.read.own"), Is.True);
 
-        resources.SetOwner(assignment, Guid.NewGuid());
+        Assert.That(resources.SetOwner(assignment, Guid.NewGuid()).Error, Is.Null);
         Assert.That(await Evaluate("assignment.read.own"), Is.False);
     }
 

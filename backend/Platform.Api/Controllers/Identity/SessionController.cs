@@ -1,20 +1,30 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
+using System.Text.RegularExpressions;
+using Platform.Access.Middleware;
+using Platform.Audit.Contracts;
+using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Services.Identity;
-
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Controllers.Identity;
 
-// ACC-05: both actions authenticate the caller themselves (401 without a session) and only
-// ever touch the caller's own sessions, so the strict Access middleware delegates to them.
-[DelegatedAuthorization]
+// ACC-05 / IDN-07: each action is gated by the central Access middleware (RequireAccess, deny by default).
+// The subject comes from the server-side session (IdentitySessionSubjectProvider), so a caller can only
+// ever list or revoke their own sessions; the handlers repeat the 401 check as a second line of defence.
 [ApiController]
 [Route("api/auth/sessions")]
-public class SessionController(IIdentityContext identity, ISessionManager sessionManager) : ControllerBase
+public partial class SessionController(
+    IIdentityContext identity,
+    ISessionManager sessionManager,
+    IdentityAuditProducer audit,
+    ICorrelationContext correlation) : ControllerBase
 {
     private readonly IIdentityContext _identity = identity;
     private readonly ISessionManager _sessionManager = sessionManager;
+    private readonly IdentityAuditProducer _audit = audit;
+    private readonly ICorrelationContext _correlation = correlation;
 
+    [RequireAccess(IdentityAccessActions.SessionList)]
     [HttpGet]
     public async Task<IActionResult> GetMySessions(CancellationToken ct)
     {
@@ -30,6 +40,7 @@ public class SessionController(IIdentityContext identity, ISessionManager sessio
         return Ok(sessions);
     }
 
+    [RequireAccess(IdentityAccessActions.SessionRevoke)]
     [HttpDelete("{handle:guid}")]
     public async Task<IActionResult> RevokeSession(Guid handle, CancellationToken ct)
     {
@@ -42,9 +53,25 @@ public class SessionController(IIdentityContext identity, ISessionManager sessio
 
         Response.Headers.CacheControl = "no-store";
 
+        var correlationId = ResolveCorrelationId();
         if (!revoked)
+        {
+            await _audit.SessionRevokeFailedAsync(
+                caller.UserId.Value, "not_found", correlationId, CancellationToken.None);
             return NotFound(new { code = "session_not_found" });
+        }
+
+        await _audit.SessionRevokedAsync(
+            caller.UserId.Value, handle, "user_request", correlationId, CancellationToken.None);
 
         return NoContent();
     }
+
+    private string ResolveCorrelationId() =>
+        _correlation.CorrelationId is { } id && CorrelationIdPattern().IsMatch(id)
+            ? id
+            : Guid.NewGuid().ToString("N");
+
+    [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex CorrelationIdPattern();
 }

@@ -9,14 +9,17 @@ public sealed class CourseRoleAccessPolicy(
     IMembershipReader membershipReader,
     IResourceDescriptorResolver resourceDescriptorResolver) : IAccessPolicy
 {
-    public string Id => $"course-role:{definition.Action.Id}";
-    public string Version => "1.0";
+    private readonly string policyId = $"course-role.{definition.Action.Id}";
+
+    public string Id => policyId;
+    public string Version => "v1";
 
     public async ValueTask<bool> EvaluateAsync(
         AccessRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(request.Action, definition.Action.Id, StringComparison.Ordinal) ||
+        if (request is null || cancellationToken.IsCancellationRequested ||
+            !string.Equals(request.Action, definition.Action.Id, StringComparison.Ordinal) ||
             request.Subject is null || request.Resource is null)
         {
             return false;
@@ -75,8 +78,7 @@ public sealed class CourseRoleAccessPolicy(
         {
             return definition.AllowAssistantDelegation &&
                    membership.DelegatedActions is not null &&
-                   membership.DelegatedActions.Any(action =>
-                       string.Equals(action, definition.Action.Id, StringComparison.Ordinal));
+                   membership.DelegatedActions.Contains(definition.Action.Id);
         }
 
         return definition.AllowedRoles.Contains(membership.Role);

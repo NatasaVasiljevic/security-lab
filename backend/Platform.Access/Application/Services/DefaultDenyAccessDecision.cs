@@ -9,30 +9,45 @@ namespace Platform.Access.Application.Services;
 
 public sealed class DefaultDenyAccessDecision : IAccessDecision
 {
-    private readonly IActionCatalog actionCatalog;
-    private readonly IAccessPolicyRegistry policyRegistry;
-    private readonly IAccessAuditWriter auditWriter;
+    private readonly IActionCatalog? actionCatalog;
+    private readonly IAccessPolicyRegistry? policyRegistry;
+    private readonly IAccessAuditWriter? auditWriter;
     private readonly AccessDecisionOptions options;
+    private readonly bool hasValidConfiguration;
+    private readonly TimeSpan auditTimeout;
     private readonly ILogger<DefaultDenyAccessDecision> logger;
 
     public DefaultDenyAccessDecision(
-        IActionCatalog actionCatalog,
-        IAccessPolicyRegistry policyRegistry,
-        IAccessAuditWriter auditWriter,
-        AccessDecisionOptions options,
+        IActionCatalog? actionCatalog,
+        IAccessPolicyRegistry? policyRegistry,
+        IAccessAuditWriter? auditWriter,
+        AccessDecisionOptions? options,
         ILogger<DefaultDenyAccessDecision>? logger = null)
     {
-        ArgumentNullException.ThrowIfNull(actionCatalog);
-        ArgumentNullException.ThrowIfNull(policyRegistry);
-        ArgumentNullException.ThrowIfNull(auditWriter);
-        ArgumentNullException.ThrowIfNull(options);
-        options.Validate();
-
         this.actionCatalog = actionCatalog;
         this.policyRegistry = policyRegistry;
         this.auditWriter = auditWriter;
-        this.options = options;
+        this.options = options ?? new AccessDecisionOptions();
         this.logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DefaultDenyAccessDecision>.Instance;
+
+        if (actionCatalog is null || policyRegistry is null || auditWriter is null || options is null)
+        {
+            this.logger.LogError(
+                "Access decision configuration is incomplete. Missing catalog: {CatalogMissing}, registry: {RegistryMissing}, audit writer: {AuditWriterMissing}, options: {OptionsMissing}.",
+                actionCatalog is null, policyRegistry is null, auditWriter is null, options is null);
+        }
+        else if (options.Validate().Error is { } error)
+        {
+            this.logger.LogError("Invalid Access decision configuration ({Code}). {Message}", error.Code, error.Message);
+        }
+        else
+        {
+            hasValidConfiguration = true;
+        }
+
+        auditTimeout = AccessDecisionOptions.IsValidDelay(this.options.AuditTimeout)
+            ? this.options.AuditTimeout
+            : new AccessDecisionOptions().AuditTimeout;
     }
 
     public async ValueTask<AccessDecision> DecideAsync(
@@ -49,11 +64,21 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         }
         catch (Exception exception)
         {
-            this.logger.LogError(exception, "Authorization evaluation failed; access denied. CorrelationId: {CorrelationId}", correlationId);
+            // Catalog and policy adapters may throw while supplying synchronous metadata.
+            logger.LogError("Authorization evaluation failed ({ErrorType}); access denied. CorrelationId: {CorrelationId}",
+                exception.GetType().Name, correlationId);
             decision = AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
         }
 
-        await TryAuditAsync(request, decision).ConfigureAwait(false);
+        if (auditWriter is null)
+        {
+            AccessAuditLog.ReportFailure(logger, AccessErrorCode.DependencyFailure, decision.CorrelationId);
+        }
+        else
+        {
+            await AccessAudit.WriteAsync(auditWriter, request, decision, auditTimeout, logger).ConfigureAwait(false);
+        }
+
         return decision;
     }
 
@@ -62,14 +87,18 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         string correlationId,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (!hasValidConfiguration || actionCatalog is null || policyRegistry is null ||
+            cancellationToken.IsCancellationRequested)
+        {
+            return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
+        }
 
         if (!actionCatalog.TryGet(request.Action, out var definition) || definition is null)
         {
             return AccessDecision.Deny(AccessDenialReason.UnknownAction, correlationId);
         }
 
-        if (definition.Scope == ActionScope.Unknown ||
+        if (!Enum.IsDefined(definition.Scope) ||
             (definition.ResourceType is null && request.Resource is not null) ||
             (definition.ResourceType is not null &&
              (request.Resource is null ||
@@ -103,55 +132,26 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
             return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
         }
 
-        var permitted = await EvaluatePolicyAsync(policy, request, cancellationToken).ConfigureAwait(false);
-        return permitted
+        var result = await AccessOperation.RunAsync(
+            token => policy.EvaluateAsync(request, token), options.PolicyTimeout, cancellationToken).ConfigureAwait(false);
+        if (result.Error is not null || cancellationToken.IsCancellationRequested)
+        {
+            return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
+        }
+
+        return result.Value
             ? AccessDecision.Allow(policyId, correlationId, policyVersion)
-            : AccessDecision.Deny(AccessDenialReason.PolicyDenied, correlationId, policyVersion);
+            : AccessDecision.Deny(AccessDenialReason.PolicyDenied, correlationId, policyVersion, policyId);
     }
 
-    private async Task<bool> EvaluatePolicyAsync(
-        IAccessPolicy policy,
-        AccessRequest request,
-        CancellationToken cancellationToken)
+    private static string NormalizeCorrelationId(string? correlationId)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(options.PolicyTimeout);
+        if (string.IsNullOrWhiteSpace(correlationId))
+        {
+            return Guid.NewGuid().ToString("N");
+        }
 
-        try
-        {
-            var task = policy.EvaluateAsync(request, linked.Token).AsTask();
-            ObserveFault(task);
-            return await task.WaitAsync(options.PolicyTimeout, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            linked.Cancel();
-        }
+        var bounded = correlationId[..Math.Min(correlationId.Length, 64)];
+        return Regex.Replace(bounded, @"[^\u0021-\u007E]", "_");
     }
-
-    private async Task TryAuditAsync(AccessRequest request, AccessDecision decision)
-    {
-        try
-        {
-            var task = auditWriter.WriteAsync(request, decision, CancellationToken.None).AsTask();
-            ObserveFault(task);
-            await task.WaitAsync(options.AuditTimeout).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            this.logger.LogError(exception, "Authorization audit failed. CorrelationId: {CorrelationId}", decision.CorrelationId);
-        }
-    }
-
-    private static void ObserveFault(Task task) =>
-        task.ContinueWith(
-            static completed => _ = completed.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-
-    private static string NormalizeCorrelationId(string? correlationId) =>
-        string.IsNullOrWhiteSpace(correlationId)
-            ? Guid.NewGuid().ToString("N")
-            : Regex.Replace(correlationId, @"[^\u0021-\u007E]", "_")[..Math.Min(correlationId.Length, 64)];
 }

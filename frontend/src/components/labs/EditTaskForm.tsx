@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { csrfFetch } from '../../auth/csrf'
 
 interface TaskData {
   id: string
@@ -159,7 +160,7 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
         type: task.type ?? DEFAULT_TYPE,
       }
 
-      const response = await fetch(`/api/authoring/tasks/${encodeURIComponent(taskId)}`, {
+      const response = await csrfFetch(`/api/authoring/tasks/${encodeURIComponent(taskId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
