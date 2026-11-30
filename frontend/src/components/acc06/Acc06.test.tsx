@@ -1,0 +1,301 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider, useAuth } from '../../auth/AuthContext'
+import { CSRF_COOKIE, CSRF_HEADER, CSRF_TOKEN_URL } from '../../auth/csrf'
+import Acc06 from './Acc06'
+
+// ACC-06 screen with the real AuthProvider, apiFetch and csrfFetch. The global fetch plays the server.
+
+type Call = { url: string; method: string; init?: RequestInit }
+type Handler = (call: Call) => Response | Promise<Response>
+
+const teacher = { userId: '00000000-0000-0000-0000-000000000001', level: 'Active' }
+const active = course('21000000-0000-0000-0000-000000000001', 'OIB-2026', 'Active')
+const other = course('21000000-0000-0000-0000-000000000002', 'WEB-2026', 'Active')
+const archived = course('21000000-0000-0000-0000-000000000003', 'OIB-2025', 'Archived')
+const groupA = { id: 'a0000000-0000-0000-0000-00000000000a', courseId: active.id, name: 'Grupa A', status: 'Active' }
+const oldGroup = { id: 'a0000000-0000-0000-0000-00000000000b', courseId: active.id, name: 'Stara grupa', status: 'Archived' }
+const student = '00000000-0000-0000-0000-00000000000a'
+const newStudent = '00000000-0000-0000-0000-00000000000c'
+const member = { id: 'm1', groupId: groupA.id, userId: student, joinedAt: '2026-11-30T10:00:00Z' }
+
+function course(id: string, code: string, status: 'Active' | 'Archived') {
+  return { id, code, name: code, description: '', status, createdAt: '2026-11-01T00:00:00Z', archivedAt: null }
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const problem = (status: number, detail: string) => json(status, { status, detail })
+
+let calls: Call[]
+let routes: Record<string, Handler>
+
+function serve(extra: Record<string, Handler> = {}, me: Handler = () => json(200, teacher)) {
+  routes = {
+    'GET /api/auth/me': me,
+    [`GET ${CSRF_TOKEN_URL}`]: () => json(200, { token: 'fresh-token' }),
+    'POST /api/auth/logout': () => new Response(null, { status: 204 }),
+    'GET /api/courses': () => json(200, [active, other, archived]),
+    [`GET /api/courses/${active.id}/groups`]: () => json(200, [groupA, oldGroup]),
+    [`GET /api/courses/${archived.id}/groups`]: () => json(200, [{ ...groupA, courseId: archived.id }]),
+    [`GET /api/courses/${active.id}/groups/${groupA.id}/members`]: () => json(200, [member]),
+    [`GET /api/courses/${active.id}/groups/${oldGroup.id}/members`]: () => json(200, []),
+    [`GET /api/courses/${archived.id}/groups/${groupA.id}/members`]: () => json(200, [member]),
+    ...extra,
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), method: (init?.method ?? 'GET').toUpperCase(), init }
+    calls.push(call)
+    const handler = routes[`${call.method} ${call.url}`]
+    if (!handler) throw new Error(`Unexpected request: ${call.method} ${call.url}`)
+    return handler(call)
+  }))
+}
+
+function LogoutButton() {
+  const { logout, user } = useAuth()
+  return user ? <button type="button" onClick={() => void logout()}>Odjava</button> : null
+}
+
+function renderScreen() {
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <Acc06 />
+        <LogoutButton />
+      </AuthProvider>
+    </MemoryRouter>,
+  )
+}
+
+function deferred() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+const apiCalls = (method?: string) =>
+  calls.filter(call => call.url.startsWith('/api/courses') && (!method || call.method === method))
+
+async function chooseCourse(id: string) {
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Kurs' }), { target: { value: id } })
+}
+
+async function loadGroups() {
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+  await screen.findByRole('combobox', { name: 'Grupa' })
+}
+
+async function chooseGroup(id: string) {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Grupa' }), { target: { value: id } })
+}
+
+beforeEach(() => {
+  calls = []
+  Object.defineProperty(document, 'cookie', { configurable: true, get: () => `${CSRF_COOKIE}=cookie-token` })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(document, 'cookie')
+})
+
+it('asks a signed-out visitor to sign in and requests no course data', async () => {
+  serve({}, () => json(401, {}))
+  renderScreen()
+
+  expect(await screen.findByRole('link', { name: 'Prijavi se' })).toBeTruthy()
+  expect(apiCalls()).toHaveLength(0)
+})
+
+it('lists the courses from ACC-01 and works with the session only, without a test identity', async () => {
+  serve({
+    [`POST /api/courses/${active.id}/groups/${groupA.id}/members`]: () =>
+      json(201, { id: 'm2', groupId: groupA.id, userId: newStudent, joinedAt: '2026-11-30T11:00:00Z' }),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'ID naloga studenta' }), { target: { value: newStudent } })
+  fireEvent.click(screen.getByRole('button', { name: 'Dodaj člana' }))
+  await screen.findByText(newStudent)
+
+  const post = apiCalls('POST')[0]
+  expect(JSON.parse(String(post.init?.body))).toEqual({ userId: newStudent })
+  expect(new Headers(post.init?.headers).get(CSRF_HEADER)).toBe('cookie-token')
+  for (const call of apiCalls()) {
+    expect(new Headers(call.init?.headers).has('X-Test-User')).toBe(false)
+    expect(call.init?.credentials).toBe('same-origin')
+  }
+})
+
+it('offers no changes in an archived course', async () => {
+  serve()
+  renderScreen()
+
+  await chooseCourse(archived.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  expect(screen.getByText(/Kurs je arhiviran/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Kreiraj grupu' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Dodaj člana' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Ukloni člana/ })).toBeNull()
+})
+
+it('offers no member changes in an archived group', async () => {
+  serve()
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(oldGroup.id)
+  await screen.findByText('Grupa nema članova.')
+
+  expect(screen.getByText(/Grupa je arhivirana/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Dodaj člana' })).toBeNull()
+})
+
+it('locks the group when the server answers that it was archived meanwhile', async () => {
+  serve({
+    [`POST /api/courses/${active.id}/groups/${groupA.id}/members`]: () => problem(409, 'Group is archived.'),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+  fireEvent.change(screen.getByRole('textbox', { name: 'ID naloga studenta' }), { target: { value: newStudent } })
+  fireEvent.click(screen.getByRole('button', { name: 'Dodaj člana' }))
+
+  expect(await screen.findByText('Grupa je arhivirana, izmene nisu dozvoljene.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Dodaj člana' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Ukloni člana/ })).toBeNull()
+})
+
+it('shows a safe message and no data when the course is not available to the user', async () => {
+  serve({ [`GET /api/courses/${other.id}/groups`]: () => problem(404, 'Course not found.') })
+  renderScreen()
+
+  await chooseCourse(other.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+
+  expect(await screen.findByText('Kurs ili grupa nisu dostupni.')).toBeTruthy()
+  expect(screen.queryByRole('combobox', { name: 'Grupa' })).toBeNull()
+})
+
+it('clears protected data when the session ends with a 401', async () => {
+  serve()
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  routes[`GET /api/courses/${active.id}/groups/${oldGroup.id}/members`] = () => json(401, {})
+  await chooseGroup(oldGroup.id)
+
+  expect(await screen.findByRole('link', { name: 'Prijavi se' })).toBeTruthy()
+  expect(screen.queryByText(student)).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Kurs' })).toBeNull()
+})
+
+it('clears protected data on logout', async () => {
+  serve()
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Odjava' }))
+
+  expect(await screen.findByRole('link', { name: 'Prijavi se' })).toBeTruthy()
+  expect(screen.queryByText(/Grupa A/)).toBeNull()
+})
+
+it('drops a late answer for the previous course after the course changed', async () => {
+  const late = deferred()
+  serve({
+    [`GET /api/courses/${active.id}/groups`]: () => late.promise,
+    [`GET /api/courses/${other.id}/groups`]: () => json(200, []),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+  await chooseCourse(other.id)
+  await act(async () => late.resolve(json(200, [groupA])))
+
+  const lateCall = apiCalls().find(call => call.url === `/api/courses/${active.id}/groups`)!
+  expect(lateCall.init?.signal?.aborted).toBe(true)
+  expect(screen.queryByRole('combobox', { name: 'Grupa' })).toBeNull()
+  expect(screen.queryByText(/Grupa A/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Učitaj grupe' })).toBeTruthy()
+})
+
+it('sends a member once even when the form is submitted twice', async () => {
+  const pending = deferred()
+  serve({ [`POST /api/courses/${active.id}/groups/${groupA.id}/members`]: () => pending.promise })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  const input = screen.getByRole('textbox', { name: 'ID naloga studenta' })
+  fireEvent.change(input, { target: { value: newStudent } })
+  const form = input.closest('form')!
+  fireEvent.submit(form)
+  fireEvent.submit(form)
+  await act(async () => pending.resolve(
+    json(201, { id: 'm2', groupId: groupA.id, userId: newStudent, joinedAt: '2026-11-30T11:00:00Z' })))
+
+  await screen.findByText(newStudent)
+  expect(apiCalls('POST')).toHaveLength(1)
+})
+
+it('drops a member that someone else already removed', async () => {
+  serve({
+    [`DELETE /api/courses/${active.id}/groups/${groupA.id}/members/${student}`]: () =>
+      problem(404, 'Group member not found.'),
+  })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  fireEvent.click(screen.getByRole('button', { name: `Ukloni člana ${student}` }))
+
+  expect(await screen.findByText('Student više nije član ove grupe.')).toBeTruthy()
+  expect(screen.queryByText(student)).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Grupa' })).toBeTruthy()
+})
+
+it('shows material references honestly and drops the whole list on an ambiguous 404', async () => {
+  const material = { type: 'Assignment', materialId: 'd0000000-0000-0000-0000-00000000000a' }
+  const sibling = { type: 'Attachment', materialId: 'd0000000-0000-0000-0000-00000000000b' }
+  serve({
+    [`GET /api/courses/${active.id}/materials`]: () => json(200, [material, sibling]),
+    [`GET /api/materials/Assignment/${material.materialId}`]: () => problem(404, 'Material not found.'),
+  })
+  renderScreen()
+  await chooseCourse(active.id)
+
+  expect(screen.getByText(/samo reference materijala/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj vidljive materijale' }))
+  const list = await screen.findByRole('list', { name: 'Vidljivi materijali' })
+  fireEvent.click(within(list).getByRole('button', { name: `Proveri pristup materijalu ${material.materialId}` }))
+
+  // The same 404 also means "no longer in the course", so the sibling reference must go too
+  expect(await screen.findByText('Materijal nije dostupan. Učitaj listu ponovo.')).toBeTruthy()
+  expect(screen.queryByRole('list', { name: 'Vidljivi materijali' })).toBeNull()
+  expect(screen.queryByText(sibling.materialId)).toBeNull()
+})

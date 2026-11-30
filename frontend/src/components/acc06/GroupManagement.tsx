@@ -2,66 +2,68 @@ import { useState } from 'react'
 import {
   addMember,
   createGroup,
+  isAccountId,
   listGroups,
   listMembers,
   removeMember,
 } from '../../api/acc06'
-import type { Group, GroupMember } from '../../api/acc06'
+import type { Acc06Error, Group, GroupMember, Send } from '../../api/acc06'
+import { useAcc06Action } from './useAcc06Action'
 
 type Props = {
-  userId: string
+  send: Send
   courseId: string
-  archived: boolean
-  students: readonly { id: string; name: string }[]
+  courseArchived: boolean
 }
 
-export default function GroupManagement({
-  userId,
-  courseId,
-  archived,
-  students,
-}: Props) {
+type Status = { text: string; error: boolean } | null
+
+/**
+ * Teacher's group management for one course. The server allows it only to an active teacher of the
+ * course and answers everyone else 404; hiding buttons here is convenience, not protection.
+ */
+export default function GroupManagement({ send, courseId, courseArchived }: Props) {
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [groupId, setGroupId] = useState('')
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [groupName, setGroupName] = useState('')
   const [studentId, setStudentId] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState<{
-    text: string
-    error: boolean
-  } | null>(null)
+  const [archived, setArchived] = useState(courseArchived)
+  const [status, setStatus] = useState<Status>(null)
+  const { busy, run } = useAcc06Action()
 
   const selectedGroup = groups?.find(group => group.id === groupId)
-  const canEditGroup = !archived && selectedGroup?.status === 'Active'
+  const canEditGroup = !archived && selectedGroup?.status === 'Active' && members !== null
+  const trimmedStudent = studentId.trim()
 
-  const availableStudents = students.filter(
-    student => !members?.some(member => member.userId === student.id),
-  )
+  // Shared reaction to a failed request: protected data goes away on 401/403/404
+  function fail(error: Acc06Error) {
+    setStatus({ text: error.message, error: true })
 
-  async function run(action: () => Promise<void>, success: string) {
-    setBusy(true)
-    setStatus(null)
+    if (error.reason === 'courseArchived') setArchived(true)
+    if (error.reason === 'groupArchived') {
+      setGroups(current => current?.map(group =>
+        group.id === groupId ? { ...group, status: 'Archived' } : group) ?? null)
+    }
+    if (error.reason === 'memberNotFound') return
 
-    try {
-      await action()
-      setStatus({ text: success, error: false })
-    } catch (error) {
-      setStatus({
-        text: error instanceof Error ? error.message : 'Zahtev nije uspeo.',
-        error: true,
-      })
-    } finally {
-      setBusy(false)
+    if (error.kind === 'unauthorized' || error.kind === 'forbidden' || error.kind === 'notFound') {
+      setGroups(null)
+      setGroupId('')
+      setMembers(null)
     }
   }
 
   async function loadGroups() {
-    setGroups(null)
+    setStatus(null)
+    const outcome = await run(signal => listGroups(send, courseId, signal))
+    if (!outcome) return
+    if (!outcome.ok) return fail(outcome.error)
+
+    setGroups(outcome.value)
     setGroupId('')
     setMembers(null)
-    setStudentId('')
-    setGroups(await listGroups(userId, courseId))
+    setStatus({ text: 'Grupe su učitane.', error: false })
   }
 
   async function selectGroup(id: string) {
@@ -69,41 +71,60 @@ export default function GroupManagement({
     setMembers(null)
     setStudentId('')
     setStatus(null)
+    if (!id) return
 
-    if (id) {
-      await run(async () => {
-        setMembers(await listMembers(userId, courseId, id))
-      }, 'Članovi su učitani.')
-    }
+    const outcome = await run(signal => listMembers(send, courseId, id, signal))
+    if (!outcome) return
+    if (!outcome.ok) return fail(outcome.error)
+
+    setMembers(outcome.value)
   }
 
   async function saveGroup() {
-    if (groups === null || !groupName.trim()) return
+    const name = groupName.trim()
+    if (archived || groups === null || !name) return
 
-    const created = await createGroup(userId, courseId, groupName.trim())
+    setStatus(null)
+    const outcome = await run(signal => createGroup(send, courseId, name, signal))
+    if (!outcome) return
+    if (!outcome.ok) return fail(outcome.error)
 
-    setGroups([...groups, created])
+    setGroups([...groups, outcome.value])
     setGroupName('')
-    setGroupId(created.id)
+    setGroupId(outcome.value.id)
     setMembers([])
-    setStudentId('')
+    setStatus({ text: 'Grupa je kreirana.', error: false })
   }
 
   async function saveMember() {
-    if (!canEditGroup || members === null || !studentId) return
+    if (!canEditGroup || !isAccountId(trimmedStudent)) return
 
-    const created = await addMember(userId, courseId, groupId, studentId)
+    const target = groupId
+    setStatus(null)
+    const outcome = await run(signal => addMember(send, courseId, target, trimmedStudent, signal))
+    if (!outcome) return
+    if (!outcome.ok) return fail(outcome.error)
 
-    setMembers([...members, created])
+    setMembers(current => [...(current ?? []), outcome.value])
     setStudentId('')
+    setStatus({ text: 'Član je dodat.', error: false })
   }
 
-  async function deleteMember(id: string) {
-    await removeMember(userId, courseId, groupId, id)
+  async function deleteMember(userId: string) {
+    if (!canEditGroup) return
 
-    setMembers(current =>
-      current?.filter(member => member.userId !== id) ?? null,
-    )
+    const target = groupId
+    setStatus(null)
+    const outcome = await run(signal => removeMember(send, courseId, target, userId, signal))
+    if (!outcome) return
+
+    // Removed now or already removed by someone else: either way not a member any more
+    if (outcome.ok || outcome.error.reason === 'memberNotFound') {
+      setMembers(current => current?.filter(member => member.userId !== userId) ?? null)
+    }
+    if (!outcome.ok) return fail(outcome.error)
+
+    setStatus({ text: 'Član je uklonjen.', error: false })
   }
 
   return (
@@ -111,22 +132,18 @@ export default function GroupManagement({
       <fieldset className="work-panel" disabled={busy}>
         <legend>Grupe i članovi</legend>
 
-        <button
-          type="button"
-          onClick={() => void run(loadGroups, 'Grupe su učitane.')}
-        >
+        {archived && <p className="hint">Kurs je arhiviran: grupe i članovi se mogu samo pregledati.</p>}
+
+        <button type="button" onClick={() => void loadGroups()}>
           Učitaj grupe
         </button>
 
-        {groups?.length === 0 && (
-          <p className="hint">Kurs nema grupa.</p>
-        )}
+        {groups?.length === 0 && <p className="hint">Kurs nema grupa.</p>}
 
         {!archived && groups !== null && (
           <form onSubmit={event => {
             event.preventDefault()
-            if (!groupName.trim()) return
-            void run(saveGroup, 'Grupa je kreirana.')
+            void saveGroup()
           }}>
             <label>
               Naziv nove grupe
@@ -147,12 +164,8 @@ export default function GroupManagement({
         {groups && groups.length > 0 && (
           <label>
             Grupa
-            <select
-              value={groupId}
-              onChange={event => void selectGroup(event.target.value)}
-            >
+            <select value={groupId} onChange={event => void selectGroup(event.target.value)}>
               <option value="">Izaberi grupu</option>
-
               {groups.map(group => (
                 <option key={group.id} value={group.id}>
                   {group.name} · {group.status === 'Archived' ? 'arhivirana' : 'aktivna'}
@@ -162,86 +175,72 @@ export default function GroupManagement({
           </label>
         )}
 
+        {selectedGroup?.status === 'Archived' && (
+          <p className="hint">Grupa je arhivirana: članovi se mogu samo pregledati.</p>
+        )}
+
         {selectedGroup && members === null && !busy && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void selectGroup(groupId)}
-          >
+          <button type="button" className="secondary" onClick={() => void selectGroup(groupId)}>
             Ponovo učitaj članove
           </button>
         )}
 
-        {members?.length === 0 && (
-          <p className="hint">Grupa nema članova.</p>
-        )}
+        {members?.length === 0 && <p className="hint">Grupa nema članova.</p>}
 
         {members && members.length > 0 && (
-          <ul>
-            {members.map(member => {
-              const name = students.find(
-                student => student.id === member.userId,
-              )?.name ?? member.userId
+          <ul aria-label="Članovi grupe">
+            {members.map(member => (
+              <li key={member.id}>
+                <div className="action-row">
+                  <span className="hint">
+                    Nalog <code>{member.userId}</code>
+                  </span>
 
-              return (
-                <li key={member.id}>
-                  <div className="action-row">
-                    <span className="hint">{name}</span>
-
-                    {canEditGroup && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        aria-label={`Ukloni člana ${name}`}
-                        onClick={() => void run(
-                          () => deleteMember(member.userId),
-                          'Član je uklonjen.',
-                        )}
-                      >
-                        Ukloni
-                      </button>
-                    )}
-                  </div>
-                </li>
-              )
-            })}
+                  {canEditGroup && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`Ukloni člana ${member.userId}`}
+                      onClick={() => void deleteMember(member.userId)}
+                    >
+                      Ukloni
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
           </ul>
         )}
 
-        {canEditGroup && members !== null && (
+        {canEditGroup && (
           <form onSubmit={event => {
             event.preventDefault()
-            if (!studentId) return
-            void run(saveMember, 'Član je dodat.')
+            void saveMember()
           }}>
             <label>
-              Dodaj demo studenta
-              <select
+              ID naloga studenta
+              <input
                 value={studentId}
+                inputMode="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                aria-describedby="acc06-student-hint"
                 onChange={event => setStudentId(event.target.value)}
-              >
-                <option value="">Izaberi studenta</option>
-
-                {availableStudents.map(student => (
-                  <option key={student.id} value={student.id}>
-                    {student.name}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
+            <p className="hint" id="acc06-student-hint">
+              Spisak studenata kursa još nije dostupan kroz API. Server proverava da je nalog aktivan student kursa.
+            </p>
 
-            <button type="submit" disabled={!studentId}>
+            <button type="submit" disabled={!isAccountId(trimmedStudent)}>
               Dodaj člana
             </button>
           </form>
         )}
       </fieldset>
 
-      <div
-        className={`result${status?.error ? ' error' : ''}`}
-        role="status"
-        aria-live="polite"
-      >
+      <div className={`result${status?.error ? ' error' : ''}`} role="status" aria-live="polite">
         {busy ? 'Zahtev je u toku…' : status?.text}
       </div>
     </>

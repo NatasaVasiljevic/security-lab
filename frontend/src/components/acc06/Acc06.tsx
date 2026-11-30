@@ -1,32 +1,19 @@
-/// <reference types="vite/client" />
-
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../../auth/AuthContext'
+import { listCourses } from '../../api/acc06'
+import type { Send } from '../../api/acc06'
+import type { Course } from '../../types/course'
 import GroupManagement from './GroupManagement'
 import StudentMaterials from './StudentMaterials'
+import { useAcc06Action } from './useAcc06Action'
 
-const teacherId = '00000000-0000-0000-0000-000000000001'
-
-const students = [
-  {
-    id: '00000000-0000-0000-0000-00000000000a',
-    name: 'Student A',
-  },
-  {
-    id: '00000000-0000-0000-0000-00000000000b',
-    name: 'Student B',
-  },
-] as const
-
-const activeCourseId = '21000000-0000-0000-0000-000000000001'
-const archivedCourseId = '21000000-0000-0000-0000-000000000003'
-
+/**
+ * ACC-06 for the signed-in user. Identity comes from the session; the server decides every right.
+ * Keyed by user, so a logout or another sign-in starts from empty state.
+ */
 export default function Acc06() {
-  const [userId, setUserId] = useState<string>(students[0].id)
-  const [courseId, setCourseId] = useState(activeCourseId)
-
-  if (!import.meta.env.DEV) return null
-
-  const contextKey = `${userId}:${courseId}`
+  const { user, isLoading, request } = useAuth()
 
   return (
     <section className="kt1" aria-labelledby="acc06-title">
@@ -35,60 +22,73 @@ export default function Acc06() {
           <p className="eyebrow">ACC-06</p>
           <h2 id="acc06-title">Grupe i vidljivost materijala</h2>
         </div>
-
-        <span className="badge">Demo</span>
       </div>
 
-      <p className="notice">
-        Izaberi demo korisnika i kurs za pregled grupa ili vidljivih materijala.
-      </p>
+      {isLoading
+        ? <p className="hint" role="status">Provera sesije…</p>
+        : user
+          ? <Workspace key={user.userId} send={request} />
+          : (
+            <p className="notice">
+              <Link to="/login">Prijavi se</Link> da bi video grupe i materijale svojih kurseva.
+            </p>
+          )}
+    </section>
+  )
+}
 
-      <fieldset className="session-row">
-        <legend>Demo kontekst</legend>
+function Workspace({ send }: { send: Send }) {
+  const [courses, setCourses] = useState<Course[] | null>(null)
+  const [courseId, setCourseId] = useState('')
+  const [error, setError] = useState('')
+  const { busy, run } = useAcc06Action()
 
-        <label>
-          Korisnik
-          <select
-            value={userId}
-            onChange={event => setUserId(event.target.value)}
-          >
-            <option value={teacherId}>Nastavnik</option>
+  useEffect(() => {
+    void run(signal => listCourses(send, signal)).then(outcome => {
+      if (!outcome) return
+      if (outcome.ok) {
+        setCourses(outcome.value)
+      } else {
+        setCourses(null)
+        setError(outcome.error.message)
+      }
+    })
+  }, [run, send])
 
-            {students.map(student => (
-              <option key={student.id} value={student.id}>
-                {student.name}
-              </option>
-            ))}
-          </select>
-        </label>
+  const course = courses?.find(item => item.id === courseId)
 
-        <label>
-          Kurs
-          <select
-            value={courseId}
-            onChange={event => setCourseId(event.target.value)}
-          >
-            <option value={activeCourseId}>OIB-2026</option>
-            <option value={archivedCourseId}>OIB-2025 · arhiviran</option>
-          </select>
-        </label>
+  return (
+    <>
+      <fieldset className="session-row" disabled={busy}>
+        <legend>Kurs</legend>
+
+        {courses?.length === 0 && <p className="hint">Nemaš dostupnih kurseva.</p>}
+
+        {courses && courses.length > 0 && (
+          <label>
+            Kurs
+            <select value={courseId} onChange={event => setCourseId(event.target.value)}>
+              <option value="">Izaberi kurs</option>
+              {courses.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.code} · {item.name}{item.status === 'Archived' ? ' · arhiviran' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </fieldset>
 
-      {userId === teacherId ? (
-        <GroupManagement
-          key={contextKey}
-          userId={userId}
-          courseId={courseId}
-          archived={courseId === archivedCourseId}
-          students={students}
-        />
-      ) : (
-        <StudentMaterials
-          key={contextKey}
-          userId={userId}
-          courseId={courseId}
-        />
+      <div className={`result${error ? ' error' : ''}`} role="status" aria-live="polite">
+        {busy ? 'Učitavanje kurseva…' : error}
+      </div>
+
+      {course && (
+        <div key={course.id}>
+          <GroupManagement send={send} courseId={course.id} courseArchived={course.status === 'Archived'} />
+          <StudentMaterials send={send} courseId={course.id} />
+        </div>
       )}
-    </section>
+    </>
   )
 }
