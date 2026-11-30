@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -493,7 +494,8 @@ public class GroupPostgreSqlTests
             new MaterialAccessRuleReader(db),
             new GroupMembershipReader(db),
             denials,
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<MaterialVisibilityService>.Instance);
         return await visibility.CanAccessAsync(material, MaterialAction.Read);
     }
 

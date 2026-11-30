@@ -14,7 +14,7 @@ dotnet build backend/Team21.Acc.slnx
 dotnet test backend/Team21.Acc.Tests/Team21.Acc.Tests.csproj
 ```
 
-Očekivano: **359 prošlo, 0 palo, 31 preskočeno**. Preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`).
+Očekivano: **399 prošlo, 0 palo, 50 preskočeno**. Preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`).
 
 ## 2. Backend testovi sa privremenim PostgreSQL-om
 
@@ -47,7 +47,7 @@ docker exec "$NAME" psql -U t21_test -d t21_test_admin -Atc "SELECT count(*) FRO
 docker stop "$NAME"; unset PGPW
 ```
 
-Očekivano: **390 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
+Očekivano: **449 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
 
 **Mutaciona provera:** posle privremene izmene koda **ponovo izgradi projekat** pre `dotnet test --no-build`. U suprotnom se izvršavaju stari DLL-ovi (M2-08).
 
@@ -114,5 +114,8 @@ Svaki scenario se pokreće sa `dotnet test backend/Team21.Acc.Tests/Team21.Acc.T
 | N8 | Istovremeno uklanjanje uz stvarno zaključavanje reda (PostgreSQL) | `Name~RemoveMember_LoserWaitsOnWinnersRowLock` |
 | N9 | Greška pri proveri članstva odbija zadatak grupe | `Name~MembershipLookupFailure_DeniesGroupAssignment` |
 | N10 | Neovlašćeno kreiranje i arhiviranje kursa | `Name~Create_UserWithoutPermission_ReturnsForbidden\|Name~Archive_UserWithoutPermission_ReturnsNotFound` |
+| N11 | Prilozi: druga grupa, bez grupe, drugi kurs, lista, uklanjanje, blokiran nalog, arhiviran kurs, nepoznat prilog (M2-04-FINAL) | `FullyQualifiedName~AttachmentVisibilityHttpTests` |
+| N12 | Prilozi: sadržaj se ne čita bez ACC-06 odobrenja (provajder samo u testovima) | `FullyQualifiedName~AttachmentContentBoundaryTests` |
+| N13 | Otkaz zavisnosti: tehnička greška čitača daje 500 sa fiksnom porukom, greška audita zadržava 404, defekt i otkazivanje pozivaoca se propagiraju | `FullyQualifiedName~MaterialVisibilityDependencyFailureTests` |
 
 Frontend scenariji (sesija, CSRF, brisanje podataka posle 401 i odjave, kasni odgovori, dvostruko slanje) nalaze se u `frontend/src/components/acc06/Acc06.test.tsx` i `frontend/src/pages/CoursesPage.test.tsx`; pokreću se sa `npm test`.

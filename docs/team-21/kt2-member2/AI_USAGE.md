@@ -1,6 +1,6 @@
 # Upotreba AI alata — Član 2 (ACC-01 / ACC-06)
 
-Ovaj dokument ispunjava deo pravila 10.1 („upotreba AI alata mora biti dokumentovana"). Odnosi se na rad Člana 2 (Git autor `Predrag Radanovic`, GitHub `Invincible-pedkeee`) na zadacima M2-01 do M2-10 i završnim ispravkama (T1, RP-03, L4, T3, T4), urađenim 2026-11-29 i 2026-11-30.
+Ovaj dokument ispunjava deo pravila 10.1 („upotreba AI alata mora biti dokumentovana"). Odnosi se na rad Člana 2 (Git autor `Predrag Radanovic`, GitHub `Invincible-pedkeee`) na zadacima M2-01 do M2-10, završnim ispravkama (T1, RP-03, L4, T3, T4) i M2-04-FINAL, urađenim od 2026-11-29 do 2026-12-01.
 
 Upotrebu AI alata Člana 1 i ostalih autora Team 21 ovaj dokument **ne opisuje**; svaki autor je dokumentuje sam.
 
@@ -23,8 +23,8 @@ Dokument **ne tvrdi** da student samostalno razume kod. Pravilo 10.1 to traži o
 ### b) Provera uz pomoć AI-a
 | Metod | Ko | Primer |
 |---|---|---|
-| Automatizovani testovi, stvarno izvršeni | Claude Code | brojevi i datumi u [README.md](README.md#poslednji-izvršeni-rezultati-2026-11-30) |
-| Mutaciona provera | Claude Code | privremeno kvarenje zaštite mora da obori test (provera nastavnika, concurrency token, provera kursa u adapteru); kod je posle vraćen i izgrađen iz početka |
+| Automatizovani testovi, stvarno izvršeni | Claude Code | brojevi i datumi u [README.md](README.md#poslednji-izvršeni-rezultati-2026-12-01) |
+| Mutaciona provera | Claude Code | privremeno kvarenje zaštite mora da obori test (provera nastavnika, concurrency token, provera kursa u adapteru, vrsta materijala i ograničenje na grupu u M2-04-FINAL); kod je posle vraćen i izgrađen iz početka |
 | Pravi PostgreSQL | Claude Code | privremeni kontejner samo na loopback-u, baza po testu, provera da nije ostala nijedna test baza |
 | Završni pregled pre commit-a | Claude Code, po zadatku studenta | pronađeni i ispravljeni defekti, npr. preširok `DbException` filter (M2-05), uspešna izmena prijavljena kao neuspela (M2-07), curenje test baze kada `SetUp` padne (M2-08), naziv kursa u poruci posle 403 (T1), statička provera koja je mogla da prođe naprazno (RP-03) |
 | Analiza revizija i pregled commit-ova | ChatGPT, prema izjavi studenta | sadržaj tih pregleda nije zabeležen u repozitorijumu |

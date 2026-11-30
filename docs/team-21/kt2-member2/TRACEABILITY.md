@@ -9,7 +9,7 @@ Format prati specifikaciju §8.1 (Requirement ID, preduslov, akcija, očekivano,
 - **HTTP** — pravi `Program` host preko `WebApplicationFactory`;
 - **Vitest** — frontend testovi.
 
-**Izvršeno (istorijski dokaz):** 2026-11-30. Backend na `95e5c83d` (`feature/acc-m2-final-fixes`, lanac M2-01 do M2-10 i završne ispravke): 390 prošlo sa PostgreSQL-om; 359 prošlo i 31 preskočeno bez njega. Frontend u završnom pregledu RP-03 (`51996c97`, frontend se posle nije menjao): 359 prošlo (32 fajla), build uspeo. Tokom ažuriranja dokumentacije testovi nisu ponovo pokretani.
+**Izvršeno:** 2026-12-01, na `feature/acc06-m2-04-attachment-visibility` (osnova `a899ba9a`, testovi M2-04-FINAL i obrada otkaza zavisnosti): backend 449 prošlo sa PostgreSQL-om; 399 prošlo i 50 preskočeno bez njega; frontend 359 prošlo (32 fajla), build uspeo. Prethodni dokaz (2026-11-30): 390 / 359 + 31 / 359.
 
 Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim frontend testova (`frontend/src/`).
 
@@ -47,6 +47,13 @@ Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim 
 | Snapshot modela grupa (T3) | snapshot i model se poklapaju za svako svojstvo; `GroupMember.IsDeleted` je concurrency token | `Groups/GroupMemberPersistenceTests.cs`: `MigrationsSnapshotMatchesRuntimeModelForEveryProperty` | EF model | — |
 | ASN-05 preko ACC-06 adaptera | A vidi i pokreće; B ne; ceo kurs dostupan; drugi kurs ne važi; uklanjanje ukida; greška čitača odbija; otkazivanje se širi; nijedan odbijen zahtev ne pravi pokušaj | `Groups/AssignmentGroupIntegrationTests.cs` IN01–IN08; `Groups/AssignmentGroupMembershipAdapterTests.cs` (37) | Mem/PG | ASN nije hostovan; ASN skladišta su test double |
 | Demo podaci izolovani (M2-05, T4) | seed samo uz Development i opt-in; demo publike ne utiču na ASN odluke (ASN tok čita samo `GroupMembers`/`Groups`) | `Groups/DemoSeedHostedServiceTests.cs` (27); T4 provera toka podataka u kodu | Mem | T4 je provera koda, nema posebnog testa |
+| Prilozi: član dozvoljene grupe vidi referencu (M2-04-FINAL) | 200, telo je samo `type` i `materialId` | `Api/AttachmentVisibilityHttpTests.cs`: `AllowedGroupMember_OpensRestrictedAttachment` | HTTP + Mem/PG | modul priloga je TEST DOUBLE (AUT-05/10 bez tima) |
+| Prilozi: druga grupa, bez grupe, drugi kurs | 404, bezbedno telo, audit razlog `NotInGroup` / `NotCourseMember` | `StudentOfOtherGroup_CannotOpenRestrictedAttachment`, `StudentWithoutGroup_CannotOpenRestrictedAttachment`, `CrossCourseAttachment_IsNotReachable` | HTTP + Mem/PG | — |
+| Prilozi: ceo kurs; lista i direktan pristup se slažu | prilog za ceo kurs vidi svaki student kursa; lista = tačno ono što direktna provera dozvoljava | `CourseWideAttachment_IsVisibleToEveryCourseStudent` (×3), `CourseList_ShowsOnlyVisibleAttachments` | HTTP + Mem/PG | — |
+| Prilozi: uklanjanje iz grupe, blokiran nalog, arhiviran kurs | uklanjanje kroz pravi endpoint ukida pristup od sledećeg zahteva; blokiran nalog 403 (ACC-05, pre ACC-06); arhiviran kurs: student 404, nastavnik 200 | `RemovingGroupMembership_RevokesAttachmentOnNextRequest`, `BlockedAccount_CannotOpenOrListAttachments`, `ArchivedCourse_DeniesStudentButKeepsTeacherAccess` | HTTP + Mem/PG | — |
+| Prilozi: nepoznat prilog, ista oznaka kao zadatak, otkaz izvora članstva | 404 `NoRule`; vrsta je deo reference; otkaz izvora: ProblemDetails 500 sa fiksnom porukom i za direktan pristup i za listu, bez reference i teksta izuzetka, bez audit zapisa o odbijanju | `UnknownAttachmentOrOtherMaterialType_IsNotFound`, `MembershipSourceFailure_FailsClosed` | HTTP + Mem/PG | — |
+| Otkaz zavisnosti ACC-06 vidljivosti | tehnička greška pojedinačnog čitača (`DbException`, `TimeoutException`, `HttpRequestException`, otkazivanje koje pozivalac nije tražio, ili izuzetak koji neku od njih obavija) daje `Error.Internal` „Material visibility is temporarily unavailable." (ProblemDetails 500), nikad dozvolu ni praznu listu; loguje se samo tip izuzetka i korelacija. Tehnička greška audita odbijanja ne menja odluku: ostaje 404, a izgubljen audit zapis se loguje kao greška. Programerski defekt i otkazivanje pozivaoca se propagiraju; kontrola: zdrave zavisnosti daju običan 404 | `Groups/MaterialVisibilityDependencyFailureTests.cs`: D01 (×5), D02 (×5), D03 (×4), D04 (×2), D05, D06 (×2), D07, D08 | jedinični | — |
+| Prilozi: granica ka sadržaju | sadržaj se čita tek posle `CanAccessAsync`; odbijeno, opozvana dozvola grupe, blokiran nalog, oznaka zadatka i otkaz izvora ne čitaju sadržaj | `Groups/AttachmentContentBoundaryTests.cs` B01–B06 | servis + Mem/PG | `TestOnlyAttachmentContentProvider` je TEST DOUBLE, ne AUT |
 | Frontend ACC-06 | sesija i CSRF; arhivirano samo za pregled; 401/403/404 brišu podatke; kasni odgovori se odbacuju; nema dvostrukog slanja | `components/acc06/Acc06.test.tsx` (12); `api/acc06.test.ts`; `api/team21Http.test.ts` | Vitest | — |
 | Frontend Result Pattern (RP-03) | nijedan poziv ne odbacuje promise za očekivanu grešku; mrežna greška ima status 0; neočekivani izuzetak postaje opšti neuspeh bez poruke; nema `throw` u 8 Team 21 modula | `api/team21Http.test.ts` (ugovor rezultata, statička provera i provera obuhvata); `hooks/useTeam21Action.test.tsx` (4) | Vitest | backend Result Pattern je otvoren (HANDOFF RP-BE) |
 
@@ -54,7 +61,7 @@ Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim 
 
 | ID | Kontrola | Dokaz | Status |
 |---|---|---|---|
-| SEC-01 | Server odlučuje o svemu; IDOR između kurseva i grupa se odbija | M2-08 H02–H04, H08; M2-01 M12–M14; M2-09 IN02, IN04 | VERIFIKOVANO za ACC-01/06 endpointe; **nije** za sadržaj ASN/LAB |
+| SEC-01 | Server odlučuje o svemu; IDOR između kurseva i grupa se odbija | M2-08 H02–H04, H08; M2-01 M12–M14; M2-09 IN02, IN04; M2-04-FINAL AT02, AT03, AT05, AT10 | VERIFIKOVANO za ACC-01/06 endpointe; **nije** za sadržaj ASN/LAB |
 | SEC-03 | Sesija i CSRF | M2-08 H05; `SessionCurrentActorHostIntegrationTests`; frontend `acc06.test.ts`, `courses.test.ts` | VERIFIKOVANO za ACC-01/06 putanje |
 | SEC-05 | Validacija ulaza; bezbedan prikaz grešaka | `GroupService*Tests`, `CourseServiceTests`; adapter AD06; frontend `team21Http.test.ts` (nasleđeni ključevi i neočekivan status) | VERIFIKOVANO |
 | SEC-02 | Bez tajni u logu i odgovorima | `DemoSeedHostedServiceTests` DS09/DS10; M2-08 provera tela odgovora | delimično |
