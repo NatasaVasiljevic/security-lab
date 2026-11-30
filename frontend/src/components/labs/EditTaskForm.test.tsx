@@ -110,6 +110,21 @@ describe('AUT-01 EditTaskForm', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['ID', { id: 42, title: 'Valid title', description: 'Valid description', type: 'AccessControl' }],
+    ['naslov', { id: task.id, title: 42, description: 'Valid description', type: 'AccessControl' }],
+    ['opis', { id: task.id, title: 'Valid title', description: 42, type: 'AccessControl' }],
+  ])('odbija odgovor kada polje %s ima pogrešan tip', async (_field, payload) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<EditTaskForm taskId={task.id} />)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('odbija odgovor sa nedozvoljenim tipom zadatka', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
       id: task.id,
