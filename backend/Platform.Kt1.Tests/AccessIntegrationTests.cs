@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NUnit.Framework;
 using Platform.Access.Application.Services;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -122,7 +122,10 @@ public class AccessIntegrationTests
     {
         var services = new ServiceCollection();
         services.AddAccessControl();
-        Assert.Throws<InvalidOperationException>(() => services.AddCourseworkKt1());
+        services.AddCourseworkKt1();
+
+        using var provider = services.BuildServiceProvider();
+        Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 
     private sealed class ObservedDecision(IAccessDecision inner, ConcurrentQueue<AccessRequest> calls, bool throwDecision) : IAccessDecision

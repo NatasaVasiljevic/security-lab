@@ -19,7 +19,7 @@ using Platform.Api.Modules.Laboratories;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -45,6 +45,7 @@ using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -80,7 +81,7 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddMembership(builder.Environment);
 
 var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
-builder.Services.AddCentralAccessAudit();
+var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
@@ -181,7 +182,6 @@ builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<ILogoutService, LogoutService>();
 builder.Services.AddScoped<IMfaService, MfaService>();
-builder.Services.AddScoped<IdentityAuditProducer>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
@@ -276,6 +276,10 @@ if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministration
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
+{
+    return await RejectAccessStartupAsync(app, configurationError);
+}
 
 app.UseRouting();
 
@@ -410,6 +414,19 @@ if (app.Environment.IsDevelopment())
     .RequireAccess(AccessActions.PublicInfoRead.Id);
 }
 
-app.Run();
+if (app.ValidateAccessEndpoints().Error is { } endpointError)
+{
+    return await RejectAccessStartupAsync(app, endpointError);
+}
+
+await app.RunAsync();
+return 0;
+
+static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError error)
+{
+    app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
+    await app.DisposeAsync();
+    return 1;
+}
 
 public partial class Program { }

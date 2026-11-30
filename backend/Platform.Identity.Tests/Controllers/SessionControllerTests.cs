@@ -8,7 +8,7 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Identity.Tests.Controllers;
 
 [TestFixture]
