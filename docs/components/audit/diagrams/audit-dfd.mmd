@@ -9,7 +9,7 @@ flowchart LR
     ACCESS["UseAccessControl\nDefault deny; decision per action"]
     HANDLERS["Business handlers\nIdentity, Review, Membership, Administration and others"]
     IDP["IdentityAuditProducer\nLogin, logout, throttled login, MFA, session revocation\nBest effort: failed login, throttled login, logout, MFA failures and enrollment start, user-requested session revocation"]
-    FWD["CentralAccessAuditWriter and RevisionAccessAuditWriter\nWrite denials only; best effort, failure is logged, decision unchanged"]
+    FWD["CentralAccessAuditWriter\nWrites denials only, revision routes included; best effort, failure is logged, decision unchanged"]
     SESSROT["SessionSecurity audit writer\nsession.rotated; fails closed, no token without a record"]
     LABV["LabVisibility audit\nOwn 1 s timeout, alarm 6201; best effort"]
     TXW["PostgresTransactionalAuditWriter\nStatus change, unlock, MFA enable and verify, revision review, course enrollment"]
