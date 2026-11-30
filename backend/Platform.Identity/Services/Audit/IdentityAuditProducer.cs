@@ -6,7 +6,7 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Microsoft.Extensions.Logging;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Audit;
 
 /// <summary>
 /// The single mapping boundary from Identity outcomes to the shared Audit catalog.

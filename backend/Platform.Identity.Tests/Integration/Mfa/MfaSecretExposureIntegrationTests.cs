@@ -21,7 +21,7 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Identity.Tests.Integration.Mfa;
 
 /// <summary>
