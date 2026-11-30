@@ -1,4 +1,4 @@
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;

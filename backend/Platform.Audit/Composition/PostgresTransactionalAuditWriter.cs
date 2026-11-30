@@ -11,10 +11,9 @@ public sealed class PostgresTransactionalAuditWriter(TimeProvider clock) : ITran
     public async ValueTask<AuditWriteResult> WriteAsync(AuditEventDraft draft, AuditContext context,
         DbTransaction transaction, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transaction);
         try
         {
-            if (transaction.Connection is not { } connection)
+            if (transaction?.Connection is not { } connection)
                 return AuditWriteResult.Unavailable();
             // Passing an existing connection does not transfer ownership to EF.
             var options = new DbContextOptionsBuilder<AuditDbContext>().UseNpgsql(connection).Options;

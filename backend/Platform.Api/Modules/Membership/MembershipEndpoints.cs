@@ -1,5 +1,5 @@
 //using Platform.Api.Security;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Interfaces.Identity;
 using Platform.Membership.Application;
 using Platform.Audit.Contracts;

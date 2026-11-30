@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using System.Text.RegularExpressions;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Audit.Contracts;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Services.Identity;

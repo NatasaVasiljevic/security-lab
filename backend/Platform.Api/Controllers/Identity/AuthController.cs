@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;

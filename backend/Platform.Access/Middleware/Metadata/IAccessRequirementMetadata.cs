@@ -1,4 +1,4 @@
-namespace Platform.Access.AspNet;
+namespace Platform.Access.Middleware;
 
 public interface IAccessRequirementMetadata
 {
