@@ -118,7 +118,7 @@ public class Team21SessionAccessPipelineTests
     [Test]
     public async Task AccountReaderFailureDoesNotExposeTheResource()
     {
-        _accounts.Throw = true;
+        _accounts.Unavailable = true;
         using var response = await Send("/team21", "valid");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain(ProtectedValue));
@@ -196,17 +196,24 @@ public class Team21SessionAccessPipelineTests
                 _ => null
             });
         }
-        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromException<int>(new NotSupportedException());
+
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromException<bool>(new NotSupportedException());
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromException<IReadOnlyList<SessionInfo>>(new NotSupportedException());
     }
 
     private sealed class TestAccounts : IAccountStatusReader
     {
         public AccountStatus Status { get; set; } = AccountStatus.Active;
-        public bool Throw { get; set; }
+        public bool Unavailable { get; set; }
         public Task<AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default) =>
-            Throw ? throw new InvalidOperationException("Unavailable") : Task.FromResult(Status);
+            Unavailable
+                ? Task.FromException<AccountStatus>(new InvalidOperationException("Unavailable"))
+                : Task.FromResult(Status);
     }
 
     private sealed class OriginalSubject(List<string> order) : IAccessSubjectProvider

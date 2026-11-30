@@ -33,8 +33,8 @@ public class AuthoritativeIdentityPostgreSqlTests
         }
 
         var target = new NpgsqlConnectionStringBuilder(connectionString);
-        if (target.Host != "127.0.0.1" || string.IsNullOrEmpty(target.Database))
-            throw new InvalidOperationException("The Identity test requires a named loopback PostgreSQL database.");
+        Assert.That(target.Host == "127.0.0.1" && !string.IsNullOrEmpty(target.Database), Is.True,
+            "The Identity test requires a named loopback PostgreSQL database.");
 
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {

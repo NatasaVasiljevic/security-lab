@@ -73,7 +73,7 @@ public class Team21AccessSubjectProviderTests
     public async Task OtherEndpointsUseTheOriginalProviderWithoutAccountLookup()
     {
         var inner = new OriginalProvider(new DisposalCounter());
-        var accounts = new Accounts { Throw = true };
+        var accounts = new Accounts { Unavailable = true };
         var subject = await new Team21AccessSubjectProvider(inner, () => new Actor(UserId), () => accounts)
             .GetSubjectAsync(Context(marked: false));
         Assert.That(subject, Is.SameAs(inner.Subject));
@@ -85,7 +85,7 @@ public class Team21AccessSubjectProviderTests
     public void UnavailableAccountReaderCannotReturnAnActiveSubject()
     {
         var subject = new Team21AccessSubjectProvider(
-            new OriginalProvider(new DisposalCounter()), () => new Actor(UserId), () => new Accounts { Throw = true });
+            new OriginalProvider(new DisposalCounter()), () => new Actor(UserId), () => new Accounts { Unavailable = true });
         Assert.ThrowsAsync<InvalidOperationException>(() => subject.GetSubjectAsync(Context(true)).AsTask());
     }
 
@@ -93,10 +93,26 @@ public class Team21AccessSubjectProviderTests
     public async Task OtherEndpointsDoNotEvenResolveTeam21Dependencies()
     {
         var inner = new OriginalProvider(new DisposalCounter());
+        var actorResolutions = 0;
+        var accountReaderResolutions = 0;
         var provider = new Team21AccessSubjectProvider(inner,
-            () => throw new InvalidOperationException("Team 21 actor must not be resolved"),
-            () => throw new InvalidOperationException("Team 21 accounts must not be resolved"));
-        Assert.That(await provider.GetSubjectAsync(Context(false)), Is.SameAs(inner.Subject));
+            () =>
+            {
+                actorResolutions++;
+                return new Actor(UserId);
+            },
+            () =>
+            {
+                accountReaderResolutions++;
+                return new Accounts();
+            });
+        var subject = await provider.GetSubjectAsync(Context(false));
+        Assert.Multiple(() =>
+        {
+            Assert.That(subject, Is.SameAs(inner.Subject));
+            Assert.That(actorResolutions, Is.Zero);
+            Assert.That(accountReaderResolutions, Is.Zero);
+        });
     }
 
     [TestCase(ServiceLifetime.Scoped)]
@@ -213,14 +229,16 @@ public class Team21AccessSubjectProviderTests
     private sealed class Accounts : IAccountStatusReader
     {
         public AccountStatus Status { get; init; } = AccountStatus.Active;
-        public bool Throw { get; init; }
+        public bool Unavailable { get; init; }
         public int Calls { get; private set; }
         public Guid? LastId { get; private set; }
         public Task<AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default)
         {
             Calls++;
             LastId = accountId;
-            return Throw ? throw new InvalidOperationException("Unavailable") : Task.FromResult(Status);
+            return Unavailable
+                ? Task.FromException<AccountStatus>(new InvalidOperationException("Unavailable"))
+                : Task.FromResult(Status);
         }
     }
 
