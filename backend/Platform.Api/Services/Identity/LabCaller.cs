@@ -1,13 +1,12 @@
 ﻿using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Services.Identity;
 
 public sealed class LabCaller(
-    Platform.Api.Interfaces.Identity.IIdentityContext identityContext,
+    Platform.Identity.Interfaces.Sessions.IIdentityContext identityContext,
     IAccountStatusReader accounts)
 {
     public async Task<SubjectRef?> GetSubjectAsync(

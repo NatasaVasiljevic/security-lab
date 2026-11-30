@@ -202,9 +202,9 @@ public sealed partial class AdministrationHttpTests
         var endpoints=factory.Services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(s=>s.Endpoints)
             .Where(e=>e.Metadata.GetMetadata<Platform.Api.Modules.Access.Api.AttemptEndpointMetadata>() is not null).ToArray();
         Assert.That(endpoints.Length,Is.EqualTo(3));
-        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.AspNet.IAccessRequirementMetadata>().Count==1),Is.True);
-        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.AspNet.AllowPublicAttribute>() is null &&
-            e.Metadata.GetMetadata<Platform.Access.AspNet.DelegatedAuthorizationAttribute>() is null),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.Middleware.IAccessRequirementMetadata>().Count==1),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.Middleware.AllowPublicAttribute>() is null &&
+            e.Metadata.GetMetadata<Platform.Access.Middleware.DelegatedAuthorizationAttribute>() is null),Is.True);
         await factory.DisposeAsync(); factory=new(connection);
         Assert.That((await Client().GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
     }
@@ -267,7 +267,7 @@ public sealed partial class AdministrationHttpTests
         Assert.That(read!.Answer,Is.EqualTo("stored by ATT contract double")); Assert.That(read.Version,Is.EqualTo(2));
         Assert.That((await owner.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("stale",1))).StatusCode,Is.EqualTo(HttpStatusCode.Conflict));
         Assert.That(factory.Attempts.Writes,Is.EqualTo(1)); Assert.That(factory.Attempts.Receipts.Count,Is.EqualTo(1));
-        TestContext.Out.WriteLine("ACC04_CONTRACT_FLOW: real Identity login -> shared membership contract double -> ATT HTTP contract double -> snapshot-bound read -> CAS write -> stale 409. Actual ATT/ACC-02 providers are not on main.");
+        TestContext.Out.WriteLine("ACC04_CONTRACT_FLOW: real Identity login -> shared membership contract double -> ATT HTTP contract double -> snapshot-bound read -> CAS write -> stale 409.");
     }
     [TestCase(false),TestCase(true)]
     public async Task Acc04AnonymousAndForgedHeadersCannotReadOrWrite(bool forged)
@@ -364,6 +364,7 @@ internal sealed class AttemptProviderDouble
 {
     public const string TestToken="fictional-service-token-for-isolated-tests-only";
     public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
+    public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
     private readonly object gate=new();
     private readonly Dictionary<Guid,(AttemptSnapshot Snapshot,string Answer)> data=new()
@@ -386,6 +387,7 @@ internal sealed class AttemptProviderDouble
         object value;
         lock(gate)
         {
+            if(parts[3]=="authorized-draft")DraftWriteRequests++;
             if(!data.TryGetValue(id,out var d))return new(HttpStatusCode.NotFound);
             if(parts[3]=="metadata")value=d.Snapshot;
             else if(read is not null && read.Snapshot==d.Snapshot){Reads++;value=new AttemptView(id,d.Answer,d.Snapshot.Version);}
