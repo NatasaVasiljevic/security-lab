@@ -1,13 +1,14 @@
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 
 namespace Platform.Access.Application.Rules;
 
 public sealed class AllOfCondition<TContext> : ICondition<TContext>
 {
-    public AllOfCondition(IEnumerable<ICondition<TContext>> children)
-    {
-        Children = ConditionChildren.Copy(children, nameof(AllOfCondition<TContext>));
-    }
+    private AllOfCondition(IReadOnlyList<ICondition<TContext>> children) => Children = children;
+
+    public static AccessResult<ICondition<TContext>> Create(IEnumerable<ICondition<TContext>>? children) =>
+        ConditionChildren.Create(children, nameof(AllOfCondition<TContext>), copy => new AllOfCondition<TContext>(copy));
 
     public IReadOnlyList<ICondition<TContext>> Children { get; }
 
@@ -31,10 +32,10 @@ public sealed class AllOfCondition<TContext> : ICondition<TContext>
 
 public sealed class AnyOfCondition<TContext> : ICondition<TContext>
 {
-    public AnyOfCondition(IEnumerable<ICondition<TContext>> children)
-    {
-        Children = ConditionChildren.Copy(children, nameof(AnyOfCondition<TContext>));
-    }
+    private AnyOfCondition(IReadOnlyList<ICondition<TContext>> children) => Children = children;
+
+    public static AccessResult<ICondition<TContext>> Create(IEnumerable<ICondition<TContext>>? children) =>
+        ConditionChildren.Create(children, nameof(AnyOfCondition<TContext>), copy => new AnyOfCondition<TContext>(copy));
 
     public IReadOnlyList<ICondition<TContext>> Children { get; }
 
@@ -60,11 +61,12 @@ public sealed class NotCondition<TContext> : ICondition<TContext>
 {
     private readonly ICondition<TContext> inner;
 
-    public NotCondition(ICondition<TContext> inner)
-    {
-        ArgumentNullException.ThrowIfNull(inner);
-        this.inner = inner;
-    }
+    private NotCondition(ICondition<TContext> inner) => this.inner = inner;
+
+    public static AccessResult<ICondition<TContext>> Create(ICondition<TContext>? inner) =>
+        inner is null
+            ? AccessResult<ICondition<TContext>>.Failure(AccessErrorCode.InvalidConfiguration, "Not requires a child.")
+            : AccessResult<ICondition<TContext>>.Success(new NotCondition<TContext>(inner));
 
     public IReadOnlyList<ICondition<TContext>> Children => [inner];
 
@@ -73,33 +75,35 @@ public sealed class NotCondition<TContext> : ICondition<TContext>
 
 public static class Conditions
 {
-    public static ICondition<TContext> AllOf<TContext>(params ICondition<TContext>[] children) =>
-        new AllOfCondition<TContext>(children);
+    public static AccessResult<ICondition<TContext>> AllOf<TContext>(params ICondition<TContext>[] children) =>
+        AllOfCondition<TContext>.Create(children);
 
-    public static ICondition<TContext> AnyOf<TContext>(params ICondition<TContext>[] children) =>
-        new AnyOfCondition<TContext>(children);
+    public static AccessResult<ICondition<TContext>> AnyOf<TContext>(params ICondition<TContext>[] children) =>
+        AnyOfCondition<TContext>.Create(children);
 
-    public static ICondition<TContext> Not<TContext>(ICondition<TContext> inner) =>
-        new NotCondition<TContext>(inner);
+    public static AccessResult<ICondition<TContext>> Not<TContext>(ICondition<TContext> inner) =>
+        NotCondition<TContext>.Create(inner);
 }
 
 internal static class ConditionChildren
 {
-    public static IReadOnlyList<ICondition<TContext>> Copy<TContext>(IEnumerable<ICondition<TContext>> children, string owner)
+    public static AccessResult<ICondition<TContext>> Create<TContext>(
+        IEnumerable<ICondition<TContext>>? children, string owner,
+        Func<IReadOnlyList<ICondition<TContext>>, ICondition<TContext>> create)
     {
-        ArgumentNullException.ThrowIfNull(children);
+        if (children is null)
+        {
+            return AccessResult<ICondition<TContext>>.Failure(AccessErrorCode.InvalidConfiguration,
+                $"{owner} requires children.");
+        }
 
         var copy = children.ToArray();
-        if (copy.Length == 0)
+        if (copy.Length == 0 || copy.Any(child => child is null))
         {
-            throw new AccessConfigurationException($"{owner} must contain at least one condition.");
+            return AccessResult<ICondition<TContext>>.Failure(AccessErrorCode.InvalidConfiguration,
+                $"{owner} must contain at least one condition and must not contain null.");
         }
 
-        if (copy.Any(child => child is null))
-        {
-            throw new AccessConfigurationException($"{owner} must not contain a null condition.");
-        }
-
-        return Array.AsReadOnly(copy);
+        return AccessResult<ICondition<TContext>>.Success(create(Array.AsReadOnly(copy)));
     }
 }

@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
-using Platform.Access.Domain.Constants;
+using Platform.Access.Application.Rules;
 using Platform.Access.Infrastructure.Catalog;
 using Platform.Access.Infrastructure.Policies;
 

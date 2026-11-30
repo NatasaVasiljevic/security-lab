@@ -1,4 +1,3 @@
-using Platform.Access.Application.Services;
 using Platform.Access.Application.Snapshots;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -43,16 +42,24 @@ public class EvaluationSnapshotLoaderTests
             new GrantScope(GrantScopeKind.Course, Course.ToString("D")),
             "reason", Start.AddHours(-1), Start.AddHours(1), false);
 
+    private static AccessResult<EvaluationSnapshotLoader> CreateLoader(
+        FakeMembershipReader? membership = null,
+        FakeGrantReader? grants = null,
+        TimeProvider? time = null,
+        IResourceAttributeResolver? resolver = null,
+        IReadOnlyList<IResourceAttributeResolver>? resolvers = null) =>
+        EvaluationSnapshotLoader.Create(membership ?? new FakeMembershipReader(),
+            resolvers ?? (resolver is null ? [] : [resolver]),
+            grants ?? new FakeGrantReader(),
+            time ?? new ManualTimeProvider(Start));
+
     private static EvaluationSnapshotLoader Loader(
         FakeMembershipReader? membership = null,
         FakeGrantReader? grants = null,
         TimeProvider? time = null,
         IResourceAttributeResolver? resolver = null,
         IReadOnlyList<IResourceAttributeResolver>? resolvers = null) =>
-        new(membership ?? new FakeMembershipReader(),
-            resolvers ?? (resolver is null ? [] : [resolver]),
-            grants ?? new FakeGrantReader(),
-            time ?? new ManualTimeProvider(Start));
+        CreateLoader(membership, grants, time, resolver, resolvers).RequireValue();
 
     private static FakeResourceResolver ResolverReturning(ResourceDescriptor? descriptor, string type = "attempt") =>
         new(type, (_, _) => ValueTask.FromResult(descriptor));
@@ -69,7 +76,7 @@ public class EvaluationSnapshotLoaderTests
             new ManualTimeProvider(Start),
             ResolverReturning(Descriptor()));
 
-        var snapshot = await loader.LoadAsync(Request(), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Subject.Id, Is.EqualTo(Account.ToString("D")));
         Assert.That(snapshot.Resource!.Id, Is.EqualTo("att-1"));
@@ -97,7 +104,7 @@ public class EvaluationSnapshotLoaderTests
         var snapshot = await Loader(
                 loadedMembership,
                 resolver: ResolverReturning(Descriptor()))
-            .LoadAsync(Request(action: AccessActions.AttemptReview.Id), CancellationToken.None);
+            .LoadSnapshotAsync(Request(action: AccessActions.AttemptReview.Id), CancellationToken.None);
 
         delegated.Clear();
         delegated.Add(AccessActions.AttemptSubmit.Id);
@@ -135,7 +142,7 @@ public class EvaluationSnapshotLoaderTests
             new ResourceRef("attempt", "att-1"),
             "corr-subject");
 
-        var snapshot = await Loader(resolver: resolver).LoadAsync(request, CancellationToken.None);
+        var snapshot = await Loader(resolver: resolver).LoadSnapshotAsync(request, CancellationToken.None);
 
         Assert.That(snapshot.Subject, Is.SameAs(requestSubject));
         Assert.That(receivedSubject, Is.SameAs(requestSubject));
@@ -149,7 +156,7 @@ public class EvaluationSnapshotLoaderTests
         var membership = new FakeMembershipReader();
         var loader = Loader(membership, resolver: ResolverReturning(Descriptor()));
 
-        await loader.LoadAsync(Request(), CancellationToken.None);
+        await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(membership.Calls.Count, Is.EqualTo(1));
         Assert.That(membership.Calls[0], Is.EqualTo((Account, Course)));
@@ -161,7 +168,7 @@ public class EvaluationSnapshotLoaderTests
         var grants = new FakeGrantReader();
         var loader = Loader(grants: grants, resolver: ResolverReturning(Descriptor()));
 
-        await loader.LoadAsync(Request(action: "results.sensitive.read"), CancellationToken.None);
+        await loader.LoadSnapshotAsync(Request(action: "results.sensitive.read"), CancellationToken.None);
 
         Assert.That(grants.Calls.Count, Is.EqualTo(1));
         Assert.That(grants.Calls[0], Is.EqualTo((Account, "results.sensitive.read")));
@@ -173,9 +180,9 @@ public class EvaluationSnapshotLoaderTests
         var clock = new ManualTimeProvider(Start);
         var loader = Loader(time: clock, resolver: ResolverReturning(Descriptor()));
 
-        var first = await loader.LoadAsync(Request(), CancellationToken.None);
+        var first = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
         clock.Advance(TimeSpan.FromMinutes(5));
-        var second = await loader.LoadAsync(Request(), CancellationToken.None);
+        var second = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(first.Now, Is.EqualTo(Start));
         Assert.That(second.Now, Is.EqualTo(Start.AddMinutes(5)));
@@ -188,7 +195,7 @@ public class EvaluationSnapshotLoaderTests
     {
         var loader = Loader(resolver: ResolverReturning(Descriptor(), type: "assignment"));
 
-        var snapshot = await loader.LoadAsync(Request(), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Resource, Is.Null);
         Assert.That(snapshot.Membership, Is.Null);
@@ -200,7 +207,7 @@ public class EvaluationSnapshotLoaderTests
         var membership = new FakeMembershipReader();
         var loader = Loader(membership, resolver: ResolverReturning(null));
 
-        var snapshot = await loader.LoadAsync(Request(), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Resource, Is.Null);
         Assert.That(membership.Calls.Count, Is.EqualTo(0));
@@ -212,7 +219,7 @@ public class EvaluationSnapshotLoaderTests
         var resolver = ResolverReturning(Descriptor());
         var request = new AccessRequest(new SubjectRef(Account.ToString("D"), AccountState.Active), "attempt.read", null, "c");
 
-        var snapshot = await Loader(resolver: resolver).LoadAsync(request, CancellationToken.None);
+        var snapshot = await Loader(resolver: resolver).LoadSnapshotAsync(request, CancellationToken.None);
 
         Assert.That(snapshot.Resource, Is.Null);
         Assert.That(resolver.Calls, Is.EqualTo(0));
@@ -224,7 +231,7 @@ public class EvaluationSnapshotLoaderTests
         var membership = new FakeMembershipReader();
         var loader = Loader(membership, resolver: ResolverReturning(Descriptor() with { CourseId = null }));
 
-        var snapshot = await loader.LoadAsync(Request(), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Membership, Is.Null);
         Assert.That(membership.Calls.Count, Is.EqualTo(0));
@@ -240,7 +247,7 @@ public class EvaluationSnapshotLoaderTests
         var grants = new FakeGrantReader();
         var loader = Loader(membership, grants, resolver: ResolverReturning(Descriptor()));
 
-        var snapshot = await loader.LoadAsync(Request(subjectId: subjectId), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(subjectId: subjectId), CancellationToken.None);
 
         Assert.That(snapshot.Membership, Is.Null);
         Assert.That(snapshot.Grants.Count, Is.EqualTo(0));
@@ -248,19 +255,18 @@ public class EvaluationSnapshotLoaderTests
         Assert.That(grants.Calls.Count, Is.EqualTo(0));
     }
 
-    // ---------- Greške se propagiraju (engine ih pretvara u Deny/PolicyError) ----------
+    // ---------- Greške izvora postaju tipizirani neuspesi ----------
 
     [Test]
-    public void ACC08_Load_ResolverThrows_ExceptionPropagates()
+    public async Task ACC08_Load_ResolverThrows_ReturnsDependencyFailure()
     {
         var resolver = new FakeResourceResolver("attempt", (_, _) => throw new InvalidOperationException("resolver down"));
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(resolver: resolver).LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await Loader(resolver: resolver).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     [Test]
-    public void ACC08_Load_ResolverFaultsAsynchronously_ExceptionPropagates()
+    public async Task ACC08_Load_ResolverFaultsAsynchronously_ReturnsDependencyFailure()
     {
         var resolver = new FakeResourceResolver("attempt", async (_, _) =>
         {
@@ -268,32 +274,29 @@ public class EvaluationSnapshotLoaderTests
             throw new InvalidOperationException("resolver down");
         });
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(resolver: resolver).LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await Loader(resolver: resolver).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     [Test]
-    public void ACC08_Load_GrantReaderThrows_ExceptionPropagates()
+    public async Task ACC08_Load_GrantReaderThrows_ReturnsDependencyFailure()
     {
         var grants = new FakeGrantReader((_, _, _) => throw new InvalidOperationException("grants down"));
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(grants: grants, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await Loader(grants: grants, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     [Test]
-    public void ACC08_Load_MembershipReaderThrows_ExceptionPropagates()
+    public async Task ACC08_Load_MembershipReaderThrows_ReturnsDependencyFailure()
     {
         var membership = new FakeMembershipReader((_, _, _) => throw new InvalidOperationException("members down"));
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(membership, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await Loader(membership, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     // ---------- Otkazivanje i spori izvori ----------
 
     [Test]
-    public void ACC08_Load_SlowResolverIgnoringToken_ReturnsOnCancellation()
+    public async Task ACC08_Load_SlowResolverIgnoringToken_ReturnsOnCancellation()
     {
         var resolver = new FakeResourceResolver("attempt", (_, _) =>
             new ValueTask<ResourceDescriptor?>(new TaskCompletionSource<ResourceDescriptor?>().Task));
@@ -301,25 +304,23 @@ public class EvaluationSnapshotLoaderTests
         var started = DateTime.UtcNow;
 
         // Gornja granica čekanja: regresija postaje pad testa (TimeoutException), a ne zastoj cele suite.
-        Assert.CatchAsync<OperationCanceledException>(async () =>
-            await Loader(resolver: resolver).LoadAsync(Request(), cts.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.That((await Loader(resolver: resolver).LoadAsync(Request(), cts.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10))).Error?.Code, Is.EqualTo(AccessErrorCode.Cancelled));
         Assert.That(DateTime.UtcNow - started, Is.LessThan(TimeSpan.FromSeconds(5)));
     }
 
     [Test]
-    public void ACC08_Load_SlowMembershipReaderIgnoringToken_ReturnsOnCancellation()
+    public async Task ACC08_Load_SlowMembershipReaderIgnoringToken_ReturnsOnCancellation()
     {
         var membership = new FakeMembershipReader((_, _, _) =>
             new ValueTask<CourseMembership?>(new TaskCompletionSource<CourseMembership?>().Task));
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
 
-        Assert.CatchAsync<OperationCanceledException>(async () =>
-            await Loader(membership, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), cts.Token)
-                .AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.That((await Loader(membership, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), cts.Token)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(10))).Error?.Code, Is.EqualTo(AccessErrorCode.Cancelled));
     }
 
     [Test]
-    public void ACC08_Load_AlreadyCancelledToken_ThrowsWithoutCallingAnySource()
+    public async Task ACC08_Load_AlreadyCancelledToken_ReturnsCancelledWithoutCallingAnySource()
     {
         var resolver = ResolverReturning(Descriptor());
         var membership = new FakeMembershipReader();
@@ -327,8 +328,7 @@ public class EvaluationSnapshotLoaderTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        Assert.CatchAsync<OperationCanceledException>(async () =>
-            await Loader(membership, grants, resolver: resolver).LoadAsync(Request(), cts.Token));
+        Assert.That((await Loader(membership, grants, resolver: resolver).LoadAsync(Request(), cts.Token)).Error?.Code, Is.EqualTo(AccessErrorCode.Cancelled));
         Assert.That(resolver.Calls, Is.EqualTo(0));
         Assert.That(membership.Calls.Count + grants.Calls.Count, Is.EqualTo(0));
     }
@@ -352,7 +352,7 @@ public class EvaluationSnapshotLoaderTests
         Assert.That(load.IsCompleted, Is.False);
 
         release.SetResult(Descriptor());
-        var snapshot = await load.WaitAsync(TimeSpan.FromSeconds(5));
+        var snapshot = (await load.WaitAsync(TimeSpan.FromSeconds(5))).RequireValue();
 
         Assert.That(snapshot.Resource, Is.Not.Null);
     }
@@ -372,8 +372,7 @@ public class EvaluationSnapshotLoaderTests
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(30));
-            Assert.CatchAsync<OperationCanceledException>(async () =>
-                await Loader(resolver: resolver).LoadAsync(Request(), cts.Token));
+            Assert.That((await Loader(resolver: resolver).LoadAsync(Request(), cts.Token)).Error?.Code, Is.EqualTo(AccessErrorCode.Cancelled));
 
             await Task.Delay(500); // izvor pada tek posle otkazivanja
             GC.Collect();
@@ -393,26 +392,23 @@ public class EvaluationSnapshotLoaderTests
 
     [TestCase("laboratory", "att-1")]
     [TestCase("attempt", "att-2")]
-    public void ACC08_Load_DescriptorForDifferentResource_Rejected(string type, string id)
+    public async Task ACC08_Load_DescriptorForDifferentResource_Rejected(string type, string id)
     {
         var loader = Loader(resolver: ResolverReturning(Descriptor(type: type, id: id)));
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await loader.LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await loader.LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     [Test]
-    public void ACC08_Load_MembershipOfAnotherAccountOrCourse_Rejected()
+    public async Task ACC08_Load_MembershipOfAnotherAccountOrCourse_Rejected()
     {
         var otherAccount = new FakeMembershipReader((_, _, _) =>
             ValueTask.FromResult<CourseMembership?>(Membership(account: Guid.NewGuid())));
         var otherCourse = new FakeMembershipReader((_, _, _) =>
             ValueTask.FromResult<CourseMembership?>(Membership(course: Guid.NewGuid())));
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(otherAccount, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None));
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Loader(otherCourse, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None));
+        Assert.That((await Loader(otherAccount, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
+        Assert.That((await Loader(otherCourse, resolver: ResolverReturning(Descriptor())).LoadAsync(Request(), CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
     }
 
     [Test]
@@ -426,7 +422,7 @@ public class EvaluationSnapshotLoaderTests
             ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>([mine, foreignHolder, otherAction, wrongCase, null!]));
 
         var snapshot = await Loader(grants: grants, resolver: ResolverReturning(Descriptor()))
-            .LoadAsync(Request(), CancellationToken.None);
+            .LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Grants.Count, Is.EqualTo(1));
         Assert.That(snapshot.Grants[0], Is.EqualTo(mine));
@@ -438,7 +434,7 @@ public class EvaluationSnapshotLoaderTests
         var grants = new FakeGrantReader((_, _, _) => ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(null!));
 
         var snapshot = await Loader(grants: grants, resolver: ResolverReturning(Descriptor()))
-            .LoadAsync(Request(), CancellationToken.None);
+            .LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Grants.Count, Is.EqualTo(0));
     }
@@ -449,7 +445,7 @@ public class EvaluationSnapshotLoaderTests
         var source = new Dictionary<string, AttributeValue> { ["Deadline"] = AttributeValue.Of("v1") };
         var loader = Loader(resolver: ResolverReturning(Descriptor(attributes: source)));
 
-        var snapshot = await loader.LoadAsync(Request(), CancellationToken.None);
+        var snapshot = await loader.LoadSnapshotAsync(Request(), CancellationToken.None);
         source["Deadline"] = AttributeValue.Of("tampered");
         source["Extra"] = AttributeValue.Of(1);
 
@@ -466,7 +462,7 @@ public class EvaluationSnapshotLoaderTests
         };
 
         var snapshot = await Loader(resolver: ResolverReturning(Descriptor(attributes: source)))
-            .LoadAsync(Request(), CancellationToken.None);
+            .LoadSnapshotAsync(Request(), CancellationToken.None);
 
         Assert.That(snapshot.Resource!.Attributes.ContainsKey("Deadline"), Is.True);
         Assert.That(snapshot.Resource.Attributes.ContainsKey("deadline"), Is.False);
@@ -479,7 +475,7 @@ public class EvaluationSnapshotLoaderTests
         var grants = new FakeGrantReader((_, _, _) => ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(list));
 
         var snapshot = await Loader(grants: grants, resolver: ResolverReturning(Descriptor()))
-            .LoadAsync(Request(), CancellationToken.None);
+            .LoadSnapshotAsync(Request(), CancellationToken.None);
         list.Clear();
 
         Assert.That(snapshot.Grants.Count, Is.EqualTo(1));
@@ -488,41 +484,35 @@ public class EvaluationSnapshotLoaderTests
     // ---------- Neispravan ulaz i konfiguracija ----------
 
     [Test]
-    public void ACC08_Load_NullRequest_Rejected() =>
-        Assert.ThrowsAsync<ArgumentNullException>(async () =>
-            await Loader().LoadAsync(null!, CancellationToken.None));
+    public async Task ACC08_Load_NullRequest_Rejected() =>
+        Assert.That((await Loader().LoadAsync(null!, CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidInput));
 
     [Test]
-    public void ACC08_Load_RequestWithoutSubject_Rejected()
+    public async Task ACC08_Load_RequestWithoutSubject_Rejected()
     {
         var request = new AccessRequest(null, "attempt.read", new ResourceRef("attempt", "att-1"), "c");
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await Loader(resolver: ResolverReturning(Descriptor())).LoadAsync(request, CancellationToken.None));
+        Assert.That((await Loader(resolver: ResolverReturning(Descriptor())).LoadAsync(request, CancellationToken.None)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidInput));
     }
 
     [Test]
     public void ACC08_Construction_TwoResolversForSameType_Rejected() =>
-        Assert.That(
-            () => Loader(resolvers: [ResolverReturning(null), ResolverReturning(null)]),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(CreateLoader(resolvers: [ResolverReturning(null), ResolverReturning(null)]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     [TestCase("")]
     [TestCase("Attempt")]
     [TestCase("att empty")]
     public void ACC08_Construction_InvalidResolverResourceType_Rejected(string type) =>
-        Assert.That(
-            () => Loader(resolver: ResolverReturning(null, type)),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(CreateLoader(resolver: ResolverReturning(null, type)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     [Test]
     public void ACC08_Construction_NullDependencies_Rejected()
     {
         var clock = new ManualTimeProvider(Start);
 
-        Assert.That(() => new EvaluationSnapshotLoader(null!, [], new FakeGrantReader(), clock), Throws.InstanceOf<ArgumentNullException>());
-        Assert.That(() => new EvaluationSnapshotLoader(new FakeMembershipReader(), null!, new FakeGrantReader(), clock), Throws.InstanceOf<ArgumentNullException>());
-        Assert.That(() => new EvaluationSnapshotLoader(new FakeMembershipReader(), [], null!, clock), Throws.InstanceOf<ArgumentNullException>());
-        Assert.That(() => new EvaluationSnapshotLoader(new FakeMembershipReader(), [], new FakeGrantReader(), null!), Throws.InstanceOf<ArgumentNullException>());
+        Assert.That(EvaluationSnapshotLoader.Create(null!, [], new FakeGrantReader(), clock).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(EvaluationSnapshotLoader.Create(new FakeMembershipReader(), null!, new FakeGrantReader(), clock).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(EvaluationSnapshotLoader.Create(new FakeMembershipReader(), [], null!, clock).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(EvaluationSnapshotLoader.Create(new FakeMembershipReader(), [], new FakeGrantReader(), null!).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 }

@@ -1,6 +1,6 @@
+using Platform.Access.Domain.Enums;
 
 using Platform.Access.Application.Rules;
-using Platform.Access.Application.Services;
 using Platform.Access.Domain.Models;
 
 namespace Platform.Access.Tests.Rules;
@@ -15,25 +15,23 @@ public sealed class ContextualRuleIdsTests
     }
 
     private static RuleSet<EvaluationSnapshot> CreateRules(string id) =>
-        new(
+        RuleSet<EvaluationSnapshot>.Create(
         [
-            new Rule<EvaluationSnapshot>(id, new TrueCondition())
-        ]);
+            Rule<EvaluationSnapshot>.Create(id, new TrueCondition()).RequireValue()
+        ]).RequireValue();
 
     [Test]
     public void ACC08_ContextualRule_WithRulePrefix_IsValid()
     {
-        Assert.DoesNotThrow(() =>
-            ContextualRuleIds.Validate(
-                CreateRules("rule.assignment.active")));
+        Assert.That(ContextualRuleIds.Validate(
+                CreateRules("rule.assignment.active")).Error, Is.Null);
     }
 
     [Test]
     public void ACC08_ContextualRule_WithoutPrefix_IsRejected()
     {
-        Assert.Throws<AccessConfigurationException>(() =>
-            ContextualRuleIds.Validate(
-                CreateRules("assignment.active")));
+        Assert.That(ContextualRuleIds.Validate(
+                CreateRules("assignment.active")).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [TestCase("resource.present")]
@@ -43,7 +41,6 @@ public sealed class ContextualRuleIdsTests
     public void ACC08_ContextualRule_CannotUseGuardId(string id)
     {
         // Guard ID ne može da prođe ni bez prefiksa.
-        Assert.Throws<AccessConfigurationException>(() =>
-            ContextualRuleIds.Validate(CreateRules(id)));
+        Assert.That(ContextualRuleIds.Validate(CreateRules(id)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 }

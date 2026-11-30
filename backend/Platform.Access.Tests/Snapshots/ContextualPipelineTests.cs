@@ -32,7 +32,11 @@ public class ContextualPipelineTests
 
         public async ValueTask<PolicyResult> EvaluateOutcomeAsync(AccessRequest request, CancellationToken cancellationToken)
         {
-            var snapshot = await loader.LoadAsync(request, cancellationToken);
+            var loaded = await loader.LoadAsync(request, cancellationToken);
+            if (loaded.Error is not null || loaded.Value is not { } snapshot)
+            {
+                return new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.PolicyError, new DecisionTrace([]));
+            }
             return rules.Evaluate(snapshot).ToPolicyResult();
         }
     }
@@ -50,14 +54,14 @@ public class ContextualPipelineTests
         };
     }
 
-    private static RuleSet<EvaluationSnapshot> Rules() => new(
+    private static RuleSet<EvaluationSnapshot> Rules() => RuleSet<EvaluationSnapshot>.Create(
         [
-            new Rule<EvaluationSnapshot>("r-deadline", SnapshotConditions.NowBefore("Deadline")),
-            new Rule<EvaluationSnapshot>("r-assignment", SnapshotConditions.AttrEquals("AssignmentActive", true)),
+            Rule<EvaluationSnapshot>.Create("r-deadline", SnapshotConditions.NowBefore("Deadline").RequireValue()).RequireValue(),
+            Rule<EvaluationSnapshot>.Create("r-assignment", SnapshotConditions.AttrEquals("AssignmentActive", true).RequireValue()).RequireValue(),
         ],
         [
-            new Rule<EvaluationSnapshot>("p-archived", SnapshotConditions.AttrEquals("CourseArchived", true)),
-        ]);
+            Rule<EvaluationSnapshot>.Create("p-archived", SnapshotConditions.AttrEquals("CourseArchived", true).RequireValue()).RequireValue(),
+        ]).RequireValue();
 
     private sealed class Harness
     {
@@ -84,7 +88,7 @@ public class ContextualPipelineTests
             ValueTask.FromResult<ResourceDescriptor?>(
                 data.Override?.Invoke() ??
                 new ResourceDescriptor(resource.Type, resource.Id, Course, Account, "InProgress", data.Attributes))));
-        var loader = new EvaluationSnapshotLoader(new FakeMembershipReader(), [resolver], new FakeGrantReader(), clock);
+        var loader = EvaluationSnapshotLoader.Create(new FakeMembershipReader(), [resolver], new FakeGrantReader(), clock).RequireValue();
         var fixture = new EngineFixture().WithPolicy(Action, new LoaderRuleBackedPolicy(loader, Rules()));
 
         return new Harness { Resolver = resolver, Clock = clock, Fixture = fixture, Data = data };

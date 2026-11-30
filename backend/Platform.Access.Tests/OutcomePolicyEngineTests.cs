@@ -331,7 +331,7 @@ public class OutcomePolicyEngineTests
 
     private static async Task<AccessDecision> DecideWithRules(Rule<int>[] requirements, params Rule<int>[] prohibitions)
     {
-        var fx = new EngineFixture().WithPolicy(LabRead, new RuleBackedPolicy(new RuleSet<int>(requirements, prohibitions)));
+        var fx = new EngineFixture().WithPolicy(LabRead, new RuleBackedPolicy(RuleSet<int>.Create(requirements, prohibitions).RequireValue()));
         return await fx.Engine().DecideAsync(AccessRequestBuilder.Default().Build());
     }
 

@@ -2,6 +2,7 @@ using Platform.Access.Application.Rules;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Access.Domain.ValueObjects;
 using Platform.Access.Infrastructure.Guards;
 
 namespace Platform.Access.Infrastructure.Policies;
@@ -15,7 +16,7 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
     private readonly string action;
     private readonly bool requiresRules;
 
-    public ContextualAccessPolicy(
+    private ContextualAccessPolicy(
         string action,
         IAccessPolicy rolePolicy,
         IEvaluationSnapshotLoader snapshotLoader,
@@ -23,11 +24,6 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         RuleSet<EvaluationSnapshot>? rules,
         bool requiresRules = false)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(action);
-        ArgumentNullException.ThrowIfNull(rolePolicy);
-        ArgumentNullException.ThrowIfNull(snapshotLoader);
-        ArgumentNullException.ThrowIfNull(ownershipGuard);
-
         this.action = action;
         this.rolePolicy = rolePolicy;
         this.snapshotLoader = snapshotLoader;
@@ -35,10 +31,25 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         this.rules = rules;
         this.requiresRules = requiresRules;
 
-        if (rules is not null)
+    }
+
+    internal static AccessResult<ContextualAccessPolicy> Create(
+        string action, IAccessPolicy rolePolicy, IEvaluationSnapshotLoader snapshotLoader,
+        OwnershipScopeGuard ownershipGuard, RuleSet<EvaluationSnapshot>? rules, bool requiresRules)
+    {
+        if (!ActionId.IsValid(action) || rolePolicy is null || snapshotLoader is null || ownershipGuard is null)
         {
-            ContextualRuleIds.Validate(rules);
-        }  
+            return AccessResult<ContextualAccessPolicy>.Failure(AccessErrorCode.InvalidConfiguration,
+                "Contextual policy requires a valid action and its evaluation dependencies.");
+        }
+
+        if (rules is not null && ContextualRuleIds.Validate(rules).Error is { } error)
+        {
+            return AccessResult<ContextualAccessPolicy>.Failure(error);
+        }
+
+        return AccessResult<ContextualAccessPolicy>.Success(
+            new ContextualAccessPolicy(action, rolePolicy, snapshotLoader, ownershipGuard, rules, requiresRules));
     }
 
     public string Id => $"contextual.{rolePolicy.Id}";
@@ -62,7 +73,10 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         AccessRequest request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        if (request is null || cancellationToken.IsCancellationRequested)
+        {
+            return Deny(AccessDenialReason.PolicyError);
+        }
 
         if (!string.Equals(request.Action, action, StringComparison.Ordinal))
         {
@@ -80,9 +94,14 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         }
 
         // Jedan snapshot po odluci.
-        var snapshot = await snapshotLoader.LoadAsync(
+        var loaded = await snapshotLoader.LoadAsync(
             request,
             cancellationToken);
+
+        if (loaded.Error is not null || loaded.Value is not { } snapshot)
+        {
+            return Deny(AccessDenialReason.PolicyError);
+        }
 
         // G7: vlasništvo i scope.
         var guardResult = ownershipGuard.Evaluate(
@@ -111,23 +130,11 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var step in guardResult.Trace.Steps)
+        foreach (var step in guardResult.Trace.Steps.Concat(ruleResult.Trace.Steps))
         {
             if (!ids.Add(step.Id))
             {
-                throw new InvalidOperationException(
-                    $"Duplicate decision trace ID: '{step.Id}'.");
-            }
-
-            combinedSteps.Add(step);
-        }
-
-        foreach (var step in ruleResult.Trace.Steps)
-        {
-            if (!ids.Add(step.Id))
-            {
-                throw new InvalidOperationException(
-                    $"Duplicate decision trace ID: '{step.Id}'.");
+                return Deny(AccessDenialReason.PolicyError);
             }
 
             combinedSteps.Add(step);

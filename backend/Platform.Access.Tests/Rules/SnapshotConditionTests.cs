@@ -41,10 +41,10 @@ public class SnapshotConditionTests
     {
         var snapshot = Snapshot(Attrs(("Active", true), ("Kind", "exam")));
 
-        Assert.That(SnapshotConditions.AttrEquals("Active", true).Evaluate(snapshot), Is.EqualTo(Tri.True));
-        Assert.That(SnapshotConditions.AttrEquals("Active", false).Evaluate(snapshot), Is.EqualTo(Tri.False));
-        Assert.That(SnapshotConditions.AttrEquals("Kind", "exam").Evaluate(snapshot), Is.EqualTo(Tri.True));
-        Assert.That(SnapshotConditions.AttrEquals("Kind", "Exam").Evaluate(snapshot), Is.EqualTo(Tri.False));
+        Assert.That(SnapshotConditions.AttrEquals("Active", true).RequireValue().Evaluate(snapshot), Is.EqualTo(Tri.True));
+        Assert.That(SnapshotConditions.AttrEquals("Active", false).RequireValue().Evaluate(snapshot), Is.EqualTo(Tri.False));
+        Assert.That(SnapshotConditions.AttrEquals("Kind", "exam").RequireValue().Evaluate(snapshot), Is.EqualTo(Tri.True));
+        Assert.That(SnapshotConditions.AttrEquals("Kind", "Exam").RequireValue().Evaluate(snapshot), Is.EqualTo(Tri.False));
     }
 
     [Test]
@@ -54,7 +54,7 @@ public class SnapshotConditionTests
         var notPresent = Snapshot(new Dictionary<string, AttributeValue> { ["Active"] = AttributeValue.Missing });
         var presentButNull = Snapshot(new Dictionary<string, AttributeValue> { ["Active"] = new(true, null) });
         var noResource = Snapshot(withResource: false);
-        var condition = SnapshotConditions.AttrEquals("Active", true);
+        var condition = SnapshotConditions.AttrEquals("Active", true).RequireValue();
 
         Assert.That(condition.Evaluate(absentKey), Is.EqualTo(Tri.Unknown));
         Assert.That(condition.Evaluate(notPresent), Is.EqualTo(Tri.Unknown));
@@ -65,7 +65,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_AttrEquals_WrongTypeInSource_IsUnknownNotFalse() =>
         Assert.That(
-            SnapshotConditions.AttrEquals("Count", 5).Evaluate(Snapshot(Attrs(("Count", "5")))),
+            SnapshotConditions.AttrEquals("Count", 5).RequireValue().Evaluate(Snapshot(Attrs(("Count", "5")))),
             Is.EqualTo(Tri.Unknown));
 
     public static IEnumerable<string> InvalidAttributeNames() =>
@@ -74,18 +74,18 @@ public class SnapshotConditionTests
     [TestCaseSource(nameof(InvalidAttributeNames))]
     public void ACC08_InvalidAttributeName_RejectedAtConstruction(string name)
     {
-        Assert.That(() => SnapshotConditions.AttrEquals(name, 1), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.AttributePresent(name), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.NowBefore(name), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.NowAtOrBefore(name), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(SnapshotConditions.AttrEquals(name, 1).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttributePresent(name).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.NowBefore(name).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.NowAtOrBefore(name).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_NullOrUnsupportedConstant_RejectedAtConstruction()
     {
-        Assert.That(() => SnapshotConditions.AttrEquals("A", null!), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.AttrEquals("A", 1.5), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.AttrEquals("A", new object()), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(SnapshotConditions.AttrEquals("A", null!).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttrEquals("A", 1.5).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttrEquals("A", new object()).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     // ---------- AttrIn / StatusIn ----------
@@ -93,7 +93,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_AttrIn_MemberTrue_NonMemberFalse_MissingUnknown()
     {
-        var condition = SnapshotConditions.AttrIn("Kind", "exam", "quiz");
+        var condition = SnapshotConditions.AttrIn("Kind", "exam", "quiz").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(Attrs(("Kind", "quiz")))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(Attrs(("Kind", "lab")))), Is.EqualTo(Tri.False));
@@ -103,19 +103,16 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_AttrIn_EmptyOrTooManyOrBadValues_Rejected()
     {
-        Assert.That(() => SnapshotConditions.AttrIn("Kind"), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.AttrIn("Kind", Enumerable.Range(0, 65).Cast<object>().ToArray()),
-            Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => new AttrInCondition("Kind", new object?[] { "a", null }),
-            Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.AttrIn("Kind", Enumerable.Range(0, 64).Cast<object>().ToArray()),
-            Throws.Nothing);
+        Assert.That(SnapshotConditions.AttrIn("Kind").Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttrIn("Kind", Enumerable.Range(0, 65).Cast<object>().ToArray()).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttrIn("Kind", new object?[] { "a", null }).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.AttrIn("Kind", Enumerable.Range(0, 64).Cast<object>().ToArray()).Error, Is.Null);
     }
 
     [Test]
     public void ACC08_StatusIn_Whitelist_IsOrdinalAndCaseSensitive()
     {
-        var condition = SnapshotConditions.StatusIn("InProgress");
+        var condition = SnapshotConditions.StatusIn("InProgress").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(status: "InProgress")), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(status: "Submitted")), Is.EqualTo(Tri.False));
@@ -125,7 +122,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_StatusIn_MissingStatusOrResource_IsUnknown()
     {
-        var condition = SnapshotConditions.StatusIn("InProgress");
+        var condition = SnapshotConditions.StatusIn("InProgress").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(status: null)), Is.EqualTo(Tri.Unknown));
         Assert.That(condition.Evaluate(Snapshot(withResource: false)), Is.EqualTo(Tri.Unknown));
@@ -134,9 +131,9 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_StatusIn_EmptyListOrBlankStatus_Rejected()
     {
-        Assert.That(() => SnapshotConditions.StatusIn(), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.StatusIn("InProgress", ""), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => SnapshotConditions.StatusIn("InProgress", null!), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(SnapshotConditions.StatusIn().Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.StatusIn("InProgress", "").Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(SnapshotConditions.StatusIn("InProgress", null!).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     // ---------- AttributePresent ----------
@@ -144,7 +141,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_AttributePresent_PresentTrue_AbsentFalse_NoResourceUnknown()
     {
-        var condition = SnapshotConditions.AttributePresent("Hold");
+        var condition = SnapshotConditions.AttributePresent("Hold").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(Attrs(("Hold", "yes")))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(Attrs())), Is.EqualTo(Tri.False));
@@ -161,7 +158,7 @@ public class SnapshotConditionTests
     public void ACC08_NowBefore_BoundaryMinusPlusOneSecond()
     {
         var deadline = Attrs(("Deadline", Now));
-        var condition = SnapshotConditions.NowBefore("Deadline");
+        var condition = SnapshotConditions.NowBefore("Deadline").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(deadline, now: Now.AddSeconds(-1))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(deadline, now: Now)), Is.EqualTo(Tri.False));
@@ -172,7 +169,7 @@ public class SnapshotConditionTests
     public void ACC08_NowAtOrBefore_AllowsAtDeadlineOnly()
     {
         var deadline = Attrs(("Deadline", Now));
-        var condition = SnapshotConditions.NowAtOrBefore("Deadline");
+        var condition = SnapshotConditions.NowAtOrBefore("Deadline").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(deadline, now: Now.AddSeconds(-1))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(deadline, now: Now)), Is.EqualTo(Tri.True));
@@ -184,8 +181,8 @@ public class SnapshotConditionTests
     public void ACC08_NowAfter_IsInclusiveComplementOfNowBefore()
     {
         var deadline = Attrs(("Deadline", Now));
-        var after = SnapshotConditions.NowAfter("Deadline");
-        var before = SnapshotConditions.NowBefore("Deadline");
+        var after = SnapshotConditions.NowAfter("Deadline").RequireValue();
+        var before = SnapshotConditions.NowBefore("Deadline").RequireValue();
 
         foreach (var offset in new[] { -1, 0, 1 })
         {
@@ -201,9 +198,9 @@ public class SnapshotConditionTests
     {
         foreach (var condition in new[]
                  {
-                     SnapshotConditions.NowBefore("Deadline"),
-                     SnapshotConditions.NowAtOrBefore("Deadline"),
-                     SnapshotConditions.NowAfter("Deadline")
+                     SnapshotConditions.NowBefore("Deadline").RequireValue(),
+                     SnapshotConditions.NowAtOrBefore("Deadline").RequireValue(),
+                     SnapshotConditions.NowAfter("Deadline").RequireValue()
                  })
         {
             Assert.That(condition.Evaluate(Snapshot(Attrs())), Is.EqualTo(Tri.Unknown));
@@ -219,7 +216,7 @@ public class SnapshotConditionTests
         var instant = Now.ToOffset(TimeSpan.FromHours(5));
 
         Assert.That(
-            SnapshotConditions.NowBefore("Deadline").Evaluate(Snapshot(Attrs(("Deadline", instant)), now: Now)),
+            SnapshotConditions.NowBefore("Deadline").RequireValue().Evaluate(Snapshot(Attrs(("Deadline", instant)), now: Now)),
             Is.EqualTo(Tri.False));
     }
 
@@ -228,7 +225,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_LessThan_BetweenAttributes_StrictAndFailClosed()
     {
-        var condition = SnapshotConditions.LessThan("AttemptsUsed", "MaxAttempts");
+        var condition = SnapshotConditions.LessThan("AttemptsUsed", "MaxAttempts").RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(Attrs(("AttemptsUsed", 2), ("MaxAttempts", 3)))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(Attrs(("AttemptsUsed", 3), ("MaxAttempts", 3)))), Is.EqualTo(Tri.False));
@@ -242,7 +239,7 @@ public class SnapshotConditionTests
     [Test]
     public void ACC08_LessThan_AgainstConstant()
     {
-        var condition = SnapshotConditions.LessThanValue("Score", 10);
+        var condition = SnapshotConditions.LessThanValue("Score", 10).RequireValue();
 
         Assert.That(condition.Evaluate(Snapshot(Attrs(("Score", 9L)))), Is.EqualTo(Tri.True));
         Assert.That(condition.Evaluate(Snapshot(Attrs(("Score", 10)))), Is.EqualTo(Tri.False));
@@ -251,19 +248,19 @@ public class SnapshotConditionTests
 
     [Test]
     public void ACC08_LessThan_UnorderedConstant_RejectedAtConstruction() =>
-        Assert.That(() => LessThanCondition.Value("Score", "ten"), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(SnapshotConditions.LessThanValue("Score", "ten").Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     // ---------- Sastavljeno pravilo (ilustracija; nije skup pravila nijedne akcije) ----------
 
-    private static RuleSet<EvaluationSnapshot> StartStyleRules() => new(
+    private static RuleSet<EvaluationSnapshot> StartStyleRules() => RuleSet<EvaluationSnapshot>.Create(
         [
-            new Rule<EvaluationSnapshot>("r-deadline", SnapshotConditions.NowBefore("Deadline")),
-            new Rule<EvaluationSnapshot>("r-attempts", SnapshotConditions.LessThan("AttemptsUsed", "MaxAttempts")),
-            new Rule<EvaluationSnapshot>("r-assignment", SnapshotConditions.AttrEquals("AssignmentActive", true)),
+            Rule<EvaluationSnapshot>.Create("r-deadline", SnapshotConditions.NowBefore("Deadline").RequireValue()).RequireValue(),
+            Rule<EvaluationSnapshot>.Create("r-attempts", SnapshotConditions.LessThan("AttemptsUsed", "MaxAttempts").RequireValue()).RequireValue(),
+            Rule<EvaluationSnapshot>.Create("r-assignment", SnapshotConditions.AttrEquals("AssignmentActive", true).RequireValue()).RequireValue(),
         ],
         [
-            new Rule<EvaluationSnapshot>("p-archived", SnapshotConditions.AttrEquals("CourseArchived", true)),
-        ]);
+            Rule<EvaluationSnapshot>.Create("p-archived", SnapshotConditions.AttrEquals("CourseArchived", true).RequireValue()).RequireValue(),
+        ]).RequireValue();
 
     private static Dictionary<string, AttributeValue> OpenAttempt(Action<Dictionary<string, AttributeValue>>? change = null)
     {

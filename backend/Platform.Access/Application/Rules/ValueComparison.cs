@@ -30,9 +30,12 @@ public static class ValueComparison
         };
     }
 
-    public static Tri IsIn(object? actual, IEnumerable<object?> allowed)
+    public static Tri IsIn(object? actual, IEnumerable<object?>? allowed)
     {
-        ArgumentNullException.ThrowIfNull(allowed);
+        if (allowed is null)
+        {
+            return Tri.Unknown;
+        }
 
         var result = actual is null ? Tri.Unknown : Tri.False;
         foreach (var candidate in allowed)

@@ -1,6 +1,7 @@
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Platform.Access.Application.Options;
 using Platform.Access.Application.Rules;
 using Platform.Access.Application.Snapshots;
 using Platform.Access.Composition;
@@ -78,24 +79,22 @@ public sealed class ContextualPolicyRegistrationTests
 
         services.AddAccessControl();
 
-        var rules = new RuleSet<EvaluationSnapshot>(
+        var rules = RuleSet<EvaluationSnapshot>.Create(
         [
-            new Rule<EvaluationSnapshot>(
+            Rule<EvaluationSnapshot>.Create(
                 "rule.test",
-                new TrueCondition())
-        ]);
+                new TrueCondition()).RequireValue()
+        ]).RequireValue();
 
-        Assert.Throws<InvalidOperationException>(() =>
-            services.AddContextualRules(
-                AccessActions.AttemptRead.Id,
-                rules));
+        Assert.That(services.TryAddContextualRules(AccessActions.AttemptRead.Id, rules).Error?.Code,
+            Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 
     [Test]
     public void ACC08_RequiredG8Actions_AreDeclaredInTheCatalogAndRuleSets()
     {
         var catalogIds = AccessActions.All.Select(action => action.Id).ToHashSet(StringComparer.Ordinal);
-        var ruleActions = ContextualAccessRules.Create().Keys.ToHashSet(StringComparer.Ordinal);
+        var ruleActions = ContextualAccessRules.Create().RequireValue().Keys.ToHashSet(StringComparer.Ordinal);
 
         Assert.That(ContextualAccessRules.RequiredActions, Is.EquivalentTo(ruleActions));
         Assert.That(ContextualAccessRules.RequiredActions.IsSubsetOf(catalogIds), Is.True);
@@ -123,6 +122,17 @@ public sealed class ContextualPolicyRegistrationTests
     }
 
     [Test]
+    public async Task ACC08_ComposedPolicy_DeniesWhenSnapshotSourceFails()
+    {
+        using var provider = BuildProvider(snapshotSourceFails: true);
+        var decision = await provider.GetRequiredService<IAccessDecision>().DecideAsync(
+            Request(AccessActions.AttemptSubmit.Id));
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+    }
+
+    [Test]
     public async Task ACC08_G7OnlyAction_RemainsAvailableWithoutAG8RuleSet()
     {
         using var provider = BuildProvider();
@@ -135,14 +145,30 @@ public sealed class ContextualPolicyRegistrationTests
     [Test]
     public void ACC08_EmptyG8RuleSet_IsRejected()
     {
-        Assert.That(
-            () => new RuleSet<EvaluationSnapshot>(Array.Empty<Rule<EvaluationSnapshot>>()),
-            Throws.InstanceOf<Platform.Access.Application.Services.AccessConfigurationException>());
+        Assert.That(RuleSet<EvaluationSnapshot>.Create(Array.Empty<Rule<EvaluationSnapshot>>()).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+    }
+
+    [Test]
+    public void ACC08_DuplicateDefaultRuleRegistration_DoesNotPublishOtherRules()
+    {
+        var services = new ServiceCollection();
+        var rules = ContextualAccessRules.Create().RequireValue();
+        var action = AccessActions.AttemptSubmit.Id;
+        Assert.That(services.TryAddContextualRules(action, rules[action]).Error, Is.Null);
+        var initialCount = services.Count;
+
+        var result = services.TryAddDefaultContextualRules();
+
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.DuplicatePolicy));
+        Assert.That(services.Count, Is.EqualTo(initialCount));
     }
 
     [Test]
     public void ACC08_StartupRejectsMissingRequiredG8Rules()
     {
+        using var completeProvider = BuildProvider();
+        Assert.That(completeProvider.ValidateAccessConfiguration().Error, Is.Null);
+
         using var provider = BuildProvider(omitRequiredAction: AccessActions.AttemptSubmit.Id);
         var error = provider.ValidateAccessConfiguration().Error;
         Assert.That(error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
@@ -153,7 +179,7 @@ public sealed class ContextualPolicyRegistrationTests
             () => startupCheck.StartingAsync(CancellationToken.None));
     }
 
-    private static ServiceProvider BuildProvider(string? omitRequiredAction = null)
+    private static ServiceProvider BuildProvider(string? omitRequiredAction = null, bool snapshotSourceFails = false)
     {
         var memberships = new InMemoryMembershipReader();
         memberships.Set(new CourseMembership(
@@ -167,20 +193,27 @@ public sealed class ContextualPolicyRegistrationTests
         resources.SetCourse(Attempt, CourseId);
         resources.SetOwner(Attempt, AccountId);
 
-        var attributes = new InMemoryResourceAttributeResolver("attempt");
-        attributes.Set(new ResourceDescriptor(
+        var attributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        Assert.That(attributes.Set(new ResourceDescriptor(
             Attempt.Type,
             Attempt.Id,
             CourseId,
             AccountId,
             "InProgress",
-            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)));
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal))).Error, Is.Null);
 
         var services = new ServiceCollection();
+        services.AddSingleton(new AccessConfigurationOptions
+        {
+            RequirePolicyCoverage = true,
+            ActionsWithoutPolicy = AccessActions.All.Select(action => action.Id)
+                .Except(CourseRolePolicies.All.Select(policy => policy.Action.Id), StringComparer.Ordinal)
+                .ToHashSet(StringComparer.Ordinal)
+        });
         services.AddSingleton<IMembershipReader>(memberships);
         services.AddSingleton<IResourceDescriptorResolver>(resources);
-        services.AddSingleton<IResourceAttributeResolver>(attributes);
-        foreach (var (action, rules) in ContextualAccessRules.Create())
+        services.AddSingleton<IResourceAttributeResolver>(snapshotSourceFails ? new FailedResourceSource() : attributes);
+        foreach (var (action, rules) in ContextualAccessRules.Create().RequireValue())
         {
             if (!string.Equals(action, omitRequiredAction, StringComparison.Ordinal))
             {
@@ -190,6 +223,14 @@ public sealed class ContextualPolicyRegistrationTests
 
         services.AddAccessControl();
         return services.BuildServiceProvider();
+    }
+
+    private sealed class FailedResourceSource : IResourceAttributeResolver
+    {
+        public string ResourceType => Attempt.Type;
+
+        public ValueTask<ResourceDescriptor?> ResolveAsync(ResourceRef resource, CancellationToken cancellationToken) =>
+            ValueTask.FromException<ResourceDescriptor?>(new IOException("Resource source unavailable."));
     }
 
     private static AccessRequest Request(string action) =>

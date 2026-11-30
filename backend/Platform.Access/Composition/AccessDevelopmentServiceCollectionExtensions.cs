@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Infrastructure.Development;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
@@ -16,42 +17,55 @@ public static class AccessDevelopmentServiceCollectionExtensions
 
     
     public static IServiceCollection AddAccessDevelopmentSources(
-        this IServiceCollection services,
-        IHostEnvironment environment,
-        IConfiguration configuration)
+        this IServiceCollection services, IHostEnvironment environment, IConfiguration configuration) =>
+        AccessServiceCollectionExtensions.RecordFailure(services,
+            services.TryAddAccessDevelopmentSources(environment, configuration));
+
+    public static AccessResult TryAddAccessDevelopmentSources(
+        this IServiceCollection services, IHostEnvironment environment, IConfiguration configuration)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(environment);
-        ArgumentNullException.ThrowIfNull(configuration);
+        if (services is null || environment is null || configuration is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidInput,
+                "Development sources require services, an environment and configuration.");
+        }
 
         if (!environment.IsDevelopment() || !IsEnabled(configuration))
         {
-            return services;
+            return AccessResult.Success;
         }
 
-        if (HasResourceSourceRegistration(services))
+        if (services.IsReadOnly || HasResourceSourceRegistration(services))
         {
-            throw new InvalidOperationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
                 $"Development resource sources cannot be combined with registered resource sources. " +
                 $"Disable {DevelopmentSourcesKey} and register the real resource sources instead.");
         }
 
         var memberships = new InMemoryMembershipReader();
         var resources = new InMemoryResourceDescriptorResolver();
-        AccessDevelopmentSeed.Populate(memberships, resources);
+        var seed = AccessDevelopmentSeed.Populate(memberships, resources);
+        if (seed.Error is not null)
+        {
+            return seed;
+        }
+
+        var resolvers = AccessDevelopmentSeed.CreateAttributeResolvers();
+        if (resolvers.Error is { } error)
+        {
+            return AccessResult.Failure(error.Code, error.Message);
+        }
 
         services.TryAddSingleton<IMembershipReader>(memberships);
-
-        
         services.TryAddSingleton<IResourceDescriptorResolver>(resources);
         services.TryAddSingleton<IResourceOwnershipResolver>(resources);
 
-        foreach (var resolver in AccessDevelopmentSeed.CreateAttributeResolvers())
+        foreach (var resolver in resolvers.Value!)
         {
             services.AddSingleton<IResourceAttributeResolver>(resolver);
         }
 
-        return services;
+        return AccessResult.Success;
     }
 
     private static bool IsEnabled(IConfiguration configuration) =>

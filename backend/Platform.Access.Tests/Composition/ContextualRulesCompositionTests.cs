@@ -231,8 +231,8 @@ public sealed class ContextualRulesCompositionTests
     {
         var memberships = new InMemoryMembershipReader();
         var resources = new InMemoryResourceDescriptorResolver();
-        AccessDevelopmentSeed.Populate(memberships, resources);
-        var attributeResolvers = AccessDevelopmentSeed.CreateAttributeResolvers();
+        Assert.That(AccessDevelopmentSeed.Populate(memberships, resources).Error, Is.Null);
+        var attributeResolvers = AccessDevelopmentSeed.CreateAttributeResolvers().RequireValue();
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(memberships);
         services.AddSingleton<IResourceDescriptorResolver>(resources);

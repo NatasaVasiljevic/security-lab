@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
 namespace Platform.Access.Application.Rules;
@@ -12,217 +13,113 @@ internal static class SnapshotAttributes
     private static readonly Regex NamePattern =
         new(@"\A[A-Za-z][A-Za-z0-9_.]{0,63}\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    public static string RequireName(string? name)
-    {
-        if (name is null || !NamePattern.IsMatch(name))
-        {
-            throw new AccessConfigurationException(
-                $"Attribute name must match ^[A-Za-z][A-Za-z0-9_.]{{0,{MaxNameLength - 1}}}$.");
-        }
+    public static bool IsValidName(string? name) =>
+        name is { Length: > 0 and <= MaxNameLength } && NamePattern.IsMatch(name);
 
-        return name;
-    }
-
-   public static object? Read(EvaluationSnapshot snapshot, string name)
+    public static object? Read(EvaluationSnapshot snapshot, string name)
     {
         var attributes = snapshot.Resource?.Attributes;
-        if (attributes is null || !attributes.TryGetValue(name, out var attribute) || !attribute.IsPresent)
-        {
-            return null;
-        }
-
-        return attribute.Value;
+        return attributes is not null && attributes.TryGetValue(name, out var attribute) && attribute.IsPresent
+            ? attribute.Value
+            : null;
     }
-
-    public static IReadOnlyList<object> RequireAllowedValues(IEnumerable<object?> values, string owner)
-    {
-        ArgumentNullException.ThrowIfNull(values);
-
-        var copy = values.ToArray();
-        if (copy.Length == 0 || copy.Length > MaxAllowedValues)
-        {
-            throw new AccessConfigurationException($"{owner} requires between 1 and {MaxAllowedValues} values.");
-        }
-
-        if (copy.Any(value => !ValueComparison.IsSupportedConstant(value)))
-        {
-            throw new AccessConfigurationException($"{owner} contains a null or unsupported constant.");
-        }
-
-        return copy!;
-    }
-}
-
-public sealed class AttrEqualsCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-    private readonly object expected;
-
-    public AttrEqualsCondition(string attribute, object expected)
-    {
-        name = SnapshotAttributes.RequireName(attribute);
-        if (!ValueComparison.IsSupportedConstant(expected))
-        {
-            throw new AccessConfigurationException("AttrEquals requires a non-null constant of a supported type.");
-        }
-
-        this.expected = expected;
-    }
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        ValueComparison.AreEqual(SnapshotAttributes.Read(context, name), expected);
-}
-
-public sealed class AttrInCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-    private readonly IReadOnlyList<object> allowed;
-
-    public AttrInCondition(string attribute, IEnumerable<object?> allowed)
-    {
-        name = SnapshotAttributes.RequireName(attribute);
-        this.allowed = SnapshotAttributes.RequireAllowedValues(allowed, nameof(AttrInCondition));
-    }
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        ValueComparison.IsIn(SnapshotAttributes.Read(context, name), allowed!);
-}
-
-public sealed class StatusInCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly IReadOnlyList<object> allowed;
-
-    public StatusInCondition(IEnumerable<string> allowedStatuses)
-    {
-        ArgumentNullException.ThrowIfNull(allowedStatuses);
-        var statuses = allowedStatuses.ToArray();
-
-        if (statuses.Any(status => string.IsNullOrEmpty(status)))
-        {
-            throw new AccessConfigurationException("StatusIn does not accept a null or empty status.");
-        }
-
-        allowed = SnapshotAttributes.RequireAllowedValues(statuses, nameof(StatusInCondition));
-    }
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        ValueComparison.IsIn(context.Resource?.Status, allowed!);
-}
-
-public sealed class AttributePresentCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-
-    public AttributePresentCondition(string attribute) => name = SnapshotAttributes.RequireName(attribute);
-
-    public Tri Evaluate(EvaluationSnapshot context)
-    {
-        var attributes = context.Resource?.Attributes;
-        if (attributes is null)
-        {
-            return Tri.Unknown;
-        }
-
-        return attributes.TryGetValue(name, out var attribute) && attribute.IsPresent && attribute.Value is not null
-            ? Tri.True
-            : Tri.False;
-    }
-}
-
-public sealed class NowBeforeCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-
-    public NowBeforeCondition(string attribute) => name = SnapshotAttributes.RequireName(attribute);
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        SnapshotAttributes.Read(context, name) is DateTimeOffset limit
-            ? ValueComparison.IsBefore(context.Now, limit)
-            : Tri.Unknown;
-}
-
-public sealed class NowAtOrBeforeCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-
-    public NowAtOrBeforeCondition(string attribute) => name = SnapshotAttributes.RequireName(attribute);
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        SnapshotAttributes.Read(context, name) is DateTimeOffset limit
-            ? ValueComparison.IsAtOrBefore(context.Now, limit)
-            : Tri.Unknown;
-}
-
-public sealed class NowAfterCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string name;
-
-    public NowAfterCondition(string attribute) => name = SnapshotAttributes.RequireName(attribute);
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        SnapshotAttributes.Read(context, name) is DateTimeOffset limit
-            ? ValueComparison.IsAtOrAfter(context.Now, limit)
-            : Tri.Unknown;
-}
-
-public sealed class LessThanCondition : ICondition<EvaluationSnapshot>
-{
-    private readonly string left;
-    private readonly string? rightAttribute;
-    private readonly object? limit;
-
-    private LessThanCondition(string left, string? rightAttribute, object? limit)
-    {
-        this.left = left;
-        this.rightAttribute = rightAttribute;
-        this.limit = limit;
-    }
-
-    public static LessThanCondition Attributes(string leftAttribute, string rightAttribute) =>
-        new(SnapshotAttributes.RequireName(leftAttribute), SnapshotAttributes.RequireName(rightAttribute), null);
-
-    public static LessThanCondition Value(string attribute, object limit)
-    {
-        if (!ValueComparison.IsOrderedConstant(limit))
-        {
-            throw new AccessConfigurationException("LessThan requires an integer or time constant.");
-        }
-
-        return new(SnapshotAttributes.RequireName(attribute), null, limit);
-    }
-
-    public Tri Evaluate(EvaluationSnapshot context) =>
-        ValueComparison.IsLessThan(
-            SnapshotAttributes.Read(context, left),
-            rightAttribute is null ? limit : SnapshotAttributes.Read(context, rightAttribute));
 }
 
 public static class SnapshotConditions
 {
-    public static ICondition<EvaluationSnapshot> AttrEquals(string attribute, object expected) =>
-        new AttrEqualsCondition(attribute, expected);
+    public static AccessResult<ICondition<EvaluationSnapshot>> AttrEquals(string attribute, object? expected)
+    {
+        if (!ValueComparison.IsSupportedConstant(expected))
+        {
+            return Invalid("AttrEquals requires a non-null constant of a supported type.");
+        }
 
-    public static ICondition<EvaluationSnapshot> AttrIn(string attribute, params object[] allowed) =>
-        new AttrInCondition(attribute, allowed);
+        return Attribute(attribute, (snapshot, name) =>
+            ValueComparison.AreEqual(SnapshotAttributes.Read(snapshot, name), expected));
+    }
 
-    public static ICondition<EvaluationSnapshot> StatusIn(params string[] allowedStatuses) =>
-        new StatusInCondition(allowedStatuses);
+    public static AccessResult<ICondition<EvaluationSnapshot>> AttrIn(string attribute, params object?[]? allowed)
+    {
+        if (allowed is not { Length: > 0 and <= SnapshotAttributes.MaxAllowedValues })
+        {
+            return Invalid("AttrIn requires between 1 and 64 non-null supported constants.");
+        }
 
-    public static ICondition<EvaluationSnapshot> AttributePresent(string attribute) =>
-        new AttributePresentCondition(attribute);
+        var copy = (object?[])allowed.Clone();
+        if (copy.Any(value => !ValueComparison.IsSupportedConstant(value)))
+        {
+            return Invalid("AttrIn requires non-null supported constants.");
+        }
 
-    public static ICondition<EvaluationSnapshot> NowBefore(string attribute) =>
-        new NowBeforeCondition(attribute);
+        return Attribute(attribute, (snapshot, name) =>
+            ValueComparison.IsIn(SnapshotAttributes.Read(snapshot, name), copy));
+    }
 
-    public static ICondition<EvaluationSnapshot> NowAtOrBefore(string attribute) =>
-        new NowAtOrBeforeCondition(attribute);
+    public static AccessResult<ICondition<EvaluationSnapshot>> StatusIn(params string?[]? allowedStatuses)
+    {
+        if (allowedStatuses is not { Length: > 0 and <= SnapshotAttributes.MaxAllowedValues })
+        {
+            return Invalid("StatusIn requires between 1 and 64 non-empty statuses.");
+        }
 
-    public static ICondition<EvaluationSnapshot> NowAfter(string attribute) =>
-        new NowAfterCondition(attribute);
+        var copy = (string?[])allowedStatuses.Clone();
+        if (copy.Any(string.IsNullOrEmpty))
+        {
+            return Invalid("StatusIn requires non-empty statuses.");
+        }
 
-    public static ICondition<EvaluationSnapshot> LessThan(string leftAttribute, string rightAttribute) =>
-        LessThanCondition.Attributes(leftAttribute, rightAttribute);
+        return Create(snapshot => ValueComparison.IsIn(snapshot.Resource?.Status, copy));
+    }
 
-    public static ICondition<EvaluationSnapshot> LessThanValue(string attribute, long limit) =>
-        LessThanCondition.Value(attribute, limit);
+    public static AccessResult<ICondition<EvaluationSnapshot>> AttributePresent(string attribute) =>
+        Attribute(attribute, (snapshot, name) => snapshot.Resource?.Attributes is null
+            ? Tri.Unknown
+            : SnapshotAttributes.Read(snapshot, name) is null ? Tri.False : Tri.True);
+
+    public static AccessResult<ICondition<EvaluationSnapshot>> NowBefore(string attribute) =>
+        TimeCondition(attribute, ValueComparison.IsBefore);
+
+    public static AccessResult<ICondition<EvaluationSnapshot>> NowAtOrBefore(string attribute) =>
+        TimeCondition(attribute, ValueComparison.IsAtOrBefore);
+
+    public static AccessResult<ICondition<EvaluationSnapshot>> NowAfter(string attribute) =>
+        TimeCondition(attribute, ValueComparison.IsAtOrAfter);
+
+    public static AccessResult<ICondition<EvaluationSnapshot>> LessThan(string leftAttribute, string rightAttribute) =>
+        !SnapshotAttributes.IsValidName(rightAttribute)
+            ? InvalidName()
+            : Attribute(leftAttribute, (snapshot, name) => ValueComparison.IsLessThan(
+                SnapshotAttributes.Read(snapshot, name), SnapshotAttributes.Read(snapshot, rightAttribute)));
+
+    public static AccessResult<ICondition<EvaluationSnapshot>> LessThanValue(string attribute, object? limit) =>
+        !ValueComparison.IsOrderedConstant(limit)
+            ? Invalid("LessThan requires an integer or time constant.")
+            : Attribute(attribute, (snapshot, name) => ValueComparison.IsLessThan(
+                SnapshotAttributes.Read(snapshot, name), limit));
+
+    private static AccessResult<ICondition<EvaluationSnapshot>> TimeCondition(
+        string attribute, Func<DateTimeOffset?, DateTimeOffset?, Tri> compare) =>
+        Attribute(attribute, (snapshot, name) => SnapshotAttributes.Read(snapshot, name) is DateTimeOffset limit
+            ? compare(snapshot.Now, limit)
+            : Tri.Unknown);
+
+    private static AccessResult<ICondition<EvaluationSnapshot>> Attribute(
+        string attribute, Func<EvaluationSnapshot, string, Tri> evaluate) =>
+        SnapshotAttributes.IsValidName(attribute)
+            ? Create(snapshot => evaluate(snapshot, attribute))
+            : InvalidName();
+
+    private static AccessResult<ICondition<EvaluationSnapshot>> Create(Func<EvaluationSnapshot, Tri> evaluate) =>
+        AccessResult<ICondition<EvaluationSnapshot>>.Success(new SnapshotCondition(evaluate));
+
+    private static AccessResult<ICondition<EvaluationSnapshot>> InvalidName() =>
+        Invalid("Attribute name must match ^[A-Za-z][A-Za-z0-9_.]{0,63}$.");
+
+    private static AccessResult<ICondition<EvaluationSnapshot>> Invalid(string message) =>
+        AccessResult<ICondition<EvaluationSnapshot>>.Failure(AccessErrorCode.InvalidConfiguration, message);
+
+    private sealed class SnapshotCondition(Func<EvaluationSnapshot, Tri> evaluate) : ICondition<EvaluationSnapshot>
+    {
+        public Tri Evaluate(EvaluationSnapshot context) => context is null ? Tri.Unknown : evaluate(context);
+    }
 }

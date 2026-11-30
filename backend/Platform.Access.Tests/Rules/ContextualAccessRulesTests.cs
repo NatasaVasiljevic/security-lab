@@ -13,7 +13,7 @@ public sealed class ContextualAccessRulesTests
     [SetUp]
     public void SetUp()
     {
-        rules = ContextualAccessRules.Create();
+        rules = ContextualAccessRules.Create().RequireValue();
     }
 
     [Test]

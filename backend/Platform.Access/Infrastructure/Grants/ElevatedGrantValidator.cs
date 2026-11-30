@@ -12,17 +12,15 @@ public sealed class ElevatedGrantValidator : IElevatedGrantValidator
         ResourceDescriptor resource,
         DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(grant);
-        ArgumentNullException.ThrowIfNull(resource);
-
-        return !grant.Revoked
+        return grant is not null && resource is not null && !grant.Revoked
             && grant.HolderId == holderId
             && grant.IssuerId != holderId
             && string.Equals(grant.Action, action, StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(grant.Reason)
             && grant.NotBefore <= now
             && now < grant.ExpiresAt
-            && CoversResource(grant.Scope, resource);
+            && grant.Scope is { } scope
+            && CoversResource(scope, resource);
     }
 
     private static bool CoversResource(GrantScope scope, ResourceDescriptor resource) =>

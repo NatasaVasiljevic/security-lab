@@ -3,14 +3,6 @@ using Platform.Access.Domain.Models;
 
 namespace Platform.Access.Application.Rules;
 
-public enum RuleFailure
-{
-    None,
-    ProhibitionTriggered,
-    RequirementNotMet,
-    MissingValue
-}
-
 public sealed class RuleEvaluation : IEquatable<RuleEvaluation>
 {
     internal RuleEvaluation(
@@ -39,6 +31,7 @@ public sealed class RuleEvaluation : IEquatable<RuleEvaluation>
     {
         RuleFailure.None => AccessDenialReason.None,
         RuleFailure.MissingValue => AccessDenialReason.MissingAttribute,
+        RuleFailure.InvalidInput => AccessDenialReason.PolicyError,
         _ => AccessDenialReason.ContextMismatch
     };
 

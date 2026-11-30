@@ -200,7 +200,7 @@ public sealed class Acc08DevelopmentEndpointTests
 
                     var memberships = new InMemoryMembershipReader();
                     var resources = new InMemoryResourceDescriptorResolver();
-                    AccessDevelopmentSeed.Populate(memberships, resources);
+                    Assert.That(AccessDevelopmentSeed.Populate(memberships, resources).Error, Is.Null);
 
                     services.RemoveAll<IMembershipReader>();
                     services.AddSingleton<IMembershipReader>(memberships);
@@ -209,7 +209,7 @@ public sealed class Acc08DevelopmentEndpointTests
                     services.RemoveAll<IResourceOwnershipResolver>();
                     services.AddSingleton<IResourceOwnershipResolver>(resources);
                     services.RemoveAll<IResourceAttributeResolver>();
-                    foreach (var resolver in AccessDevelopmentSeed.CreateAttributeResolvers())
+                    foreach (var resolver in AccessDevelopmentSeed.CreateAttributeResolvers().RequireValue())
                     {
                         services.AddSingleton<IResourceAttributeResolver>(resolver);
                     }

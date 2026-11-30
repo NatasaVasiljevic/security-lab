@@ -101,14 +101,14 @@ public sealed class AccessCompositionMiddlewareTests
     public async Task MiddlewareUsesAccessCompositionAndKeepsDenialsUniform()
     {
         var resources = new InMemoryResourceDescriptorResolver();
-        var attributes = new InMemoryResourceAttributeResolver("attempt");
-        var assignmentAttributes = new InMemoryResourceAttributeResolver("assignment");
+        var attributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        var assignmentAttributes = InMemoryResourceAttributeResolver.Create("assignment").RequireValue();
         AddAttempt(OwnerAttemptId, AccountId, "InProgress");
         AddAttempt(ForeignAttemptId, OtherOwnerId, "InProgress");
         AddAttempt(G7AttemptId, AccountId, "AwaitingManualReview");
         var assignment = new ResourceRef("assignment", AssignmentId.ToString("D"));
         resources.SetCourse(assignment, CourseId);
-        assignmentAttributes.Set(new ResourceDescriptor(
+        Assert.That(assignmentAttributes.Set(new ResourceDescriptor(
             assignment.Type,
             assignment.Id,
             CourseId,
@@ -123,7 +123,7 @@ public sealed class AccessCompositionMiddlewareTests
                 [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(1)),
                 [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(1),
                 [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(3)
-            }));
+            })).Error, Is.Null);
         var audit = new RecordingAuditWriter();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -255,13 +255,13 @@ public sealed class AccessCompositionMiddlewareTests
             var resource = new ResourceRef("attempt", id.ToString("D"));
             resources.SetCourse(resource, CourseId);
             resources.SetOwner(resource, ownerId);
-            attributes.Set(new ResourceDescriptor(
+            Assert.That(attributes.Set(new ResourceDescriptor(
                 resource.Type,
                 resource.Id,
                 CourseId,
                 ownerId,
                 status,
-                new Dictionary<string, AttributeValue>(StringComparer.Ordinal)));
+                new Dictionary<string, AttributeValue>(StringComparer.Ordinal))).Error, Is.Null);
         }
     }
 

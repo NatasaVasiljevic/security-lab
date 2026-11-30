@@ -4,7 +4,7 @@ namespace Platform.Access.Contracts;
 
 public interface IEvaluationSnapshotLoader
 {
-    ValueTask<EvaluationSnapshot> LoadAsync(
+    ValueTask<AccessResult<EvaluationSnapshot>> LoadAsync(
         AccessRequest request,
         CancellationToken cancellationToken);
 }

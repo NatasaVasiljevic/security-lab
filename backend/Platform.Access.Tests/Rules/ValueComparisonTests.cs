@@ -82,8 +82,8 @@ public class ValueComparisonTests
     }
 
     [Test]
-    public void ACC08_In_NullSetRejected() =>
-        Assert.That(() => ValueComparison.IsIn("a", null!), Throws.InstanceOf<ArgumentNullException>());
+    public void ACC08_In_NullSetIsUnknown() =>
+        Assert.That(ValueComparison.IsIn("a", null), Is.EqualTo(Tri.Unknown));
 
     // ---------- Manje od ----------
 

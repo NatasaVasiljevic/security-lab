@@ -40,12 +40,12 @@ public sealed class ElevatedGrantReaderTests
     public async Task InMemoryReader_ReturnsOnlyGrantsOfHolderAndAction()
     {
         var matching = Grant(holderId, Action);
-        IElevatedGrantReader reader = new InMemoryElevatedGrantReader(
+        IElevatedGrantReader reader = InMemoryElevatedGrantReader.Create(
         [
             matching,
             Grant(Guid.NewGuid(), Action),
             Grant(holderId, "attempt.read")
-        ]);
+        ]).RequireValue();
 
         var grants = await reader.GetForHolderAsync(holderId, Action, CancellationToken.None);
 
@@ -55,7 +55,7 @@ public sealed class ElevatedGrantReaderTests
     [Test]
     public async Task InMemoryReader_ReturnsNothingForUnknownHolder()
     {
-        IElevatedGrantReader reader = new InMemoryElevatedGrantReader([Grant(holderId, Action)]);
+        IElevatedGrantReader reader = InMemoryElevatedGrantReader.Create([Grant(holderId, Action)]).RequireValue();
 
         var grants = await reader.GetForHolderAsync(Guid.NewGuid(), Action, CancellationToken.None);
 
@@ -66,7 +66,7 @@ public sealed class ElevatedGrantReaderTests
     public async Task InMemoryReader_IgnoresLaterChangesToSourceCollection()
     {
         var source = new List<ElevatedGrant> { Grant(holderId, Action) };
-        IElevatedGrantReader reader = new InMemoryElevatedGrantReader(source);
+        IElevatedGrantReader reader = InMemoryElevatedGrantReader.Create(source).RequireValue();
 
         source.Add(Grant(holderId, Action));
         var grants = await reader.GetForHolderAsync(holderId, Action, CancellationToken.None);
@@ -76,5 +76,5 @@ public sealed class ElevatedGrantReaderTests
 
     [Test]
     public void InMemoryReader_RejectsNullGrantCollection() =>
-        Assert.Throws<ArgumentNullException>(() => new InMemoryElevatedGrantReader(null!));
+        Assert.That(InMemoryElevatedGrantReader.Create(null).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidInput));
 }

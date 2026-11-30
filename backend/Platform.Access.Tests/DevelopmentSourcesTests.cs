@@ -161,7 +161,7 @@ public sealed class DevelopmentSourcesRegistrationTests
         {
             case "attribute":
                 services.AddSingleton<IResourceAttributeResolver>(
-                    new InMemoryResourceAttributeResolver("attempt"));
+                    InMemoryResourceAttributeResolver.Create("attempt").RequireValue());
                 break;
             case "descriptor":
                 services.AddSingleton<IResourceDescriptorResolver>(resources);
@@ -170,13 +170,22 @@ public sealed class DevelopmentSourcesRegistrationTests
                 services.AddSingleton<IResourceOwnershipResolver>(resources);
                 break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(source), source, "Unknown resource source.");
+                Assert.Fail($"Unknown test resource source: {source}");
+                break;
         }
 
-        var error = Assert.Throws<InvalidOperationException>(() =>
-            services.AddAccessDevelopmentSources(Env("Development"), Config("true")));
+        var count = services.Count;
+        var error = services.TryAddAccessDevelopmentSources(Env("Development"), Config("true")).Error;
 
-        Assert.That(error!.Message, Does.Contain("Disable Access:DevelopmentSources"));
+        Assert.That(error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(error?.Message, Does.Contain("Disable Access:DevelopmentSources"));
+        Assert.That(services.Count, Is.EqualTo(count));
+
+        // The host uses the fluent API, so it must surface the same error during preflight.
+        services.AddAccessDevelopmentSources(Env("Development"), Config("true"));
+        services.AddAccessControl();
+        using var provider = services.BuildServiceProvider();
+        Assert.That(provider.ValidateAccessConfiguration().Error, Is.EqualTo(error));
     }
 
     [Test]
@@ -184,13 +193,12 @@ public sealed class DevelopmentSourcesRegistrationTests
     {
         var services = new ServiceCollection();
 
-        Assert.Throws<ArgumentNullException>(() =>
-            services.AddAccessDevelopmentSources(null!, Config("true")));
-        Assert.Throws<ArgumentNullException>(() =>
-            services.AddAccessDevelopmentSources(Env("Development"), null!));
-        Assert.Throws<ArgumentNullException>(() =>
-            AccessDevelopmentServiceCollectionExtensions.AddAccessDevelopmentSources(
-                null!, Env("Development"), Config("true")));
+        Assert.That(services.TryAddAccessDevelopmentSources(null!, Config("true")).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidInput));
+        Assert.That(services.TryAddAccessDevelopmentSources(Env("Development"), null!).Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidInput));
+        Assert.That(AccessDevelopmentServiceCollectionExtensions.TryAddAccessDevelopmentSources(
+            null!, Env("Development"), Config("true")).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidInput));
     }
 
     private static IHostEnvironment Env(string name) => new FakeEnvironment(name);
@@ -229,7 +237,7 @@ public sealed class DevelopmentSeedDecisionTests
     {
         memberships = new InMemoryMembershipReader();
         resources = new InMemoryResourceDescriptorResolver();
-        AccessDevelopmentSeed.Populate(memberships, resources);
+        Assert.That(AccessDevelopmentSeed.Populate(memberships, resources).Error, Is.Null);
 
         fixture = new EngineFixture();
         foreach (var definition in CourseRolePolicies.All)

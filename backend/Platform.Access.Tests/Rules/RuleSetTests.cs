@@ -1,5 +1,5 @@
 using Platform.Access.Application.Rules;
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Tests.Support;
 using static Platform.Access.Tests.Support.RuleTestData;
@@ -11,7 +11,10 @@ namespace Platform.Access.Tests.Rules;
 public class RuleSetTests
 {
     private static RuleSet<int> Set(Rule<int>[] requirements, params Rule<int>[] prohibitions) =>
-        new(requirements, prohibitions);
+        TrySet(requirements, prohibitions).RequireValue();
+
+    private static AccessResult<RuleSet<int>> TrySet(Rule<int>[] requirements, params Rule<int>[] prohibitions) =>
+        RuleSet<int>.Create(requirements, prohibitions);
 
     // ---------- Ishodi (deny-overrides, fail-closed) ----------
 
@@ -94,7 +97,7 @@ public class RuleSetTests
     [Test]
     public void ACC08_ThrowingCondition_PropagatesToEngineBoundary()
     {
-        var set = new RuleSet<int>([new Rule<int>("r1", new ThrowingCondition())]);
+        var set = RuleSet<int>.Create([Rule<int>.Create("r1", new ThrowingCondition()).RequireValue()]).RequireValue();
 
         Assert.That(() => set.Evaluate(0), Throws.InstanceOf<InvalidOperationException>());
     }
@@ -104,8 +107,10 @@ public class RuleSetTests
     {
         var set = Set([Rule("r1", Tri.True)]);
 
-        Assert.That(() => new RuleSet<string>([new Rule<string>("r1", new StringTrue())]).Evaluate(null!),
-            Throws.InstanceOf<ArgumentNullException>());
+        var rule = Rule<string>.Create("r1", new StringTrue()).RequireValue();
+        var result = RuleSet<string>.Create([rule]).RequireValue().Evaluate(null!);
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
         Assert.That(set.Evaluate(0).IsPermit, Is.True);
     }
 
@@ -119,23 +124,20 @@ public class RuleSetTests
     [Test]
     public void ACC08_NoRequirements_Rejected_BecauseItWouldPermitEverything()
     {
-        Assert.That(() => new RuleSet<int>([]), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => new RuleSet<int>([], [Rule("p1", Tri.False)]),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(RuleSet<int>.Create([]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(RuleSet<int>.Create([], [Rule("p1", Tri.False)]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_DuplicateRuleIds_RejectedAcrossRequirementsAndProhibitions()
     {
-        Assert.That(() => Set([Rule("same", Tri.True)], Rule("same", Tri.False)),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(TrySet([Rule("same", Tri.True)], Rule("same", Tri.False)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_NullRule_Rejected()
     {
-        Assert.That(() => new RuleSet<int>(new Rule<int>[] { null! }),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(RuleSet<int>.Create(new Rule<int>[] { null! }).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     public static IEnumerable<string> InvalidRuleIds() =>
@@ -151,20 +153,20 @@ public class RuleSetTests
 
     [TestCaseSource(nameof(InvalidRuleIds))]
     public void ACC08_InvalidRuleId_Rejected(string id) =>
-        Assert.That(() => new Rule<int>(id, True()), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(Rule<int>.Create(id, True()).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     [Test]
     public void ACC08_NullRuleIdOrCondition_Rejected()
     {
-        Assert.That(() => new Rule<int>(null!, True()), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => new Rule<int>("r1", null!), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(Rule<int>.Create(null!, True()).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(Rule<int>.Create("r1", null!).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_ValidRuleIds_Accepted()
     {
-        Assert.That(new Rule<int>("attempt.create:deadline-1", True()).Id, Is.EqualTo("attempt.create:deadline-1"));
-        Assert.That(new Rule<int>(new string('a', 64), True()).Id.Length, Is.EqualTo(64));
+        Assert.That(Rule<int>.Create("attempt.create:deadline-1", True()).RequireValue().Id, Is.EqualTo("attempt.create:deadline-1"));
+        Assert.That(Rule<int>.Create(new string('a', 64), True()).RequireValue().Id.Length, Is.EqualTo(64));
     }
 
     // ---------- Ograničenja veličine (T15) ----------
@@ -174,7 +176,7 @@ public class RuleSetTests
         var condition = True();
         for (var level = 1; level < depth; level++)
         {
-            condition = Conditions.Not(condition);
+            condition = Conditions.Not(condition).RequireValue();
         }
 
         return condition;
@@ -183,26 +185,25 @@ public class RuleSetTests
     [Test]
     public void ACC08_DepthAtLimit_AcceptedAndOneOver_Rejected()
     {
-        Assert.That(() => Set([new Rule<int>("r1", Nested(8))]), Throws.Nothing);
-        Assert.That(() => Set([new Rule<int>("r1", Nested(9))]), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(TrySet([Rule<int>.Create("r1", Nested(8)).RequireValue()]).Error, Is.Null);
+        Assert.That(TrySet([Rule<int>.Create("r1", Nested(9)).RequireValue()]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_VeryDeepTree_RejectedWithoutStackOverflow()
     {
-        Assert.That(() => Set([new Rule<int>("r1", Nested(50_000))]),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(TrySet([Rule<int>.Create("r1", Nested(50_000)).RequireValue()]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
     public void ACC08_NodeCountAtLimit_AcceptedAndOneOver_Rejected()
     {
         // AllOf (1 čvor) + 63 lista = 64 čvora.
-        var atLimit = new AllOfCondition<int>(Enumerable.Range(0, 63).Select(_ => True()));
-        var overLimit = new AllOfCondition<int>(Enumerable.Range(0, 64).Select(_ => True()));
+        var atLimit = AllOfCondition<int>.Create(Enumerable.Range(0, 63).Select(_ => True())).RequireValue();
+        var overLimit = AllOfCondition<int>.Create(Enumerable.Range(0, 64).Select(_ => True())).RequireValue();
 
-        Assert.That(() => Set([new Rule<int>("r1", atLimit)]), Throws.Nothing);
-        Assert.That(() => Set([new Rule<int>("r1", overLimit)]), Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(TrySet([Rule<int>.Create("r1", atLimit).RequireValue()]).Error, Is.Null);
+        Assert.That(TrySet([Rule<int>.Create("r1", overLimit).RequireValue()]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -212,13 +213,12 @@ public class RuleSetTests
         var shared = True();
         for (var level = 0; level < 20; level++)
         {
-            shared = Conditions.AllOf(shared, shared);
+            shared = Conditions.AllOf(shared, shared).RequireValue();
         }
 
         var started = DateTime.UtcNow;
 
-        Assert.That(() => new RuleSet<int>([new Rule<int>("r1", shared)], null, new RuleLimits(MaxDepth: 64)),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(RuleSet<int>.Create([Rule<int>.Create("r1", shared).RequireValue()], null, new RuleLimits(MaxDepth: 64)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
         Assert.That(DateTime.UtcNow - started, Is.LessThan(TimeSpan.FromSeconds(5)));
     }
 
@@ -228,8 +228,8 @@ public class RuleSetTests
         // Podrazumevano 24 pravila: ostaje mesta za korake kapija u tragu (najviše 32 koraka).
         var rules = Enumerable.Range(0, 25).Select(i => Rule($"r{i}", Tri.True)).ToArray();
 
-        Assert.That(() => Set(rules), Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => Set(rules.Take(24).ToArray()), Throws.Nothing);
+        Assert.That(TrySet(rules).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(TrySet(rules.Take(24).ToArray()).Error, Is.Null);
     }
 
     [Test]
@@ -237,29 +237,25 @@ public class RuleSetTests
     {
         var rules = Enumerable.Range(0, 33).Select(i => Rule($"r{i}", Tri.True)).ToArray();
 
-        Assert.That(() => new RuleSet<int>(rules, null, new RuleLimits(MaxRules: 33)),
-            Throws.InstanceOf<AccessConfigurationException>());
-        Assert.That(() => new RuleSet<int>(rules.Take(32).ToArray(), null, new RuleLimits(MaxRules: 32)),
-            Throws.Nothing);
+        Assert.That(RuleSet<int>.Create(rules, null, new RuleLimits(MaxRules: 33)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(RuleSet<int>.Create(rules.Take(32).ToArray(), null, new RuleLimits(MaxRules: 32)).Error, Is.Null);
     }
 
     [Test]
     public void ACC08_ConditionLyingAboutChildren_RejectedNotCrashing() =>
-        Assert.That(() => Set([new Rule<int>("r1", new NullChildrenCondition())]),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(TrySet([Rule<int>.Create("r1", new NullChildrenCondition()).RequireValue()]).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     [TestCase(0, 8, 64)]
     [TestCase(24, 0, 64)]
     [TestCase(24, 8, -1)]
     public void ACC08_NonPositiveLimits_Rejected(int rules, int depth, int nodes) =>
-        Assert.That(() => new RuleSet<int>([Rule("r1", Tri.True)], null, new RuleLimits(rules, depth, nodes)),
-            Throws.InstanceOf<AccessConfigurationException>());
+        Assert.That(RuleSet<int>.Create([Rule("r1", Tri.True)], null, new RuleLimits(rules, depth, nodes)).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
 
     [Test]
     public void ACC08_CallerCannotMutateRulesAfterConstruction()
     {
         var requirements = new[] { Rule("r1", Tri.True) };
-        var set = new RuleSet<int>(requirements);
+        var set = RuleSet<int>.Create(requirements).RequireValue();
 
         requirements[0] = Rule("r1", Tri.False);
 

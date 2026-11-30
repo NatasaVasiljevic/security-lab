@@ -1,65 +1,56 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using ResourceTypeRules = Platform.Access.Domain.ValueObjects.ResourceType;
 
 namespace Platform.Access.Infrastructure.Resources;
-
 
 public sealed class InMemoryResourceAttributeResolver : IResourceAttributeResolver
 {
     private readonly ConcurrentDictionary<string, ResourceDescriptor> descriptors =
         new(StringComparer.Ordinal);
 
-    public InMemoryResourceAttributeResolver(string resourceType)
-    {
-        if (string.IsNullOrWhiteSpace(resourceType))
-        {
-            throw new ArgumentException("Resource type must not be empty.", nameof(resourceType));
-        }
+    private InMemoryResourceAttributeResolver(string resourceType) => ResourceType = resourceType;
 
-        ResourceType = resourceType;
-    }
+    public static AccessResult<InMemoryResourceAttributeResolver> Create(string? resourceType) =>
+        resourceType is not null && ResourceTypeRules.IsValid(resourceType)
+            ? AccessResult<InMemoryResourceAttributeResolver>.Success(new InMemoryResourceAttributeResolver(resourceType))
+            : AccessResult<InMemoryResourceAttributeResolver>.Failure(AccessErrorCode.InvalidConfiguration,
+                "A valid resolver resource type is required.");
 
     public string ResourceType { get; }
 
-    public void Set(ResourceDescriptor descriptor)
+    public AccessResult Set(ResourceDescriptor? descriptor)
     {
-        ArgumentNullException.ThrowIfNull(descriptor);
-        ArgumentNullException.ThrowIfNull(descriptor.Attributes);
-
-        if (!string.Equals(descriptor.Type, ResourceType, StringComparison.Ordinal))
+        if (descriptor is null || descriptor.Attributes is null || string.IsNullOrEmpty(descriptor.Id) ||
+            !string.Equals(descriptor.Type, ResourceType, StringComparison.Ordinal))
         {
-            throw new ArgumentException(
-                $"Descriptor type '{descriptor.Type}' does not match resolver type '{ResourceType}'.",
-                nameof(descriptor));
+            return AccessResult.Failure(AccessErrorCode.InvalidInput,
+                "The resource descriptor requires a matching type, a non-empty ID and attributes.");
         }
 
-        if (string.IsNullOrEmpty(descriptor.Id))
-        {
-            throw new ArgumentException("Descriptor ID must not be empty.", nameof(descriptor));
-        }
-
-        
         descriptors[descriptor.Id] = descriptor with
         {
             Attributes = descriptor.Attributes.ToFrozenDictionary(StringComparer.Ordinal)
         };
+        return AccessResult.Success;
     }
 
-    public ValueTask<ResourceDescriptor?> ResolveAsync(
-        ResourceRef resource,
-        CancellationToken cancellationToken)
+    public ValueTask<ResourceDescriptor?> ResolveAsync(ResourceRef resource, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
+        }
 
-        if (!string.Equals(resource.Type, ResourceType, StringComparison.Ordinal) || resource.Id is null)
+        if (resource is null || !string.Equals(resource.Type, ResourceType, StringComparison.Ordinal) ||
+            string.IsNullOrEmpty(resource.Id))
         {
             return ValueTask.FromResult<ResourceDescriptor?>(null);
         }
 
-        return ValueTask.FromResult<ResourceDescriptor?>(
-            descriptors.TryGetValue(resource.Id, out var descriptor) ? descriptor : null);
+        return ValueTask.FromResult(descriptors.TryGetValue(resource.Id, out var descriptor) ? descriptor : null);
     }
 }

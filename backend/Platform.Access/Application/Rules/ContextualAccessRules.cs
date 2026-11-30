@@ -1,8 +1,10 @@
 using System.Collections.Frozen;
-using Platform.Access.Application.Rules;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
-namespace Platform.Access.Domain.Constants;
+namespace Platform.Access.Application.Rules;
 
 public static class ContextualAccessRules
 {
@@ -15,38 +17,37 @@ public static class ContextualAccessRules
             AccessActions.AttemptReview.Id
         }.ToFrozenSet(StringComparer.Ordinal);
 
-    public static IReadOnlyDictionary<string, RuleSet<EvaluationSnapshot>> Create()
+    public static AccessResult<IReadOnlyDictionary<string, RuleSet<EvaluationSnapshot>>> Create()
     {
-        return new Dictionary<string, RuleSet<EvaluationSnapshot>>(
-            StringComparer.Ordinal)
+        var definitions = new Dictionary<string, AccessResult<RuleSet<EvaluationSnapshot>>>(StringComparer.Ordinal)
         {
             // attempt.create:
             // Aktivna dodela, rok nije istekao, ima preostalih pokušaja.
-            [AccessActions.AttemptCreate.Id] = new RuleSet<EvaluationSnapshot>(
+            [AccessActions.AttemptCreate.Id] = CreateSet(
                 [
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.create.assignment-active",
                         SnapshotConditions.StatusIn(
                             ResourceAttributeKeys.AssignmentStatuses.Active)),
 
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.create.available",
                         SnapshotConditions.AttrEquals(
                             ResourceAttributeKeys.Availability,
                             ResourceAttributeKeys.AssignmentAvailabilities.Available)),
 
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.create.deadline",
                         SnapshotConditions.NowAtOrBefore(ResourceAttributeKeys.DueAtUtc)),
 
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.create.attempts-remaining",
                         SnapshotConditions.LessThan(
                             ResourceAttributeKeys.AttemptsUsed,
                             ResourceAttributeKeys.MaxAttempts))
                 ],
                 [
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.create.course-not-archived",
                         SnapshotConditions.AttrEquals(
                             ResourceAttributeKeys.CourseStatus,
@@ -55,30 +56,61 @@ public static class ContextualAccessRules
 
             // attempt.submit:
             // Vlasništvo proverava G7, status proverava G8.
-            [AccessActions.AttemptSubmit.Id] = new RuleSet<EvaluationSnapshot>(
+            [AccessActions.AttemptSubmit.Id] = CreateSet(
                 [
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.submit.in-progress",
                         SnapshotConditions.StatusIn("InProgress"))
                 ]),
 
             // attempt.read.course:
             // Uloga i delegacija proveravaju se kroz G6/G7.
-            [AccessActions.AttemptReadCourse.Id] = new RuleSet<EvaluationSnapshot>(
+            [AccessActions.AttemptReadCourse.Id] = CreateSet(
                 [
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.read-course.awaiting-manual-review",
                         SnapshotConditions.StatusIn("AwaitingManualReview"))
                 ]),
 
             // attempt.review:
             // Uloga i delegacija proveravaju se kroz G6/G7.
-            [AccessActions.AttemptReview.Id] = new RuleSet<EvaluationSnapshot>(
+            [AccessActions.AttemptReview.Id] = CreateSet(
                 [
-                    new Rule<EvaluationSnapshot>(
+                    CreateRule(
                         "rule.attempt.review.awaiting-manual-review",
                         SnapshotConditions.StatusIn("AwaitingManualReview"))
                 ])
         };
+
+        var rules = new Dictionary<string, RuleSet<EvaluationSnapshot>>(StringComparer.Ordinal);
+        foreach (var (action, definition) in definitions)
+        {
+            if (definition.Error is { } error)
+            {
+                return AccessResult<IReadOnlyDictionary<string, RuleSet<EvaluationSnapshot>>>.Failure(error);
+            }
+
+            rules.Add(action, definition.Value!);
+        }
+
+        return AccessResult<IReadOnlyDictionary<string, RuleSet<EvaluationSnapshot>>>.Success(
+            rules.ToFrozenDictionary(StringComparer.Ordinal));
+    }
+
+    private static AccessResult<Rule<EvaluationSnapshot>> CreateRule(
+        string id, AccessResult<ICondition<EvaluationSnapshot>> condition) =>
+        condition.Error is { } error
+            ? AccessResult<Rule<EvaluationSnapshot>>.Failure(error)
+            : Rule<EvaluationSnapshot>.Create(id, condition.Value);
+
+    private static AccessResult<RuleSet<EvaluationSnapshot>> CreateSet(
+        IReadOnlyList<AccessResult<Rule<EvaluationSnapshot>>> requirements,
+        IReadOnlyList<AccessResult<Rule<EvaluationSnapshot>>>? prohibitions = null)
+    {
+        var error = requirements.Concat(prohibitions ?? []).Select(rule => rule.Error).FirstOrDefault(error => error is not null);
+        return error is not null
+            ? AccessResult<RuleSet<EvaluationSnapshot>>.Failure(error)
+            : RuleSet<EvaluationSnapshot>.Create(requirements.Select(rule => rule.Value!),
+                prohibitions?.Select(rule => rule.Value!));
     }
 }

@@ -11,7 +11,7 @@ namespace Platform.Access.Tests.Rules;
 public class RuleEvaluationMappingTests
 {
     private static RuleEvaluation Evaluate(Rule<int>[] requirements, params Rule<int>[] prohibitions) =>
-        new RuleSet<int>(requirements, prohibitions).Evaluate(0);
+        RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0);
 
     [Test]
     public void ACC08_Permit_MapsToPermitWithoutReason()

@@ -1,4 +1,5 @@
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
 namespace Platform.Access.Application.Rules;
@@ -23,23 +24,27 @@ public static class ContextualRuleIds
             "relation.allowed"
         };
 
-    public static void Validate(RuleSet<EvaluationSnapshot> rules)
+    public static AccessResult Validate(RuleSet<EvaluationSnapshot>? rules)
     {
-        ArgumentNullException.ThrowIfNull(rules);
+        if (rules is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration, "Contextual rules are required.");
+        }
 
         foreach (var rule in rules.Requirements.Concat(rules.Prohibitions))
         {
             if (!rule.Id.StartsWith(RequiredPrefix, StringComparison.Ordinal))
             {
-                throw new AccessConfigurationException(
+                return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
                     $"Contextual rule ID '{rule.Id}' must start with '{RequiredPrefix}'.");
             }
 
             if (GuardIds.Contains(rule.Id))
             {
-                throw new AccessConfigurationException(
+                return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
                     $"Contextual rule ID '{rule.Id}' conflicts with a G7 guard ID.");
             }
         }
+        return AccessResult.Success;
     }
 }

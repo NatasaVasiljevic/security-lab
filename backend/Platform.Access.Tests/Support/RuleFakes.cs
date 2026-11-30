@@ -26,5 +26,5 @@ public static class RuleTestData
 
     public static ICondition<int> Of(Tri value) => new ConstCondition(value);
 
-    public static Rule<int> Rule(string id, Tri value) => new(id, Of(value));
+    public static Rule<int> Rule(string id, Tri value) => Rule<int>.Create(id, Of(value)).RequireValue();
 }

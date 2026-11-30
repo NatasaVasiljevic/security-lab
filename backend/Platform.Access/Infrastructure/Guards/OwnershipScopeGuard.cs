@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -10,12 +9,12 @@ public sealed class OwnershipScopeGuard
     private static readonly IReadOnlySet<AccessRelation> NoRelations =
         new HashSet<AccessRelation>();
 
-    private static readonly Regex TraceIdPattern =
-        new(@"^[a-z0-9._:-]{1,64}\z", RegexOptions.CultureInvariant);
-
     public PolicyResult Evaluate(EvaluationSnapshot snapshot, string action)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot?.Subject is null)
+        {
+            return Deny(AccessDenialReason.PolicyError, []);
+        }
 
         if (snapshot.Resource is null)
             return Deny(AccessDenialReason.MissingAttribute,
@@ -138,10 +137,6 @@ public sealed class OwnershipScopeGuard
     private static PolicyResult Deny(AccessDenialReason reason, IReadOnlyList<TraceStep> steps) =>
         new(PolicyOutcome.Deny, reason, new DecisionTrace(steps));
 
-    private static TraceStep Step(string id, TraceResult result)
-    {
-        if (!TraceIdPattern.IsMatch(id))
-            throw new InvalidOperationException("Invalid decision trace step identifier.");
-        return new TraceStep(id, result);
-    }
+    // All guard step IDs are fixed literals.
+    private static TraceStep Step(string id, TraceResult result) => new(id, result);
 }

@@ -19,8 +19,8 @@ public sealed class InMemoryResourceAttributeResolverTests
     [Test]
     public async Task ACC08_KnownResource_ReturnsDescriptor()
     {
-        var resolver = new InMemoryResourceAttributeResolver("attempt");
-        resolver.Set(Descriptor("attempt", "a-1", status: "InProgress"));
+        var resolver = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        Assert.That(resolver.Set(Descriptor("attempt", "a-1", status: "InProgress")).Error, Is.Null);
 
         var descriptor = await resolver.ResolveAsync(new ResourceRef("attempt", "a-1"), CancellationToken.None);
 
@@ -37,7 +37,7 @@ public sealed class InMemoryResourceAttributeResolverTests
     [Test]
     public async Task ACC08_UnknownResource_ReturnsNull()
     {
-        var resolver = new InMemoryResourceAttributeResolver("attempt");
+        var resolver = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
 
         var descriptor = await resolver.ResolveAsync(new ResourceRef("attempt", "nema-ga"), CancellationToken.None);
 
@@ -47,8 +47,8 @@ public sealed class InMemoryResourceAttributeResolverTests
     [Test]
     public async Task ACC08_ResourceOfAnotherType_ReturnsNull()
     {
-        var resolver = new InMemoryResourceAttributeResolver("attempt");
-        resolver.Set(Descriptor("attempt", "same-id"));
+        var resolver = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        Assert.That(resolver.Set(Descriptor("attempt", "same-id")).Error, Is.Null);
 
         var descriptor = await resolver.ResolveAsync(new ResourceRef("laboratory", "same-id"), CancellationToken.None);
 
@@ -58,16 +58,16 @@ public sealed class InMemoryResourceAttributeResolverTests
     [Test]
     public void ACC08_DescriptorOfAnotherType_IsRejected()
     {
-        var resolver = new InMemoryResourceAttributeResolver("attempt");
+        var resolver = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
 
-        Assert.Throws<ArgumentException>(() => resolver.Set(Descriptor("laboratory", "lab-1")));
+        Assert.That(resolver.Set(Descriptor("laboratory", "lab-1")).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidInput));
     }
 
     [TestCase("")]
     [TestCase("   ")]
     public void ACC08_EmptyResourceType_IsRejected(string resourceType)
     {
-        Assert.Throws<ArgumentException>(() => new InMemoryResourceAttributeResolver(resourceType));
+        Assert.That(InMemoryResourceAttributeResolver.Create(resourceType).Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
     }
 
     [Test]
@@ -77,8 +77,8 @@ public sealed class InMemoryResourceAttributeResolverTests
         {
             ["MaxAttempts"] = AttributeValue.Of(3)
         };
-        var resolver = new InMemoryResourceAttributeResolver("assignment");
-        resolver.Set(new ResourceDescriptor("assignment", "as-1", Course, null, "Active", source));
+        var resolver = InMemoryResourceAttributeResolver.Create("assignment").RequireValue();
+        Assert.That(resolver.Set(new ResourceDescriptor("assignment", "as-1", Course, null, "Active", source)).Error, Is.Null);
 
         source["MaxAttempts"] = AttributeValue.Of(99);
         source["Injected"] = AttributeValue.Of("x");
@@ -94,12 +94,11 @@ public sealed class InMemoryResourceAttributeResolverTests
     [Test]
     public void ACC08_CancelledToken_StopsResolving()
     {
-        var resolver = new InMemoryResourceAttributeResolver("attempt");
+        var resolver = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        Assert.ThrowsAsync<OperationCanceledException>(async () =>
-            await resolver.ResolveAsync(new ResourceRef("attempt", "a-1"), cancellation.Token));
+        Assert.That(resolver.ResolveAsync(new ResourceRef("attempt", "a-1"), cancellation.Token).IsCanceled, Is.True);
     }
 
     private static ResourceDescriptor Descriptor(string type, string id, string? status = null) =>
@@ -119,10 +118,10 @@ public sealed class DevelopmentSeedGuardTests
     {
         var membershipReader = new InMemoryMembershipReader();
         legacy = new InMemoryResourceDescriptorResolver();
-        AccessDevelopmentSeed.Populate(membershipReader, legacy);
+        Assert.That(AccessDevelopmentSeed.Populate(membershipReader, legacy).Error, Is.Null);
 
         memberships = membershipReader;
-        resolvers = AccessDevelopmentSeed.CreateAttributeResolvers();
+        resolvers = AccessDevelopmentSeed.CreateAttributeResolvers().RequireValue();
     }
 
     [Test]

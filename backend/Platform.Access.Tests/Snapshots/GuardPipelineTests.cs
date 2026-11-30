@@ -33,7 +33,11 @@ public sealed class GuardPipelineTests
             AccessRequest request,
             CancellationToken cancellationToken)
         {
-            var snapshot = await loader.LoadAsync(request, cancellationToken);
+            var loaded = await loader.LoadAsync(request, cancellationToken);
+            if (loaded.Error is not null || loaded.Value is not { } snapshot)
+            {
+                return new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.PolicyError, new DecisionTrace([]));
+            }
             return new OwnershipScopeGuard().Evaluate(snapshot, request.Action);
         }
     }
@@ -79,7 +83,7 @@ public sealed class GuardPipelineTests
                     "InProgress",
                     new Dictionary<string, AttributeValue>())
                 : null));
-        var loader = new EvaluationSnapshotLoader(reader, [resolver], new FakeGrantReader(), clock);
+        var loader = EvaluationSnapshotLoader.Create(reader, [resolver], new FakeGrantReader(), clock).RequireValue();
         var fixture = new EngineFixture()
             .WithPolicy(Action, new LoaderGuardPolicy(loader));
 

@@ -36,7 +36,7 @@ public class RulePropertyTests
             var requirements = RandomRules(random, "r", 5, 1);
             var prohibitions = RandomRules(random, "p", 4, 0);
 
-            var result = new RuleSet<int>(requirements, prohibitions).Evaluate(0);
+            var result = RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0);
 
             Assert.That(result.IsPermit, Is.EqualTo(ExpectedPermit(requirements, prohibitions)), $"iteration {i}");
         }
@@ -52,10 +52,10 @@ public class RulePropertyTests
             var requirements = RandomRules(random, "r", 5, 1);
             var prohibitions = RandomRules(random, "p", 4, 0);
 
-            var baseline = new RuleSet<int>(requirements, prohibitions).Evaluate(0);
-            var shuffled = new RuleSet<int>(
+            var baseline = RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0);
+            var shuffled = RuleSet<int>.Create(
                 requirements.OrderBy(_ => random.Next()).ToArray(),
-                prohibitions.OrderBy(_ => random.Next()).ToArray()).Evaluate(0);
+                prohibitions.OrderBy(_ => random.Next()).ToArray()).RequireValue().Evaluate(0);
 
             Assert.That(shuffled, Is.EqualTo(baseline), $"iteration {i}");
         }
@@ -70,12 +70,12 @@ public class RulePropertyTests
         {
             var requirements = RandomRules(random, "r", 4, 1);
             var prohibitions = RandomRules(random, "p", 3, 0);
-            var before = new RuleSet<int>(requirements, prohibitions).Evaluate(0);
+            var before = RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0);
 
             var extraRequirement = Rule("r-extra", RandomTri(random));
             var extraProhibition = Rule("p-extra", RandomTri(random));
-            var withRequirement = new RuleSet<int>(requirements.Append(extraRequirement), prohibitions).Evaluate(0);
-            var withProhibition = new RuleSet<int>(requirements, prohibitions.Append(extraProhibition)).Evaluate(0);
+            var withRequirement = RuleSet<int>.Create(requirements.Append(extraRequirement), prohibitions).RequireValue().Evaluate(0);
+            var withProhibition = RuleSet<int>.Create(requirements, prohibitions.Append(extraProhibition)).RequireValue().Evaluate(0);
 
             if (!before.IsPermit)
             {
@@ -95,7 +95,7 @@ public class RulePropertyTests
             var requirements = RandomRules(random, "r", 5, 1);
             var prohibitions = RandomRules(random, "p", 3, 0).Append(Rule("p-hit", Tri.True)).ToArray();
 
-            var result = new RuleSet<int>(requirements, prohibitions).Evaluate(0);
+            var result = RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0);
 
             Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny), $"iteration {i}");
             Assert.That(result.Failure, Is.EqualTo(RuleFailure.ProhibitionTriggered));
@@ -112,7 +112,7 @@ public class RulePropertyTests
             var requirements = RandomRules(random, "r", 4, 1).Append(Rule("r-unknown", Tri.Unknown)).ToArray();
             var prohibitions = RandomRules(random, "p", 3, 0);
 
-            Assert.That(new RuleSet<int>(requirements, prohibitions).Evaluate(0).IsPermit, Is.False);
+            Assert.That(RuleSet<int>.Create(requirements, prohibitions).RequireValue().Evaluate(0).IsPermit, Is.False);
         }
     }
 
@@ -143,9 +143,9 @@ public class RulePropertyTests
     private static ICondition<int> Build(Spec spec) => spec switch
     {
         Leaf leaf => Of(leaf.Value),
-        NotSpec not => Conditions.Not(Build(not.Inner)),
-        AllSpec all => new AllOfCondition<int>(all.Items.Select(Build)),
-        AnySpec any => new AnyOfCondition<int>(any.Items.Select(Build)),
+        NotSpec not => Conditions.Not(Build(not.Inner)).RequireValue(),
+        AllSpec all => AllOfCondition<int>.Create(all.Items.Select(Build)).RequireValue(),
+        AnySpec any => AnyOfCondition<int>.Create(any.Items.Select(Build)).RequireValue(),
         _ => throw new InvalidOperationException()
     };
 

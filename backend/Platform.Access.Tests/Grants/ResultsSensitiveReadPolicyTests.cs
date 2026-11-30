@@ -253,7 +253,7 @@ public sealed class ResultsSensitiveReadPolicyTests
     [Test]
     public async Task Engine_DeniesWithPolicyErrorWhenSnapshotLoadingFails()
     {
-        var policy = new ResultsSensitiveReadPolicy(new ThrowingSnapshotLoader(), new ElevatedGrantValidator());
+        var policy = new ResultsSensitiveReadPolicy(new FailedSnapshotLoader(), new ElevatedGrantValidator());
         var fixture = new EngineFixture().WithPolicy(Action, policy);
 
         var decision = await fixture.Engine().DecideAsync(Request());
@@ -264,13 +264,13 @@ public sealed class ResultsSensitiveReadPolicyTests
 
     private sealed class FixedSnapshotLoader(EvaluationSnapshot snapshot) : IEvaluationSnapshotLoader
     {
-        public ValueTask<EvaluationSnapshot> LoadAsync(AccessRequest request, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(snapshot);
+        public ValueTask<AccessResult<EvaluationSnapshot>> LoadAsync(AccessRequest request, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(AccessResult<EvaluationSnapshot>.Success(snapshot));
     }
 
-    private sealed class ThrowingSnapshotLoader : IEvaluationSnapshotLoader
+    private sealed class FailedSnapshotLoader : IEvaluationSnapshotLoader
     {
-        public ValueTask<EvaluationSnapshot> LoadAsync(AccessRequest request, CancellationToken cancellationToken) =>
-            throw new IOException("snapshot source down");
+        public ValueTask<AccessResult<EvaluationSnapshot>> LoadAsync(AccessRequest request, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(AccessResult<EvaluationSnapshot>.Failure(AccessErrorCode.DependencyFailure, "Snapshot source down."));
     }
 }

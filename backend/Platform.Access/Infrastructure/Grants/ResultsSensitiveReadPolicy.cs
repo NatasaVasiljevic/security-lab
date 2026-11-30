@@ -31,7 +31,10 @@ public sealed class ResultsSensitiveReadPolicy(
         AccessRequest request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        if (request is null || snapshotLoader is null || grantValidator is null || cancellationToken.IsCancellationRequested)
+        {
+            return new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.PolicyError, new DecisionTrace([]));
+        }
 
         var steps = new List<TraceStep>();
 
@@ -42,7 +45,11 @@ public sealed class ResultsSensitiveReadPolicy(
 
         steps.Add(new TraceStep(ActionMatch, TraceResult.Passed));
 
-        var snapshot = await snapshotLoader.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+        var loaded = await snapshotLoader.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+        if (loaded.Error is not null || loaded.Value is not { } snapshot)
+        {
+            return new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.PolicyError, new DecisionTrace(steps.AsReadOnly()));
+        }
 
         if (snapshot.Resource?.CourseId is not { } courseId || courseId == Guid.Empty)
         {

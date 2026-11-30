@@ -1,4 +1,4 @@
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
@@ -9,48 +9,75 @@ public sealed class RuleSet<TContext>
     private readonly Rule<TContext>[] requirements;
     private readonly Rule<TContext>[] prohibitions;
 
-    public RuleSet(
-        IEnumerable<Rule<TContext>> requirements,
+    private RuleSet(Rule<TContext>[] requirements, Rule<TContext>[] prohibitions)
+    {
+        this.requirements = requirements;
+        this.prohibitions = prohibitions;
+        Requirements = Array.AsReadOnly(requirements);
+        Prohibitions = Array.AsReadOnly(prohibitions);
+    }
+
+    public static AccessResult<RuleSet<TContext>> Create(
+        IEnumerable<Rule<TContext>>? requirements,
         IEnumerable<Rule<TContext>>? prohibitions = null,
         RuleLimits? limits = null)
     {
-        ArgumentNullException.ThrowIfNull(requirements);
-
         limits ??= RuleLimits.Default;
-        limits.Validate();
-
-        this.requirements = CopyRules(requirements);
-        this.prohibitions = prohibitions is null ? [] : CopyRules(prohibitions);
-
-        if (this.requirements.Length == 0)
+        if (limits.Validate().Error is { } limitError)
         {
-            throw new AccessConfigurationException(
-                "A rule set must contain at least one requirement; a set without requirements would permit everything.");
+            return AccessResult<RuleSet<TContext>>.Failure(limitError);
         }
 
-        if (this.requirements.Length + this.prohibitions.Length > limits.MaxRules)
+        if (requirements is null)
         {
-            throw new AccessConfigurationException($"A rule set may contain at most {limits.MaxRules} rules.");
+            return Invalid("A rule set requires at least one requirement.");
+        }
+
+        // Read at most the configured ceiling plus one, including for lazy enumerables.
+        var required = requirements.Take(limits.MaxRules + 1).ToArray();
+        if (required.Length == 0)
+        {
+            return Invalid("A rule set must contain at least one requirement.");
+        }
+
+        var remaining = limits.MaxRules - required.Length;
+        if (remaining < 0)
+        {
+            return Invalid($"A rule set may contain at most {limits.MaxRules} rules.");
+        }
+
+        var forbidden = prohibitions?.Take(remaining + 1).ToArray() ?? [];
+        if (forbidden.Length > remaining)
+        {
+            return Invalid($"A rule set may contain at most {limits.MaxRules} rules.");
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rule in this.requirements.Concat(this.prohibitions))
+        var nodes = 0;
+        foreach (var rule in required.Concat(forbidden))
         {
+            if (rule is null)
+            {
+                return Invalid("A rule set must not contain a null rule.");
+            }
+
             if (!ids.Add(rule.Id))
             {
-                throw new AccessConfigurationException($"Rule id '{rule.Id}' is used more than once.");
+                return Invalid($"Rule id '{rule.Id}' is used more than once.");
+            }
+
+            var error = Measure(rule.Condition, depth: 1, ref nodes, limits);
+            if (error is not null)
+            {
+                return Invalid(error);
             }
         }
 
-        var nodes = 0;
-        foreach (var rule in this.requirements.Concat(this.prohibitions))
-        {
-            Measure(rule.Condition, depth: 1, ref nodes, limits);
-        }
-
-        Requirements = Array.AsReadOnly(this.requirements);
-        Prohibitions = Array.AsReadOnly(this.prohibitions);
+        return AccessResult<RuleSet<TContext>>.Success(new RuleSet<TContext>(required, forbidden));
     }
+
+    private static AccessResult<RuleSet<TContext>> Invalid(string message) =>
+        AccessResult<RuleSet<TContext>>.Failure(AccessErrorCode.InvalidConfiguration, message);
 
     public IReadOnlyList<Rule<TContext>> Requirements { get; }
 
@@ -58,7 +85,10 @@ public sealed class RuleSet<TContext>
 
     public RuleEvaluation Evaluate(TContext context)
     {
-        ArgumentNullException.ThrowIfNull(context);
+        if (context is null)
+        {
+            return new RuleEvaluation(PolicyOutcome.Deny, RuleFailure.InvalidInput, null, []);
+        }
 
         string? triggered = null;
         string? unmet = null;
@@ -122,41 +152,38 @@ public sealed class RuleSet<TContext>
         return new RuleEvaluation(PolicyOutcome.Permit, RuleFailure.None, null, trace);
     }
 
-    private static Rule<TContext>[] CopyRules(IEnumerable<Rule<TContext>> rules)
-    {
-        var copy = rules.ToArray();
-        if (copy.Any(rule => rule is null))
-        {
-            throw new AccessConfigurationException("A rule set must not contain a null rule.");
-        }
-
-        return copy;
-    }
-
-   private static void Measure(ICondition<TContext> condition, int depth, ref int nodes, RuleLimits limits)
+    private static string? Measure(ICondition<TContext>? condition, int depth, ref int nodes, RuleLimits limits)
     {
         if (condition is null)
         {
-            throw new AccessConfigurationException("A rule condition must not contain a null condition.");
+            return "A rule condition must not contain a null condition.";
         }
 
         if (depth > limits.MaxDepth)
         {
-            throw new AccessConfigurationException($"A rule condition may be at most {limits.MaxDepth} levels deep.");
+            return $"A rule condition may be at most {limits.MaxDepth} levels deep.";
         }
 
         if (++nodes > limits.MaxNodes)
         {
-            throw new AccessConfigurationException($"A rule set may contain at most {limits.MaxNodes} condition nodes.");
+            return $"A rule set may contain at most {limits.MaxNodes} condition nodes.";
         }
 
-        var children = condition.Children
-            ?? throw new AccessConfigurationException("A condition must expose its children (null is not allowed).");
+        if (condition.Children is not { } children)
+        {
+            return "A condition must expose its children (null is not allowed).";
+        }
 
         foreach (var child in children)
         {
-            Measure(child, depth + 1, ref nodes, limits);
+            var error = Measure(child, depth + 1, ref nodes, limits);
+            if (error is not null)
+            {
+                return error;
+            }
         }
+
+        return null;
     }
 
     private static string Smallest(string? current, string candidate) =>

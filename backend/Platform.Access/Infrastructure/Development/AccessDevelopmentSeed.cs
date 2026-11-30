@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -42,61 +43,91 @@ public static class AccessDevelopmentSeed
     public static IReadOnlyList<ResourceRef> AllResources =>
         CreateDescriptors().Select(descriptor => new ResourceRef(descriptor.Type, descriptor.Id)).ToList();
 
-    public static void Populate(InMemoryMembershipReader memberships, InMemoryResourceDescriptorResolver resources)
+    public static AccessResult Populate(InMemoryMembershipReader memberships, InMemoryResourceDescriptorResolver resources)
     {
-        ArgumentNullException.ThrowIfNull(memberships);
-        ArgumentNullException.ThrowIfNull(resources);
+        if (memberships is null || resources is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidInput, "Development seed requires both stores.");
+        }
 
-        memberships.Set(Member(TeacherA, CourseA, CourseRole.Teacher));
-        memberships.Set(Member(StudentA, CourseA, CourseRole.Student));
-        memberships.Set(Member(FormerStudentA, CourseA, CourseRole.Student, MembershipStatus.Left));
-        memberships.Set(new CourseMembership(
-            AssistantA,
-            CourseA,
-            CourseRole.Assistant,
-            MembershipStatus.Active,
-            new HashSet<string>(StringComparer.Ordinal)
+        var descriptors = CreateDescriptors();
+        if (descriptors.Any(descriptor => descriptor.CourseId is null || descriptor.CourseId == Guid.Empty ||
+            descriptor.OwnerId == Guid.Empty))
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
+                "A development resource is missing a valid course or owner.");
+        }
+
+        var members = new[]
+        {
+            Member(TeacherA, CourseA, CourseRole.Teacher),
+            Member(StudentA, CourseA, CourseRole.Student),
+            Member(FormerStudentA, CourseA, CourseRole.Student, MembershipStatus.Left),
+            new CourseMembership(AssistantA, CourseA, CourseRole.Assistant, MembershipStatus.Active,
+                new HashSet<string>(StringComparer.Ordinal)
+                {
+                    AccessActions.LabRead.Id,
+                    AccessActions.AttemptReadCourse.Id,
+                    AccessActions.AttemptReview.Id
+                }),
+            Member(StudentB, CourseB, CourseRole.Student),
+            Member(TeacherB, CourseB, CourseRole.Teacher)
+        };
+        foreach (var member in members)
+        {
+            var result = memberships.Set(member);
+            if (result.Error is not null)
             {
-                AccessActions.LabRead.Id,
-                AccessActions.AttemptReadCourse.Id,
-                AccessActions.AttemptReview.Id
-            }));
+                return result;
+            }
+        }
 
-        memberships.Set(Member(StudentB, CourseB, CourseRole.Student));
-        memberships.Set(Member(TeacherB, CourseB, CourseRole.Teacher));
-
-        foreach (var descriptor in CreateDescriptors())
+        foreach (var descriptor in descriptors)
         {
             var resource = new ResourceRef(descriptor.Type, descriptor.Id);
-
-            resources.SetCourse(
-                resource,
-                descriptor.CourseId ?? throw new InvalidOperationException(
-                    $"Seed resource {descriptor.Type}:{descriptor.Id} has no course."));
+            var course = resources.SetCourse(resource, descriptor.CourseId.GetValueOrDefault());
+            if (course.Error is not null)
+            {
+                return course;
+            }
 
             if (descriptor.OwnerId is { } ownerId)
             {
-                resources.SetOwner(resource, ownerId);
+                var owner = resources.SetOwner(resource, ownerId);
+                if (owner.Error is not null)
+                {
+                    return owner;
+                }
             }
         }
+
+        return AccessResult.Success;
     }
 
-    public static IReadOnlyList<InMemoryResourceAttributeResolver> CreateAttributeResolvers()
+    public static AccessResult<IReadOnlyList<InMemoryResourceAttributeResolver>> CreateAttributeResolvers()
     {
         var resolvers = new List<InMemoryResourceAttributeResolver>();
-
         foreach (var group in CreateDescriptors().GroupBy(descriptor => descriptor.Type, StringComparer.Ordinal))
         {
-            var resolver = new InMemoryResourceAttributeResolver(group.Key);
+            var created = InMemoryResourceAttributeResolver.Create(group.Key);
+            if (created.Error is { } error)
+            {
+                return AccessResult<IReadOnlyList<InMemoryResourceAttributeResolver>>.Failure(error);
+            }
+
+            var resolver = created.Value!;
             foreach (var descriptor in group)
             {
-                resolver.Set(descriptor);
+                if (resolver.Set(descriptor).Error is { } setError)
+                {
+                    return AccessResult<IReadOnlyList<InMemoryResourceAttributeResolver>>.Failure(setError);
+                }
             }
 
             resolvers.Add(resolver);
         }
 
-        return resolvers;
+        return AccessResult<IReadOnlyList<InMemoryResourceAttributeResolver>>.Success(resolvers.AsReadOnly());
     }
 
     public static IReadOnlyList<ResourceDescriptor> CreateDescriptors() =>

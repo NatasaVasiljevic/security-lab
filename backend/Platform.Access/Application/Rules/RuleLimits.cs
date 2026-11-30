@@ -1,4 +1,5 @@
-using Platform.Access.Application.Services;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Enums;
 
 namespace Platform.Access.Application.Rules;
 
@@ -10,11 +11,9 @@ public sealed record RuleLimits(int MaxRules = RuleLimits.DefaultMaxRules, int M
 
     public static RuleLimits Default { get; } = new();
 
-    public void Validate()
-    {
-        if (MaxRules < 1 || MaxRules > HardMaxRules || MaxDepth < 1 || MaxNodes < 1)
-        {
-            throw new AccessConfigurationException($"Rule limits must be positive and MaxRules at most {HardMaxRules}.");
-        }
-    }
+    public AccessResult Validate() =>
+        MaxRules is < 1 or > HardMaxRules || MaxDepth < 1 || MaxNodes < 1
+            ? AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
+                $"Rule limits must be positive and MaxRules at most {HardMaxRules}.")
+            : AccessResult.Success;
 }
