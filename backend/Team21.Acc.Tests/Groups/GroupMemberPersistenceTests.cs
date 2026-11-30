@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Infrastructure.Common;
@@ -84,6 +85,41 @@ public class GroupMemberPersistenceTests
         Assert.That(db.Database.GetMigrations(), Is.EqualTo(new[] { "20261101210238_AddGroups" }));
         var sql = db.GetService<IMigrator>().GenerateScript();
         Assert.That(sql, Does.Contain("CREATE TABLE groups.\"GroupMembers\""));
+    }
+
+    // T3. The migrations snapshot must describe the same model as the code. HasPendingModelChanges only
+    // compares the relational schema, so a concurrency token missing from the snapshot (M2-01) would go
+    // unnoticed there; this compares every property's EF facets directly.
+    [Test]
+    public void MigrationsSnapshotMatchesRuntimeModelForEveryProperty()
+    {
+        var options = new DbContextOptionsBuilder<GroupsDbContext>();
+        options.UseTeamNpgsql("Host=localhost;Database=unused;Username=unused", GroupsDbContext.SchemaName);
+        using var db = new GroupsDbContext(options.Options);
+        var runtime = db.GetService<IDesignTimeModel>().Model;
+        var snapshot = db.GetService<IMigrationsAssembly>().ModelSnapshot!.Model;
+
+        // The snapshot stores a converted property by its provider type (an enum saved as text is a
+        // string there), so the stored type is compared, not the entity's CLR type
+        static string StoredType(IReadOnlyProperty property)
+        {
+            var type = property.GetValueConverter()?.ProviderClrType ?? property.GetProviderClrType() ?? property.ClrType;
+            return (Nullable.GetUnderlyingType(type) ?? type).Name;
+        }
+
+        static string[] Facets(IReadOnlyModel model) =>
+        [
+            .. model.GetEntityTypes()
+                .SelectMany(entity => entity.GetProperties().Select(property =>
+                    $"{entity.Name}.{property.Name}: concurrency={property.IsConcurrencyToken} " +
+                    $"nullable={property.IsNullable} generated={property.ValueGenerated} " +
+                    $"stored={StoredType(property)}"))
+                .Order(StringComparer.Ordinal)
+        ];
+
+        Assert.That(Facets(snapshot), Is.EqualTo(Facets(runtime)));
+        var isDeleted = snapshot.FindEntityType(typeof(GroupMember).FullName!)!.FindProperty(nameof(GroupMember.IsDeleted))!;
+        Assert.That(isDeleted.IsConcurrencyToken, Is.True);
     }
 
     private GroupsDbContext NewContext() => new(_options);
