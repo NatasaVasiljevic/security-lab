@@ -5,20 +5,19 @@ flowchart LR
 
   subgraph B2["Trust boundary 2: Platform.Api process"]
     CORR["UseCorrelationContext\nFirst middleware; server-generated correlation ID"]
-    SESS["SessionCheckMiddleware\nValidated session; actor is never taken from the client"]
+    SESS["SessionCheckMiddleware, per route group\nBefore Access for identity, catalog and authoring routes\nAfter Access for other routes; actor is never taken from the client"]
     ACCESS["UseAccessControl\nDefault deny; decision per action"]
-    HANDLERS["Business handlers\nIdentity, Review, Administration and others"]
-    IDP["IdentityAuditProducer\nLogin, logout, throttled login, account status"]
-    FWD["CentralAccessAuditWriter\nWrites denials only; failure is logged, decision unchanged"]
-    RELAY["AdministrationAuditRelay\nOperator batch from the ADM-08 outbox; stable event IDs"]
-    TXW["PostgresTransactionalAuditWriter\nStatus change, unlock, revision review"]
-    CTX["ServerAuditContextProvider\nActor from session, correlation from middleware\nAmbient writer path has no caller yet"]
+    HANDLERS["Business handlers\nIdentity, Review, Membership, Administration and others"]
+    IDP["IdentityAuditProducer\nLogin, logout, throttled login, MFA, session revocation\nLogout and throttled login are best effort"]
+    FWD["CentralAccessAuditWriter\nWrites denials only; best effort, failure is logged, decision unchanged"]
+    TXW["PostgresTransactionalAuditWriter\nStatus change, unlock, revision review, course enrollment"]
+    CTX["ServerAuditContextProvider\nActor from session, correlation from middleware\nAmbient writer path has no production caller"]
     WRITER["AuditWriter\nIAuditWriter and ITrustedAuditWriter"]
     VALIDATE["AuditDraftValidator\nEvent catalog, detail allowlist, secret-like keys rejected"]
     DOMAIN["Immutable AuditEvent\nServer event ID and UTC time"]
     STORE["PostgresAuditEventStore\nParameterized append; idempotent event ID"]
-    QUERY["CourseAuditQueryService + CourseAuditReadPolicy\nImplemented; not registered, no HTTP endpoint on main"]
-    LEGACY["Identity IAuditWriter to LoggerAuditWriter\nApplication log only; no production caller found (D1)"]
+    POLICY["CourseAuditReadPolicy\nRegistered through Access for audit.events.read; denies by default"]
+    QUERY["CourseAuditQueryService\nImplemented; not registered, no HTTP endpoint on main"]
   end
 
   subgraph B3["Trust boundary 3: PostgreSQL"]
@@ -26,8 +25,10 @@ flowchart LR
     OUTBOX[("coursework_admin.outbox\nADM-08 producer events")]
   end
 
-  subgraph B4["Trust boundary 4: privileged operator"]
+  subgraph B4["Trust boundary 4: operator tools"]
     MIG["Migration and bootstrap\ndotnet ef, bootstrap-runtime.sql, separate account"]
+    RELAY["AdministrationAuditRelay\nrelay-once of Platform.Coursework.AdminTool\nOwner connection to the outbox; stable event IDs"]
+    RWRITE["Audit writer pipeline in the tool process\nOwn AddAudit; same validation and store; runtime Audit connection"]
   end
 
   CLIENT -->|"HTTP request"| CORR
@@ -35,13 +36,12 @@ flowchart LR
   SESS --> ACCESS
   ACCESS --> HANDLERS
   ACCESS -->|"Deny decision"| FWD
+  ACCESS -->|"Decides audit.events.read"| POLICY
   HANDLERS --> IDP
   HANDLERS -->|"Business change"| TXW
   IDP -->|"Draft + explicit server context"| WRITER
   FWD -->|"Draft + server context"| WRITER
-  OUTBOX --> RELAY
-  RELAY -->|"Draft + stored actor and correlation"| WRITER
-  CTX -.->|"Ambient context; not used by a producer yet"| WRITER
+  CTX -.->|"Ambient context; no production caller"| WRITER
   WRITER --> VALIDATE
   VALIDATE -->|"Rejected: stable code, nothing written"| HANDLERS
   VALIDATE -->|"Accepted"| DOMAIN
@@ -49,12 +49,15 @@ flowchart LR
   STORE -->|"Parameterized INSERT"| DB
   STORE -.->|"Unavailable: no internal details returned"| HANDLERS
   TXW -->|"INSERT inside the caller transaction"| DB
+  OUTBOX -->|"Read pending events"| RELAY
+  RELAY -->|"Draft + stored actor and correlation"| RWRITE
+  RWRITE -->|"Parameterized INSERT"| DB
+  RELAY -->|"Acknowledge only after Audit records it"| OUTBOX
   MIG -->|"DDL and grants"| DB
   DB -.->|"Future authorized read only"| QUERY
-  QUERY -.->|"audit.events.read per course; not reachable over HTTP"| CLIENT
-  HANDLERS -.->|"Registered, not called"| LEGACY
+  QUERY -.->|"Not registered, not reachable over HTTP"| CLIENT
 
   classDef implemented fill:#e8f5e9,stroke:#2e7d32,color:#111
   classDef partial fill:#fff8e1,stroke:#f9a825,color:#111
-  class CLIENT,CORR,SESS,ACCESS,HANDLERS,IDP,FWD,RELAY,TXW,WRITER,VALIDATE,DOMAIN,STORE,DB,OUTBOX,MIG implemented
-  class CTX,QUERY,LEGACY partial
+  class CLIENT,CORR,SESS,ACCESS,HANDLERS,IDP,FWD,TXW,WRITER,VALIDATE,DOMAIN,STORE,POLICY,DB,OUTBOX,MIG,RELAY,RWRITE implemented
+  class CTX,QUERY partial
