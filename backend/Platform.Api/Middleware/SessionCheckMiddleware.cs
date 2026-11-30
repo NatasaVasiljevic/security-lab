@@ -1,13 +1,16 @@
 using Microsoft.AspNetCore.Authorization;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Access.Middleware;
+using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Middleware;
 
 public class SessionCheckMiddleware
 {
-    public const string SessionItemKey = "session";
+    public const string SessionItemKey = SessionHttpContextItems.Session;
     public const string InvalidSessionCode = "session_invalid";
 
     private readonly RequestDelegate _next;
@@ -46,7 +49,9 @@ public class SessionCheckMiddleware
         if (string.IsNullOrEmpty(token)
             && context.RequestServices is not null
             && context.RequestServices.GetService<IHostEnvironment>()?.IsDevelopment() == true
-            && (context.Request.Path.StartsWithSegments("/api/laboratories")
+            && ((context.Request.Path.StartsWithSegments("/api/laboratories")
+                // LAB-07: sadržaj i prevodi traže pravu sesiju (LabCaller), i u Developmentu.
+                && endpoint.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action != LabLocalizationActions.Entry)
                 || (context.Request.Path.StartsWithSegments("/api/labs")
                 && context.Request.Path.Value?.TrimEnd('/').EndsWith("/student-view", StringComparison.OrdinalIgnoreCase) != true
                 // AUT-07: pregled pre objave takođe traži pravu sesiju (LabCaller), i u Developmentu.

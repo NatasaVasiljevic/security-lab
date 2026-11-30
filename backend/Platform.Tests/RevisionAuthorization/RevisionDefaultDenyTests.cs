@@ -100,13 +100,14 @@ using var provider = services.BuildServiceProvider();
         // A deliberately policy-less action must be present when the frozen catalog is built.
         // This test does not start a host (whose startup check would reject incomplete coverage).
         var services = new ServiceCollection();
-        var catalog = new InMemoryActionCatalog([new ActionDefinition(
+        var catalog = InMemoryActionCatalog.Create([new ActionDefinition(
             RevisionActions.Submit,
             ActionScope.Course,
             "revision",
-            false)], freezeAfterConstruction: true);
+            false)]);
+        Assert.That(catalog.Error, Is.Null);
         services.AddAccessControl();
-        services.AddSingleton(catalog);
+        services.AddSingleton(catalog.Value!);
 
         using var provider = services.BuildServiceProvider();
 

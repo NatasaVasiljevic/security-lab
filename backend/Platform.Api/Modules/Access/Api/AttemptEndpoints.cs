@@ -1,6 +1,6 @@
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -8,6 +8,7 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Access.Api;
 

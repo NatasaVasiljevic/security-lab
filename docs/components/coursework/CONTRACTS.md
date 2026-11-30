@@ -40,7 +40,7 @@ Ask the actual provider owner to confirm: ownership of the real adapter; version
 ## KT2 increment 2 — Identity consumption
 
 The ADM-08 API now consumes the published `ISessionManager.ValidateAsync` and
-`Platform.Identity.Interfaces.IAccountStatusReader.FindAsync` contracts through
+`Platform.Identity.Interfaces.Accounts.IAccountStatusReader.FindAsync` contracts through
 fresh scopes. Real PostgreSQL Identity/session/Audit services and normal
 `/api/auth/login` are used by `AdministrationHttpTests`; neither credentials nor
 identity are supplied by a test header. The production request identity decorator
