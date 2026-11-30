@@ -86,7 +86,7 @@ A feature folder that does not exist yet is created by the first file that needs
 | a model, result or command | `Models/<Feature>/` | `Models/Login/LoginResult.cs` |
 | a feature enum | `Enums/<Feature>/` | `Enums/Login/LoginOutcome.cs` |
 | an enum every feature uses | `Enums/` | `Enums/AuthLevel.cs` |
-| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` |
+| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` (legacy, do not copy) |
 | options | `Options/<Feature>/` | `Options/Login/IdentityLockoutOptions.cs` |
 | a helper | `Helpers/<Feature>/` | `Helpers/Mfa/TotpHelpers.cs` |
 | an entity | `Entities/` | `Entities/MfaCredentials.cs` |
@@ -159,6 +159,7 @@ Only these are allowed:
 |---|---|
 | `throw` in middleware | `Platform.Api/Middleware/` |
 | `throw` when configuration is missing or invalid | `Composition/MfaKeyRing.cs`, `Persistence/PlatformIdentityDbContextFactory.cs` |
+| letting `OperationCanceledException` propagate when the token is cancelled | `ct.ThrowIfCancellationRequested()`, `throw;` in a `catch` of that exception |
 | `throw` in tests | `Platform.Identity.Tests` |
 | `catch` of an exception thrown by a library | `DbUpdateException`, `CryptographicException` |
 
