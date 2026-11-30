@@ -30,12 +30,7 @@ public static class Team21AccModule
 
         services.AddHttpContextAccessor();
 
-        // Header fake only in Development
-        if (builder.Environment.IsDevelopment())
-            services.AddScoped<ICurrentActor, HeaderCurrentActor>();
-        else
-            services.AddScoped<ICurrentActor, AnonymousCurrentActor>();
-
+        services.AddScoped<ICurrentActor, AnonymousCurrentActor>();
         services.AddScoped<ICorrelationContext, HttpCorrelationContext>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IAuditTrail, LoggingAuditTrail>();

@@ -4,7 +4,7 @@ using Team21.Acc.Core.Groups.Visibility.Interfaces;
 namespace Team21.Acc.Infrastructure.Groups.Defaults;
 
 /// <summary>
-/// Used outside Development until the IDN-03 module is connected. Every account is inactive.
+/// Fail-closed module default until the host supplies an authoritative account reader.
 /// </summary>
 public sealed class DenyAllAccountStatusReader : IAccountStatusReader
 {

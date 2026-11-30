@@ -16,10 +16,10 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Team21.Acc.Api.Access;
 using Team21.Acc.Api.Courses;
-using Team21.Acc.Api.Services;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -55,7 +55,7 @@ public class CourseEndpointsHttpTests
 
         var services = builder.Services;
         services.AddHttpContextAccessor();
-        services.AddScoped<ICurrentActor, HeaderCurrentActor>();
+        services.AddScoped<ICurrentActor, TestHeaderCurrentActor>();
         services.AddSingleton<IAuditTrail>(_audit);
         services.AddDbContext<CoursesDbContext>(options => options.UseSqlite(_connection));
         services.AddScoped<ICoursesDbContext>(provider => provider.GetRequiredService<CoursesDbContext>());
@@ -327,7 +327,7 @@ public class CourseEndpointsHttpTests
         using var request = new HttpRequestMessage(method, url);
         if (user is Guid id)
         {
-            request.Headers.Add(HeaderCurrentActor.HeaderName, id.ToString());
+            request.Headers.Add(TestHeaderCurrentActor.HeaderName, id.ToString());
             request.Headers.Add(HeaderSubjectProvider.StateHeader, state.ToString());
         }
 
@@ -358,17 +358,16 @@ public class CourseEndpointsHttpTests
     }
 
     /// <summary>Stands in for the IDN session: the X-Test-User header with an account state.</summary>
-    private sealed class HeaderSubjectProvider : IAccessSubjectProvider
+    private sealed class HeaderSubjectProvider(ICurrentActor actor) : IAccessSubjectProvider
     {
         public const string StateHeader = "X-Test-State";
 
         public ValueTask<SubjectRef?> GetSubjectAsync(HttpContext httpContext, CancellationToken cancellationToken = default)
         {
-            var headers = httpContext.Request.Headers;
-            if (!Guid.TryParse(headers[HeaderCurrentActor.HeaderName], out var id) || id == Guid.Empty)
+            if (actor.UserId is not { } id)
                 return ValueTask.FromResult<SubjectRef?>(null);
 
-            var state = Enum.TryParse<AccountState>(headers[StateHeader], out var parsed)
+            var state = Enum.TryParse<AccountState>(httpContext.Request.Headers[StateHeader], out var parsed)
                 ? parsed
                 : AccountState.Active;
 
