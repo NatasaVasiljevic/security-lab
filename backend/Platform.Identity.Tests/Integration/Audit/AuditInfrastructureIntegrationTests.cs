@@ -11,6 +11,7 @@ using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Entities;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Integration.Audit;

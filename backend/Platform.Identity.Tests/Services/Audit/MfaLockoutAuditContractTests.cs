@@ -1,9 +1,9 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services.Audit;
 

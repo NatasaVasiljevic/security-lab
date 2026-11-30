@@ -5,7 +5,7 @@ using Platform.Audit.Contracts;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Interfaces.Sessions;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Controllers.Identity;
 
 // ACC-05 / IDN-07: each action is gated by the central Access middleware (RequireAccess, deny by default).
