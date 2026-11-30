@@ -11,10 +11,12 @@ type Props = {
   mfaEnrollmentRequired: boolean
   onRestart: () => void
   restarting: boolean
-  restartError: string
+  signInError: string
   onLoginAttempt: () => void
   onMfaAttempt: () => void
   onSessionExpired: () => void
+  verifying: boolean
+  onVerifyingChange: (verifying: boolean) => void
 }
 
 export default function LoginPage({
@@ -26,20 +28,22 @@ export default function LoginPage({
   mfaEnrollmentRequired,
   onRestart,
   restarting,
-  restartError,
+  signInError,
   onLoginAttempt,
   onMfaAttempt,
-  onSessionExpired
+  onSessionExpired,
+  verifying,
+  onVerifyingChange
 }: Props) {
   return <section className="login-page">
     <h2>Log in</h2>
     {mfaEnrollmentRequired
       ? <>
-          <div aria-labelledby="mfa-enrollment-required-title">
+          <div role="group" aria-labelledby="mfa-enrollment-required-title">
             <h3 id="mfa-enrollment-required-title">MFA setup required</h3>
-            <p role="status">Your account must be enrolled in an authenticator before you can sign in. MFA setup is not available on this screen; contact your administrator for help.</p>
+            <p role="status">Your account must be enrolled in an authenticator before you can sign in. MFA enrollment through this screen is not available yet.</p>
           </div>
-          {restartError && <p className="login-error" role="alert">{restartError}</p>}
+          {signInError && <p className="login-error" role="alert">{signInError}</p>}
           <button type="button" className="secondary" disabled={restarting} onClick={onRestart}>
             {restarting ? 'Restarting…' : 'Start sign-in again'}
           </button>
@@ -50,14 +54,19 @@ export default function LoginPage({
             <h3 id="mfa-pending-title">Additional verification required</h3>
             <p role="status">Enter the code from your authenticator app to finish signing in.</p>
           </div>
-          <MfaVerificationForm onSuccess={onMfaSuccess} onAttempt={onMfaAttempt} onSessionExpired={onSessionExpired} />
-          {restartError && <p className="login-error" role="alert">{restartError}</p>}
-          <button type="button" className="secondary" disabled={restarting} onClick={onRestart}>
+          <MfaVerificationForm
+            onSuccess={onMfaSuccess}
+            onAttempt={onMfaAttempt}
+            onSessionExpired={onSessionExpired}
+            onVerifyingChange={onVerifyingChange}
+          />
+          {signInError && <p className="login-error" role="alert">{signInError}</p>}
+          <button type="button" className="secondary" disabled={restarting || verifying} onClick={onRestart}>
             {restarting ? 'Restarting…' : 'Start sign-in again'}
           </button>
         </>
       : <>
-          {restartError && <p className="login-error" role="alert">{restartError}</p>}
+          {signInError && <p className="login-error" role="alert">{signInError}</p>}
           <OidcFailureNotice />
           <LoginForm
             onSuccess={onSuccess}

@@ -5,11 +5,11 @@ type Props = {
   onSuccess: () => Promise<void>
   onAttempt: () => void
   onSessionExpired: () => void
+  onVerifyingChange: (verifying: boolean) => void
 }
 
 const INVALID_CODE_ERROR = 'The code was not accepted. Enter a new code. If you have reached the attempt limit, wait for the lockout to expire, then start sign-in again.'
 const CSRF_ERROR = 'Security check failed. Refresh the page and try again.'
-const SESSION_REFRESH_ERROR = 'Login succeeded, but the session could not be verified. Please try again.'
 const UNAVAILABLE_ERROR = 'MFA verification is temporarily unavailable. Please try again.'
 const REQUEST_ERROR = 'MFA verification could not be completed. Please try again.'
 
@@ -30,13 +30,16 @@ async function getResponseCode(response: Response): Promise<string | null> {
   }
 }
 
-export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExpired }: Props) {
+export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExpired, onVerifyingChange }: Props) {
   const { request } = useAuth()
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
   const [error, setError] = useState('')
   const [clipboardInvalid, setClipboardInvalid] = useState(false)
   const [loading, setLoading] = useState(false)
   const inFlight = useRef(false)
+  const focusFirstAfterRequest = useRef(false)
+  const inputRevision = useRef(0)
+  const clipboardReadSequence = useRef(0)
   const inputRefs = useRef<Array<HTMLInputElement | null>>([])
   const code = digits.join('')
   const codeComplete = digits.every(digit => /^\d$/.test(digit))
@@ -44,6 +47,13 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   useEffect(() => {
     if (error === INVALID_CODE_ERROR) inputRefs.current[0]?.focus()
   }, [error])
+
+  useEffect(() => {
+    if (!loading && focusFirstAfterRequest.current) {
+      focusFirstAfterRequest.current = false
+      inputRefs.current[0]?.focus()
+    }
+  }, [loading])
 
   const fillCode = (value: string) => {
     const pastedDigits = value.replace(/\D/g, '')
@@ -56,6 +66,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   }
 
   const handleDigitChange = (value: string, index: number) => {
+    inputRevision.current += 1
     const entered = value.replace(/\D/g, '')
     if (entered.length > 1) {
       fillCode(entered)
@@ -75,6 +86,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   }
 
   const handlePaste = (event: ReactClipboardEvent<HTMLInputElement>) => {
+    inputRevision.current += 1
     const pasted = event.clipboardData.getData('text')
     event.preventDefault()
     setError('')
@@ -83,6 +95,8 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   }
 
   const handleClipboardPaste = async () => {
+    const requestSequence = ++clipboardReadSequence.current
+    const revisionAtRequest = inputRevision.current
     if (!navigator.clipboard?.readText) {
       setError('Clipboard access is unavailable. Paste the code into a digit field instead.')
       return
@@ -90,9 +104,11 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
 
     try {
       const clipboardText = await navigator.clipboard.readText()
+      if (requestSequence !== clipboardReadSequence.current || revisionAtRequest !== inputRevision.current) return
       setError('')
       setClipboardInvalid(!fillCode(clipboardText))
     } catch {
+      if (requestSequence !== clipboardReadSequence.current || revisionAtRequest !== inputRevision.current) return
       setError('Clipboard access was denied. Paste the code into a digit field instead.')
     }
   }
@@ -103,57 +119,52 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
 
     inFlight.current = true
     setLoading(true)
+    onVerifyingChange(true)
     setError('')
     setClipboardInvalid(false)
     onAttempt()
 
-    let response: Response
     try {
-      response = await request('/api/auth/mfa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      })
-    } catch {
-      inFlight.current = false
-      setLoading(false)
-      setError(REQUEST_ERROR)
-      return
-    }
-
-    if (response.ok) {
-      setDigits(Array(6).fill(''))
+      let response: Response
       try {
-        await onSuccess()
+        response = await request('/api/auth/mfa/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        })
       } catch {
-        setError(SESSION_REFRESH_ERROR)
-      } finally {
-        inFlight.current = false
-        setLoading(false)
-      }
-    } else if (response.status === 401) {
-      const code = await getResponseCode(response)
-      inFlight.current = false
-      setLoading(false)
-      setDigits(Array(6).fill(''))
-      if (code === 'session_invalid') {
-        setError('')
-        onSessionExpired()
+        focusFirstAfterRequest.current = true
+        setError(REQUEST_ERROR)
         return
       }
-      setError(INVALID_CODE_ERROR)
-    } else if (response.status === 403) {
+
+      if (response.ok) {
+        setDigits(Array(6).fill(''))
+        await onSuccess()
+      } else if (response.status === 401) {
+        const code = await getResponseCode(response)
+        setDigits(Array(6).fill(''))
+        if (code === 'session_invalid') {
+          setError('')
+          onSessionExpired()
+          return
+        }
+        focusFirstAfterRequest.current = true
+        setError(INVALID_CODE_ERROR)
+      } else if (response.status === 403) {
+        focusFirstAfterRequest.current = true
+        setError(CSRF_ERROR)
+      } else if (response.status >= 500) {
+        focusFirstAfterRequest.current = true
+        setError(UNAVAILABLE_ERROR)
+      } else {
+        focusFirstAfterRequest.current = true
+        setError(REQUEST_ERROR)
+      }
+    } finally {
       inFlight.current = false
       setLoading(false)
-      setError(CSRF_ERROR)
-    } else if (response.status >= 500) {
-      inFlight.current = false
-      setLoading(false)
-      setError(UNAVAILABLE_ERROR)
-    } else {
-      inFlight.current = false
-      setLoading(false)
-      setError(REQUEST_ERROR)
+      onVerifyingChange(false)
     }
   }
 
@@ -180,9 +191,21 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
             onChange={event => handleDigitChange(event.target.value, index)}
             onPaste={handlePaste}
             onKeyDown={event => {
-              if (event.key === 'Backspace' && index > 0) {
+              if (/^\d$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
+                event.preventDefault()
+                inputRevision.current += 1
+                setDigits(previous => {
+                  const next = [...previous]
+                  next[index] = event.key
+                  return next
+                })
+                setError('')
+                setClipboardInvalid(false)
+                if (index < 5) inputRefs.current[index + 1]?.focus()
+              } else if (event.key === 'Backspace' && index > 0) {
                 event.preventDefault()
                 if (digits[index]) {
+                  inputRevision.current += 1
                   setDigits(previous => {
                     const next = [...previous]
                     next[index] = ''
@@ -191,6 +214,15 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
                   setError('')
                 }
                 inputRefs.current[index - 1]?.focus()
+              } else if (event.key === 'Backspace' && index === 0 && digits[index]) {
+                event.preventDefault()
+                inputRevision.current += 1
+                setDigits(previous => {
+                  const next = [...previous]
+                  next[index] = ''
+                  return next
+                })
+                setError('')
               } else if (event.key === 'ArrowLeft' && index > 0) {
                 inputRefs.current[index - 1]?.focus()
               } else if (event.key === 'ArrowRight' && index < 5) {

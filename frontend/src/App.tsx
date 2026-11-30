@@ -34,11 +34,12 @@ function LoginRoute({ mfaPending, setMfaPending, mfaEnrollmentRequired, setMfaEn
   const navigate = useNavigate()
   const location = useLocation()
   const { refreshUser, logout } = useAuth()
-  const [restartError, setRestartError] = useState('')
+  const [signInError, setSignInError] = useState('')
   const [restarting, setRestarting] = useState(false)
+  const [verifying, setVerifying] = useState(false)
   const restartInFlight = useRef(false)
   const completeSignIn = async () => {
-    setRestartError('')
+    setSignInError('')
     try {
       await refreshUser()
       setMfaPending(false)
@@ -48,7 +49,7 @@ function LoginRoute({ mfaPending, setMfaPending, mfaEnrollmentRequired, setMfaEn
     } catch {
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
-      setRestartError('Login succeeded, but the session could not be verified. Please try again.')
+      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     }
   }
 
@@ -56,22 +57,24 @@ function LoginRoute({ mfaPending, setMfaPending, mfaEnrollmentRequired, setMfaEn
     <LoginPage
       mfaPending={mfaPending}
       mfaEnrollmentRequired={mfaEnrollmentRequired}
-      restartError={restartError}
+      signInError={signInError}
       restarting={restarting}
-      onLoginAttempt={() => setRestartError('')}
-      onMfaAttempt={() => setRestartError('')}
+      verifying={verifying}
+      onVerifyingChange={setVerifying}
+      onLoginAttempt={() => setSignInError('')}
+      onMfaAttempt={() => setSignInError('')}
       onSessionExpired={() => {
         setMfaPending(false)
         setMfaEnrollmentRequired(false)
-        setRestartError('Your sign-in has expired. Please sign in again.')
+        setSignInError('Your sign-in has expired. Please sign in again.')
       }}
       onMfaRequired={() => {
-        setRestartError('')
+        setSignInError('')
         setMfaEnrollmentRequired(false)
         setMfaPending(true)
       }}
       onMfaEnrollmentRequired={() => {
-        setRestartError('')
+        setSignInError('')
         setMfaPending(false)
         setMfaEnrollmentRequired(true)
       }}
@@ -79,11 +82,11 @@ function LoginRoute({ mfaPending, setMfaPending, mfaEnrollmentRequired, setMfaEn
         if (restartInFlight.current) return
         restartInFlight.current = true
         setRestarting(true)
-        setRestartError('')
+        setSignInError('')
         try {
           await logout()
         } catch {
-          setRestartError('Could not end the previous sign-in. Please try again.')
+          setSignInError('Could not end the previous sign-in. Please try again.')
         } finally {
           setMfaPending(false)
           setMfaEnrollmentRequired(false)

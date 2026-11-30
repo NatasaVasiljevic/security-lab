@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import App from '../App'
@@ -18,6 +18,7 @@ type ServerOptions = {
   logoutStatus?: number
   verificationResponse?: () => Response | Promise<Response>
   failMeAfterVerification?: boolean
+  sessionRefreshResponse?: () => Promise<Response>
 }
 
 function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
@@ -27,6 +28,7 @@ function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
     const url = String(input)
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
     if (url === '/api/auth/me') {
+      if (options.sessionRefreshResponse && mfaVerified) return options.sessionRefreshResponse()
       if (options.failMeAfterVerification && mfaVerified) return json(503, { code: 'session_unavailable' })
       return json(authenticated ? 200 : 401, authenticated ? user : {})
     }
@@ -176,7 +178,34 @@ it('returns to password sign-in after restart logout fails, and clears that erro
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('leaves MFA pending until session refresh finishes, then shows recovery if it fails', async () => {
+it('keeps MFA pending until session refresh finishes', async () => {
+  let resolveSessionRefresh: (response: Response) => void = () => {}
+  const sessionRefresh = new Promise<Response>(resolve => { resolveSessionRefresh = resolve })
+  const fetchMock = server(false, {
+    mfaRequired: true,
+    sessionRefreshResponse: () => sessionRefresh
+  })
+  openPage()
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+  await waitFor(() => {
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/me')).toHaveLength(2)
+  })
+  expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+  expect(screen.queryByLabelText('Password:')).toBeNull()
+
+  await act(async () => resolveSessionRefresh(new Response(JSON.stringify(user), { status: 200 })))
+  await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe(path)
+})
+
+it('shows recovery guidance if session refresh fails after MFA verification', async () => {
   server(false, { mfaRequired: true, failMeAfterVerification: true })
   openPage('/login')
   await screen.findByLabelText('Password:')
@@ -189,4 +218,48 @@ it('leaves MFA pending until session refresh finishes, then shows recovery if it
 
   await screen.findByLabelText('Password:')
   expect(screen.getByRole('alert').textContent).toContain('session could not be verified')
+})
+
+it('does not allow restarting sign-in while MFA verification is in flight', async () => {
+  let resolveVerification: (response: Response) => void = () => {}
+  const verification = new Promise<Response>(resolve => { resolveVerification = resolve })
+  const fetchMock = server(false, {
+    mfaRequired: true,
+    verificationResponse: () => verification
+  })
+  openPage()
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+  const restart = await screen.findByRole('button', { name: 'Start sign-in again' }) as HTMLButtonElement
+  await waitFor(() => expect(restart.disabled).toBe(true))
+  fireEvent.click(restart)
+  expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/auth/logout')).toBe(false)
+  expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+
+  await act(async () => resolveVerification(new Response(null, { status: 200 })))
+  await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
+})
+
+it('returns to password sign-in when verification reports an expired session', async () => {
+  server(false, {
+    mfaRequired: true,
+    verificationResponse: () => new Response(JSON.stringify({ code: 'session_invalid' }), { status: 401 })
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+  await screen.findByLabelText('Password:')
+  expect(screen.getByRole('alert').textContent).toContain('sign-in has expired')
 })

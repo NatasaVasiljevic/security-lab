@@ -16,10 +16,16 @@ function setup(response: () => Response | Promise<Response>) {
   const onSuccess = vi.fn(async () => {})
   const onAttempt = vi.fn()
   const onSessionExpired = vi.fn()
+  const onVerifyingChange = vi.fn()
   render(<AuthProvider>
-    <MfaVerificationForm onSuccess={onSuccess} onAttempt={onAttempt} onSessionExpired={onSessionExpired} />
+    <MfaVerificationForm
+      onSuccess={onSuccess}
+      onAttempt={onAttempt}
+      onSessionExpired={onSessionExpired}
+      onVerifyingChange={onVerifyingChange}
+    />
   </AuthProvider>)
-  return { fetchMock, onSuccess, onAttempt, onSessionExpired }
+  return { fetchMock, onSuccess, onAttempt, onSessionExpired, onVerifyingChange }
 }
 
 afterEach(() => {
@@ -34,6 +40,7 @@ describe('MfaVerificationForm', () => {
     await act(async () => {})
 
     const input = screen.getByLabelText('Authenticator code digit 1 of 6')
+    expect(screen.getByRole('group', { name: 'Authenticator code:' })).not.toBeNull()
     expect(input.getAttribute('inputmode')).toBe('numeric')
     expect(input.getAttribute('autocomplete')).toBe('one-time-code')
     expect((screen.getByRole('button', { name: 'Verify code' }) as HTMLButtonElement).disabled).toBe(true)
@@ -122,6 +129,24 @@ describe('MfaVerificationForm', () => {
         .map(element => (element as HTMLInputElement).value).join('')).toBe('123456')
     })
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not replace manual input with a delayed clipboard result', async () => {
+    let resolveClipboard: (value: string) => void = () => {}
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => new Promise<string>(resolve => { resolveClipboard = resolve }) }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+    const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6')
+    fireEvent.keyDown(firstDigit, { key: '9' })
+    await act(async () => resolveClipboard('123456'))
+
+    expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+      .map(element => (element as HTMLInputElement).value).join('')).toBe('9')
   })
 
   it('clears the focused digit and moves backward without losing later digits', async () => {
@@ -237,6 +262,39 @@ describe('MfaVerificationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('could not be completed')
+  })
+
+  it('lets the user replace a code after a server error, including repeating the same digit', async () => {
+    const { fetchMock } = setup(() => new Response(JSON.stringify({ code: 'mfa_unavailable' }), { status: 503 }))
+    await act(async () => {})
+    const inputs = screen.getAllByRole('textbox', { name: /Authenticator code digit/ }) as HTMLInputElement[]
+    fireEvent.paste(inputs[0], { clipboardData: { getData: () => '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
+    expect(document.activeElement).toBe(inputs[0])
+
+    for (const [index, digit] of Array.from('187654').entries()) {
+      fireEvent.keyDown(inputs[index], { key: digit })
+    }
+
+    expect(inputs.map(input => input.value).join('')).toBe('187654')
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+    await waitFor(() => {
+      const verifyCalls = fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')
+      expect(verifyCalls).toHaveLength(2)
+      expect(JSON.parse(String(verifyCalls[1][1]?.body))).toEqual({ code: '187654' })
+    })
+  })
+
+  it('selects an existing digit when its field receives focus', async () => {
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    const input = screen.getByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '1' } })
+    input.focus()
+
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(1)
   })
 
   it('does not submit a second verification while the first is in flight', async () => {
