@@ -199,7 +199,7 @@ describe('MfaVerificationForm', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('code was not accepted')
-    expect(alert.textContent).toContain('attempts are locked')
+    expect(alert.textContent).toContain('wait for the lockout to expire, then start sign-in again')
     expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
       .map(element => (element as HTMLInputElement).value).join('')).toBe('')
     expect(document.activeElement).toBe(firstDigit)

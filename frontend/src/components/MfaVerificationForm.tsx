@@ -7,7 +7,7 @@ type Props = {
   onSessionExpired: () => void
 }
 
-const INVALID_CODE_ERROR = 'The code was not accepted. Enter a new code. If attempts are locked, wait before retrying.'
+const INVALID_CODE_ERROR = 'The code was not accepted. Enter a new code. If you have reached the attempt limit, wait for the lockout to expire, then start sign-in again.'
 const CSRF_ERROR = 'Security check failed. Refresh the page and try again.'
 const SESSION_REFRESH_ERROR = 'Login succeeded, but the session could not be verified. Please try again.'
 const UNAVAILABLE_ERROR = 'MFA verification is temporarily unavailable. Please try again.'
