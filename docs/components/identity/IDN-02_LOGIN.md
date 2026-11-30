@@ -8,7 +8,7 @@
 
 | Result | Status | Body | Cookie |
 |-|-|-|-|
-| Success | `200` | `{ "userId": "<guid>", "mfaRequired": false }`; `mfaRequired` is `true` when the account has MFA enabled and the session is `MfaPending`, so the client asks for the TOTP code (`POST /api/auth/mfa/verify`, IDN-06) | `SecurityLab.Session` is set |
+| Success | `200` | `{ "userId": "<guid>", "mfaRequired": false, "mfaEnrollmentRequired": false }`; `mfaRequired` is `true` when the session is `MfaPending`, so the client asks for the TOTP code (`POST /api/auth/mfa/verify`, IDN-06); `mfaEnrollmentRequired` is `true` when the role requires MFA (US-19) and the account has none yet, so the client starts enrollment (`POST /api/auth/mfa/enroll/required`) instead | `SecurityLab.Session` is set |
 | Wrong password, unknown e-mail, account without password, blocked or archived account | `401` | `{ "code": "invalid_credentials" }` (identical for all of them) | none |
 | Missing, empty or too long input (e-mail over 320, password over 128 characters), or not valid JSON | `400` | `{ "code": "invalid_request" }` (invalid JSON gets the standard ASP.NET problem details) | none |
 | Session could not be stored, or the MFA state could not be read (database error) | `503` | `{ "code": "login_unavailable" }` | none |
@@ -25,7 +25,7 @@ curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: applicat
 1. `LoginService` (`Platform.Api/Services/Identity`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces`, implemented by `CredentialVerifier` in `Platform.Identity/Services`).
 2. The verifier trims and lower-cases the e-mail, reads `identity.accounts` and checks the password with BCrypt (`IPasswordHasher`, work factor 12, SHA-384 pre-hash so long passwords are not cut at 72 bytes). The hash check also runs for unknown e-mails (dummy hash), so timing does not show which e-mails exist.
 3. Only an `Active` account gets a session. Blocked and archived accounts get the same `401` as a wrong password; the real reason is only in the audit event.
-4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time; the level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06), otherwise `Active` (a new session also protects against session fixation). `StoreSessionCreator` saves it through `ISessionStore` in `identity.sessions`, with a lifetime of 8 hours until US-14 moves it into configuration.
+4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time; the level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active` (a new session also protects against session fixation). `StoreSessionCreator` saves it through `ISessionStore` in `identity.sessions`, with a lifetime of 8 hours until US-14 moves it into configuration.
 5. An audit event `auth.login` is written to the Audit module through `IdentityAuditProducer` (Success, or Failure with a `reasonCode` such as `invalid_credentials`, `account_locked`, `account_blocked`), with the server correlation id. It never contains the e-mail, password, hash or token. If the success record cannot be written, the new session is revoked and the answer is `503`.
 
 ## Database
@@ -48,7 +48,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 ## Known limitations
 
 - Per-account lockout (IDN-05) is in `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md).
-- MFA is opt-in: an account with MFA enabled gets a `MfaPending` session and must pass `POST /api/auth/mfa/verify` ([IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md)). Mandatory MFA for selected groups (US-19) does not exist yet.
+- An account with MFA enabled, or whose role is listed in `Identity:Mfa:RequiredForRoles` (US-19), gets a `MfaPending` session and must pass `POST /api/auth/mfa/verify` ([IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md)). A role that requires MFA, for an account without it, first enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm`. Decisions: [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 - No registration (IDN-01): accounts exist only through seeding or direct database work.
 - The login does not revoke a session that was sent with the request.
 - `SessionCheckMiddleware` (US-06) validates the session, but `IIdentityContext` is still the stub.

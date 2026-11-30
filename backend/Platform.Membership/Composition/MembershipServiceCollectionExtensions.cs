@@ -56,6 +56,8 @@ public static class MembershipServiceCollectionExtensions
 
         // ACC-07-4: servis za dodelu delegacija.
         services.AddScoped<GrantDelegationService>();
+        services.AddScoped<RevokeDelegationService>();
+        services.AddScoped<ListDelegationsService>();
 
         // Ranije (u svim okruzenjima):
         // services.AddSingleton<IMembershipReader, StoreMembershipReader>();

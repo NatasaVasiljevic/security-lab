@@ -11,7 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
@@ -425,13 +424,13 @@ internal sealed class FakeCredentialVerifier : ICredentialVerifier
     {
         Interlocked.Increment(ref _calls);
         var valid = CredentialVerifier.NormalizeEmail(email) == ValidEmail && password == ValidPassword;
-        return Task.FromResult(valid ? new CredentialResult(true, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
+        return Task.FromResult(valid ? new CredentialResult(true, AccountRole.Student, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
     }
 }
 
 internal sealed class FakeSessionCreator : ISessionCreator
 {
-    public Task<IssuedSession?> CreateAsync(Guid userId, AuthenticationLevel level, CancellationToken ct = default) =>
+    public Task<IssuedSession?> CreateAsync(Guid userId, AuthLevel level, CancellationToken ct = default) =>
         Task.FromResult<IssuedSession?>(new IssuedSession(
             Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1)));
 }
@@ -443,6 +442,9 @@ internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore
 
     public Task<string?> GetEmailAsync(Guid userId, CancellationToken ct) =>
         Task.FromResult<string?>(null);
+
+    public Task<AccountRole?> GetRoleAsync(Guid userId, CancellationToken ct) =>
+        Task.FromResult<AccountRole?>(null);
 
     public Task<IMfaUnitOfWork> BeginAsync(CancellationToken ct) =>
         throw new NotSupportedException("Login rate-limit tests never enroll or verify a second factor.");

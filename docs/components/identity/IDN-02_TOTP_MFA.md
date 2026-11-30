@@ -2,7 +2,7 @@
 
 **Komponenta:** Identity
 **Story:** US-17 — MFA uključivanje na backendu; US-18 — MFA provera pri prijavi
-**Status:** US-17 i US-18 su implementirani u istom PR-u (#196). Obavezno uključivanje MFA (US-19) nije u obuhvatu.
+**Status:** US-17 i US-18 su implementirani u istom PR-u (#196). Obavezno uključivanje MFA za izabrane uloge (US-19) opisano je u odeljku 3.1 i u [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 
 ## 1. Obuhvat
 
@@ -68,6 +68,29 @@ Mogući API ishodi:
 | neautorizovana sesija | 401 | `invalid_mfa` |
 | problem persistence-a | 503 | `mfa_unavailable` |
 
+### 3.1 Obavezno uključivanje za izabrane uloge (US-19)
+
+Uloge koje moraju imati MFA navedene su u `Identity:Mfa:RequiredForRoles` (`IMfaPolicy`, `RoleMfaPolicy`). Prijava
+(lozinkom i OIDC) pravi `MfaPending` sesiju kada nalog ima uključen MFA ili njegova uloga traži MFA, a odgovor
+prijave lozinkom ima `mfaEnrollmentRequired = true` kada uloga traži MFA, a nalog ga nema. Takav nalog uključuje MFA
+preko dve nove rute, koje prihvataju samo važeću `MfaPending` sesiju:
+
+```http
+POST /api/auth/mfa/enroll/required
+POST /api/auth/mfa/enroll/required/confirm
+Cookie: SecurityLab.Session=<mfapending-session>
+```
+
+`MfaService.EnrollRequiredAsync` i `ConfirmEnrollRequiredAsync` imaju iste korake i ishode kao `EnrollAsync` i
+`ConfirmEnrollAsync`, uz razlike:
+
+- sesija mora biti `MfaPending` (`Active` se odbija sa `401`, pa se ne zaobilazi provera na `mfa/enroll`);
+- uloga mora da traži MFA, a nalog ga još nema (`IsRequiredEnrollmentAsync`), inače `401 invalid_mfa`;
+- sesija se u transakciji zaključava sa nivoom `MfaPending`;
+- posle potvrde sesija ostaje `MfaPending`, a korisnik unosi sledeći kod preko `mfa/verify`.
+
+Stare rute `mfa/enroll` i `mfa/enroll/confirm` su nepromenjene i puštaju samo `Active` sesiju.
+
 ## 4. Potvrda enrollment-a
 
 ```http
@@ -102,7 +125,8 @@ ne sme da dozvoli upis. Zato enrollment, potvrda i verifikacija (poglavlje 7) pr
 
 1. `SELECT ... FROM identity.accounts ... FOR SHARE`: nalog mora biti `Active`;
 2. `SELECT ... FROM identity.sessions ... FOR NO KEY UPDATE`: sesija pripada nalogu, ima očekivani nivo
-   (`Active` za enrollment i potvrdu, `MfaPending` za verifikaciju) i nije opozvana ni istekla.
+   (`Active` za enrollment i potvrdu, `MfaPending` za verifikaciju i za obavezno uključivanje, 3.1) i nije opozvana
+   ni istekla.
 
 Blokiranje (`ChangeAccountStatus`, `FOR UPDATE` naloga pa opoziv sesija) ili opoziv (IDN-07) koji je već u toku
 čeka se, pa se vidi novo stanje. Onaj koji počne kasnije čeka commit. Redosled je uvek nalog pa sesija, isti kao

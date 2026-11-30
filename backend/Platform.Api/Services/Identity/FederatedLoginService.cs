@@ -1,9 +1,12 @@
+using System.Data.Common;
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 
 namespace Platform.Api.Services.Identity;
@@ -14,9 +17,11 @@ namespace Platform.Api.Services.Identity;
 /// </summary>
 internal sealed class FederatedLoginService(
     IExternalIdentityLinker linker,
+    IMfaCredentialsStore mfaCredentials,
     ISessionCreator sessions,
     ISessionManager sessionManager,
-    IdentityAuditProducer audit) : IFederatedLoginService
+    IdentityAuditProducer audit,
+    IMfaPolicy mfa) : IFederatedLoginService
 {
     public async Task<LoginResult> ExecuteAsync(
         ClaimsPrincipal principal, string correlationId, CancellationToken ct = default)
@@ -31,11 +36,28 @@ internal sealed class FederatedLoginService(
 
         var accountId = link.AccountId!.Value;
 
-        // MFA (IDN-06) is not enforced yet for any login. When it is, federated login must follow the same policy.
+        // IDN-06: without the MFA state the level of the session is unknown, so no session is created.
+        bool mfaEnabled;
+        try
+        {
+            mfaEnabled = (await mfaCredentials.GetAsync(accountId, ct))?.MfaEnabled == true;
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            return await FailAsync("mfa_unavailable", correlationId, accountId, ct, actorConfirmed: true,
+                outcome: LoginOutcome.Unavailable);
+        }
+
+        // US-19: the same rule as password login: MfaPending when MFA is enabled or the role requires it.
+        var enrollmentRequired = !mfaEnabled && mfa.IsRequiredFor(link.Role);
+        var authLevel = mfaEnabled || enrollmentRequired
+            ? AuthLevel.MfaPending
+            : AuthLevel.Active;
+
         IssuedSession? session;
         try
         {
-            session = await sessions.CreateAsync(accountId, AuthenticationLevel.Active, ct);
+            session = await sessions.CreateAsync(accountId, authLevel, ct);
         }
         catch (AccountNotActiveException)
         {
@@ -55,7 +77,8 @@ internal sealed class FederatedLoginService(
             return new LoginResult(LoginOutcome.Unavailable);
         }
 
-        return new LoginResult(LoginOutcome.Success, accountId, session);
+        return new LoginResult(
+            LoginOutcome.Success, accountId, session, authLevel == AuthLevel.MfaPending, enrollmentRequired);
     }
 
     /// <summary>
