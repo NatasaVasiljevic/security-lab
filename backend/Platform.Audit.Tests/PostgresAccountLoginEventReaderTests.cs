@@ -29,16 +29,16 @@ public sealed class PostgresAccountLoginEventReaderTests
     private DbContextOptions<AuditDbContext> options = null!;
     private bool databaseCreated;
 
-    // Events of A that share one timestamp; ids chosen so that the uuid order is obvious.
-    private readonly Guid[] sameTimeIds =
+    // Events of A that share one timestamp, written out of id order. Each carries its own documentation
+    // address, so the order of a page can be read back: id DESC gives a3, a2, a1.
+    private readonly (Guid Id, string SourceAddress)[] sameTimeEvents =
     [
-        Guid.Parse("00000000-0000-0000-0000-0000000000a1"),
-        Guid.Parse("00000000-0000-0000-0000-0000000000a3"),
-        Guid.Parse("00000000-0000-0000-0000-0000000000a2")
+        (Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "203.0.113.1"),
+        (Guid.Parse("00000000-0000-0000-0000-0000000000a3"), "203.0.113.3"),
+        (Guid.Parse("00000000-0000-0000-0000-0000000000a2"), "203.0.113.2")
     ];
 
     private readonly List<AuditEvent> accountAEvents = [];
-    private Guid failureOfA;
     private Guid eventWithAddress;
 
     [OneTimeSetUp]
@@ -71,13 +71,11 @@ public sealed class PostgresAccountLoginEventReaderTests
 
         // A: 3 successes at the same time, 6 more one minute apart, one failure with the account,
         // one exactly at the lower bound and one outside the range.
-        foreach (var id in sameTimeIds)
-            accountAEvents.Add(Login(id, AccountA, SameTime));
+        foreach (var (id, sourceAddress) in sameTimeEvents)
+            accountAEvents.Add(LoginWithSourceAddress(id, AccountA, SameTime, sourceAddress));
         for (var minute = 1; minute <= 6; minute++)
             accountAEvents.Add(Login(Guid.NewGuid(), AccountA, SameTime.AddMinutes(-minute)));
-        var failure = Login(Guid.NewGuid(), AccountA, Now.AddDays(-2), AuditOutcome.Failure);
-        failureOfA = failure.Id;
-        accountAEvents.Add(failure);
+        accountAEvents.Add(Login(Guid.NewGuid(), AccountA, Now.AddDays(-2), AuditOutcome.Failure));
         accountAEvents.Add(Login(Guid.NewGuid(), AccountA, From));
         accountAEvents.Add(Login(Guid.NewGuid(), AccountA, From.AddTicks(-10)));
 
@@ -175,7 +173,7 @@ public sealed class PostgresAccountLoginEventReaderTests
         Assert.Multiple(() =>
         {
             Assert.That(atLowerBound.Select(e => e.OccurredAt), Is.EqualTo(new[] { From }));
-            Assert.That(atUpperBound.Count(e => e.OccurredAt == SameTime), Is.EqualTo(sameTimeIds.Length));
+            Assert.That(atUpperBound.Count(e => e.OccurredAt == SameTime), Is.EqualTo(sameTimeEvents.Length));
         });
     }
 
@@ -203,13 +201,28 @@ public sealed class PostgresAccountLoginEventReaderTests
     public async Task ReadAsync_PagesHaveNoGapOrOverlap()
     {
         var all = await ReadAsync(AccountA, take: 100);
-        var seen = new List<(DateTimeOffset, AuditOutcome)>();
+        var seen = new List<AccountLoginEvent>();
 
-        for (var skip = 0; skip < all.Count; skip += 4)
-            seen.AddRange((await ReadAsync(AccountA, skip: skip, take: 4)).Select(e => (e.OccurredAt, e.Outcome)));
+        // A page of 2 splits the three events that share one timestamp; whole events are compared, so the
+        // address tells them apart.
+        for (var skip = 0; skip < all.Count; skip += 2)
+            seen.AddRange(await ReadAsync(AccountA, skip: skip, take: 2));
 
-        Assert.That(seen, Is.EqualTo(all.Select(e => (e.OccurredAt, e.Outcome))));
-        Assert.That(await ReadAsync(AccountA, skip: all.Count, take: 4), Is.Empty);
+        Assert.That(seen, Is.EqualTo(all));
+        Assert.That(await ReadAsync(AccountA, skip: all.Count, take: 2), Is.Empty);
+    }
+
+    [Test]
+    public async Task ReadAsync_SameTime_PagesByIdDescending()
+    {
+        var firstPage = await ReadAsync(AccountA, from: SameTime, to: SameTime, skip: 0, take: 2);
+        var secondPage = await ReadAsync(AccountA, from: SameTime, to: SameTime, skip: 2, take: 2);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(firstPage.Select(e => e.SourceAddress), Is.EqualTo(new[] { "203.0.113.3", "203.0.113.2" }));
+            Assert.That(secondPage.Select(e => e.SourceAddress), Is.EqualTo(new[] { "203.0.113.1" }));
+        });
     }
 
     [Test]
@@ -223,9 +236,10 @@ public sealed class PostgresAccountLoginEventReaderTests
     [Test]
     public async Task ReadAsync_WhenEventHasNoSourceAddress_ReturnsNull()
     {
-        var events = await ReadAsync(AccountA, from: SameTime, to: SameTime, take: 10);
+        var oneMinuteEarlier = SameTime.AddMinutes(-1);
+        var events = await ReadAsync(AccountA, from: oneMinuteEarlier, to: oneMinuteEarlier, take: 10);
 
-        Assert.That(events.Select(e => e.SourceAddress), Is.All.Null);
+        Assert.That(events.Single().SourceAddress, Is.Null);
     }
 
     [Test]
@@ -304,10 +318,11 @@ public sealed class PostgresAccountLoginEventReaderTests
                 Details: outcome == AuditOutcome.Failure ? Details(("reasonCode", "invalid_credentials")) : null),
             new AuditContext(AuditActor.ForUser(accountId), CorrelationId));
 
-    private static AuditEvent LoginWithSourceAddress(Guid id, Guid accountId, DateTimeOffset occurredAt) =>
+    private static AuditEvent LoginWithSourceAddress(Guid id, Guid accountId, DateTimeOffset occurredAt,
+        string sourceAddress = SourceAddress) =>
         AuditEvent.Create(id, occurredAt,
             new AuditEventDraft(AuditEventTypes.AuthLogin, AuditOutcome.Success, Resource: Account(accountId),
-                Details: Details(("sourceAddress", SourceAddress))),
+                Details: Details(("sourceAddress", sourceAddress))),
             new AuditContext(AuditActor.ForUser(accountId), CorrelationId));
 
     private static AuditResourceRef Account(Guid accountId) => new(AuditResourceTypes.Account, accountId.ToString());
