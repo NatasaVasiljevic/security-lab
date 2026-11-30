@@ -6,15 +6,16 @@ export function failureLines(failure: ApiFailure): string[] {
     case 'invalid':
       return failure.messages
     case 'unauthenticated':
-      return ['Niste prijavljeni. Izaberite test korisnika.']
+      return ['Niste prijavljeni. Prijavite se i pokušajte ponovo.']
     case 'forbidden':
       return ['Nemate dozvolu za ovu radnju. Server je odbio zahtev.']
     case 'notFound':
-      return ['Laboratorija nije pronađena.']
+      // Tuđa i nepostojeća laboratorija namerno daju isti odgovor, pa i poruka mora biti ista.
+      return ['Laboratorija ne postoji ili nemate pristup.']
     case 'conflict':
       return ['Isti podatak već postoji.']
     case 'notImplemented':
-      return ['Server je proverio prava, ali kreiranje još nije implementirano (LAB-01 API je u izradi).']
+      return ['Server je proverio prava, ali ova radnja još nije implementirana.']
     case 'filtersUnavailable':
       return ['Filteri po osobinama trenutno nisu dostupni. Pokušajte ponovo kasnije ili pretražite po nazivu.']
     default:
