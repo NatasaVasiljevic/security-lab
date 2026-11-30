@@ -1,11 +1,13 @@
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
 namespace Platform.Api.Modules.Access;
 
 public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
-    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, AttemptPolicy? boundary = null)
+    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, AttemptPolicy? boundary = null,
+    AttemptReviewAuthorization? reviewAuthorization = null)
 {
     public const int MaxAnswerLength = 4000;
     public async Task<OperationResult> Execute(Guid? actor, Guid id, UpdateDraftRequest? update,
@@ -36,9 +38,20 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
             var a = snapshot.Value;
             course = a.CourseId;
             before = a.Version;
-            var decision = await decisions.DecideAsync(new(new(actor.ToString()!, AccountState.Active), authorizationAction ?? action,
-                new("attempt", id.ToString()), correlation), ct);
-            if (decision.Outcome != AccessOutcome.Allow) return Finish(404, "ACCESS_DENIED");
+            var request = new AccessRequest(new(actor.ToString()!, AccountState.Active), authorizationAction ?? action,
+                new("attempt", id.ToString()), correlation);
+            if (request.Action == AccessActions.AttemptReadCourse.Id)
+            {
+                var approved = reviewAuthorization is null
+                    ? null
+                    : await reviewAuthorization.AuthorizeAsync(decisions, request, ct);
+                if (approved is null) return Finish(404, "ACCESS_DENIED");
+                if (approved != a || approved.State != AttemptState.AwaitingManualReview)
+                    return Finish(404, "AUTHORIZATION_SNAPSHOT_CHANGED");
+                a = approved;
+            }
+            else if ((await decisions.DecideAsync(request, ct)).Outcome != AccessOutcome.Allow)
+                return Finish(404, "ACCESS_DENIED");
             if (boundary is not null)
             {
                 if (!await boundary.CheckSnapshotAsync(actor.Value, a, action, ct)) return Finish(404, "AUTHORIZATION_CHANGED");

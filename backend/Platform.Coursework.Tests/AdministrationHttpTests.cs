@@ -433,6 +433,7 @@ public sealed partial class AdministrationHttpTests
         bool attempts = false, bool membershipProvider = true, bool persistentMembership = false)
         : WebApplicationFactory<Program>
     {
+        public Action<AccessRequest>? BeforeDecision { get; set; }
         public Func<AccessRequest, Task>? AfterAllow { get; set; }
         public AttemptProviderDouble Attempts { get; } = new();
         public MembershipProviderDouble Members { get; } = new();
@@ -507,6 +508,7 @@ public sealed partial class AdministrationHttpTests
         {
             public async ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
             {
+                owner.BeforeDecision?.Invoke(request);
                 var decision = await inner.DecideAsync(request, cancellationToken);
                 if (decision.Outcome == AccessOutcome.Allow && owner.AfterAllow is { } hook) await hook(request);
                 return decision;
