@@ -4,10 +4,12 @@ using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Accounts;
 
 public sealed class AccountRegistrationService(PlatformIdentityDbContext db, IPasswordHasher hasher)
     : IAccountRegistration

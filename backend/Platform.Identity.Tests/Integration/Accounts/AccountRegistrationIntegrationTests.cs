@@ -1,13 +1,15 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
-using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 namespace Platform.Identity.Tests.Integration.Accounts;
-
+using Platform.Identity.Enums.Accounts;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Federation;
 
 /// <summary>
 /// IDN-01 against a real PostgreSQL through the real host. The account must land in identity.accounts, the store that

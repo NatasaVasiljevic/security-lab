@@ -104,7 +104,6 @@ The lockout values are validated by `IdentityLockoutOptionsValidator` with `Vali
 - **A burst can refuse the real owner.** Attempts that use up the limit lock the account even while they are still running, so a correct login that arrives after them is refused until the lockout ends. This is the same denial of service as a deliberate lockout, reached sooner.
 - **Hashing is not limited.** Refused attempts still run BCrypt for equal timing, so a request flood costs CPU even though it cannot guess passwords. The per-IP limit is the control for that.
 - **A correct password on a blocked account resets its counter.** The login is still refused by `LoginService`, so this gives no access.
-- **Accounts outside `identity.accounts`.** `AspNetUsers` accounts (IDN-01) cannot log in, and IDN-03 status changes still go to the in-memory repository. Both are known deviations, to be resolved when those stores move to D1 (ADM-02).
 
 ## Evidence of work
 

@@ -20,6 +20,8 @@ using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity;
 
