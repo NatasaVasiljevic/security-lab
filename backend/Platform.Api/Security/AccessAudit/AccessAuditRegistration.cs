@@ -1,21 +1,20 @@
+using Platform.Access.Domain.Enums;
 using Platform.Access.Contracts;
 
 namespace Platform.Api.Security.AccessAudit;
 
 public static class AccessAuditRegistration
 {
-    public static IServiceCollection AddCentralAccessAudit(this IServiceCollection services)
+    public static AccessResult AddCentralAccessAudit(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
-        if (services.Any(descriptor => descriptor.ServiceType == typeof(IAccessAuditWriter)))
+        if (services is null || services.IsReadOnly || services.Any(descriptor => descriptor.ServiceType == typeof(IAccessAuditWriter)))
         {
-            throw new InvalidOperationException(
+            return AccessResult.Failure(AccessErrorCode.RegistrationClosed,
                 "An access audit writer is already registered. Call AddCentralAccessAudit once, before AddAccessControl.");
         }
 
         services.AddSingleton<IAccessDeniedAuditMapper, AccessDeniedAuditMapper>();
         services.AddSingleton<IAccessAuditWriter, CentralAccessAuditWriter>();
-        return services;
+        return AccessResult.Success;
     }
 }

@@ -1,4 +1,4 @@
-namespace Platform.Access.AspNet;
+namespace Platform.Access.Middleware;
 
 [Obsolete(
     "Migration required: replace this metadata with exactly one RequireAccess action and a registered policy. The Access middleware rejects delegation metadata; it never grants or bypasses authorization.",

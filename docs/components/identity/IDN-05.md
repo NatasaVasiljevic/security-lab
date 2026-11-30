@@ -141,6 +141,10 @@ mfaLockoutEnd)` pravi uspješan `account.unlocked` sa `lockoutKind` (`password`,
 `mfa`, `both`) i `lockoutEnd` kao najkasnijim uklonjenim rokom u UTC. Ulazi moraju
 biti stvarni rokovi blokada uklonjenih u transakciji, a ne vrijednosti iz HTTP
 zahtjeva. Ako nijedna blokada nije uklonjena, metoda odbija pravljenje događaja.
+Factory vraca `AuditMappingResult<AuditEventDraft>`: `Success` znaci pripremljen
+dogadjaj, a `Failure` nosi razlog odbijanja, bez poslovnog izuzetka. Pozivalac
+provjerava ovaj rezultat prije writera, a zatim `AuditWriteResult.IsRecorded`
+prije commit-a. Detalji su u [Result Pattern dopuni](../REV-05-authorization/RESULT-PATTERN.md).
 Detalj `lockoutKind` je dodatni, opcion u katalogu radi kompatibilnosti postojećih
 producenata i istorijskih zapisa; novi tok otključavanja treba uvijek da ga šalje.
 

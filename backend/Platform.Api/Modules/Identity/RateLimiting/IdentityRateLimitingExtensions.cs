@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Platform.Api.Services.Identity;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Modules.Identity.RateLimiting;
 
 /// <summary>

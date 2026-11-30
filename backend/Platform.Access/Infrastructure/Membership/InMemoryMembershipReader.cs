@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using Platform.Access.Contracts;
@@ -9,9 +10,14 @@ public sealed class InMemoryMembershipReader : IMembershipReader
 {
     private readonly ConcurrentDictionary<(Guid AccountId, Guid CourseId), CourseMembership> memberships = new();
 
-    public void Set(CourseMembership membership)
+    public AccessResult Set(CourseMembership? membership)
     {
-        ArgumentNullException.ThrowIfNull(membership);
+        if (membership is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidInput, "A membership is required.");
+        }
+
+
         var snapshot = membership with
         {
             DelegatedActions = membership.DelegatedActions is null
@@ -19,6 +25,7 @@ public sealed class InMemoryMembershipReader : IMembershipReader
                 : membership.DelegatedActions.ToFrozenSet(StringComparer.Ordinal)
         };
         memberships[(membership.AccountId, membership.CourseId)] = snapshot;
+        return AccessResult.Success;
     }
 
     public bool Remove(Guid accountId, Guid courseId) =>
@@ -29,7 +36,12 @@ public sealed class InMemoryMembershipReader : IMembershipReader
         Guid courseId,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<CourseMembership?>(cancellationToken);
+        }
+
+
         memberships.TryGetValue((accountId, courseId), out var membership);
         return ValueTask.FromResult(membership);
     }

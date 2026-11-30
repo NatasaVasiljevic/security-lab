@@ -19,7 +19,7 @@ using Platform.Api.Modules.Laboratories;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -45,6 +45,7 @@ using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -80,9 +81,9 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddMembership(builder.Environment);
 
 var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
-if (attempts.Error is { } attemptError) { CourseworkStartupFailed(attemptError); return; }
+if (attempts.Error is { } attemptError) return RejectCourseworkStartup(attemptError);
 var attemptsEnabled = attempts.Enabled;
-builder.Services.AddCentralAccessAudit();
+var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
@@ -183,7 +184,6 @@ builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<ILogoutService, LogoutService>();
 builder.Services.AddScoped<IMfaService, MfaService>();
-builder.Services.AddScoped<IdentityAuditProducer>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
@@ -231,7 +231,7 @@ builder.Services.AddLabLocalizationModule();
 
 // Kreiranje aplikacije
 var administration = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
-if (administration.Error is { } administrationError) { CourseworkStartupFailed(administrationError); return; }
+if (administration.Error is { } administrationError) return RejectCourseworkStartup(administrationError);
 var administrationEnabled = administration.Enabled;
 builder.Services.AddSingleton(new AccessConfigurationOptions
 {
@@ -271,18 +271,22 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
 if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
-{ CourseworkStartupFailed("Register the shared subject provider before KT1."); return; }
+    return RejectCourseworkStartup("Register the shared subject provider before KT1.");
 if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
-{ CourseworkStartupFailed("ACC-04 requires a shared singleton resource resolver."); return; }
+    return RejectCourseworkStartup("ACC-04 requires a shared singleton resource resolver.");
 
 //AUT-06: register the resolver that identifies the caller from the validated session
 builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubjectResolver>("AuthoringSession");
 AuthoringAccessSubjectProvider.Register(builder.Services);
 if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
-{ CourseworkStartupFailed("Register the shared subject provider before Coursework."); return; }
+    return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
+{
+    return await RejectAccessStartupAsync(app, configurationError);
+}
 
 app.UseRouting();
 
@@ -417,12 +421,25 @@ if (app.Environment.IsDevelopment())
     .RequireAccess(AccessActions.PublicInfoRead.Id);
 }
 
-app.Run();
+if (app.ValidateAccessEndpoints().Error is { } endpointError)
+{
+    return await RejectAccessStartupAsync(app, endpointError);
+}
 
-static void CourseworkStartupFailed(string error)
+await app.RunAsync();
+return 0;
+
+static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError error)
+{
+    app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
+    await app.DisposeAsync();
+    return 1;
+}
+
+static int RejectCourseworkStartup(string error)
 {
     Console.Error.WriteLine(error);
-    Environment.ExitCode = 1;
+    return 1;
 }
 
 public partial class Program { }
