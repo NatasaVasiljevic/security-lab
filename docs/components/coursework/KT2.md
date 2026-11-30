@@ -226,6 +226,20 @@ ATT adapter forwards no browser cookies or client credentials, follows no redire
 strictly validates/bounds responses at 64 KiB, and applies a five-second deadline to
 headers and body. It never automatically retries a mutation.
 
+**Choose one source in `Development`.** `CourseworkAttempts:Enabled` and
+`Access:DevelopmentSources` cannot both be `true`. ACC-04 registers the ATT
+attribute resolver for `attempt`. The host rejects this combination at startup
+because ACC-08 development sources require that no resource resolver is already
+registered.
+
+| Flow | `CourseworkAttempts:Enabled` | `Access:DevelopmentSources` |
+|---|---|---|
+| ACC-04 with a configured ATT provider | `true` | `false` |
+| ACC-08 demo with [seeded sources](../ACC-08-izvori-atributa.md) | `false` | `true` |
+
+The ACC-04 `-AttemptDemo` launcher runs the API in `Production` with an isolated
+ATT stub and does not use the ACC-08 development sources.
+
 The proposed `acc04-att-v1` transport contract is in `CONTRACTS.md`. Its provider must
 atomically bind Id/OwnerId/CourseId/State/Version, preserve historical answers and
 commit mutation audit with a nonempty receipt; operation IDs support deduplication.
