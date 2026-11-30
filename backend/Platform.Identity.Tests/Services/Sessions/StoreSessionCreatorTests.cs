@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
@@ -63,14 +65,25 @@ public class StoreSessionCreatorTests
     }
 
     [Test]
-    public void Create_UndefinedLevel_ThrowsAndStoresNoSession()
+    public async Task Create_UndefinedLevel_ReturnsNullAndStoresNoSession()
     {
         // Arrange
-        var undefined = (AuthLevel)99;
+        var store = new Mock<ISessionStore>(MockBehavior.Strict);
+        var logger = new Mock<ILogger<StoreSessionCreator>>();
+        var creator = new StoreSessionCreator(store.Object, _options, logger.Object);
 
-        // Act + Assert
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _creator.CreateAsync(Guid.NewGuid(), undefined));
-        Assert.That(_store.Created, Is.Null);
+        // Act
+        var issued = await creator.CreateAsync(Guid.NewGuid(), (AuthLevel)99);
+
+        // Assert
+        Assert.That(issued, Is.Null);
+        store.VerifyNoOtherCalls();
+        logger.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state != null && state.ToString()!.Contains("99")),
+            null,
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
     [Test]

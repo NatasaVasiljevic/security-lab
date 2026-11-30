@@ -23,7 +23,10 @@ public sealed class StoreSessionCreator(
         // auth_level is stored as a string, so an undefined value such as (AuthLevel)99 would be saved as "99"
         // and only fail later, when the session is read back.
         if (!Enum.IsDefined(level))
-            throw new ArgumentOutOfRangeException(nameof(level), level, "A session needs a defined authentication level.");
+        {
+            logger.LogError("No session was created: {AuthLevel} is not a defined authentication level.", level);
+            return null;
+        }
 
         try
         {
