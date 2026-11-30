@@ -4,7 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
-namespace Platform.Access.AspNet;
+namespace Platform.Access.Middleware;
 
 public sealed class DevelopmentFakeSubjectProvider
     : IAccessSubjectProvider
