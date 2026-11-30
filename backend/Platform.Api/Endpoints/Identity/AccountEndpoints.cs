@@ -1,9 +1,5 @@
 using Platform.Access.Middleware;
 using Platform.Api.Models.Identity;
-using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
-using Platform.Identity.Services;
 using Platform.Identity.Services.Access;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;

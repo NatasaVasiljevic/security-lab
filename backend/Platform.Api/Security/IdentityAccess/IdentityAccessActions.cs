@@ -1,7 +1,6 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.LabLocalization;
 using Platform.LabVisibility.Contracts;
-using Platform.Identity.Services;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Identity.Services.Access;
 

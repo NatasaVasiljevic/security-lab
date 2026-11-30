@@ -16,9 +16,6 @@ using Platform.Api.Endpoints.Identity;
 using Platform.Identity.Services.Access;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
-using Platform.Identity.Services;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
 
