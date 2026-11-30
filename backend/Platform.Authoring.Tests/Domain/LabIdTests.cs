@@ -80,8 +80,9 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
 
-        var created = await service.CreateDraftAsync(_author, Content());
-        var edited = await service.EditDraftAsync(_author, created.Id, expectedVersion: 1, Content("Edited"));
+        var created = Succeeded(await service.CreateDraftAsync(_author, Content()));
+        var edited = Succeeded(await service.EditDraftAsync(
+            _author, created.Id, 1, Content("Edited")));
         var read = await store.GetAsync(created.Id);
 
         Assert.That(created.LabId, Is.Not.EqualTo(Guid.Empty));
@@ -110,11 +111,18 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
         var other = Guid.NewGuid();
-        var mine = await service.CreateDraftAsync(_author, Content("Mine"));
+        var mine = Succeeded(await service.CreateDraftAsync(_author, Content("Mine")));
         await service.CreateDraftAsync(other, Content("Not mine"));
 
         var list = await store.ListByOwnerAsync(_author);
 
         Assert.That(list.Select(d => d.Id), Is.EqualTo(new[] { mine.Id }));
+    }
+
+    //verify success before accessing its value
+    private static T Succeeded<T>(AuthoringResult<T> result)
+    {
+        Assert.That(result, Is.InstanceOf<AuthoringResult<T>.Success>());
+        return ((AuthoringResult<T>.Success)result).value;
     }
 }
