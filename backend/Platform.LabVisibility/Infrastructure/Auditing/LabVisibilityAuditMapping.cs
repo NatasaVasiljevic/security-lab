@@ -14,8 +14,8 @@ public static partial class LabVisibilityAuditMapping
     [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z")]
     private static partial Regex ValidCorrelationId();
 
-    // Samo četiri radnje modula idu u AUD. Nepoznata radnja se ne upisuje, ni kao tekst (AUD-03).
-    private static readonly HashSet<string> KnownActions = new(LabVisibilityActions.All, StringComparer.Ordinal);
+    // Samo radnje iz LabVisibilityActions.Audited idu u AUD. Nepoznata radnja se ne upisuje, ni kao tekst (AUD-03).
+    private static readonly HashSet<string> KnownActions = new(LabVisibilityActions.Audited, StringComparer.Ordinal);
 
     // Fiksno mapiranje poznatih ishoda modula na ishod AUD-a i reasonCode.
     // U zapis nikad ne ide tekst ishoda koji je poslao kod: oblik stringa ne garantuje da ne nosi poverljiv podatak.
@@ -30,7 +30,12 @@ public static partial class LabVisibilityAuditMapping
             ["unauthenticated"] = (AuditOutcome.Denied, ReasonCodes.Unauthenticated),
             ["published"] = (AuditOutcome.Denied, ReasonCodes.LabPublished),
             ["not_found"] = (AuditOutcome.Failure, ReasonCodes.NotFound),
-            ["invalid"] = (AuditOutcome.Failure, ReasonCodes.Invalid)
+            ["invalid"] = (AuditOutcome.Failure, ReasonCodes.Invalid),
+
+            // AUT-07-2: odbijena promena stanja objave (ApplyLabPublication). Denied, jer je pokušaj odbijen pravilom.
+            ["key_incomplete"] = (AuditOutcome.Denied, ReasonCodes.KeyIncomplete),
+            ["invalid_transition"] = (AuditOutcome.Denied, ReasonCodes.InvalidTransition),
+            ["state_changed"] = (AuditOutcome.Denied, ReasonCodes.StateChanged)
         };
 
     public static class ReasonCodes
@@ -40,6 +45,9 @@ public static partial class LabVisibilityAuditMapping
         public const string LabPublished = "lab_published";
         public const string NotFound = "not_found";
         public const string Invalid = "invalid";
+        public const string KeyIncomplete = "key_incomplete";
+        public const string InvalidTransition = "invalid_transition";
+        public const string StateChanged = "state_changed";
         public const string UnknownOutcome = "unknown_outcome";
     }
 
@@ -91,6 +99,7 @@ public static partial class LabVisibilityAuditMapping
         {
             null => AuditActor.Anonymous,
             EvaluatorPrincipal.Id => AuditActor.ForService(EvaluatorPrincipal.ServiceActorId),
+            PublicationSyncPrincipal.Id => AuditActor.ForService(PublicationSyncPrincipal.ServiceActorId),
             var id when Guid.TryParse(id, out var userId) && userId != Guid.Empty => AuditActor.ForUser(userId),
             // Subjekat koji nije ni korisnik ni evaluator: zapis bez identiteta, nikad tuđi ID.
             _ => AuditActor.Anonymous

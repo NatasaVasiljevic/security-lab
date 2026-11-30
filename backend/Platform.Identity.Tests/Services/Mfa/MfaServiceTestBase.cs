@@ -4,12 +4,17 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Models;
 using Platform.Identity.Services;
+using Platform.Identity.Interfaces.Sessions;
+
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 
@@ -18,6 +23,8 @@ public abstract class MfaServiceTestBase
 {
     protected const string Token = "session-token";
     protected const string NewToken = "token-of-the-new-active-session";
+    protected const string Password = "Current-Password-1!";
+    protected const string Email = "student@example.test";
     protected static readonly Guid UserId = Guid.NewGuid();
     protected readonly DateTimeOffset _now = new(2026, 11, 14, 17, 0, 0, TimeSpan.Zero);
     protected Mock<ISessionStore> _sessions = null!;
@@ -30,6 +37,9 @@ public abstract class MfaServiceTestBase
     protected DbTransaction _transaction = null!;
     protected Session _newActiveSession = null!;
     protected ITotpSecretProtector _protector = null!;
+    protected IOptions<SessionOptions> _sessionOptions = null!;
+    protected Mock<ICredentialVerifier> _verifier = null!;
+    protected Mock<IMfaPolicy> _mfaPolicy = null!;
     protected MfaService _service = null!;
 
     protected sealed record AuditWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction);
@@ -41,9 +51,10 @@ public abstract class MfaServiceTestBase
         _credentials = new Mock<IMfaCredentialsStore>(MockBehavior.Strict);
         _clock = new Mock<TimeProvider>(MockBehavior.Strict);
         _clock.Setup(clock => clock.GetUtcNow()).Returns(_now);
+        _sessionOptions = Microsoft.Extensions.Options.Options.Create(new SessionOptions { AbsoluteLifetimeMinutes = 60 });
         _transaction = new Mock<DbTransaction>().Object;
         _newActiveSession = new Session(
-            Guid.NewGuid(), UserId, [1, 2, 3], Guid.NewGuid(), AuthLevel.Active, _now, _now.AddHours(8));
+            Guid.NewGuid(), UserId, [1, 2, 3], Guid.NewGuid(), AuthLevel.Active, _now, _now.AddMinutes(60));
         _work = new Mock<IMfaUnitOfWork>(MockBehavior.Strict);
         _work.SetupGet(work => work.Transaction).Returns(_transaction);
         _work.Setup(work => work.TryLockActiveSessionAsync(
@@ -68,11 +79,16 @@ public abstract class MfaServiceTestBase
         _work.Setup(work => work.CommitAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _work.Setup(work => work.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _credentials.Setup(store => store.BeginAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_work.Object);
+        _credentials.Setup(store => store.GetEmailAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync(Email);
+        // IDN-06 (#252): by default the step-up password is correct for the session's account.
+        _verifier = new Mock<ICredentialVerifier>(MockBehavior.Strict);
+        SetupPasswordCheck(new CredentialResult(true, AccountRole.Student, UserId, AccountStatus.Active));
         _auditWrites = [];
         _trustedAudit = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
         _transactionalAudit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
         SetupAuditResults();
         _protector = new DataProtectionTotpSecretProtector(new EphemeralDataProtectionProvider());
+        _mfaPolicy = new Mock<IMfaPolicy>();
         _service = CreateService(new MfaLockoutOptions());
     }
 
@@ -80,7 +96,16 @@ public abstract class MfaServiceTestBase
         new(_credentials.Object, _sessions.Object,
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
-            _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout), NullLogger<MfaService>.Instance);
+            _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout),
+            _sessionOptions, _verifier.Object, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
+
+    protected void SetupPasswordCheck(CredentialResult result) =>
+        _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+    protected void VerifyPasswordChecked(Times times) =>
+        _verifier.Verify(verifier => verifier.VerifyAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), times);
 
     /// <summary>Both Audit writers record every write in <see cref="_auditWrites"/> and return these results.</summary>
     protected void SetupAuditResults(AuditWriteResult? trusted = null, AuditWriteResult? transactional = null)
@@ -132,12 +157,17 @@ public abstract class MfaServiceTestBase
 
     protected readonly Guid _sessionId = Guid.NewGuid();
 
-    protected void SetupSession(AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null)
+    /// <param name="idleFor">How long ago the session made its last request (US-14 inactivity timeout).</param>
+    protected void SetupSession(
+        AuthLevel authLevel = AuthLevel.Active, DateTimeOffset? now = null, TimeSpan? idleFor = null)
     {
         var sessionNow = now ?? _now;
+        var expiresAt = sessionNow.AddMinutes(authLevel == AuthLevel.MfaPending
+            ? _sessionOptions.Value.MfaPendingTimeoutMinutes
+            : _sessionOptions.Value.AbsoluteLifetimeMinutes);
         var session = new Session(
             _sessionId, UserId, new byte[32], Guid.NewGuid(),
-            authLevel, sessionNow.AddHours(-1), sessionNow.AddHours(8));
+            authLevel, sessionNow - (idleFor ?? TimeSpan.FromMinutes(1)), expiresAt);
         _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
             .ReturnsAsync(session);
     }

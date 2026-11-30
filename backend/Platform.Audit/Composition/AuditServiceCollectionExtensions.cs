@@ -60,6 +60,8 @@ public static class AuditServiceCollectionExtensions
         services.AddScoped<AuditWriter>();
         services.AddScoped<IAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
         services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
+        // IDN-22 (Team 09): read-only login events of one account for the personal login history.
+        services.AddScoped<IAccountLoginEventReader, PostgresAccountLoginEventReader>();
         // Transactional producers (for example REV-05) supply the caller-owned
         // PostgreSQL transaction, so this registration is independent of the
         // regular Audit connection string above.

@@ -5,13 +5,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -21,6 +17,9 @@ using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -244,7 +243,7 @@ public class LabAccessHttpTests
                     ? new ValidateSession(
                         Guid.NewGuid(),
                         subjectId!.Value,
-                        AuthenticationLevel.Active)
+                        AuthLevel.Active)
                     : null);
         }
 

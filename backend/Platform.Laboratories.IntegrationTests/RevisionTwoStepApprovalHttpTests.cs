@@ -27,6 +27,7 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Laboratories.IntegrationTests;
 

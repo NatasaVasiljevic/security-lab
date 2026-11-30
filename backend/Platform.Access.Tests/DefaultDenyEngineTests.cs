@@ -1,3 +1,5 @@
+using Platform.Access.Application.Options;
+using Platform.Access.Application.Services;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -522,23 +524,52 @@ public class DefaultDenyEngineTests
 
     [TestCase(0)]
     [TestCase(-1)]
-    public void ACC05_InvalidTimeoutOptions_RejectedAtConstruction(int milliseconds)
+    [TestCase(4_294_967_295L)]
+    public void ACC05_InvalidTimeoutOptions_ReturnConfigurationError(long milliseconds)
     {
-        var fx = new EngineFixture();
-
-        Assert.That(
-            () => EngineFixture.Build(fx.Catalog, fx.Registry, fx.Audit, TimeSpan.FromMilliseconds(milliseconds)),
-            Throws.InstanceOf<ArgumentOutOfRangeException>());
+        var timeout = TimeSpan.FromMilliseconds(milliseconds);
+        Assert.That(new AccessDecisionOptions { PolicyTimeout = timeout }.Validate().Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidTimeout));
+        Assert.That(new AccessDecisionOptions { AuditTimeout = timeout }.Validate().Error?.Code,
+            Is.EqualTo(AccessErrorCode.InvalidTimeout));
     }
 
     [Test]
-    public void ACC05_InfiniteTimeoutOptions_RejectedAtConstruction()
+    public async Task ACC05_InvalidTimeoutOptions_DenyWithoutInvokingPolicy()
     {
-        var fx = new EngineFixture();
+        var policyCalled = false;
+        var fx = new EngineFixture().WithPolicy(LabRead, new FakePolicy((_, _) =>
+        {
+            policyCalled = true;
+            return ValueTask.FromResult(true);
+        }));
+        var engine = fx.Engine(policyTimeout: Timeout.InfiniteTimeSpan);
 
-        Assert.That(
-            () => EngineFixture.Build(fx.Catalog, fx.Registry, fx.Audit, Timeout.InfiniteTimeSpan),
-            Throws.InstanceOf<ArgumentOutOfRangeException>());
+        var decision = await engine.DecideAsync(AccessRequestBuilder.Default().Build());
+
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+        Assert.That(policyCalled, Is.False);
+        Assert.That(fx.Audit.Entries, Has.Count.EqualTo(1));
+    }
+
+    [TestCase("catalog")]
+    [TestCase("registry")]
+    [TestCase("audit")]
+    [TestCase("options")]
+    public async Task ACC05_DirectConstructionWithMissingDependency_Denies(string missing)
+    {
+        var fixture = new EngineFixture().WithPolicy(LabRead, FakePolicy.Permit());
+        var engine = new DefaultDenyAccessDecision(
+            missing == "catalog" ? null : fixture.Catalog,
+            missing == "registry" ? null : fixture.Registry,
+            missing == "audit" ? null : fixture.Audit,
+            missing == "options" ? null : new AccessDecisionOptions());
+
+        var decision = await engine.DecideAsync(AccessRequestBuilder.Default().Build());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+        Assert.That(fixture.Audit.Entries, Has.Count.EqualTo(missing == "audit" ? 0 : 1));
     }
 
     private sealed class TestRegistry(Platform.Access.Contracts.IAccessPolicy policy)
