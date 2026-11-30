@@ -33,13 +33,10 @@ namespace Team21.Acc.Tests.Groups;
 [Category("PostgreSql")]
 public class GroupPostgreSqlTests
 {
-    private const string ConnectionVariable = "TEAM21_ACC_TEST_POSTGRES";
-    private const string DatabasePrefix = "t21_acc06_m2_02_";
     private const string ActiveMemberIndex = "IX_GroupMembers_GroupId_UserId";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
-    private readonly List<string> _createdDatabases = [];
-    private string _serverConnectionString = null!;
+    private DisposableGroupsDatabases _databases = null!;
 
     private Guid _courseId;
     private Guid _teacher;
@@ -53,11 +50,13 @@ public class GroupPostgreSqlTests
     [SetUp]
     public void ValidWorld()
     {
-        var connectionString = Environment.GetEnvironmentVariable(ConnectionVariable);
-        if (string.IsNullOrWhiteSpace(connectionString))
-            Assert.Ignore($"Set {ConnectionVariable} to a dedicated PostgreSQL test server.");
+        if (DisposableGroupsDatabases.ServerConnectionString is not { } server)
+        {
+            Assert.Ignore($"Set {DisposableGroupsDatabases.ConnectionVariable} to a dedicated PostgreSQL test server.");
+            return;
+        }
 
-        _serverConnectionString = connectionString;
+        _databases = new DisposableGroupsDatabases(server);
         _courseId = Guid.NewGuid();
         _teacher = Guid.NewGuid();
         _otherTeacher = Guid.NewGuid();
@@ -76,15 +75,9 @@ public class GroupPostgreSqlTests
     [TearDown]
     public async Task DropCreatedDatabases()
     {
-        // Only databases this test recorded after creating them, by their generated names. Only their
-        // own connection pools are cleared, other tests' pools are left alone.
-        foreach (var name in _createdDatabases)
-        {
-            await using (var pooled = new NpgsqlConnection(ConnectionStringFor(name)))
-                NpgsqlConnection.ClearPool(pooled);
-            await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
-        }
-        _createdDatabases.Clear();
+        // Only the databases this test created (see DisposableGroupsDatabases)
+        if (_databases is not null)
+            await _databases.DisposeAsync();
     }
 
     // PG-A. Spec ACC-06, OPS-01, OPS-05, 8.2 (migrations). The AddGroups migration builds the whole
@@ -383,37 +376,8 @@ public class GroupPostgreSqlTests
 
     // Database lifecycle
 
-    private async Task<DbContextOptions<GroupsDbContext>> CreateDatabaseAsync(bool migrate = true)
-    {
-        // Generated name of [a-z0-9_] only, so it is safe to put into the statement. It is recorded
-        // for cleanup only after CREATE succeeded, so a failed create never drops anything.
-        var name = DatabasePrefix + Guid.NewGuid().ToString("N");
-        await ExecuteOnServerAsync($"CREATE DATABASE \"{name}\"");
-        _createdDatabases.Add(name);
-
-        var builder = new DbContextOptionsBuilder<GroupsDbContext>();
-        builder.UseTeamNpgsql(ConnectionStringFor(name), GroupsDbContext.SchemaName);
-        var options = builder.Options;
-
-        if (migrate)
-        {
-            await using var db = NewDb(options);
-            await db.Database.MigrateAsync();
-        }
-
-        return options;
-    }
-
-    private string ConnectionStringFor(string database) =>
-        new NpgsqlConnectionStringBuilder(_serverConnectionString) { Database = database }.ConnectionString;
-
-    private async Task ExecuteOnServerAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(_serverConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync();
-    }
+    private Task<DbContextOptions<GroupsDbContext>> CreateDatabaseAsync(bool migrate = true) =>
+        _databases.CreateAsync(migrate);
 
     private static string ConnectionStringOf(DbContextOptions<GroupsDbContext> options)
     {
