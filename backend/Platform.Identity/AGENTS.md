@@ -86,7 +86,7 @@ A feature folder that does not exist yet is created by the first file that needs
 | a model, result or command | `Models/<Feature>/` | `Models/Login/LoginResult.cs` |
 | a feature enum | `Enums/<Feature>/` | `Enums/Login/LoginOutcome.cs` |
 | an enum every feature uses | `Enums/` | `Enums/AuthLevel.cs` |
-| an exception | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` |
+| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` (legacy, do not copy) |
 | options | `Options/<Feature>/` | `Options/Login/IdentityLockoutOptions.cs` |
 | a helper | `Helpers/<Feature>/` | `Helpers/Mfa/TotpHelpers.cs` |
 | an entity | `Entities/` | `Entities/MfaCredentials.cs` |
@@ -146,13 +146,33 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
 Before you add a new interface, enum or model, search the whole `backend/` for the name. If it exists in another
 module (`Platform.Access`, Laboratories), pick a name that does not collide.
 
-## 7. Tests
+## 7. Errors: return a result, do not throw
+
+Our code does not throw exceptions (Result pattern, #323 and #325). A method reports a failure through its return
+value: `null`, `false`, an empty list, a result model or an outcome enum (`Models/<Feature>/`,
+`Enums/<Feature>/`). Example: for an undefined `AuthLevel`, `StoreSessionCreator` logs an error and returns `null`,
+and login answers 503. Throw helpers such as `ArgumentException.ThrowIfNullOrWhiteSpace` count as throwing.
+
+Only these are allowed:
+
+| Allowed | Example |
+|---|---|
+| `throw` in middleware | `Platform.Api/Middleware/` |
+| `throw` when configuration is missing or invalid | `Composition/MfaKeyRing.cs`, `Persistence/PlatformIdentityDbContextFactory.cs` |
+| letting `OperationCanceledException` propagate when the token is cancelled | `ct.ThrowIfCancellationRequested()`, `throw;` in a `catch` of that exception |
+| `throw` in tests | `Platform.Identity.Tests` |
+| `catch` of an exception thrown by a library | `DbUpdateException`, `CryptographicException` |
+
+Some older code still throws outside these cases, for example `AccountNotActiveException` in the table of
+section 3. Do not copy it.
+
+## 8. Tests
 
 Test rules are in [`../Platform.Identity.Tests/AGENTS.md`](../Platform.Identity.Tests/AGENTS.md). Tests follow the
 same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
 `Platform.Identity.Tests/Services/Mfa/MfaServiceTests.cs`.
 
-## 8. Checklist before you finish
+## 9. Checklist before you finish
 
 - [ ] Every new file is in `<Layer>/<Feature>/` (or in one of the flat exceptions in section 2) and its namespace
       matches the folder.
@@ -163,4 +183,5 @@ same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
 - [ ] Moved files were moved with `git mv` in a separate commit, and `git show --stat -M <commit 1>` shows them
       as `rename ... (100%)`.
 - [ ] No new type duplicates one from section 6.
+- [ ] My change adds no `throw` outside the cases allowed in section 7.
 - [ ] `dotnet build backend/SecurityLab.slnx` and `dotnet test backend/Platform.Identity.Tests` pass.
