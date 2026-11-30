@@ -181,7 +181,7 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
   return (
     <section className="labs-form" aria-labelledby="edit-task-heading">
       <h3 id="edit-task-heading">Uređivanje zadatka (AUT-01)</h3>
-      <p>ID zadatka: <output>{task.id}</output></p>
+      <p>ID zadatka: <span>{task.id}</span></p>
       {error && <p role="alert">{error}</p>}
       {success && <p role="status">{success}</p>}
 
