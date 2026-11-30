@@ -7,7 +7,6 @@ using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
-
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
@@ -46,6 +45,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;

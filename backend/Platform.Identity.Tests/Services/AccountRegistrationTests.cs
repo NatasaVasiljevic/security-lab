@@ -7,6 +7,9 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
+using Platform.Identity.Enums.Accounts;
 
 namespace Platform.Identity.Tests.Services;
 
