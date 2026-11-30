@@ -1,13 +1,13 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Persistence.Accounts;
 
 /// <summary>
 /// IDN-03: writes the status to <c>identity.accounts</c>, the table login reads. The status change and the

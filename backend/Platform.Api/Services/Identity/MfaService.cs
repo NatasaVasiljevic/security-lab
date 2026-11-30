@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Interfaces;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
@@ -13,6 +13,7 @@ using Platform.Identity.Models;
 using Platform.Identity.Services;
 using Platform.Identity;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;

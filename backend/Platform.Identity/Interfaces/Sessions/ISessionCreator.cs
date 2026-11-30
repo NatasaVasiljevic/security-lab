@@ -1,7 +1,7 @@
-using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Models.Sessions;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Sessions;
 
 /// <summary>
 /// What login needs from the session store (US-03). ISessionManager has no "create", so this is the

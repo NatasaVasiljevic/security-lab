@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.WebUtilities;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Services.Identity;
 

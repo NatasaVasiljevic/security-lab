@@ -10,8 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Npgsql;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
@@ -22,8 +20,12 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Integration;
+namespace Platform.Identity.Tests.Integration.Accounts;
 
 /// <summary>
 /// IDN-03 / UC-05 / SEC-03 against a real PostgreSQL database: the status written by the admin endpoint is the

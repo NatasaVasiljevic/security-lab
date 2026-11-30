@@ -1,6 +1,6 @@
-using Platform.Api.Models.Identity;
+using Platform.Identity.Models.Sessions;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Accounts;
 
 public interface IAccountAdministrationDecision
 {

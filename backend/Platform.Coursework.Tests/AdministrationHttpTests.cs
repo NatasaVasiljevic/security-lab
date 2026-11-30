@@ -31,6 +31,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
 

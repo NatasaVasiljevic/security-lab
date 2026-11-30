@@ -1,14 +1,15 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using Platform.Api.Interfaces.Identity;
+using Microsoft.Extensions.Logging;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Accounts;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
+using Platform.Identity.Interfaces.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Accounts;
 
 /// <summary>
 /// IDN-03 / UC-05 / ADM-01. A successful change is one transaction: the new status, the revocation of all

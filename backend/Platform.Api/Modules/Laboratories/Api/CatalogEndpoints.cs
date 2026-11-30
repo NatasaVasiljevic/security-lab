@@ -1,11 +1,11 @@
 ﻿
 using Platform.Access.AspNet;
 using Platform.Api.Middleware;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.LabVisibility.Contracts;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Modules.Laboratories.Api;
 

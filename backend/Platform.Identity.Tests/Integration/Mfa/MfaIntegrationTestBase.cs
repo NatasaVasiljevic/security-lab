@@ -5,6 +5,7 @@ using Platform.Api.Contracts.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Mfa;
 

@@ -1,9 +1,10 @@
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Microsoft.AspNetCore.Http;
 using Platform.Identity.Enums;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Sessions;
 
 /// US-06: pozivalac se cita iz sesije koju je SessionCheckMiddleware vec proverio.
 public sealed class SessionIdentityContext : IIdentityContext
