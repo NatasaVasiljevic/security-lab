@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Platform.Access.Application.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;

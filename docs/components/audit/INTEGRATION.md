@@ -18,6 +18,7 @@ D3 and D6 in [DECISIONS.md](DECISIONS.md) and the contract in [CONTRACTS.md](CON
 | Team 1, Identity login | IDN-02 | Where `auth.login` and `auth.logout` are written, which actor is used, behaviour when the audit write fails | Members 9 and 3 |
 | Team 2, Identity account status | IDN-03 | Moving `account.status.change` to the shared contract, reason codes instead of free text, transaction | Members 9, 3 and 2 |
 | IDN-05 owner (rate limiting) | IDN-05 | Whether and how often `auth.login.throttled` is written | Member 9 |
+| IDN-05 owners (#270) | IDN-05, SEC-04 | Contract agreed (#278; accepted in #301, status row S11-12). Still to do in #270: call `MfaThrottledAsync` from the MFA HTTP limiter and clear the MFA lockout at unlock with `lockoutKind` | Member 9 |
 | Membership and delegation owner | ACC-03, ACC-07 | Who owns them; a reader for current membership and delegation (AUD-06); producing `course.*` events | Members 9 and 5 |
 | Owners of AUD-02..05, AUD-07 and ADM-01, ADM-05, ADM-07 | AUD, ADM | Who owns them; correlation (AUD-04); retention and archive | Members 9, 10, 2 and 7 |
 | Course assistant | | Events without a course, administrator view, KT1/KT2 dates | Member 1 (dates), member 9 (scope) |
@@ -37,11 +38,11 @@ Checked on `main`, commit `0a4f3d1`. These are facts that the proposals below de
 | F3 | `IActionCatalog` and `IAccessPolicyRegistry` only read. `Register` exists only on `InMemoryActionCatalog` and `InMemoryAccessPolicyRegistry`. Identity resolves these concrete classes after `Build()` and calls `Register`. | `Platform.Identity/Composition/IdentityAccessRegistration.cs` | Other modules depend on Access infrastructure classes. Registration happens after the container is built, so a duplicate is found only when that code runs. |
 | F4 | When a policy returns `false`, the decision is `Deny` with reason `PolicyError`. The same reason is used when the policy throws. | `DefaultDenyAccessDecision.cs` | An `access.denied` record cannot tell a normal refusal from a broken policy. |
 | F5 | `SubjectRef.Id` is a `string` (the demo uses `"demo-student"`). `AuditActor.Id` is a `Guid?`. | `Platform.Access/Domain/Models/SubjectRef.cs`, `Platform.Audit/Contracts/AuditActor.cs` | The forwarder needs a rule for subjects whose ID is not an account GUID. |
-| F6 | Identity has its own `IAuditWriter` (`void Write(AuditEvent)`), registered as the singleton `LoggerAuditWriter`, which writes to `ILogger`. The caller sets actor, time, outcome as a string and a free-text detail. | `Platform.Api/Services/Identity/IAuditWriter.cs`, `Adapters.cs` | Conflicts with decision A3 (actor and time come from the server, not the caller) and with AUD-03 (no free text). A log line is not a guaranteed audit record. |
-| F7 | `ChangeAccountStatus` writes `account.status.change` (catalog: `account.status.changed`) after `accounts.Save`, with detail `Old->New reason=<free text up to 200 characters>`. | `Platform.Api/Services/Identity/ChangeAccountStatus.cs` | Name mismatch, free text, and no transaction between the change and its record. |
-| F8 | `LoginAccount` writes no audit record. `SessionValidationMiddleware` writes `session.validation`, which is not in the catalog. | `LoginAccount.cs`, `Middlewares/SessionValidationMiddleware.cs` | AUD-01 requires a record of login. A new event type needs a catalog change (decision A4). |
+| F6 | Identity has its own `IAuditWriter` (`void Write(AuditEvent)`), registered as the singleton `LoggerAuditWriter`, which writes to `ILogger`. The caller sets actor, time, outcome as a string and a free-text detail. | `Platform.Api/Services/Identity/IAuditWriter.cs`, `Adapters.cs` | Conflicts with decision A3 (actor and time come from the server, not the caller) and with AUD-03 (no free text). A log line is not a guaranteed audit record. **Resolved:** login and logout moved to `IdentityAuditProducer` (PR #113), MFA moved there too and the old interface, `LoggerAuditWriter` and `AuditEvent` were removed (PR #196). |
+| F7 | `ChangeAccountStatus` writes `account.status.change` (catalog: `account.status.changed`) after `accounts.Save`, with detail `Old->New reason=<free text up to 200 characters>`. | `Platform.Api/Services/Identity/ChangeAccountStatus.cs` | Name mismatch, free text, and no transaction between the change and its record. **Resolved:** `ChangeAccountStatus` writes `account.status.changed` through `ITransactionalAuditWriter` in the same PostgreSQL transaction as the status change (and, for a blocked or archived account, the session revocation), with `oldStatus`, `newStatus` and reason codes and without the administrator's free text (PR #148). |
+| F8 | `LoginAccount` writes no audit record. `SessionValidationMiddleware` writes `session.validation`, which is not in the catalog. | `LoginAccount.cs`, `Middlewares/SessionValidationMiddleware.cs` | AUD-01 requires a record of login. A new event type needs a catalog change (decision A4). **Resolved:** login is now `LoginService`, which writes `auth.login` through `IdentityAuditProducer` (PR #113). `session.validation` is no longer written (removed in PR #92), so no catalog change is needed. |
 | F9 | Correlation IDs come from different places: `HttpContext.TraceIdentifier` in the session middleware, `Guid.NewGuid()` in the Access demo endpoint. | `Program.cs`, `SessionValidationMiddleware.cs` | The same request cannot be followed from the HTTP call to the decision and the audit record (AUD-04). |
-| F10 | `Platform.Api` contains three interfaces named `IAccessDecision` (Access, Identity, Laboratories) and several `IIdentityContext`. | `Program.cs` uses aliases | The audit actor must come from one agreed identity source (D10). |
+| F10 | `Platform.Api` sees two interfaces named `IAccessDecision`: `Platform.Access.Contracts.IAccessDecision` and the one in its Laboratories module. It also has two `IIdentityContext`: Identity (`SessionIdentityContext`) and the Laboratories module (`AnonymousIdentityContext`, `FakeIdentityContext`). **Update (#265):** there were three `IAccessDecision`; the Identity one was renamed to `IAccountAdministrationDecision` (implementation `AdminOnlyAccountAdministrationDecision`), and the Identity `StubIdentityContext` and `AnonymousIdentityContext` were removed. | `Program.cs` aliases the Access interface as `PlatformAccessDecision`; the `IdentityAccessDecision` alias is gone (#265) | The audit actor must come from one agreed identity source (D10). |
 | F11 | Team 12 has no row in `PROJECT_COMPONENTS.md`. | `docs/PROJECT_COMPONENTS.md` | Added by this story. |
 
 ## Proposals
@@ -151,38 +152,92 @@ Audit persistence is unavailable) is pending confirmation from the Team 1 Identi
 PR #148 supplies the separate IDN-03 account-status transaction and S-16 rollback proof described
 in S11-06; the two changes share the same Audit contracts and composition.
 
+IDN-06 (event types and schemas from #243, MFA flow in #232) adds `auth.mfa.enrollment.started`, `auth.mfa.enabled`
+and `auth.mfa.verified`. MFA enabled and MFA verified are written through `ITransactionalAuditWriter`
+in the same transaction as the identity change (no record, no commit, `503`); refusals go through
+`ITrustedAuditWriter` and stay refusals when the write fails. Every refusal carries a `reasonCode`
+from the list in CONTRACTS.md (producer methods): a wrong or replayed code is `Failure`, the attempt
+limit is `Denied` with `attempt_limit`. With this, Identity has no audit
+path outside the shared contract.
+
+Over HTTP, the `Unauthenticated` and `Forbidden` rows of the two administrator tables below are not
+reached. Both routes are Identity routes: `SessionCheckMiddleware` answers a missing or invalid
+session with `401 session_invalid`, and the Access middleware refuses a signed-in caller who is not
+an administrator before the handler and records `access.denied`. Those refusals are therefore not
+found under `account.status.changed` or `account.unlocked`; the rows apply to direct calls of the
+services.
+
 `account.status.changed` (IDN-03), from `ChangeAccountStatus`:
 
 | `ChangeStatusOutcome` | Audit outcome | Actor | `reasonCode` |
 |-|-|-|-|
-| `Success` | Success | `User` (administrator) | none; `oldStatus`, `newStatus` |
+| `Success` | Success | `User` (administrator) | none; `oldStatus`, `newStatus`, in the same transaction as the change (PR #148) |
 | `Unauthenticated` | Denied | `Anonymous` | `unauthenticated` |
-| `Forbidden` | Denied | `User` | `forbidden` |
+| `Forbidden` | Denied | `User` | `not_administrator` |
 | `InvalidStatus` | Failure | `User` | `invalid_status` |
-| `NotFound` | Failure | `User` | `not_found` |
-| `SelfChangeNotAllowed` | Failure | `User` | `self_change_not_allowed` |
+| `NotFound` | Failure | `User` | `account_not_found` |
+| `SelfChangeNotAllowed` | Failure | `User` | `self_change` |
 | `InvalidTransition` | Failure | `User` | `invalid_transition` |
+| `Unavailable` | no record; the change is rolled back | | |
 
 The administrator's free-text reason is not stored (D12). If a reason is required, Team 2 and the
 Audit component agree a short list of codes.
 
-`auth.login` (IDN-02), from `LoginAccount`, which writes nothing today (finding F8):
+`account.unlocked` (IDN-05, administrator unlock, PR #219), from `UnlockAccount`. Every record has
+the target account as its resource. A refusal is written in its own short transaction and a failed
+write does not change the answer.
 
-| `LoginOutcome` | Audit outcome | Actor | `reasonCode` |
+| `UnlockAccountOutcome` | Audit outcome | Actor | `reasonCode` |
 |-|-|-|-|
-| `Success` | Success | `User`, through `ITrustedAuditWriter` after the credentials are verified | none |
-| `InvalidCredentials` | Failure | `Anonymous` | `invalid_credentials` |
-| `AccountBlocked` | Failure | `User` (open question 3 in CONTRACTS.md) | `account_blocked` |
-| `AccountArchived` | Failure | `User` (same question) | `account_archived` |
-| `Unavailable` | Failure | `Anonymous` | `unavailable` |
+| `Success` | Success | `User` (administrator) | none; `lockoutEnd` and `lockoutKind` from `IdentityAuditProducer.CreateAccountUnlockedDraft`, in the same transaction as clearing the lockout |
+| `Unauthenticated` | Denied | `Anonymous` | `unauthenticated` |
+| `Forbidden` | Denied | `User` | `not_administrator` |
+| `SelfChangeNotAllowed` | Failure | `User` | `self_change` |
+| `NotFound` | Failure | `User` | `account_not_found` |
+| `NotLocked` | Failure | `User` | `not_locked` |
+| `Unavailable` | no record; the unlock is rolled back | | |
 
-- The typed email is never stored, even hashed.
+`auth.login` (IDN-02), from `LoginService` through `IdentityAuditProducer` (PR #113, finding F8).
+A login refused because of the credentials, the lockout or the account status always answers
+`InvalidCredentials`; only the audit record tells these cases apart. A database failure inside the
+credential check itself (`CredentialVerifier.VerifyAsync`) is not mapped to a login outcome and
+leaves no `auth.login` record.
+
+| Case | `LoginOutcome` | Audit outcome | Actor | Resource | `reasonCode` |
+|-|-|-|-|-|-|
+| Session created | `Success` | Success | `User`, through `ITrustedAuditWriter` after the session is persisted, with `CancellationToken.None` | `Account` | none |
+| Missing or too long email or password | `InvalidRequest` | Failure | `Anonymous` | none | `invalid_request` |
+| Wrong email or password | `InvalidCredentials` | Failure | `Anonymous` | none | `invalid_credentials` |
+| Locked account (IDN-05) | `InvalidCredentials` | Failure | `Anonymous`; the caller is not proven to own the account | `Account` | `account_locked` |
+| Valid credentials, blocked or archived account | `InvalidCredentials` | Failure | `User` (open question 3 in CONTRACTS.md) | `Account` | `account_blocked`, `account_archived` |
+| Account deactivated between the check and the session | `InvalidCredentials` | Failure | `User` | `Account` | `account_inactive` |
+| MFA state cannot be read | `Unavailable` | Failure | `User` | `Account` | `mfa_unavailable` |
+| Session not created | `Unavailable` | Failure | `User` | `Account` | `session_unavailable` |
+| Success record not `Recorded` | `Unavailable` | no second record; the new session is revoked | | | |
+
+- The typed email is never stored, even hashed. Both outcomes may carry `sourceAddress`
+  (IDN-22, catalog field from PR #255; format in CONTRACTS.md).
 - `auth.logout`: the actor is captured before the session is closed.
 - `auth.login.throttled` (IDN-05): one record per refused request is the default. If the volume
-  is too high, the IDN-05 owner and member 9 agree a documented limit; no silent sampling. The
-  client IP address is not stored without a separate data-minimization decision.
-- `session.validation` is not in the catalog. Either it is added with a schema and a test, or it
-  stays a technical log entry. Decision for the session owner and member 8.
+  is too high, the IDN-05 owner and member 9 agree a documented limit; no silent sampling. This
+  event carries no details, so the client IP address is not stored with it.
+- `auth.mfa.throttled` (#270, agreed: contract in #278, accepted in #301, row S11-12): IDN-05
+  owns the HTTP integration. One write attempt per request refused by the MFA HTTP policy,
+  without silent sampling. Only `Denied` with `Anonymous` and server correlation is accepted; no
+  account, course, IP or details. It is distinct from the per-account MFA attempt-limit event.
+  The producer and catalog are on `main`; the HTTP callback is still pending (#270). Audit
+  failure must preserve the 429, with a short write timeout and its own scope, as for login.
+- `account.unlocked.lockoutKind` (#270, agreed: contract in #278, accepted in #301, row S11-12):
+  `password`, `mfa` or `both`, Success only. The password-only unlock uses the factory and emits
+  `password` transactionally. For `both`, `lockoutEnd` is the latest cleared end and there is no
+  separate MFA expiry field: login needs both factors, so the latest end is when the account
+  would have become usable again, and `lockoutKind` already shows that the MFA step was reached.
+  The MFA lock is visible only best effort through `auth.mfa.verified` (`Denied`,
+  `attempt_limit`): that record is written through `ITrustedAuditWriter` after the lock is stored,
+  outside its transaction, carries no expiry, and is also written for attempts refused while the
+  lock lasts. A separate field can still be added later as an additive change. MFA clearing
+  remains pending (#270).
+- `session.validation` is no longer written (PR #92), so it needs no catalog entry.
 - When the audit write of a login fails, the behaviour of authentication is decided by the
   Identity team. The Audit component asks only that the failure is visible (alarm) and that the
   login is never reported as audited when it was not.
@@ -198,6 +253,15 @@ Audit component agree a short list of codes.
 - Membership changes produce `course.member.role.changed` and `course.delegation.*` under the
   transaction rule of S11-06. Delegation expiry is written by a background job with a `Service`
   actor.
+- Agreed for ACC-02 (Team 10, PR #172, confirmed by @Bojan763): enrolling a student writes
+  `course.member.role.changed` with `Success`, a server-side `User` actor (the enrolling teacher
+  or administrator), the required `CourseId`, an `Account` resource for the enrolled student and
+  details `oldRole=none`, `newRole=student`. The membership row and the audit record are written
+  through `ITransactionalAuditWriter` in one PostgreSQL transaction, with the Audit schema in the
+  same database. If the record is not `Recorded`, the membership is not committed and the API
+  returns 503. Denied enrollments are recorded by the Access module (`access.denied`). Code:
+  `Platform.Membership/Application/MembershipAuditEvents.cs`,
+  `Platform.Membership/Infrastructure/Persistence/EfMembershipStore.cs`.
 
 ### S11-09 Correlation (AUD-04 owner; member 10)
 
@@ -230,11 +294,12 @@ acceptance.
 | S11-04 | Audit failure inside an access decision | Team 3 | D2, D6 | Proposed | | Forwarder not connected. |
 | S11-05 | Mapping to `access.denied`, `PolicyDenied` reason | Team 3 | D2 | Proposed | | Mapping is tested only against the forwarder's own tests. |
 | S11-06 | Transaction or outbox | Producers, members 2 and 3 | D3 | Proposed: A for KT1 | | Demo producer only. |
-| S11-07 | Identity events | Teams 1, 2, IDN-05 owner | D1, D10, D12 | Proposed | | Identity keeps its log writer; it is not counted as AUD-01 coverage. |
+| S11-07 | Identity events | Teams 1, 2, IDN-05 owner | D1, D10, D12 | Proposed | | Outdated: Identity no longer has its own log writer (F6); login, logout, MFA, status change and unlock write through the shared contract. Owner confirmations are not linked yet, so the status stays Proposed. |
 | S11-08 | Membership and delegation reader | ACC-03/07 owner (unknown) | D1 | Owner not found | | Test doubles only, labelled as such. |
 | S11-09 | Correlation context | AUD-04 owner | | Proposed | | Each module keeps its current ID; no claim of end-to-end correlation. |
 | S11-10 | Owners, retention, course view | AUD/ADM owners, assistant | D4, D8 | Proposed | | Course view only; no delete or export. |
 | S11-11 | Team 12 row in `PROJECT_COMPONENTS.md` | Repository maintainer | | In this pull request | | |
+| S11-12 | `auth.mfa.throttled` and `account.unlocked.lockoutKind` (#278) | IDN-05 owners | | Accepted | Team 12: PR #301; IDN-05: [comment on #301](https://github.com/owlCoder/security-lab/pull/301#issuecomment-7260703828) | HTTP callback and MFA unlock still pending in #270. |
 
 ## Requests to send
 
@@ -251,6 +316,10 @@ Short texts that member 9 can send. Each answer is linked in the status table.
 > uz vaš review.
 
 **Teams 1 and 2 (Identity) and the IDN-05 owner:**
+
+*Historical text from before PR #113, kept as written. Login is now `LoginService` and writes
+`auth.login` (F8); see S11-07 for the current mapping.*
+
 > Za AUD-01 predlažemo da prijava, odjava i promena statusa naloga koriste zajednički audit ugovor
 > (`docs/components/audit/CONTRACTS.md`), sa mapiranjem ishoda u `INTEGRATION.md`, tačka S11-07.
 > Konkretno: `account.status.changed` umesto `account.status.change`, kod razloga umesto slobodnog
@@ -267,3 +336,6 @@ Short texts that member 9 can send. Each answer is linked in the status table.
 | Date | Change |
 |-|-|
 | 2026-11-03 | Initial findings, proposals and status table (S-11) |
+| 2026-11-29 | F10 after #265 (#281); F7 and F8 marked resolved; S11-07 outcome tables for `account.status.changed`, `account.unlocked` and `auth.login` aligned with the code |
+| 2026-11-29 | Team 12 accepts the #278 contract (status row S11-12, PR #301): `auth.mfa.throttled` (one write attempt per refused MFA HTTP request) and `account.unlocked.lockoutKind`; the latest cleared `lockoutEnd` is used for `both` |
+| 2026-11-29 | Review of #301: HTTP path of the administrator refusals, login refusal answers and verifier failure, best-effort MFA lock record; outdated S11-07 status text and the historical Identity request marked |

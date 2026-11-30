@@ -6,7 +6,12 @@ using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
 using Moq;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
+using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
 namespace Platform.Identity.Tests.Controllers;
 
@@ -17,6 +22,7 @@ public class AuthControllerTests
     private Mock<ILoginService> _login = null!;
     private Mock<ILogoutService> _logout = null!;
     private Mock<IIdentityContext> _identity = null!;
+    private Mock<IMfaService> _mfa = null!;
     private AuthController _controller = null!;
 
     [SetUp]
@@ -25,7 +31,8 @@ public class AuthControllerTests
         _login = new Mock<ILoginService>();
         _logout = new Mock<ILogoutService>();
         _identity = new Mock<IIdentityContext>();
-        _controller = new AuthController(_login.Object, _logout.Object, _identity.Object)
+        _mfa = new Mock<IMfaService>();
+        _controller = new AuthController(_login.Object, _logout.Object, _identity.Object, _mfa.Object)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -44,7 +51,7 @@ public class AuthControllerTests
     [Test]
     public void MfaPendingCaller_Returns401()
     {
-        CallerIs(new CallerIdentity(false, Guid.NewGuid(), AuthenticationLevel.MfaPending, Guid.NewGuid()));
+        CallerIs(new CallerIdentity(false, Guid.NewGuid(), AuthLevel.MfaPending, Guid.NewGuid()));
 
         var result = _controller.Me();
 
@@ -55,7 +62,7 @@ public class AuthControllerTests
     public void ActiveCaller_ReturnsOnlyUserIdAndLevel()
     {
         var userId = Guid.NewGuid();
-        CallerIs(new CallerIdentity(true, userId, AuthenticationLevel.Active, Guid.NewGuid()));
+        CallerIs(new CallerIdentity(true, userId, AuthLevel.Active, Guid.NewGuid()));
 
         var result = _controller.Me() as OkObjectResult;
 
@@ -86,6 +93,7 @@ public class AuthControllerTests
                 email,
                 password,
                 http.TraceIdentifier,
+                It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginResult(
                 LoginOutcome.Success,
@@ -96,12 +104,38 @@ public class AuthControllerTests
 
         var result = response as OkObjectResult;
         Assert.That(result, Is.Not.Null);
-        Assert.That(result!.Value, Is.EqualTo(new LoginResponse(userId)));
+        Assert.That(result!.Value, Is.EqualTo(new LoginResponse(userId, false)));
         Assert.That(http.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
         Assert.That(http.Response.Headers.SetCookie.ToString(), Does.Contain($"{SessionCookie.Name}={token}"));
         _login.Verify(
-            service => service.ExecuteAsync(email, password, http.TraceIdentifier, CancellationToken.None),
+            service => service.ExecuteAsync(
+                email, password, http.TraceIdentifier, It.IsAny<string?>(), CancellationToken.None),
             Times.Once);
+    }
+
+    [Test]
+    public async Task Login_MfaPendingSession_ReturnsMfaRequired()
+    {
+        // Arrange
+        var userId = Guid.NewGuid();
+        var http = _controller.HttpContext;
+        var request = new LoginRequest("test@platform.com", "SecurePassword123!");
+        _login
+            .Setup(service => service.ExecuteAsync(
+                request.Email, request.Password, http.TraceIdentifier, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LoginResult(
+                LoginOutcome.Success,
+                userId,
+                new IssuedSession("pending-session-token", Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1)),
+                MfaRequired: true));
+
+        // Act
+        var response = await _controller.Login(request, CancellationToken.None);
+
+        // Assert
+        var result = response as OkObjectResult;
+        Assert.That(result, Is.Not.Null);
+        Assert.That(result!.Value, Is.EqualTo(new LoginResponse(userId, true)));
     }
 
     [TestCase(LoginOutcome.InvalidRequest, 400, "invalid_request")]
@@ -120,6 +154,7 @@ public class AuthControllerTests
                 request.Email,
                 request.Password,
                 http.TraceIdentifier,
+                It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginResult(outcome));
 
@@ -198,6 +233,107 @@ public class AuthControllerTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => _controller.Logout());
 
         Assert.That(http.Response.Headers.ContainsKey("Set-Cookie"), Is.False);
+    }
+
+    [TestCase(MfaOutcome.Success, 200)]
+    [TestCase(MfaOutcome.InvalidRequest, 400)]
+    [TestCase(MfaOutcome.Unavailable, 503)]
+    [TestCase(MfaOutcome.InvalidCode, 401)]
+    public async Task MfaVerify_MapsServiceOutcome(
+        MfaOutcome outcome,
+        int expectedStatusCode)
+    {
+        const string token = "pending-session-token";
+        var http = HttpContextWithCookie(token);
+        _controller.ControllerContext.HttpContext = http;
+        var request = new MfaVerifyRequest("123456");
+        IssuedSession? issued = outcome == MfaOutcome.Success
+            ? new IssuedSession("new-active-token", Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8))
+            : null;
+        _mfa.Setup(service => service.VerifyAsync(
+                token, request.Code, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((outcome, issued));
+
+        var response = await _controller.MfaVerify(request, CancellationToken.None);
+
+        var statusCode = response switch
+        {
+            ObjectResult objectResult => objectResult.StatusCode,
+            StatusCodeResult statusResult => statusResult.StatusCode,
+            _ => 200
+        };
+        Assert.That(statusCode, Is.EqualTo(expectedStatusCode));
+        Assert.That(http.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
+    }
+
+    [Test]
+    public async Task MfaVerify_Success_SetsTheCookieOfTheNewSession()
+    {
+        // Arrange
+        const string pendingToken = "pending-session-token";
+        var http = HttpContextWithCookie(pendingToken);
+        _controller.ControllerContext.HttpContext = http;
+        var request = new MfaVerifyRequest("123456");
+        var issued = new IssuedSession("new-active-token", Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8));
+        _mfa.Setup(service => service.VerifyAsync(
+                pendingToken, request.Code, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MfaOutcome.Success, issued));
+
+        // Act
+        await _controller.MfaVerify(request, CancellationToken.None);
+
+        // Assert
+        var setCookie = http.Response.Headers.SetCookie.ToString();
+        Assert.That(setCookie, Does.Contain($"{SessionCookie.Name}={issued.Token}"));
+        Assert.That(setCookie, Does.Not.Contain(pendingToken));
+    }
+
+    [Test]
+    public async Task MfaVerify_Refused_DoesNotSetACookie()
+    {
+        // Arrange
+        const string pendingToken = "pending-session-token";
+        var http = HttpContextWithCookie(pendingToken);
+        _controller.ControllerContext.HttpContext = http;
+        var request = new MfaVerifyRequest("000000");
+        _mfa.Setup(service => service.VerifyAsync(
+                pendingToken, request.Code, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MfaOutcome.InvalidCode, (IssuedSession?)null));
+
+        // Act
+        await _controller.MfaVerify(request, CancellationToken.None);
+
+        // Assert
+        Assert.That(http.Response.Headers.ContainsKey("Set-Cookie"), Is.False);
+    }
+
+    [TestCase(MfaOutcome.Success, 200)]
+    [TestCase(MfaOutcome.InvalidRequest, 400)]
+    [TestCase(MfaOutcome.AlreadyEnabled, 409)]
+    [TestCase(MfaOutcome.EnrollmentPending, 409)]
+    [TestCase(MfaOutcome.Unavailable, 503)]
+    [TestCase(MfaOutcome.Unauthorized, 401)]
+    public async Task MfaEnroll_PassesThePassword_AndMapsServiceOutcome(MfaOutcome outcome, int expectedStatusCode)
+    {
+        // Arrange
+        const string token = "active-session-token";
+        const string password = "Current-Password-1!";
+        var http = HttpContextWithCookie(token);
+        _controller.ControllerContext.HttpContext = http;
+        var uri = outcome == MfaOutcome.Success ? "otpauth://totp/test" : null;
+        _mfa.Setup(service => service.EnrollAsync(
+                token, password, http.TraceIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((outcome, uri));
+
+        // Act
+        var response = await _controller.MfaEnroll(new MfaEnrollRequest(password), CancellationToken.None);
+
+        // Assert
+        var objectResult = response as ObjectResult;
+        Assert.That(objectResult?.StatusCode ?? (response as StatusCodeResult)?.StatusCode, Is.EqualTo(expectedStatusCode));
+        Assert.That(http.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
+        // IDN-06 (#252): the password is never echoed back, whatever the outcome.
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(objectResult?.Value), Does.Not.Contain(password));
     }
 
     private static DefaultHttpContext HttpContextWithCookie(string? token)

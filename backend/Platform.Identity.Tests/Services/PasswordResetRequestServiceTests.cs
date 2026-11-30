@@ -20,7 +20,7 @@ public sealed class PasswordResetRequestServiceTests
         store.Setup(x => x.FindByEmailAsync(
                 "existing@example.com", CancellationToken.None))
             .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default)));
+                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
 
         issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
             .Returns(Task.CompletedTask);
@@ -120,7 +120,7 @@ public sealed class PasswordResetRequestServiceTests
         store.Setup(x => x.FindByEmailAsync(
                 "inactive@example.com", CancellationToken.None))
             .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, status, default)));
+                new CredentialRecord(accountId, status, default, AccountRole.Student)));
 
         var service = CreateService(store, issuer);
         var result = await service.RequestAsync("inactive@example.com");
@@ -163,7 +163,7 @@ public sealed class PasswordResetRequestServiceTests
         store.Setup(x => x.FindByEmailAsync(
                 "existing@example.com", CancellationToken.None))
             .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default)));
+                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
 
         issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
             .Returns(Task.FromException(
@@ -193,7 +193,7 @@ public sealed class PasswordResetRequestServiceTests
         store.Setup(x => x.FindByEmailAsync(
                 email, CancellationToken.None))
             .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default)));
+                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
 
         issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
             .Returns(Task.FromException(

@@ -153,7 +153,7 @@ public sealed class AccessDenialAuditFailureTests
             Assert.That(store.Attempts, Is.EqualTo(Denials), "every denial reaches the Audit store; none is merged or sampled");
             Assert.That(alarms, Has.Count.EqualTo(Denials), "one access.audit.lost alarm per lost record");
             Assert.That(alarms.Select(alarm => alarm.Level), Is.All.EqualTo(LogLevel.Error));
-            Assert.That(alarms.Select(alarm => alarm.Message), Has.All.Contains("Status: Unavailable"));
+            Assert.That(alarms.Select(alarm => alarm.Message), Has.All.Contains("Status: unavailable"));
             Assert.That(alarms.Select(alarm => alarm.Message), Has.None.Contains(deniedCourse.ToString("D")));
             Assert.That(alarms.Select(alarm => alarm.Message), Has.None.Contains(UnreachableAuditEventStore.FailureText));
         }

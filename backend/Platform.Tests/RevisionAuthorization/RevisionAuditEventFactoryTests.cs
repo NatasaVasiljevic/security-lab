@@ -1,6 +1,7 @@
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 
 namespace Platform.Tests.RevisionAuthorization;
@@ -8,6 +9,57 @@ namespace Platform.Tests.RevisionAuthorization;
 [TestFixture]
 public sealed class RevisionAuditEventFactoryTests
 {
+    [TestCase("submit", AuditEventTypes.RevisionSubmitted)]
+    [TestCase("approve", AuditEventTypes.RevisionApproved)]
+    [TestCase("return", AuditEventTypes.RevisionReturned)]
+    public void CreateCompletedEvent_KnownOperation_ReturnsSuccessWithStableAuditFields(string action, string eventType)
+    {
+        // Arrange
+        var operationId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var authorId = Guid.NewGuid();
+        var laboratoryId = Guid.NewGuid();
+        var hash = new string('a', 64);
+
+        // Act
+        var result = RevisionAuditEventFactory.CreateCompletedEvent(action, operationId, revisionId,
+            courseId, authorId, hash, laboratoryId, 7);
+
+        // Assert
+        Assert.That(result, Is.TypeOf<AuditMappingResult<AuditEventDraft>.Success>());
+        var draft = ((AuditMappingResult<AuditEventDraft>.Success)result).Value;
+        Assert.Multiple(() =>
+        {
+            Assert.That(draft.EventType, Is.EqualTo(eventType));
+            Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Success));
+            Assert.That(draft.EventId, Is.EqualTo(operationId));
+            Assert.That(draft.CourseId, Is.EqualTo(courseId));
+            Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Revision, revisionId.ToString("D"))));
+            Assert.That(draft.Details, Is.EquivalentTo(new Dictionary<string, string>
+            {
+                ["authorId"] = authorId.ToString("D"), ["operationId"] = operationId.ToString("D"),
+                ["contentHash"] = hash, ["laboratoryId"] = laboratoryId.ToString("D"), ["revisionNumber"] = "7"
+            }));
+        });
+    }
+
+    [TestCase("delete")]
+    [TestCase("APPROVE")]
+    [TestCase("")]
+    [TestCase(null)]
+    public void CreateCompletedEvent_UnknownOperation_ReturnsFailure(string? action)
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+
+        // Act
+        var result = RevisionAuditEventFactory.CreateCompletedEvent(action, id, id, id, id, new string('a', 64), null, null);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.UnknownEventType)));
+    }
+
     private static AccessRequest CreateRequest(string action)
     {
         return new AccessRequest(
