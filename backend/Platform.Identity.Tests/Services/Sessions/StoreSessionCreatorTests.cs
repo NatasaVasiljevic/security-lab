@@ -1,15 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Sessions;
 
 [TestFixture]
 public class StoreSessionCreatorTests

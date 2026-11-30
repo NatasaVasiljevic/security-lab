@@ -2,8 +2,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
@@ -13,6 +11,8 @@ using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Prerequisites.Tests;
 

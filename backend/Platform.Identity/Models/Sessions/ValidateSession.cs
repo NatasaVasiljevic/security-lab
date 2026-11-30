@@ -1,6 +1,6 @@
 using Platform.Identity.Enums;
 
-namespace Platform.Api.Models.Identity;
+namespace Platform.Identity.Models.Sessions;
 
 public sealed record ValidateSession(
     Guid Handle,

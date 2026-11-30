@@ -8,9 +8,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
@@ -19,8 +17,11 @@ using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Integration;
+namespace Platform.Identity.Tests.Integration.Sessions;
 
 /// <summary>
 /// IDN-07 through the real HTTP pipeline: routing, SessionCheckMiddleware, the real SessionManager and PostgreSQL.

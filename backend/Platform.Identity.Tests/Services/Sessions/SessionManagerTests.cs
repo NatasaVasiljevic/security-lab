@@ -4,15 +4,16 @@ using NUnit.Framework;
 using System.Security.Cryptography;
 using System.Text;
 using Platform.Api.Enums.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Sessions;
 
 [TestFixture]
 [Category("IDN-02")]

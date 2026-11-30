@@ -2,14 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Sessions;
 
 public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<SessionOptions> sessionOptions, TimeProvider? timeProvider = null) : ISessionManager
 {

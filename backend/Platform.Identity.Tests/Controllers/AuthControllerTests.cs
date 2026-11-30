@@ -9,7 +9,9 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Moq;
 using Platform.Identity.Interfaces;
-using IIdentityContext = Platform.Api.Interfaces.Identity.IIdentityContext;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
+using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
 namespace Platform.Identity.Tests.Controllers;
 

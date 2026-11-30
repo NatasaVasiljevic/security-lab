@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Platform.Api.Interfaces.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
@@ -12,6 +11,7 @@ using Platform.Identity.Tests.Helpers;
 using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;
 using Platform.SessionSecurity.Infrastructure;
+using Platform.Identity.Interfaces.Sessions;
 
 // IDN-11 TIM 09
 namespace Platform.Identity.Tests.Integration.Persistence.Sessions;

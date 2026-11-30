@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Platform.Api.Models.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
@@ -8,8 +7,10 @@ using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Sessions;
 
 /// IDN-07: ValidateAsync runs on every protected request and reads the saved state of the session.
 [TestFixture]
