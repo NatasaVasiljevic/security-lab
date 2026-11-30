@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
+using Team21.Acc.Api.Groups;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
@@ -331,6 +332,55 @@ public class GroupPostgreSqlTests
         Assert.That(await ActiveMemberCountAsync(options, group.Id), Is.EqualTo(1));
     }
 
+    // PG-F. ASN-05 / ACC-06 (M2-03). ASN's IGroupMembership answered by the ACC-06 adapter over the real
+    // reader: an active membership counts; after removal the next check is false; memberships in an
+    // archived group or a soft deleted group never count.
+    [Test]
+    public async Task AssignmentAdapter_RealReader_DeniesRemovedMemberAndArchivedOrDeletedGroups()
+    {
+        var options = await CreateDatabaseAsync();
+        var active = await SeedGroupAsync(options);
+        var archived = await SeedGroupAsync(options, "Archived group");
+        var deleted = await SeedGroupAsync(options, "Deleted group");
+        foreach (var group in new[] { active, archived, deleted })
+            await SeedMemberAsync(options, group.Id, _student);
+
+        await using (var db = NewDb(options))
+        {
+            var archive = await db.Groups.SingleAsync(g => g.Id == archived.Id);
+            archive.Status = GroupStatus.Archived;
+            archive.ArchivedAt = DateTime.UtcNow;
+            archive.ArchivedBy = _teacher;
+            var delete = await db.Groups.SingleAsync(g => g.Id == deleted.Id);
+            delete.IsDeleted = true;
+            delete.DeletedAt = DateTime.UtcNow;
+            delete.DeletedBy = _teacher;
+            await db.SaveChangesAsync();
+        }
+
+        var inActive = await IsAssignmentGroupMemberAsync(options, active.Id);
+        var inArchived = await IsAssignmentGroupMemberAsync(options, archived.Id);
+        var inDeleted = await IsAssignmentGroupMemberAsync(options, deleted.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(inActive, Is.True, "active group");
+            Assert.That(inArchived, Is.False, "archived group");
+            Assert.That(inDeleted, Is.False, "deleted group");
+        });
+
+        await using (var db = NewDb(options))
+            Assert.That((await CreateService(_teacher, db).RemoveMemberAsync(_courseId, active.Id, _student)).IsSuccess, Is.True);
+
+        Assert.That(await IsAssignmentGroupMemberAsync(options, active.Id), Is.False, "next check after removal");
+    }
+
+    private async Task<bool> IsAssignmentGroupMemberAsync(DbContextOptions<GroupsDbContext> options, Guid groupId)
+    {
+        await using var db = NewDb(options);
+        return await new AssignmentGroupMembershipAdapter(new GroupMembershipReader(db))
+            .IsGroupMemberAsync(_student.ToString("D"), _courseId.ToString("D"), groupId.ToString("D"));
+    }
+
     // Database lifecycle
 
     private async Task<DbContextOptions<GroupsDbContext>> CreateDatabaseAsync(bool migrate = true)
@@ -431,10 +481,10 @@ public class GroupPostgreSqlTests
         _courseMembers.Set(userId, new CourseMembership(_courseId, role, Active: true, CanReview: role == CourseRole.Teacher));
     }
 
-    private async Task<Group> SeedGroupAsync(DbContextOptions<GroupsDbContext> options)
+    private async Task<Group> SeedGroupAsync(DbContextOptions<GroupsDbContext> options, string name = "Group A")
     {
         await using var db = NewDb(options);
-        var group = new Group { CourseId = _courseId, Name = "Group A", CreatedBy = _teacher };
+        var group = new Group { CourseId = _courseId, Name = name, CreatedBy = _teacher };
         db.Groups.Add(group);
         await db.SaveChangesAsync();
         return group;
