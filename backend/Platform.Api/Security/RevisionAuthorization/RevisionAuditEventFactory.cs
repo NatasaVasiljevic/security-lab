@@ -1,12 +1,13 @@
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Audit.Contracts;
+using Platform.Identity.Models.Audit;
 
 namespace Platform.Api.Security.RevisionAuthorization;
 
 public static class RevisionAuditEventFactory
 {
-    public static AuditEventDraft CreateCompletedEvent(string action, Guid operationId, Guid revisionId,
+    public static AuditMappingResult<AuditEventDraft> CreateCompletedEvent(string? action, Guid operationId, Guid revisionId,
         Guid courseId, Guid authorId, string hash, Guid? laboratoryId, int? number)
     {
         var type = action switch
@@ -14,8 +15,10 @@ public static class RevisionAuditEventFactory
             "submit" => AuditEventTypes.RevisionSubmitted,
             "approve" => AuditEventTypes.RevisionApproved,
             "return" => AuditEventTypes.RevisionReturned,
-            _ => throw new ArgumentException("Unknown revision operation.", nameof(action))
+            _ => null
         };
+        if (type is null)
+            return new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.UnknownEventType);
         var details = new Dictionary<string, string>
         {
             ["authorId"] = authorId.ToString("D"),
@@ -25,8 +28,8 @@ public static class RevisionAuditEventFactory
         if (laboratoryId is Guid lab) details["laboratoryId"] = lab.ToString("D");
         if (number is int revisionNumber)
             details["revisionNumber"] = revisionNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return new AuditEventDraft(type, AuditOutcome.Success, courseId,
-            new AuditResourceRef(AuditResourceTypes.Revision, revisionId.ToString("D")), details, operationId);
+        return new AuditMappingResult<AuditEventDraft>.Success(new AuditEventDraft(type, AuditOutcome.Success, courseId,
+            new AuditResourceRef(AuditResourceTypes.Revision, revisionId.ToString("D")), details, operationId));
     }
 
     public static AuditEventDraft? CreateDeniedEvent(

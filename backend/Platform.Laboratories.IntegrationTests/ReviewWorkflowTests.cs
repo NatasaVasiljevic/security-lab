@@ -82,7 +82,8 @@ public partial class PublicationDatabaseTests
         var options = new DbContextOptionsBuilder<LaboratoriesDbContext>()
             .UseNpgsql(database.GetConnectionString()).Options;
         return new ReviewService(new ReviewContextFactory(options), new AllowReviewAccess(), source, TimeProvider.System,
-            new Platform.Audit.Composition.PostgresTransactionalAuditWriter(TimeProvider.System));
+            new Platform.Audit.Composition.PostgresTransactionalAuditWriter(TimeProvider.System),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ReviewService>.Instance);
     }
 
     private static Task<IResult> Apply(ReviewService service, Guid id, Guid actor, ReviewCommand command) =>
