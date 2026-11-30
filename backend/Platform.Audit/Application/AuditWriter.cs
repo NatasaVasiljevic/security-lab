@@ -68,12 +68,16 @@ internal sealed class AuditWriter : IAuditWriter, ITrustedAuditWriter
 
         var eventId = draft.EventId ?? Guid.NewGuid();
         var occurredAt = _timeProvider.GetUtcNow().ToUniversalTime();
-        var auditEvent = AuditEvent.Create(eventId, occurredAt, draft, context);
+        var creation = AuditEvent.Create(eventId, occurredAt, draft, context);
+        if (creation is not AuditEventResult.Success created)
+            return AuditWriteResult.Rejected(creation is AuditEventResult.Failure failure
+                ? failure.Reason
+                : AuditRejectionCode.InvalidContext);
 
         try
         {
             var storeResult = await _store
-                .AppendAsync(auditEvent, cancellationToken)
+                .AppendAsync(created.Event, cancellationToken)
                 .ConfigureAwait(false);
 
             return storeResult switch

@@ -5,7 +5,7 @@ using OtpNet;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 

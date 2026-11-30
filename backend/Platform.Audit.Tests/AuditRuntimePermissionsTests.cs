@@ -26,7 +26,7 @@ public sealed class AuditRuntimePermissionsTests
         }
 
         connectionString = new NpgsqlConnectionStringBuilder(configured) { Pooling = false }.ConnectionString;
-        record = AuditEvent.Create(Guid.NewGuid(),
+        record = AuditEventExamples.ValidEvent(Guid.NewGuid(),
             new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero), StatusChange(), UserContext);
         await using var context = OpenContext();
         Assert.That(await new PostgresAuditEventStore(context).AppendAsync(record),
