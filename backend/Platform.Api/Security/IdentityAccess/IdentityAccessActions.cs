@@ -3,6 +3,7 @@ using Platform.Api.Modules.LabLocalization;
 using Platform.LabVisibility.Contracts;
 using Platform.Identity.Services;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Identity.Services.Access;
 
 namespace Platform.Api.Security.IdentityAccess;
 

@@ -7,7 +7,7 @@ using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
-
+using Platform.Identity.Services.Access;
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;

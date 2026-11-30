@@ -6,6 +6,8 @@ using Platform.Identity.Entities;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Accounts;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Identity;
 
