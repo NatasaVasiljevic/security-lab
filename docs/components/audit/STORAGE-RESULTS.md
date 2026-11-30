@@ -33,17 +33,18 @@ Run the full repository PostgreSQL verification from the root:
 pwsh ./scripts/audit/test-postgres.ps1
 ```
 
-The internal `FindAsync` and `ToDomain` return types changed. Test callers must unwrap the
-explicit result. In particular, the open T13 PR #269 must use `.ToDomain().StoredEvent()`
-for its two valid-row snapshot projections when these changes are integrated.
+The internal `FindAsync` and `ToDomain` return types changed. Test callers unwrap the
+explicit result. This change also adapts the two T13 snapshot projections to
+`.ToDomain().StoredEvent()`; T13 was merged through #269 before this integration.
 
-Local verification, 2026-11-30, base main `4d741c28`:
-- Release solution build: 0 errors; 15 pre-existing warnings in other test projects.
+Local verification, 2026-11-30, base main `ebf95ffe`:
+- Release solution build: 0 errors; 15 existing warnings in other test projects.
 - Audit-only run using the existing disposable PostgreSQL setup: 511 passed, 0 failed,
-  0 skipped. This includes 509 tests from this branch and two locally overlaid T13
-  compatibility cases from #269; the T13 file is not part of this change.
-- IDN-03 regression run: 41 passed, 0 failed, 0 skipped.
+  0 skipped, including both T13 backup/restore cases.
 - Full solution tests were not rerun for this change; GitHub CI remains required.
 
-Local TRX: `TestResults/audit-s09-ce558c7625314f26ad5416dd105e8127` and
-`TestResults/storage336-identity` (ignored, not committed).
+Local Audit TRX: `TestResults/audit-s09-03075527686d4f2bbef74e616a8d62ec`
+(ignored, not committed).
+
+IDN-03 regression verification on the same base: 41 passed, 0 failed, 0 skipped.
+TRX: `TestResults/storage336-after269-identity` (ignored).

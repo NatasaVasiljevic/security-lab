@@ -1,6 +1,6 @@
-using Platform.Identity.Models;
+using Platform.Identity.Models.Accounts;
 
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Accounts;
 
 public interface IAccountRegistration
 {

@@ -1,4 +1,5 @@
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.Accounts;
+
 
 public sealed record RegisterAccountCommand(string Email, string Password)
 {

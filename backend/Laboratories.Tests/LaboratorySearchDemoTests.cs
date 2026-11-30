@@ -162,11 +162,11 @@ public sealed class LaboratorySearchDemoTests
     {
         public int Calls { get; private set; }
         private Exception UnexpectedCall() { Calls++; return new InvalidOperationException("Demo seed must not access persistent repositories."); }
-        public Task AddAsync(Laboratory laboratory, CancellationToken ct = default) => throw UnexpectedCall();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken ct = default) => throw UnexpectedCall();
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken ct = default) => throw UnexpectedCall();
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken ct = default) => throw UnexpectedCall();
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken ct = default) => throw UnexpectedCall();
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default) => throw UnexpectedCall();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default) => throw UnexpectedCall();
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken ct = default) => throw UnexpectedCall();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default) => throw UnexpectedCall();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default) => throw UnexpectedCall();
     }
 }
