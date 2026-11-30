@@ -1,4 +1,5 @@
 using Platform.Api.Enums.Identity;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Models.Identity;
 

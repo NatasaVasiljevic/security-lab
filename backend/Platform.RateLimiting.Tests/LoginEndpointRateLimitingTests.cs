@@ -11,8 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
@@ -22,6 +20,9 @@ using Platform.Identity.Services;
 using Platform.Identity.Entities;
 using Platform.Audit.Contracts;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.RateLimiting.Tests;
 

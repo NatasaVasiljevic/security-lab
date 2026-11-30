@@ -4,13 +4,17 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Interfaces;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Models;
+using Platform.Identity.Services;
 using Platform.Identity;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Api.Services.Identity;
 
@@ -27,6 +31,8 @@ public sealed class MfaService(
     TimeProvider clock,
     ITotpSecretProtector secretProtector,
     IOptions<MfaLockoutOptions> lockout,
+    IOptions<SessionOptions> sessionOptions,
+    ICredentialVerifier credentials,
     ILogger<MfaService> logger,
     IMfaPolicy mfaPolicy) : IMfaService
 {
@@ -39,11 +45,14 @@ public sealed class MfaService(
     private readonly TimeProvider _clock = clock;
     private readonly ITotpSecretProtector _secretProtector = secretProtector;
     private readonly MfaLockoutOptions _lockout = lockout.Value;
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
+    private readonly ICredentialVerifier _credentials = credentials;
     private readonly ILogger<MfaService> _logger = logger;
     private readonly IMfaPolicy _mfaPolicy = mfaPolicy;
 
     public async Task<(MfaOutcome Outcome, string? Uri)> EnrollAsync(
         string? rawToken,
+        string? password,
         string correlationId,
         CancellationToken ct)
     {
@@ -54,13 +63,51 @@ public sealed class MfaService(
         if (session is null || !IsActiveSession(session))
             return (MfaOutcome.Unauthorized, null);
 
-        var credentials = await _mfaCredentialsStore.GetAsync(session.UserId, ct);
-        if (credentials?.MfaEnabled == true)
-            return (MfaOutcome.AlreadyEnabled, null);
+        if (string.IsNullOrEmpty(password) || password.Length > CredentialVerifier.MaxPasswordLength)
+            return (MfaOutcome.InvalidRequest, null);
 
         var email = await _mfaCredentialsStore.GetEmailAsync(session.UserId, ct);
         if (email is null)
             return (MfaOutcome.Unavailable, null);
+
+        // IDN-06 (#252) step-up: a session cookie alone must not bind a new authenticator. The password is checked
+        // before any MFA state is read or written, so a wrong one never stores a pending enrollment. CredentialVerifier
+        // charges the IDN-05 account lockout, so the cookie holder cannot guess passwords here without limit.
+        // The check runs without the request's token: the attempt is charged before the hash, so a client that
+        // disconnects during it must not skip the lockout update or the refusal record (CONTRACTS.md, obligation 3).
+        CredentialResult check;
+        try
+        {
+            check = await _credentials.VerifyAsync(email, password, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            _logger.LogError(ex, "MFA enrollment step-up could not check the password: the database failed.");
+            return (MfaOutcome.Unavailable, null);
+        }
+
+        if (check.IsValid && check.AccountId != session.UserId)
+        {
+            // The e-mail read for the session's account led the verifier to another account. That should never
+            // happen, so it is logged apart from ordinary wrong passwords; no e-mail or ids in the message.
+            _logger.LogWarning("MFA enrollment step-up: the verified account does not match the session.");
+        }
+
+        if (!check.IsValid || check.AccountId != session.UserId)
+        {
+            // Same answer as every other refusal; only the audit tells a wrong password from a locked account.
+            // The attempt is already charged, so the record must not be lost to a cancelled request.
+            await _audit.MfaEnrollmentRefusedAsync(
+                session.UserId,
+                check.IsLockedOut ? "account_locked" : "invalid_password",
+                correlationId,
+                CancellationToken.None);
+            return (MfaOutcome.Unauthorized, null);
+        }
+
+        var credentials = await _mfaCredentialsStore.GetAsync(session.UserId, ct);
+        if (credentials?.MfaEnabled == true)
+            return (MfaOutcome.AlreadyEnabled, null);
 
         var secret = TotpHelpers.GenerateSecret();
         var encryptedSecret = _secretProtector.Protect(secret);
@@ -316,7 +363,7 @@ public sealed class MfaService(
             return (MfaOutcome.Unauthorized, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !session.IsActiveAt(_clock.GetUtcNow()) || session.AuthLevel != AuthLevel.MfaPending)
+        if (session is null || session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -388,7 +435,12 @@ public sealed class MfaService(
             {
                 (refusal, refusalOutcome) = ("replayed_code", MfaOutcome.InvalidCode);
             }
-            else if (await work.TryReplaceWithActiveSessionAsync(userId, session.Id, StoreSessionCreator.Lifetime, now, ct)
+            else if (await work.TryReplaceWithActiveSessionAsync(
+                         userId,
+                         session.Id,
+                         _sessionOptions.AbsoluteLifetime,
+                         now,
+                         ct)
                      is not { } active)
             {
                 // Revoked or expired in the meantime: leaving without a commit also gives the step back.
@@ -425,9 +477,13 @@ public sealed class MfaService(
         credentials.LastTotpTimeStep is { } last && timeStep <= last;
 
     private bool IsActiveSession(Session session) =>
-        session.RevokedAt is null
-        && session.AuthLevel == AuthLevel.Active
-        && session.ExpiresAt > _clock.GetUtcNow();
+        session.AuthLevel == AuthLevel.Active && IsSessionActiveAt(session, _clock.GetUtcNow());
+
+    private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
+        session.IsActiveAt(
+            now,
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
 
     /// <summary>
     /// US-19: a MfaPending session may enroll only when the role requires MFA and the account has none yet,
@@ -435,7 +491,7 @@ public sealed class MfaService(
     /// </summary>
     private async Task<bool> IsRequiredEnrollmentAsync(Session session, MfaCredentials? credentials, CancellationToken ct)
     {
-        if (session.AuthLevel != AuthLevel.MfaPending || !session.IsActiveAt(_clock.GetUtcNow()))
+        if (session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
             return false;
 
         if (credentials?.MfaEnabled == true)
