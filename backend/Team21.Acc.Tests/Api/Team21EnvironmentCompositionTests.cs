@@ -64,7 +64,7 @@ public class Team21EnvironmentCompositionTests
         var accounts = scope.ServiceProvider.GetRequiredService<IAccountStatusReader>();
         Assert.That(await accounts.GetStatusAsync(DemoIds.Teacher), Is.EqualTo(AccountStatus.Inactive));
         var permissions = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
-        Assert.That(await permissions.CanViewAsync(DemoIds.Teacher, DemoIds.Course), Is.EqualTo(development));
+        Assert.That(await permissions.CanViewAsync(DemoIds.Teacher, DemoIds.Course), Is.False);
 
         void AssertRegistration(Type contract, Type implementation)
         {

@@ -20,6 +20,9 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
+using Platform.Membership.Application;
+using Platform.Membership.Domain;
+using Npgsql;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
@@ -151,14 +154,16 @@ public class SessionCurrentActorHostIntegrationTests
         Assert.That(saved.CourseId, Is.EqualTo(_world.CourseId));
     }
 
-    [Test]
-    public async Task CourseReadsAndListExposeOnlyAuthorizedCourses()
+    [TestCase(SessionWorld.TeacherToken)]
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    public async Task CourseReadsAndListExposeOnlyAuthorizedCourses(string token)
     {
         await _world.SeedCoursesAsync();
-        using var visibleRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
-        using var deniedRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.OtherCourseId}", SessionWorld.TeacherToken);
-        using var missingRequest = Request(HttpMethod.Get, $"{CoursesPath}/{Guid.NewGuid()}", SessionWorld.TeacherToken);
-        using var listRequest = Request(HttpMethod.Get, CoursesPath, SessionWorld.TeacherToken);
+        using var visibleRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", token);
+        using var deniedRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.OtherCourseId}", token);
+        using var missingRequest = Request(HttpMethod.Get, $"{CoursesPath}/{Guid.NewGuid()}", token);
+        using var listRequest = Request(HttpMethod.Get, CoursesPath, token);
 
         using var visible = await _client.SendAsync(visibleRequest);
         using var denied = await _client.SendAsync(deniedRequest);
@@ -222,7 +227,7 @@ public class SessionCurrentActorHostIntegrationTests
     public async Task CreateCourseUsesServerIdActorAndInitialState()
     {
         var suppliedId = Guid.NewGuid();
-        using var request = Request(HttpMethod.Post, CoursesPath, SessionWorld.TeacherToken);
+        using var request = Request(HttpMethod.Post, CoursesPath, SessionWorld.AdminToken);
         request.Content = JsonContent.Create(new
         {
             code = "SERVER-COURSE",
@@ -242,10 +247,117 @@ public class SessionCurrentActorHostIntegrationTests
         Assert.Multiple(() =>
         {
             Assert.That(saved.Id, Is.EqualTo(course!.Id).And.Not.EqualTo(suppliedId).And.Not.EqualTo(Guid.Empty));
-            Assert.That(saved.CreatedBy, Is.EqualTo(_world.Teacher));
+            Assert.That(saved.CreatedBy, Is.EqualTo(_world.Admin));
             Assert.That(saved.Status, Is.EqualTo(CourseStatus.Active));
             Assert.That(course.Status, Is.EqualTo(nameof(CourseStatus.Active)));
         });
+
+        using var read = Request(HttpMethod.Get, $"{CoursesPath}/{saved.Id}", SessionWorld.AdminToken);
+        using var archive = Request(HttpMethod.Post, $"{CoursesPath}/{saved.Id}/archive", SessionWorld.AdminToken);
+        using var list = Request(HttpMethod.Get, CoursesPath, SessionWorld.AdminToken);
+        using var readResponse = await _client.SendAsync(read);
+        using var archiveResponse = await _client.SendAsync(archive);
+        using var listResponse = await _client.SendAsync(list);
+        var listedCourses = await listResponse.Content.ReadFromJsonAsync<CourseDto[]>();
+        Assert.Multiple(() =>
+        {
+            Assert.That(readResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(archiveResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(listResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(listedCourses, Is.Empty);
+        });
+    }
+
+    [TestCase(SessionWorld.TeacherToken)]
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    public async Task ActiveCourseMembersWithoutAdministratorRoleCannotCreate(string token)
+    {
+        using var request = Request(HttpMethod.Post, CoursesPath, token);
+        request.Content = JsonContent.Create(new { code = "DENIED", name = "Denied course" });
+
+        using var response = await _client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        Assert.That(await db.Courses.AnyAsync(), Is.False);
+    }
+
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    [TestCase(SessionWorld.OtherTeacherToken)]
+    public async Task ArchiveRequiresTeacherMembershipOnTheRequestedCourse(string token)
+    {
+        await _world.SeedCoursesAsync();
+        using var request = Request(HttpMethod.Post, $"{CoursesPath}/{_world.CourseId}/archive", token);
+        using var missing = Request(HttpMethod.Post, $"{CoursesPath}/{Guid.NewGuid()}/archive", token);
+
+        using var response = await _client.SendAsync(request);
+        using var missingResponse = await _client.SendAsync(missing);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(missingResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        var deniedProblem = await response.Content.ReadFromJsonAsync<JsonObject>();
+        var missingProblem = await missingResponse.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.That(deniedProblem, Is.Not.Null);
+        Assert.That(missingProblem, Is.Not.Null);
+        deniedProblem!.Remove("traceId");
+        missingProblem!.Remove("traceId");
+        Assert.That(JsonNode.DeepEquals(deniedProblem, missingProblem), Is.True);
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        Assert.That(await db.Courses.Where(course => course.Id == _world.CourseId)
+            .Select(course => course.Status).SingleAsync(), Is.EqualTo(CourseStatus.Active));
+    }
+
+    [TestCase("account")]
+    [TestCase("course")]
+    [TestCase("status")]
+    public async Task AuthorizationDeniesAnInexactOrInactiveMembership(string mismatch)
+    {
+        var membership = CourseMember.Enroll(
+            mismatch == "course" ? _world.OtherCourseId : _world.CourseId,
+            mismatch == "account" ? _world.OtherTeacher : _world.Teacher,
+            MemberRole.Teacher, _world.Teacher, DateTimeOffset.UtcNow);
+        if (mismatch == "status")
+            membership.Leave(_world.Teacher, DateTimeOffset.UtcNow);
+        _world.MembershipOverride = membership;
+
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        Assert.That(await authorization.CanViewAsync(_world.Teacher, _world.CourseId), Is.False);
+        Assert.That(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId), Is.False);
+    }
+
+    [Test]
+    public async Task AuthorizationDeniesWhenMembershipDatabaseIsUnavailable()
+    {
+        _world.MembershipUnavailable = true;
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        Assert.That(await authorization.CanViewAsync(_world.Teacher, _world.CourseId), Is.False);
+        Assert.That(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId), Is.False);
+    }
+
+    [Test]
+    public async Task AuthorizationRejectsBlockedAdministratorAndPropagatesCancellation()
+    {
+        await using (var db = new PlatformIdentityDbContext(_world.IdentityOptions))
+        {
+            var admin = await db.Accounts.SingleAsync(account => account.Id == _world.Admin);
+            admin.Status = Platform.Identity.Enums.AccountStatus.Blocked;
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+        Assert.That(await authorization.CanCreateAsync(_world.Admin), Is.False);
+
+        var ct = new CancellationToken(canceled: true);
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanCreateAsync(_world.Admin, ct));
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanViewAsync(_world.Teacher, _world.CourseId, ct));
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanArchiveAsync(_world.Teacher, _world.CourseId, ct));
     }
 
     [TestCase(SessionWorld.StudentAToken)]
@@ -467,7 +579,7 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => new GroupsDbContext(world.GroupOptions)));
                 services.Replace(ServiceDescriptor.Scoped<ICoursesDbContext>(
                     _ => new CoursesDbContext(world.CourseOptions)));
-                services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization>(_ => new CoursePermissions(world)));
+                services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(world));
                 services.Replace(ServiceDescriptor.Singleton<IAccountStatusReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseStateReader>(world));
@@ -475,20 +587,7 @@ public class SessionCurrentActorHostIntegrationTests
         }
     }
 
-    private sealed class CoursePermissions(SessionWorld world) : ICourseAuthorization
-    {
-        // Fixture permissions apply only to the account and courses selected by the HTTP tests.
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == world.Teacher);
-
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == world.Teacher && courseId == world.CourseId);
-
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == world.Teacher && courseId != world.OtherCourseId);
-    }
-
-    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader
+    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader, IMembershipStore
     {
         // Controlled Team 21 status input only; this is not an authoritative IDN repository.
         private readonly Dictionary<Guid, AccountStatus> _accountStatuses = new();
@@ -497,6 +596,8 @@ public class SessionCurrentActorHostIntegrationTests
         public const string OtherTeacherToken = "synthetic-other-teacher-session";
         public const string StudentAToken = "synthetic-student-a-session";
         public const string StudentBToken = "synthetic-student-b-session";
+        public const string AssistantToken = "synthetic-assistant-session";
+        public const string AdminToken = "synthetic-admin-session";
         public const string ExpiredToken = "synthetic-expired-session";
         public const string RevokedToken = "synthetic-revoked-session";
         public const string MfaToken = "synthetic-mfa-session";
@@ -505,6 +606,10 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid OtherTeacher { get; } = Guid.NewGuid();
         public Guid StudentA { get; } = Guid.NewGuid();
         public Guid StudentB { get; } = Guid.NewGuid();
+        public Guid Assistant { get; } = Guid.NewGuid();
+        public Guid Admin { get; } = Guid.NewGuid();
+        public CourseMember? MembershipOverride { get; set; }
+        public bool MembershipUnavailable { get; set; }
         public Guid CourseId { get; } = Guid.NewGuid();
         public Guid OtherCourseId { get; } = Guid.NewGuid();
         public Guid GroupId { get; } = Guid.NewGuid();
@@ -531,15 +636,17 @@ public class SessionCurrentActorHostIntegrationTests
             var now = DateTimeOffset.UtcNow;
             await using (var db = new PlatformIdentityDbContext(IdentityOptions))
             {
-                foreach (var user in new[] { Teacher, OtherTeacher, StudentA, StudentB })
+                foreach (var user in new[] { Teacher, OtherTeacher, StudentA, StudentB, Assistant, Admin })
                 {
-                    db.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid"));
+                    var role = user == Admin ? AccountRole.Administrator : AccountRole.Student;
+                    db.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid", role: role));
                     _accountStatuses[user] = AccountStatus.Active;
                 }
                 foreach (var (token, user) in new[]
                 {
                     (TeacherToken, Teacher), (OtherTeacherToken, OtherTeacher),
                     (StudentAToken, StudentA), (StudentBToken, StudentB),
+                    (AssistantToken, Assistant), (AdminToken, Admin),
                     (ExpiredToken, Teacher), (RevokedToken, Teacher), (MfaToken, Teacher)
                 })
                 {
@@ -588,5 +695,31 @@ public class SessionCurrentActorHostIntegrationTests
 
         public Task<CourseState?> GetStateAsync(Guid courseId, CancellationToken ct = default) =>
             Task.FromResult<CourseState?>(courseId == CourseId || courseId == OtherCourseId ? CourseState.Active : null);
+
+        public async ValueTask<CourseMember?> FindActiveAsync(Guid courseId, Guid accountId, CancellationToken ct)
+        {
+            if (MembershipUnavailable)
+                return await ValueTask.FromException<CourseMember?>(
+                    new InvalidOperationException("Database provider unavailable.", new NpgsqlException("Connection unavailable.")));
+
+            if (MembershipOverride is { } membership)
+                return membership;
+
+            var role = accountId == Assistant && courseId == CourseId
+                ? MemberRole.Assistant
+                : (await FindAsync(accountId, courseId, ct))?.Role switch
+                {
+                    CourseRole.Teacher => MemberRole.Teacher,
+                    CourseRole.Student => MemberRole.Student,
+                    _ => (MemberRole?)null
+                };
+            return role is { } memberRole
+                ? CourseMember.Enroll(courseId, accountId, memberRole, Teacher, DateTimeOffset.UtcNow)
+                : null;
+        }
+
+        public ValueTask<AddMemberResult> AddAsync(
+            CourseMember member, Platform.Audit.Contracts.AuditContext auditContext, CancellationToken ct) =>
+            ValueTask.FromResult(AddMemberResult.AuditUnavailable);
     }
 }

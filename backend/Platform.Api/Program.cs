@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
+using Team21.Acc.Core.Courses;
 using Platform.Api.Security.RevisionAuthorization;
 using Team21.Acc.Core.Interfaces;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -200,6 +201,7 @@ builder.Services.Replace(
     ServiceDescriptor.Scoped<ICurrentActor, SessionCurrentActor>());
 builder.Services.Replace(
     ServiceDescriptor.Scoped<Team21AccountStatusReader, SessionAccountStatusReader>());
+builder.Services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization, Team21CourseAuthorization>());
 
 if (!builder.Environment.IsDevelopment())
 {

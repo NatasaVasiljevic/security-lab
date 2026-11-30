@@ -188,8 +188,7 @@ public sealed class CourseService : ICourseService
             .OrderBy(course => course.Code)
             .ToListAsync(cancellationToken);
 
-        // ICourseAuthorization answers per course. Once the ACC-03 role adapter exists this
-        // filter belongs in the query, see "Remaining integration work" in the ACC-01 doc.
+        // Apply the same course authorization to the list and to individual reads.
         var visible = new List<CourseDto>(courses.Count);
 
         foreach (var course in courses)

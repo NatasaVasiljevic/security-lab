@@ -24,20 +24,19 @@ using Team21.Acc.Tests.Support;
 namespace Team21.Acc.Tests.Api;
 
 /// <summary>
-/// ACC-01 over real HTTP: our routes, the ACC-05 access middleware, the Development course
-/// authorization and the service, with SQLite in place of Postgres. Spec 8: positive and
-/// negative flows, IDOR and default deny are checked at the API, not only in the service.
+/// ACC-01 routes, ACC-05 middleware and course service with SQLite and isolated test permissions.
 /// </summary>
 public class CourseEndpointsHttpTests
 {
-    // Development teacher, see DevelopmentCourseAuthorization
-    private static readonly Guid Teacher = Guid.Parse("00000000-0000-0000-0000-000000000001");
-    private static readonly Guid Student = Guid.Parse("10000000-0000-0000-0000-000000000002");
+    private static readonly Guid Administrator = Guid.NewGuid();
+    private static readonly Guid Teacher = Guid.NewGuid();
+    private static readonly Guid Student = Guid.NewGuid();
 
     private SqliteConnection _connection = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
     private RecordingAuditTrail _audit = null!;
+    private FixtureCourseAuthorization _authorization = null!;
 
     [SetUp]
     public async Task SetUp()
@@ -45,6 +44,7 @@ public class CourseEndpointsHttpTests
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
         _audit = new RecordingAuditTrail();
+        _authorization = new FixtureCourseAuthorization();
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -62,6 +62,7 @@ public class CourseEndpointsHttpTests
 
         // ACC-05 wants every policy registered before AddAccessControl(), same order as Program.cs
         services.AddTeam21AccessPolicies();
+        services.AddScoped<ICourseAuthorization>(_ => _authorization);
         services.AddCourses();
         services.AddScoped<IAccessSubjectProvider, HeaderSubjectProvider>();
 
@@ -101,9 +102,9 @@ public class CourseEndpointsHttpTests
     }
 
     [Test]
-    public async Task Create_Teacher_Returns201WithLocation()
+    public async Task Create_Administrator_Returns201WithLocation()
     {
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest("oib-101", "Information Security", "Intro"));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
@@ -147,7 +148,7 @@ public class CourseEndpointsHttpTests
     [Test]
     public async Task Create_BlockedAccount_IsRefusedBeforeTheService()
     {
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest("BLK-101", "Blocked", null), AccountState.Blocked);
 
         Assert.That(response.StatusCode, Is.AnyOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden));
@@ -159,7 +160,7 @@ public class CourseEndpointsHttpTests
     {
         await CreateCourseAsync("DUP-101");
 
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest("dup-101", "Again", null));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
@@ -168,7 +169,7 @@ public class CourseEndpointsHttpTests
     [Test]
     public async Task Create_MissingName_Returns422()
     {
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest("VAL-101", "  ", null));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
@@ -179,7 +180,7 @@ public class CourseEndpointsHttpTests
     {
         const string name = "<script>alert(1)</script>";
 
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest("XSS-101", name, null));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
@@ -311,10 +312,12 @@ public class CourseEndpointsHttpTests
 
     private async Task<CourseDto> CreateCourseAsync(string code)
     {
-        var response = await SendAsync(HttpMethod.Post, "/api/courses", Teacher,
+        var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
             new CreateCourseRequest(code, $"Course {code}", null));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), code);
-        return (await response.Content.ReadFromJsonAsync<CourseDto>())!;
+        var course = (await response.Content.ReadFromJsonAsync<CourseDto>())!;
+        _authorization.CoursesWithMembers.Add(course.Id);
+        return course;
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -355,6 +358,20 @@ public class CourseEndpointsHttpTests
     {
         var problem = await response.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>();
         return problem?.Detail;
+    }
+
+    private sealed class FixtureCourseAuthorization : ICourseAuthorization
+    {
+        public HashSet<Guid> CoursesWithMembers { get; } = [];
+
+        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(userId == Administrator);
+
+        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(userId == Teacher && CoursesWithMembers.Contains(courseId));
+
+        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult((userId == Teacher || userId == Student) && CoursesWithMembers.Contains(courseId));
     }
 
     /// <summary>Stands in for the IDN session: the X-Test-User header with an account state.</summary>
