@@ -95,11 +95,11 @@ internal static class MetadataTestData
             MembershipStatus.Active,
             new HashSet<string>()));
 
-        resources.SetCourse(
+        Assert.That(resources.SetCourse(
             new ResourceRef(
                 "laboratory",
                 LaboratoryId.ToString()),
-            CourseId);
+            CourseId).Error, Is.Null);
     }
 }
 

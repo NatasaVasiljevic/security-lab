@@ -1,24 +1,5 @@
+using Platform.Access.Domain.Enums;
 namespace Platform.Access.Contracts;
-
-public enum AccessErrorCode
-{
-    InvalidDefinition,
-    DuplicateAction,
-    UnknownAction,
-    InvalidPolicy,
-    DuplicatePolicy,
-    RegistrationClosed,
-    InvalidConfiguration,
-    InvalidTimeout,
-    InvalidEndpoint,
-    InvalidInput,
-    InvalidSubject,
-    Cancelled,
-    Timeout,
-    DependencyFailure
-}
-
-public sealed record AccessError(AccessErrorCode Code, string Message);
 
 public sealed class AccessResult
 {
@@ -31,6 +12,10 @@ public sealed class AccessResult
     public static AccessResult Failure(AccessErrorCode code, string message) => new(new AccessError(code, message));
 }
 
+/// <summary>
+/// An operation result. A successful result can carry a null value when absence is valid.
+/// Check <see cref="Error"/> to distinguish a failure from a successful null value.
+/// </summary>
 public sealed class AccessResult<T>
 {
     private AccessResult(T? value, AccessError? error) => (Value, Error) = (value, error);

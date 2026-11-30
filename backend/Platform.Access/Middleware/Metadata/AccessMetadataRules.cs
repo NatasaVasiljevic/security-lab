@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.ValueObjects;
 

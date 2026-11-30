@@ -38,7 +38,7 @@ public sealed class StoreMembershipReaderTests
 
         // Pravi delovi Tima 3: katalog akcija, politika po ulozi u kursu i podrazumevano odbijanje.
         var resources = new InMemoryResourceDescriptorResolver();
-        resources.SetCourse(Lab, Course);
+        Assert.That(resources.SetCourse(Lab, Course).Error, Is.Null);
         var registry = new InMemoryAccessPolicyRegistry();
         foreach (var definition in CourseRolePolicies.All)
         {

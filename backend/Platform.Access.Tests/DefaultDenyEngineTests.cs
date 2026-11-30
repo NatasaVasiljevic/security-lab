@@ -1,4 +1,5 @@
 using Platform.Access.Application.Options;
+using Platform.Access.Application.Services;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -549,6 +550,26 @@ public class DefaultDenyEngineTests
         Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
         Assert.That(policyCalled, Is.False);
         Assert.That(fx.Audit.Entries, Has.Count.EqualTo(1));
+    }
+
+    [TestCase("catalog")]
+    [TestCase("registry")]
+    [TestCase("audit")]
+    [TestCase("options")]
+    public async Task ACC05_DirectConstructionWithMissingDependency_Denies(string missing)
+    {
+        var fixture = new EngineFixture().WithPolicy(LabRead, FakePolicy.Permit());
+        var engine = new DefaultDenyAccessDecision(
+            missing == "catalog" ? null : fixture.Catalog,
+            missing == "registry" ? null : fixture.Registry,
+            missing == "audit" ? null : fixture.Audit,
+            missing == "options" ? null : new AccessDecisionOptions());
+
+        var decision = await engine.DecideAsync(AccessRequestBuilder.Default().Build());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+        Assert.That(fixture.Audit.Entries, Has.Count.EqualTo(missing == "audit" ? 0 : 1));
     }
 
     private sealed class TestRegistry(Platform.Access.Contracts.IAccessPolicy policy)

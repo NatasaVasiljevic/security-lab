@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -121,6 +122,7 @@ public static class AccessServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>Validates Access configuration before the consuming host starts.</summary>
     public static AccessResult ValidateAccessConfiguration(this IServiceProvider services)
     {
         if (services?.GetService<AccessConfigurationStartupCheck>() is not { } check)

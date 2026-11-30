@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Platform.Access.Contracts;
 
 namespace Platform.Access.Application.Services;

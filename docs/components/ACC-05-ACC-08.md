@@ -163,8 +163,9 @@ API posle `Build()` proverava Access registracije, pokrivenost politikama i
 vremenska ograničenja kroz `ValidateAccessConfiguration()`. Po mapiranju ruta
 `ValidateAccessEndpoints()` proverava deklarisanu akciju i par tip resursa /
 parametar rute. Ako provera ne uspe, API završava sa izlaznim kodom 1 pre
-`RunAsync()`. Pri direktnom pokretanju kroz Generic Host, neuspešan
-`StartingAsync()` sprečava prelazak u `StartAsync()`.
+`RunAsync()`. Direktan poziv `StartAsync()` takođe je zaštićen. Kada validacija
+ne uspe, Generic Host dobija neuspešan `Task` sa `AccessConfigurationException`
+u fazi `StartingAsync()`, pre pokretanja servisa.
 
 HTTP integracija je u namespace-u `Platform.Access.Middleware`. Ekstenzije
 za rute, metapodaci i izvori subjekta grupisani su u `Middleware/Endpoints`,

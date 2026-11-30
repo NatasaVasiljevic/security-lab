@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using System.Collections.Concurrent;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;

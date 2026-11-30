@@ -1,3 +1,4 @@
+using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -16,17 +17,7 @@ public sealed class CentralAccessAuditWriter(
         CancellationToken cancellationToken = default)
     {
         var outcome = await WriteResultAsync(request, decision, cancellationToken);
-        var status = outcome switch
-        {
-            AccessAuditWriteOutcome.Recorded or AccessAuditWriteOutcome.Skipped => null,
-            AccessAuditWriteOutcome.InvalidSubjectId => "invalid_subject_id",
-            AccessAuditWriteOutcome.Rejected or AccessAuditWriteOutcome.Unavailable => outcome.ToString(),
-            _ => "failed"
-        };
-        if (status is not null)
-        {
-            LogAuditLost(status, decision.CorrelationId);
-        }
+        AccessAuditLog.ReportOutcome(logger, outcome, decision.CorrelationId);
     }
 
     public async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
@@ -65,12 +56,4 @@ public sealed class CentralAccessAuditWriter(
             _ => AccessAuditWriteOutcome.Failed
         };
     }
-
-    private void LogAuditLost(string status, string correlationId) =>
-        logger.LogError(
-            AccessAuditEventIds.Lost,
-            "Access denial audit was not saved. EventType: {EventType}, Status: {Status}, CorrelationId: {CorrelationId}",
-            AccessAuditEventIds.DeniedEventType,
-            status,
-            correlationId);
 }

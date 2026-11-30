@@ -158,7 +158,7 @@ public sealed class AccessAuditHostIntegrationTests
         {
             Assert.That(alerts[0].Level, Is.EqualTo(LogLevel.Error));
             Assert.That(alerts[0].Message, Does.Contain("access.denied"));
-            Assert.That(alerts[0].Message, Does.Contain("Unavailable"));
+            Assert.That(alerts[0].Message, Does.Contain("Status: unavailable"));
             Assert.That(alerts[0].Message, Does.Contain("engine-correlation"));
             Assert.That(alerts[1].Message, Does.Contain("invalid_subject_id"));
             Assert.That(alerts.All(entry =>
@@ -201,7 +201,7 @@ public sealed class AccessAuditHostIntegrationTests
         Assert.Multiple(() =>
         {
             Assert.That(alert.Level, Is.EqualTo(LogLevel.Error));
-            Assert.That(alert.Message, Does.Contain("Status: Unavailable"));
+            Assert.That(alert.Message, Does.Contain("Status: unavailable"));
             Assert.That(alert.Message, Does.Contain("EventType: access.denied"));
         });
     }

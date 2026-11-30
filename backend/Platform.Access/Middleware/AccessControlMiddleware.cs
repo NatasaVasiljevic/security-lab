@@ -76,7 +76,7 @@ public sealed class AccessControlMiddleware
             return;
         }
 
-        if (resolution.Error is not null || resolution.Value is null || resolution.Value.Error is not null)
+        if (resolution.Error is not null || resolution.Value is not { Error: null } resolvedSubject)
         {
             _logger.LogError("Subject resolution failed. CorrelationId: {CorrelationId}", correlationId);
             await AuditMiddlewareDenialAsync(auditWriter,
@@ -86,7 +86,7 @@ public sealed class AccessControlMiddleware
             return;
         }
 
-        var subject = resolution.Value.Value;
+        var subject = resolvedSubject.Value;
         var unauthenticatedSubject = subject is null;
 
         if (!_validOptions || AccessMetadataRules.Validate(requirement).Error is not null)

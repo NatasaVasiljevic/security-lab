@@ -191,7 +191,7 @@ public class ConfigurationValidationTests
             MembershipStatus.Active,
             new HashSet<string>(StringComparer.Ordinal)));
         var resources = new InMemoryResourceDescriptorResolver();
-        resources.SetCourse(resource, courseId);
+        Assert.That(resources.SetCourse(resource, courseId).Error, Is.Null);
 
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(memberships);

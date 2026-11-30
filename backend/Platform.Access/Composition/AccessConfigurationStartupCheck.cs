@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -87,7 +88,6 @@ internal sealed class AccessConfigurationStartupCheck(
 
         return AccessResult.Success;
     }
-
     public Task StartingAsync(CancellationToken cancellationToken)
     {
         var result = Validate();

@@ -9,30 +9,45 @@ namespace Platform.Access.Application.Services;
 
 public sealed class DefaultDenyAccessDecision : IAccessDecision
 {
-    private readonly IActionCatalog actionCatalog;
-    private readonly IAccessPolicyRegistry policyRegistry;
-    private readonly IAccessAuditWriter auditWriter;
+    private readonly IActionCatalog? actionCatalog;
+    private readonly IAccessPolicyRegistry? policyRegistry;
+    private readonly IAccessAuditWriter? auditWriter;
     private readonly AccessDecisionOptions options;
-    private readonly bool validOptions;
+    private readonly bool hasValidConfiguration;
     private readonly TimeSpan auditTimeout;
     private readonly ILogger<DefaultDenyAccessDecision> logger;
 
     public DefaultDenyAccessDecision(
-        IActionCatalog actionCatalog,
-        IAccessPolicyRegistry policyRegistry,
-        IAccessAuditWriter auditWriter,
-        AccessDecisionOptions options,
+        IActionCatalog? actionCatalog,
+        IAccessPolicyRegistry? policyRegistry,
+        IAccessAuditWriter? auditWriter,
+        AccessDecisionOptions? options,
         ILogger<DefaultDenyAccessDecision>? logger = null)
     {
         this.actionCatalog = actionCatalog;
         this.policyRegistry = policyRegistry;
         this.auditWriter = auditWriter;
         this.options = options ?? new AccessDecisionOptions();
-        validOptions = options is not null && options.Validate().Error is null;
+        this.logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DefaultDenyAccessDecision>.Instance;
+
+        if (actionCatalog is null || policyRegistry is null || auditWriter is null || options is null)
+        {
+            this.logger.LogError(
+                "Access decision configuration is incomplete. Missing catalog: {CatalogMissing}, registry: {RegistryMissing}, audit writer: {AuditWriterMissing}, options: {OptionsMissing}.",
+                actionCatalog is null, policyRegistry is null, auditWriter is null, options is null);
+        }
+        else if (options.Validate().Error is { } error)
+        {
+            this.logger.LogError("Invalid Access decision configuration ({Code}). {Message}", error.Code, error.Message);
+        }
+        else
+        {
+            hasValidConfiguration = true;
+        }
+
         auditTimeout = AccessDecisionOptions.IsValidDelay(this.options.AuditTimeout)
             ? this.options.AuditTimeout
             : new AccessDecisionOptions().AuditTimeout;
-        this.logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DefaultDenyAccessDecision>.Instance;
     }
 
     public async ValueTask<AccessDecision> DecideAsync(
@@ -55,7 +70,15 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
             decision = AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
         }
 
-        await AccessAudit.WriteAsync(auditWriter, request, decision, auditTimeout, logger).ConfigureAwait(false);
+        if (auditWriter is null)
+        {
+            AccessAuditLog.ReportFailure(logger, AccessErrorCode.DependencyFailure, decision.CorrelationId);
+        }
+        else
+        {
+            await AccessAudit.WriteAsync(auditWriter, request, decision, auditTimeout, logger).ConfigureAwait(false);
+        }
+
         return decision;
     }
 
@@ -64,7 +87,8 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         string correlationId,
         CancellationToken cancellationToken)
     {
-        if (!validOptions || cancellationToken.IsCancellationRequested)
+        if (!hasValidConfiguration || actionCatalog is null || policyRegistry is null ||
+            cancellationToken.IsCancellationRequested)
         {
             return AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId);
         }
