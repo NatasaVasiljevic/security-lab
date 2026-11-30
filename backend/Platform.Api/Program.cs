@@ -128,9 +128,6 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
 builder.Services.AddAuthoring();
 builder.Services.AddLabVisibility();
 
-// U stvarnoj aplikaciji LabVisibility koristi ACC ugovor za clanstvo.
-builder.Services.RemoveAll<ICourseMembership>();
-builder.Services.AddSingleton<ICourseMembership, AccCourseMembership>();
 
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
 

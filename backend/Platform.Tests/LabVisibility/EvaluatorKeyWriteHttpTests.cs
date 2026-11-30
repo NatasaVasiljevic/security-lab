@@ -129,6 +129,34 @@ public sealed class EvaluatorKeyWriteHttpTests
     }
 
     [Test]
+    public async Task InvalidCsrfToken_Returns403WithoutCallingUseCase()
+    {
+        using var response = await PutAsync(
+            Teacher, csrfTokenOverride: "invalid-csrf-token");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(fake.Calls, Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task CsrfTokenFromAnotherSession_Returns403WithoutCallingUseCase()
+    {
+        using var response = await PutAsync(
+            Teacher, csrfSession: LabPreviewHostFactory.Student);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(fake.Calls, Is.Zero);
+        });
+    }
+
+    [Test]
     public async Task MissingAnswers_Returns400WithoutCallingUseCase()
     {
         using var response = await PutAsync(Teacher, true, "{}");
@@ -154,7 +182,8 @@ public sealed class EvaluatorKeyWriteHttpTests
         });
     }
 
-    private async Task<HttpResponseMessage> PutAsync(string? session, bool attachCsrf = true, string? json = null)
+    private async Task<HttpResponseMessage> PutAsync(string? session, bool attachCsrf = true, string? json = null,
+        string? csrfTokenOverride = null, string? csrfSession = null)
     {
         json ??= JsonSerializer.Serialize(new
         {
@@ -175,9 +204,9 @@ public sealed class EvaluatorKeyWriteHttpTests
 
             if (attachCsrf)
             {
-                var pair = await GetCsrfPairAsync(session);
+                var pair = await GetCsrfPairAsync(csrfSession ?? session);
                 cookie += $"; {pair.Cookie}";
-                request.Headers.Add(CsrfToken.HeaderName, pair.Token);
+                request.Headers.Add(CsrfToken.HeaderName, csrfTokenOverride ?? pair.Token);
             }
 
             request.Headers.Add("Cookie", cookie);

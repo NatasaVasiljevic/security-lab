@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Platform.Identity.Services.Sessions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -42,6 +42,12 @@ public sealed class AccCourseMembershipHttpTests
             {
                 services.RemoveAll<IMembershipReader>();
                 services.AddSingleton<IMembershipReader>(reader);
+
+                // Ovi testovi namerno koriste ACC adapter i u Development okruzenju.
+                services.RemoveAll<Platform.LabVisibility.Contracts.ICourseMembership>();
+                services.AddSingleton<
+                    Platform.LabVisibility.Contracts.ICourseMembership,
+                    Platform.LabVisibility.Infrastructure.Membership.AccCourseMembership>();
             }));
 
         using var client = factory.CreateClient();
