@@ -8,12 +8,12 @@ public sealed class AttemptResourceResolver(IResourceDescriptorResolver inner, A
 {
     public async ValueTask<Guid?> ResolveCourseIdAsync(ResourceRef resource, CancellationToken ct = default)
         => resource.Type == AttemptResourceAttributeResolver.AttemptType
-            ? (await attempts.ResolveAsync(resource, ct))?.CourseId
+            ? (await attempts.LoadSnapshotAsync(resource, ct))?.CourseId
             : await inner.ResolveCourseIdAsync(resource, ct);
 
     public async ValueTask<Guid?> ResolveOwnerIdAsync(ResourceRef resource, CancellationToken ct = default)
         => resource.Type == AttemptResourceAttributeResolver.AttemptType
-            ? (await attempts.ResolveAsync(resource, ct))?.OwnerId :
+            ? (await attempts.LoadSnapshotAsync(resource, ct))?.OwnerId :
             inner is IResourceOwnershipResolver owners ? await owners.ResolveOwnerIdAsync(resource, ct) : null;
 
     public sealed class Original(IResourceDescriptorResolver value, bool ownsValue) : IDisposable

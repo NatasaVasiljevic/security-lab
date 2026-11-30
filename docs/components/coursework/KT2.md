@@ -206,11 +206,14 @@ The source includes a real-session consumer API and adapters:
 | Route | Shared Access requirement | Additional application checks |
 |---|---|---|
 | GET `/api/resource-attempts/{id}` | existing `attempt.read` | Current owner/account/membership and exact snapshot |
-| GET `/{id}/review` | existing `attempt.read.course` | Same-course teacher, Submitted/Completed only |
+| GET `/{id}/review` | existing `attempt.read.course` | Same-course teacher, `AwaitingManualReview` only, and exact ACC-08-approved snapshot including version |
 | PUT `/{id}/answer` | `attempt.draft.update` concrete policy | Student owner, InProgress, valid answer, exact snapshot/CAS and provider audit receipt |
 
-The shared read policies are preserved. A resolver decorator supplies trusted owner/
-course metadata and forwards unrelated resource types to the existing resolver. A
+The shared read policies are preserved. The ATT attribute resolver supplies the
+trusted course, owner, state and version. The course review service requires the
+snapshot from the same ACC-08 decision to match its initial metadata before
+dispatching `authorized-read`. A resolver decorator forwards unrelated resource
+types to the existing resolver. A
 fresh-scope bridge consumes `Platform.Access.Contracts.IMembershipReader`. Outside
 Development, [ACC-02 (#172)](https://github.com/owlCoder/security-lab/pull/172)
 registers the PostgreSQL membership reader; configure `ConnectionStrings:Membership`.
