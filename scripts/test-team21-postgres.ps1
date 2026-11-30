@@ -437,6 +437,153 @@ namespace Team21.Testing
 '@
 }
 
+function Read-LinuxProcessGroup([string]$StatPath) {
+    try {
+        $stat = [IO.File]::ReadAllText($StatPath)
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        return
+    }
+    # The command in field 2 can itself contain spaces and parentheses.
+    $end = $stat.LastIndexOf(') ')
+    if ($end -lt 0) { return }
+    $fields = $stat.Substring($end + 2).Split(' ')
+    if ($fields.Count -ge 4) {
+        return @{ State = $fields[0]; Group = $fields[2]; Session = $fields[3] }
+    }
+}
+
+function Wait-LinuxProcessMarker($Child, [string]$Path, $Timer, [int]$TimeoutSeconds, [string]$Operation) {
+    while ($Timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        if ([IO.File]::Exists($Path)) {
+            $value = [IO.File]::ReadAllText($Path)
+            if ($value -cmatch '^\d{1,10}\n\z') { return [int]$value.Trim() }
+        }
+        if ($Child.WaitForExit(30)) { Stop-Runner "$Operation lost its Linux process supervisor." }
+    }
+    Stop-Runner "$Operation timed out after $TimeoutSeconds seconds."
+}
+
+function Assert-LinuxProcessGroupStopped($Child, [string]$Group, [string]$Operation) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Child.WaitForExit(5000)) { Stop-Runner "The Linux process supervisor for $Operation did not exit during cleanup." }
+    if (-not $Group) { return }
+
+    # The in-group watchdog performs termination. /proc is only used for observation.
+    # A reused numeric group can cause a verification failure but cannot receive a signal here.
+    do {
+        $live = $false
+        foreach ($directory in [IO.Directory]::EnumerateDirectories('/proc')) {
+            if ($timer.Elapsed.TotalSeconds -ge 5) { Stop-Runner "Could not verify the Linux process group for $Operation terminated." }
+            if ([IO.Path]::GetFileName($directory) -cnotmatch '^\d+$') { continue }
+            $member = Read-LinuxProcessGroup ([IO.Path]::Combine($directory, 'stat'))
+            if ($member.Group -ceq $Group -and $member.Session -ceq $Group -and $member.State -cnotin 'Z','X') {
+                $live = $true
+                break
+            }
+        }
+        if ($live) { [Threading.Thread]::Sleep(25) }
+    } while ($live)
+}
+
+function Invoke-LinuxChild {
+    param($Info, [string]$Executable, [string[]]$Arguments, [string]$Operation, [int]$TimeoutSeconds, [string]$InputText)
+
+    # setsid runs this shell in its own session. The shell gates workload execution on a
+    # startup record from PowerShell. Its watchdog stays alive after the workload exits.
+    $supervisor = @'
+set -f
+umask 077
+state=$1
+shift
+exec 3<&0
+printf '%s\n' "$$" > "$state/leader" || exit 125
+IFS= read -r payload <&3 || exit 125
+exec 0</dev/null
+(
+    IFS= read -r request <&3 || :
+    kill -KILL 0
+) </dev/null >/dev/null 2>&1 &
+watchdog=$!
+if [ -n "$payload" ]; then
+    printf '%s' "$payload" 3<&- | /usr/bin/base64 -d 3<&- | "$@" 3<&-
+else
+    "$@" 3<&-
+fi
+status=$?
+exec 1>&- 2>&-
+printf '%s\n' "$status" > "$state/exit" || exit 125
+wait "$watchdog"
+'@
+    $state = Join-Path '/tmp' "team21-pg-process-$([Guid]::NewGuid().ToString('N'))"
+    $mode = [IO.UnixFileMode]'UserRead, UserWrite, UserExecute'
+    $null = [IO.Directory]::CreateDirectory($state, $mode)
+    $child = [Diagnostics.Process]::new()
+    $started = $false
+    $group = $null
+    $inputPipe = $null
+    $stdoutReader = $null
+    $stderrReader = $null
+    try {
+        $Info.FileName = '/usr/bin/setsid'
+        $Info.UseShellExecute = $false
+        $Info.RedirectStandardInput = $true
+        $Info.RedirectStandardOutput = $true
+        $Info.RedirectStandardError = $true
+        $Info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+        foreach ($argument in (@('--','/bin/sh','-c',$supervisor.Replace([string][char]13, ''),'team21-process',$state,$Executable) + $Arguments)) {
+            $Info.ArgumentList.Add($argument)
+        }
+        $child.StartInfo = $Info
+        try {
+            $started = $child.Start()
+            if (-not $started) { throw 'The supervisor did not start.' }
+        } catch {
+            Stop-Runner "$Operation could not start with Linux session containment."
+        }
+        $inputPipe = $child.StandardInput.BaseStream
+        $stdoutReader = $child.StandardOutput
+        $stderrReader = $child.StandardError
+        $stdout = $stdoutReader.ReadToEndAsync()
+        $stderr = $stderrReader.ReadToEndAsync()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $leader = Wait-LinuxProcessMarker $child (Join-Path $state 'leader') $timer $TimeoutSeconds $Operation
+        $identity = Read-LinuxProcessGroup "/proc/$leader/stat"
+        if ($leader -ne $child.Id -or $child.HasExited -or $identity.Group -cne "$leader" -or $identity.Session -cne "$leader") {
+            Stop-Runner "$Operation could not establish an owned Linux session."
+        }
+        $group = "$leader"
+        # Only the workload receives the decoded data on stdin. It cannot read the control pipe.
+        $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($InputText))
+        $child.StandardInput.AutoFlush = $true
+        $write = $child.StandardInput.WriteLineAsync($payload)
+        while (-not $write.Wait(50)) {
+            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                Stop-Runner "$Operation timed out after $TimeoutSeconds seconds while writing input."
+            }
+        }
+        $code = Wait-LinuxProcessMarker $child (Join-Path $state 'exit') $timer $TimeoutSeconds $Operation
+        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)) {
+            Stop-Runner "$Operation left its output streams open."
+        }
+        return @{ ExitCode = $code; Output = $stdout.Result.Trim() }
+    } finally {
+        try {
+            if ($started) {
+                # EOF instructs the watchdog to signal its own group, with no numeric PID target.
+                if ($inputPipe) { $inputPipe.Dispose() }
+                else { $child.StandardInput.BaseStream.Dispose() }
+                Assert-LinuxProcessGroupStopped $child $group $Operation
+            }
+        } finally {
+            if ($stdoutReader) { $stdoutReader.Dispose() }
+            if ($stderrReader) { $stderrReader.Dispose() }
+            $child.Dispose()
+            foreach ($name in 'leader','exit') { [IO.File]::Delete([IO.Path]::Combine($state, $name)) }
+            [IO.Directory]::Delete($state)
+        }
+    }
+}
+
 function Invoke-Child {
     param(
         [string]$Executable,
@@ -450,10 +597,6 @@ function Invoke-Child {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $Executable
     $info.WorkingDirectory = $repository
-    # Quote Windows arguments, doubling backslashes before embedded and closing quotes.
-    $info.Arguments = ($Arguments | ForEach-Object {
-        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-    }) -join ' '
     if ($IsolatedEnvironment) {
         $info.EnvironmentVariables.Clear()
         foreach ($name in 'PATH', 'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP',
@@ -469,6 +612,13 @@ function Invoke-Child {
             $info.EnvironmentVariables[$name] = $Environment[$name]
         }
     }
+    if ($PSVersionTable.PSEdition -eq 'Core' -and $IsLinux) {
+        return Invoke-LinuxChild $info $Executable $Arguments $Operation $TimeoutSeconds $InputText
+    }
+    # Quote Windows arguments, doubling backslashes before embedded and closing quotes.
+    $info.Arguments = ($Arguments | ForEach-Object {
+        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+    }) -join ' '
     $child = $null
     try {
         try {
@@ -552,7 +702,11 @@ function Resolve-LocalDocker {
     } else {
         $endpoint = $env:DOCKER_HOST
     }
-    $allowed = 'npipe:////./pipe/dockerDesktopLinuxEngine', 'npipe:////./pipe/docker_engine'
+    $allowed = if ($windowsHost) {
+        'npipe:////./pipe/dockerDesktopLinuxEngine', 'npipe:////./pipe/docker_engine'
+    } else {
+        'unix:///var/run/docker.sock', 'unix:///run/docker.sock'
+    }
     if ($endpoint -cnotin $allowed) { Stop-Runner 'The effective Docker endpoint must be a supported local socket.' }
     return $endpoint
 }
@@ -764,11 +918,21 @@ $exitCode = 1
 $stage = 'Configuration'
 
 try {
-    if (-not $windowsHost) {
-        Stop-Runner 'This runner requires Windows Job Object containment. Linux execution is unavailable until equivalent containment is implemented and verified.'
+    if (-not ($windowsHost -or ($PSVersionTable.PSEdition -eq 'Core' -and $IsLinux))) {
+        Stop-Runner 'This runner requires Windows or Linux process containment.'
     }
     if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion -lt [version]'7.4') {
-        Stop-Runner 'Use Windows PowerShell 5.1 or PowerShell 7.4+ on Windows.'
+        Stop-Runner 'Use Windows PowerShell 5.1 or PowerShell 7.4+.'
+    }
+    if (-not $windowsHost) {
+        foreach ($path in '/usr/bin/setsid','/bin/sh','/usr/bin/base64','/proc/self/stat') {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                Stop-Runner "Linux process containment requires $path."
+            }
+        }
+        # Prove the startup handshake, group cleanup and readable /proc before invoking Docker or .NET.
+        $probe = Invoke-Child -Executable '/bin/sh' -Arguments @('-c','exit 0') -Operation 'Linux containment preflight' -TimeoutSeconds 10
+        Assert-Exit $probe 'Linux containment preflight'
     }
     $dotnet = (Get-Command -Name $DotnetPath -CommandType Application -TotalCount 1).Source
     $docker = (Get-Command -Name docker -CommandType Application -TotalCount 1).Source
@@ -809,17 +973,23 @@ try {
     Assert-PostgresInventory
 
     $stage = 'Results directory creation'
-    $temp = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+    $temp = if ($windowsHost) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp' } else { '/tmp' }
     $privatePath = Join-Path $temp "securitylab-team21-pg-$runId"
-    $null = New-Item -ItemType Directory -Path $privatePath
-    $rawResults = $privatePath
-    $acl = Get-Acl -LiteralPath $privatePath
-    $acl.SetAccessRuleProtection($true, $false)
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl',
-        'ContainerInherit, ObjectInherit', 'None', 'Allow')
-    $acl.SetAccessRule($rule)
-    Set-Acl -LiteralPath $privatePath -AclObject $acl
+    if ($windowsHost) {
+        $null = New-Item -ItemType Directory -Path $privatePath
+        $rawResults = $privatePath
+        $acl = Get-Acl -LiteralPath $privatePath
+        $acl.SetAccessRuleProtection($true, $false)
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl',
+            'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $acl.SetAccessRule($rule)
+        Set-Acl -LiteralPath $privatePath -AclObject $acl
+    } else {
+        $mode = [IO.UnixFileMode]'UserRead, UserWrite, UserExecute'
+        $null = [IO.Directory]::CreateDirectory($privatePath, $mode)
+        $rawResults = $privatePath
+    }
     $null = New-Item -ItemType Directory -Path $results
 
     $stage = 'Disposable container creation'

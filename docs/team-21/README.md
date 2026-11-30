@@ -100,7 +100,7 @@ Without the connection string the api still starts. Only our endpoints fail.
 
 ## Isolated PostgreSQL tests
 
-Run from the repository root with the .NET 10 SDK, Windows PowerShell 5.1, and local Docker Desktop configured for Linux containers. The runner requires Windows 10 or newer for Job Object containment. PowerShell 7.4+ on Windows still needs end-to-end verification. The runner exits before starting Docker or .NET on Ubuntu until equivalent process containment is implemented and verified. Docker pulls the public `postgres:17-alpine` image if it is missing. The runner checks the effective Docker endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
+Run from the repository root with the .NET 10 SDK and a local Docker engine for Linux containers. Use Windows PowerShell 5.1 on Windows 10 or newer with Docker Desktop. PowerShell 7.4+ on Windows still needs end-to-end verification. On Linux the runner requires PowerShell 7.4+, `/usr/bin/setsid`, `/bin/sh`, `/usr/bin/base64`, readable `/proc`, and the local Docker socket at `/var/run/docker.sock` or `/run/docker.sock`. Ubuntu Docker-host execution of the PostgreSQL profiles still needs end-to-end verification. Docker pulls the public `postgres:17-alpine` image if it is missing. The runner checks the effective endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
 
 ```powershell
 ./scripts/test-team21-postgres.ps1
@@ -122,11 +122,22 @@ Each invocation creates one labelled container with tmpfs storage and a dynamica
 
 A successful run requires a clean process exit and a fresh TRX with the expected fixture, distinct passing case names and no skips. Changes to the PostgreSQL discovery inventory require updating the runner expectations. Sanitized reports go to `TestResults/team21-postgres-<run-id>/`. A failure returns a nonzero exit code and reports the stage or validation failure. Raw test output and TRX can contain secrets. The runner discards process output and deletes the private scratch directory outside the checkout during cleanup.
 
-Each native child starts in a private Windows Job Object. The runner terminates and verifies any remaining job members, including descendants that outlive the direct child. A failure to launch with containment or verify cleanup is a runner failure. Processes outside the job, machine failures and abrupt termination are outside this verification.
+Windows starts each native child in a private Job Object and verifies cleanup through that job. Linux starts each workload after checking an isolated session and process group. A watchdog in the group handles cancellation and cleanup when the control pipe closes, and the launcher verifies that no live members of that group remain. This covers descendants that stay in the group, including those that outlive the direct child. A failed containment check or cleanup verification fails the runner. Processes that escape the group, machine failures and abrupt termination are outside this verification.
 
-The runner removes its container after checking the full ID and `org.securitylab.team21.pg-run` label. After a hard stop, use the same verified local Docker endpoint. Inspect the reported ID, or the reported unique name if creation was interrupted, using `docker inspect --type container --format '{{.Id}} {{json .Config.Labels}}' <id-or-name>`. Once both the full ID and ownership label match the run, use `docker rm --force --volumes <full-id>`. Remove any leftover private scratch directory for that exact run under `%LOCALAPPDATA%\Temp`.
+The runner removes its container after checking the full ID and `org.securitylab.team21.pg-run` label. After a hard stop, use the same verified local Docker endpoint. Inspect the reported ID, or the reported unique name if creation was interrupted, using `docker inspect --type container --format '{{.Id}} {{json .Config.Labels}}' <id-or-name>`. Once both the full ID and ownership label match the run, use `docker rm --force --volumes <full-id>`. Remove any leftover private scratch directory for that exact run under `%LOCALAPPDATA%\Temp` on Windows or `/tmp` on Linux.
 
 The M2-02 Groups fixture is outside this baseline. It uses `TEAM21_ACC_TEST_POSTGRES` as a maintenance connection and needs a separate non-superuser `CREATEDB` role to create and drop its per-case databases. Enable it only after coordinated integration, with its own child-process profile and evidence gate. The Course and Identity runner is available locally. GitHub Actions integration is pending review.
+
+### Process lifecycle regression probes
+
+Run the platform-specific command from the repository root. The probes exercise the launchers directly and require no Docker or PostgreSQL access. The Windows probe uses Windows PowerShell 5.1 to compile its small console fixture. The Linux probe uses PowerShell 7.4+ and the Linux utilities listed above.
+
+```powershell
+powershell.exe -NoProfile -File scripts/tests/test-team21-processes-windows.ps1
+pwsh -NoProfile -File scripts/tests/test-team21-processes-linux.ps1
+```
+
+The probes check exit codes, argument and input handling, caller environment isolation, descendants retaining stdout or stderr, nested descendants, timeout, and cancellation. For the parent-exit cases, each probe checks the expected live process identities before releasing the parent. It observes survivors and an unrelated control process before teardown. The Linux probe also checks that the control pipe stays out of the workload and that a TCP Docker endpoint is rejected before invoking Docker or .NET.
 
 ## Calling our endpoints in Development
 
