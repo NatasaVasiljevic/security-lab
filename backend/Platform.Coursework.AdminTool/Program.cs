@@ -34,8 +34,16 @@ internal static class Program
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            if (args[0] == "migrate") await AdministrationSchema.MigrateAsync(connection, timeout.Token);
-            else if (args[0] == "grant-runtime") await AdministrationSchema.GrantRuntimeRoleAsync(connection, args[1], timeout.Token);
+            if (args[0] is "migrate" or "grant-runtime")
+            {
+                var result = args[0] == "migrate" ? await AdministrationSchema.MigrateAsync(connection, timeout.Token)
+                    : await AdministrationSchema.GrantRuntimeRoleAsync(connection, args[1], timeout.Token);
+                if (result != AdministrationMaintenanceStatus.Completed)
+                {
+                    Console.Error.WriteLine($"ADM-08 operator action failed: {result}.");
+                    return 1;
+                }
+            }
             else
             {
                 var config = new ConfigurationBuilder().AddEnvironmentVariables().Build();
@@ -45,7 +53,7 @@ internal static class Program
                 if (args[0] == "bootstrap-root")
                 {
                     if (string.IsNullOrWhiteSpace(config.GetConnectionString("Identity")) || string.IsNullOrWhiteSpace(config.GetConnectionString("Team21")))
-                        throw new InvalidOperationException("Provider connections are required.");
+                        { Console.Error.WriteLine("Provider connections are required."); return 2; }
                     services.AddIdentityModule(config);
                     services.AddTeamDbContext<CoursesDbContext>(config.GetConnectionString("Team21"), CoursesDbContext.SchemaName);
                     services.AddScoped<ICoursesDbContext>(s => s.GetRequiredService<CoursesDbContext>());
@@ -54,7 +62,7 @@ internal static class Program
                 }
                 else
                 {
-                    if (string.IsNullOrWhiteSpace(config.GetConnectionString("Audit"))) throw new InvalidOperationException("Audit connection is required.");
+                    if (string.IsNullOrWhiteSpace(config.GetConnectionString("Audit"))) { Console.Error.WriteLine("Audit connection is required."); return 2; }
                     services.AddAudit(config);
                 }
                 await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -62,7 +70,12 @@ internal static class Program
                 {
                     var result = await new RootProvisioner(connection,provider.GetRequiredService<ITrustedCourseDirectory>(),
                         provider.GetRequiredService<IdentityAdministrationAccounts>()).BootstrapAsync(Guid.Parse(args[1]),Guid.Parse(args[2]),timeout.Token);
-                    Console.WriteLine(result.Created ? "Initial course root provisioned." : "The same course root already exists; no change.");
+                    if (result.Status is not (RootProvisionStatus.Created or RootProvisionStatus.Existing))
+                    {
+                        Console.Error.WriteLine($"ADM-08 root provisioning failed: {result.Status}.");
+                        return 1;
+                    }
+                    Console.WriteLine(result.Status == RootProvisionStatus.Created ? "Initial course root provisioned." : "The same course root already exists; no change.");
                 }
                 else
                 {
