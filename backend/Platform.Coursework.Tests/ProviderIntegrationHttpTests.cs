@@ -202,9 +202,9 @@ public sealed partial class AdministrationHttpTests
         var endpoints=factory.Services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(s=>s.Endpoints)
             .Where(e=>e.Metadata.GetMetadata<Platform.Api.Modules.Access.Api.AttemptEndpointMetadata>() is not null).ToArray();
         Assert.That(endpoints.Length,Is.EqualTo(3));
-        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.AspNet.IAccessRequirementMetadata>().Count==1),Is.True);
-        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.AspNet.AllowPublicAttribute>() is null &&
-            e.Metadata.GetMetadata<Platform.Access.AspNet.DelegatedAuthorizationAttribute>() is null),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.Middleware.IAccessRequirementMetadata>().Count==1),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.Middleware.AllowPublicAttribute>() is null &&
+            e.Metadata.GetMetadata<Platform.Access.Middleware.DelegatedAuthorizationAttribute>() is null),Is.True);
         await factory.DisposeAsync(); factory=new(connection);
         Assert.That((await Client().GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
     }

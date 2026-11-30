@@ -1,5 +1,5 @@
 using Npgsql;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -7,6 +7,7 @@ using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Administration.Persistence;
 using Platform.Api.Services.Identity;
 using Platform.Api.Modules.Administration.Integration;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Administration.Api;
 

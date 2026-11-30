@@ -1,5 +1,6 @@
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Services.Identity;
 

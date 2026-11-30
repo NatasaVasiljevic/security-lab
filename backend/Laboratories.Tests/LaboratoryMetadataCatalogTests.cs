@@ -10,8 +10,6 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -28,6 +26,9 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Laboratories.Tests;
 

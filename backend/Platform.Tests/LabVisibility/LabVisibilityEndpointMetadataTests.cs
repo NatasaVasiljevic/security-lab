@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Security.IdentityAccess;

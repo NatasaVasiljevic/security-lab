@@ -5,6 +5,7 @@ using Platform.Api.Contracts.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Mfa;
 
@@ -57,9 +58,14 @@ public abstract class MfaIntegrationTestBase : IntegrationTestBase
         await Client.PostAsJsonAsync("/api/auth/mfa/enroll", new { Password = password });
 
     /// <summary>Starts an enrollment with the client's session and returns the secret from the returned URI.</summary>
-    protected static async Task<string> EnrollAndReadSecretAsync()
+    protected static async Task<string> EnrollAndReadSecretAsync() => await ReadSecretAsync(await EnrollAsync());
+
+    /// <summary>US-19: the same for the enrollment that the role requires, with the client's pending session.</summary>
+    protected static async Task<string> EnrollRequiredAndReadSecretAsync() =>
+        await ReadSecretAsync(await Client.PostAsync("/api/auth/mfa/enroll/required", null));
+
+    private static async Task<string> ReadSecretAsync(HttpResponseMessage response)
     {
-        var response = await EnrollAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
         Assert.That(body, Is.Not.Null);

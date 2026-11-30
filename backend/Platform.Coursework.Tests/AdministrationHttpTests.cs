@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -31,6 +31,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
 

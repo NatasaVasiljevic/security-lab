@@ -1,8 +1,8 @@
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Identity.Tests.Services;
 

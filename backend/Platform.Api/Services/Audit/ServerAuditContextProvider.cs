@@ -1,6 +1,6 @@
-using Platform.Api.Interfaces.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Services.Audit;
 

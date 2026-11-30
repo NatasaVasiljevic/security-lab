@@ -1,5 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Services.Identity;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;

@@ -1,3 +1,4 @@
+using Platform.Access.Domain.Enums;
 using Platform.Access.Application.Options;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.ValueObjects;
@@ -6,14 +7,16 @@ namespace Platform.Access.Application.Services;
 
 public static class AccessConfigurationValidator
 {
-    public static IReadOnlyList<string> Validate(
+    public static AccessResult<IReadOnlyList<string>> Validate(
         IActionCatalog catalog,
         IEnumerable<string> policyActions,
         AccessConfigurationOptions options)
     {
-        ArgumentNullException.ThrowIfNull(catalog);
-        ArgumentNullException.ThrowIfNull(policyActions);
-        ArgumentNullException.ThrowIfNull(options);
+        if (catalog is null || policyActions is null || options?.ActionsWithoutPolicy is null)
+        {
+            return AccessResult<IReadOnlyList<string>>.Failure(
+                new AccessError(AccessErrorCode.InvalidConfiguration, "Access configuration is incomplete."));
+        }
 
         var errors = new List<string>();
         var registered = new HashSet<string>(StringComparer.Ordinal);
@@ -31,7 +34,10 @@ public static class AccessConfigurationValidator
                 errors.Add($"Policy registered for action '{action}' which is not in the action catalog.");
             }
 
-            registered.Add(action);
+            if (!registered.Add(action))
+            {
+                errors.Add($"Policy for action '{action}' is registered more than once.");
+            }
         }
 
         foreach (var definition in catalog.Definitions)
@@ -67,12 +73,13 @@ public static class AccessConfigurationValidator
 
         if (errors.Count > 0)
         {
-            throw new AccessConfigurationException(string.Join(" ", errors));
+            return AccessResult<IReadOnlyList<string>>.Failure(
+                new AccessError(AccessErrorCode.InvalidConfiguration, string.Join(" ", errors)));
         }
 
-        return uncovered;
+        return AccessResult<IReadOnlyList<string>>.Success(uncovered);
     }
 
-    private static string Describe(string value) =>
-        ActionId.IsValid(value) ? value : $"<invalid, length {value.Length}>";
+    private static string Describe(string? value) =>
+        value is not null && ActionId.IsValid(value) ? value : $"<invalid, length {value?.Length ?? 0}>";
 }

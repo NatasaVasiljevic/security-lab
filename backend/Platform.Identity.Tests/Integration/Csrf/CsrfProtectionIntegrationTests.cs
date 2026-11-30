@@ -15,6 +15,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Csrf;
 

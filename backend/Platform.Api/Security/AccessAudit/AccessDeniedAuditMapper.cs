@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Domain.ValueObjects;
@@ -8,9 +9,9 @@ namespace Platform.Api.Security.AccessAudit;
 
 public interface IAccessDeniedAuditMapper
 {
-    AuditEventDraft CreateDraft(AccessRequest request, AccessDecision decision);
+    AccessResult<AuditEventDraft> CreateDraft(AccessRequest request, AccessDecision decision);
 
-    AuditContext CreateContext(AccessRequest request, AccessDecision decision);
+    AccessResult<AuditContext> CreateContext(AccessRequest request, AccessDecision decision);
 }
 
 public sealed partial class AccessDeniedAuditMapper : IAccessDeniedAuditMapper
@@ -21,10 +22,13 @@ public sealed partial class AccessDeniedAuditMapper : IAccessDeniedAuditMapper
     [GeneratedRegex(@"^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}\z", RegexOptions.CultureInvariant)]
     private static partial Regex PolicyVersionPattern();
 
-    public AuditEventDraft CreateDraft(AccessRequest request, AccessDecision decision)
+    public AccessResult<AuditEventDraft> CreateDraft(AccessRequest request, AccessDecision decision)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(decision);
+        if (request is null || decision is null)
+        {
+            return AccessResult<AuditEventDraft>.Failure(
+                new AccessError(AccessErrorCode.InvalidInput, "A request and decision are required."));
+        }
 
         var details = new Dictionary<string, string>
         {
@@ -46,17 +50,20 @@ public sealed partial class AccessDeniedAuditMapper : IAccessDeniedAuditMapper
             details["policyVersion"] = version;
         }
 
-        return new AuditEventDraft(
+        return AccessResult<AuditEventDraft>.Success(new AuditEventDraft(
             AuditEventTypes.AccessDenied,
             AuditOutcome.Denied,
             CourseId: CourseOf(request.Resource),
-            Details: details);
+            Details: details));
     }
 
-    public AuditContext CreateContext(AccessRequest request, AccessDecision decision)
+    public AccessResult<AuditContext> CreateContext(AccessRequest request, AccessDecision decision)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(decision);
+        if (request is null || decision is null)
+        {
+            return AccessResult<AuditContext>.Failure(
+                new AccessError(AccessErrorCode.InvalidInput, "A request and decision are required."));
+        }
 
         AuditActor actor;
         if (request.Subject is null)
@@ -69,10 +76,11 @@ public sealed partial class AccessDeniedAuditMapper : IAccessDeniedAuditMapper
         }
         else
         {
-            throw new InvalidOperationException("A subject with an invalid user ID cannot be audited.");
+            return AccessResult<AuditContext>.Failure(
+                new AccessError(AccessErrorCode.InvalidSubject, "An audit subject must have a valid user ID."));
         }
 
-        return new AuditContext(actor, decision.CorrelationId);
+        return AccessResult<AuditContext>.Success(new AuditContext(actor, decision.CorrelationId));
     }
 
     // A course resource id is already normalised to "D" format by the access middleware.

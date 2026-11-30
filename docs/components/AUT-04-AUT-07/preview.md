@@ -6,7 +6,7 @@
 
 **Zahtevi:** AUT-07; koristi zajednički projektor iz AUT-04
 
-**Grana:** feature/AUT-07-preview
+**Grana:** feature/AUT-07-preview (KT1), feature/AUT-07-publication-state (KT2)
 
 **Reviewer:** Gajić
 
@@ -26,7 +26,7 @@ Ugovori sa drugim delovima:
 - `ICourseMembership` je dev stub iz kostura (Kovačević) dok ACC timovi ne objave članstvo.
 - Identitet dolazi iz sesije preko zajedničkog `LabCaller.GetSubjectAsync()` (Stojanović, AUT-04): korisnik iz `IIdentityContext` i trenutni status naloga iz `IAccountStatusReader`. Isti helper koristi i studentski prikaz.
 - `SessionCheckMiddleware`: `/api/labs/{id}/preview` traži pravu sesiju i u Developmentu, kao `/student-view`.
-- Ruta je označena sa `[DelegatedAuthorization]` i upisana u `ApprovedDelegatedRoutes` (ACC-05), jer autorizaciju radi `PreviewStudentView` pre čitanja sadržaja. `[RequireAccess]` nije korišćen jer middleware odbijanje vraća kao 403, a AUT-07 traži isti 404 za zabranjeno i nepostojeće.
+- Ruta ima `[RequireAccess(LabVisibilityActions.Entry)]` (strogi ACC-05): middleware tima 3 proverava samo da zahtev ima sesiju i aktivan nalog. Odluku o konkretnoj laboratoriji (`lab.preview`) donosi `PreviewStudentView`, pa zabranjeno i nepostojeće ostaju isti 404. (Na KT1 je ruta bila `[DelegatedAuthorization]`.)
 
 Frontend ekran „Pregled kao student“ pripada Ferjucu (feature/AUT-07-frontend).
 
@@ -144,8 +144,64 @@ Provera 8.11.2026, posle spajanja sa `main` i granom studentskog prikaza (`featu
 - LabVisibility, LabPreview, StudentLabView i ACC-05 testovi: 73 uspešna, 0 neuspešnih (oba endpointa zajedno).
 - GitHub CI: zelen (3/3) posle sinhronizacije sa `main`.
 
-## Plan za KT2
+## KT2: objava i arhiviranje (AUT-07-2)
 
-Proveriću pregled kroz pravi IDN login na demou i dodati testove za blokiran i arhiviran nalog nastavnika.
-Kad ACC-05 middleware dobije subjekat iz sesije, preći ću sa `[DelegatedAuthorization]` na `[RequireAccess]` uz zadržavanje istog 404 za zabranjeno i nepostojeće.
-Dodaću integracioni test pregleda nad EF repozitorijumom i PostgreSQL bazom (Antonić) i povezati endpoint sa Ferjucovim ekranom „Pregled kao student“.
+Mi ne objavljujemo laboratoriju. Stanje javlja vlasnik objave (AUT-01/AUT-06, REV) kroz `ILabPublicationSource`, a `ApplyLabPublication` ga primenjuje na naš javni sadržaj. Od tog stanja zavisi da li student vidi laboratoriju. Ugovor i tabela svih ishoda su u `docs/contracts/LabVisibility-KT2.md`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Published: ključ pokriva sve zadatke
+    Draft --> Draft: ključ nepotpun, odbijeno (key_incomplete) + audit
+    Published --> Archived
+    Archived --> [*]
+```
+
+- **Objava samo uz potpun ključ.** `IEvaluatorKeyCoverage` vraća samo ID-jeve zadataka koji imaju odgovor, pa use case poredi dva skupa ID-jeva i nikad ne čita odgovore.
+- **Uslovna promena stanja.** `ILabPublicationStateStore` menja stanje samo ako je ono i dalje ono koje smo pročitali (`UPDATE … WHERE state = očekivano`). Ako je neko u međuvremenu promenio stanje, vraća se `state_changed` i ništa se ne prepisuje (T27).
+- **Nedozvoljeni prelazi** (arhivirana → objavljena, objavljena → nacrt, nacrt → arhivirana) se odbijaju kodom `invalid_transition` i idu u audit.
+- **Audit** (`lab.publication.publish`, `lab.publication.archive`) nosi samo radnju, laboratoriju, aktera, ishod i `correlationId`.
+- **Arhivirana laboratorija:** student dobija isti 404 kao za nepostojeću, nastavnik i dalje ima pregled.
+- **Neaktivan nastavnik:** blokiran ili arhiviran nalog inače nema sesiju (401). Ako mu sesija još važi, `LabCaller` čita trenutni status naloga i pregled vraća 404 (T31).
+
+Za sada `ApplyLabPublication` poziva samo test. Pravi poziv dolazi kad AUT-01/AUT-06 ili REV naprave adapter ili događaj o objavi.
+
+### Negativni scenariji i testovi (KT2)
+
+Fajl `backend/Platform.Tests/LabVisibility/ApplyLabPublicationTests.cs`:
+
+- nacrt bez ključa → `Rejected` (`key_incomplete`), ostaje nacrt, pokušaj u auditu;
+- ključ ne pokriva novi zadatak → odbijeno;
+- nacrt sa potpunim ključem → objavljena, audit uspeha;
+- objavljena → arhivirana, audit;
+- arhivirana → objavljena, objavljena → nacrt, nacrt → arhivirana → odbijeno, stanje ostaje;
+- laboratorija nepoznata vlasniku objave → ništa se ne menja; isto stanje → bez promene i bez audita;
+- uslovna promena stanja ne radi kad stanje nije očekivano;
+- rezultat i audit ne sadrže odgovor.
+
+Fajl `backend/Platform.Tests/LabVisibility/LabPublicationFlowHttpTests.cs` (ceo HTTP pipeline): pregled nacrta → student dobija 404 → objava → studentski prikaz je JSON-jednak pregledu nacrta i nema odgovor → arhiviranje → student 404, nastavnik i dalje vidi pregled sa stanjem `Archived`.
+
+Fajl `backend/Platform.Tests/LabVisibility/LabPreviewHttpTests.cs`: `InactiveCourseTeacher_WithStillValidSession_Gets404` (blokiran i arhiviran nastavnik kursa).
+
+### Dokazi rada (KT2)
+
+- `backend/Platform.LabVisibility/Application/Publication/ApplyLabPublication.cs`
+- `backend/Platform.LabVisibility/Contracts/IEvaluatorKeyCoverage.cs`, `ILabPublicationStateStore.cs`
+- `backend/Platform.LabVisibility/Infrastructure/Persistence/EfEvaluatorKeyCoverage.cs`, `EfLabPublicationStateStore.cs`, `InMemoryEvaluatorKeyStore.cs`, `InMemoryLabPublicContentReader.cs`
+- `backend/Platform.LabVisibility/Composition/LabVisibilityServiceCollectionExtensions.cs`
+- `backend/Platform.Tests/LabVisibility/ApplyLabPublicationTests.cs`, `LabPublicationFlowHttpTests.cs`, `LabPreviewHttpTests.cs`, `LabPreviewHostFactory.cs`
+- `docs/contracts/LabVisibility-KT2.md`, `docs/components/AUT-04-AUT-07/threat-model.md` (T20–T23, T27, T31)
+
+Pokretanje:
+
+```powershell
+dotnet test backend/SecurityLab.slnx --filter "FullyQualifiedName~LabVisibility|FullyQualifiedName~LabPreview|FullyQualifiedName~ApplyLabPublication|FullyQualifiedName~LabPublicationFlow"
+```
+
+Lokalna provera 28.11.2026: 108 uspešnih, 0 neuspešnih.
+
+### Ostaje posle KT2
+
+- Pravi adapter za `ILabPublicationSource` (AUT-01/AUT-06, REV) umesto stub-a.
+- Integracioni test pregleda i `EfLabPublicationStateStore` nad PostgreSQL bazom (sa Antonićem).
+- Povezivanje sa Ferjucovim ekranom „Pregled kao student“.
