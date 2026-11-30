@@ -21,8 +21,16 @@ public sealed class LaboratoryRepositoryTests
     private async Task<Laboratory> AddLabAsync(string title = "SQL injection")
     {
         var lab = new Laboratory(CourseId, title, TeacherId);
-        await _repository.AddAsync(lab);
+        RepositoryResult added = await _repository.AddAsync(lab);
+        Assert.That(added.Status, Is.EqualTo(RepositoryStatus.Ok));
         return lab;
+    }
+
+    private async Task<LabRevision> AddRevisionAsync(Guid laboratoryId)
+    {
+        RepositoryResult<LabRevision> added = await _repository.AddRevisionAsync(laboratoryId);
+        Assert.That(added.IsSuccess, Is.True);
+        return added.Value!;
     }
 
     [Test]
@@ -39,6 +47,15 @@ public sealed class LaboratoryRepositoryTests
         Assert.That(stored.Status, Is.EqualTo(LabStatus.Draft));
         Assert.That(stored.CreatedBy, Is.EqualTo(TeacherId));
         Assert.That(stored.CreatedAt, Is.EqualTo(lab.CreatedAt));
+    }
+
+    [Test]
+    public async Task Add_WithNull_ReturnsInvalidInput()
+    {
+        RepositoryResult result = await _repository.AddAsync(null!);
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.InvalidInput));
+        Assert.That(await _repository.ListAsync(), Is.Empty);
     }
 
     [Test]
@@ -72,14 +89,15 @@ public sealed class LaboratoryRepositoryTests
     }
 
     [Test]
-    public async Task Add_WithExistingId_IsRejectedAndKeepsOriginal()
+    public async Task Add_WithExistingId_ReturnsDuplicateIdAndKeepsOriginal()
     {
         Laboratory original = await AddLabAsync("Original");
         Laboratory sameId = Laboratory.Rehydrate(
             original.Id, CourseId, "Pokusaj prepisivanja", LabStatus.Draft, Guid.NewGuid(), DateTimeOffset.UtcNow);
 
-        Assert.ThrowsAsync<DuplicateLaboratoryException>(() => _repository.AddAsync(sameId));
+        RepositoryResult result = await _repository.AddAsync(sameId);
 
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.DuplicateId));
         Laboratory? stored = await _repository.GetByIdAsync(original.Id);
         Assert.That(stored!.Title, Is.EqualTo("Original"));
         Assert.That(stored.CreatedBy, Is.EqualTo(TeacherId));
@@ -91,8 +109,8 @@ public sealed class LaboratoryRepositoryTests
         Laboratory lab = await AddLabAsync();
         Guid originalId = lab.Id;
 
-        LabRevision first = await _repository.AddRevisionAsync(originalId);
-        LabRevision second = await _repository.AddRevisionAsync(originalId);
+        LabRevision first = await AddRevisionAsync(originalId);
+        LabRevision second = await AddRevisionAsync(originalId);
 
         Laboratory? stored = await _repository.GetByIdAsync(originalId);
         Assert.That(stored!.Id, Is.EqualTo(originalId));
@@ -106,12 +124,13 @@ public sealed class LaboratoryRepositoryTests
     {
         Laboratory lab = await AddLabAsync();
 
-        await _repository.AddRevisionAsync(lab.Id);
-        await _repository.AddRevisionAsync(lab.Id);
-        await _repository.AddRevisionAsync(lab.Id);
+        await AddRevisionAsync(lab.Id);
+        await AddRevisionAsync(lab.Id);
+        await AddRevisionAsync(lab.Id);
 
-        IReadOnlyList<LabRevision> revisions = await _repository.GetRevisionsAsync(lab.Id);
-        Assert.That(revisions.Select(r => r.Number), Is.EqualTo(new[] { 1, 2, 3 }));
+        RepositoryResult<IReadOnlyList<LabRevision>> revisions = await _repository.GetRevisionsAsync(lab.Id);
+        Assert.That(revisions.IsSuccess, Is.True);
+        Assert.That(revisions.Value!.Select(r => r.Number), Is.EqualTo(new[] { 1, 2, 3 }));
     }
 
     [Test]
@@ -120,29 +139,31 @@ public sealed class LaboratoryRepositoryTests
         Laboratory first = await AddLabAsync("SQL injection");
         Laboratory second = await AddLabAsync("XSS");
 
-        await _repository.AddRevisionAsync(first.Id);
-        await _repository.AddRevisionAsync(first.Id);
-        LabRevision otherLab = await _repository.AddRevisionAsync(second.Id);
+        await AddRevisionAsync(first.Id);
+        await AddRevisionAsync(first.Id);
+        LabRevision otherLab = await AddRevisionAsync(second.Id);
 
         Assert.That(otherLab.Number, Is.EqualTo(1));
     }
 
     [Test]
-    public void AddRevision_ForNonExistingLaboratory_Throws()
+    public async Task AddRevision_ForNonExistingLaboratory_ReturnsNotFound()
     {
         Guid unknownId = Guid.NewGuid();
 
-        var exception = Assert.ThrowsAsync<LaboratoryNotFoundException>(() =>
-            _repository.AddRevisionAsync(unknownId));
+        RepositoryResult<LabRevision> result = await _repository.AddRevisionAsync(unknownId);
 
-        Assert.That(exception!.LaboratoryId, Is.EqualTo(unknownId));
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.NotFound));
+        Assert.That(result.Value, Is.Null);
     }
 
     [Test]
-    public void GetRevisions_ForNonExistingLaboratory_Throws()
+    public async Task GetRevisions_ForNonExistingLaboratory_ReturnsNotFound()
     {
-        Assert.ThrowsAsync<LaboratoryNotFoundException>(() =>
-            _repository.GetRevisionsAsync(Guid.NewGuid()));
+        RepositoryResult<IReadOnlyList<LabRevision>> result = await _repository.GetRevisionsAsync(Guid.NewGuid());
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.NotFound));
+        Assert.That(result.Value, Is.Null);
     }
 
     [Test]
@@ -150,36 +171,49 @@ public sealed class LaboratoryRepositoryTests
     {
         Laboratory lab = await AddLabAsync();
 
-        IReadOnlyList<LabRevision> revisions = await _repository.GetRevisionsAsync(lab.Id);
+        RepositoryResult<IReadOnlyList<LabRevision>> revisions = await _repository.GetRevisionsAsync(lab.Id);
 
-        Assert.That(revisions, Is.Empty);
+        Assert.That(revisions.Status, Is.EqualTo(RepositoryStatus.Ok));
+        Assert.That(revisions.Value, Is.Empty);
     }
 
     [Test]
     public async Task RenameAndUpdate_KeepsIdAndRevisions()
     {
         Laboratory lab = await AddLabAsync();
-        await _repository.AddRevisionAsync(lab.Id);
+        await AddRevisionAsync(lab.Id);
 
         lab.Rename("SQL injection - napredno");
-        await _repository.UpdateAsync(lab);
+        RepositoryResult updated = await _repository.UpdateAsync(lab);
 
+        Assert.That(updated.Status, Is.EqualTo(RepositoryStatus.Ok));
         Laboratory? stored = await _repository.GetByIdAsync(lab.Id);
-        IReadOnlyList<LabRevision> revisions = await _repository.GetRevisionsAsync(lab.Id);
+        RepositoryResult<IReadOnlyList<LabRevision>> revisions = await _repository.GetRevisionsAsync(lab.Id);
         Assert.That(stored!.Id, Is.EqualTo(lab.Id));
         Assert.That(stored.Title, Is.EqualTo("SQL injection - napredno"));
         Assert.That(stored.CourseId, Is.EqualTo(CourseId));
         Assert.That(stored.CreatedBy, Is.EqualTo(TeacherId));
         Assert.That(stored.CreatedAt, Is.EqualTo(lab.CreatedAt));
-        Assert.That(revisions, Has.Count.EqualTo(1));
+        Assert.That(revisions.Value, Has.Count.EqualTo(1));
     }
 
     [Test]
-    public void Update_ForNonExistingLaboratory_Throws()
+    public async Task Update_ForNonExistingLaboratory_ReturnsNotFound()
     {
         var unknown = new Laboratory(CourseId, "Nije sacuvana", TeacherId);
 
-        Assert.ThrowsAsync<LaboratoryNotFoundException>(() => _repository.UpdateAsync(unknown));
+        RepositoryResult result = await _repository.UpdateAsync(unknown);
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.NotFound));
+        Assert.That(await _repository.GetByIdAsync(unknown.Id), Is.Null);
+    }
+
+    [Test]
+    public async Task Update_WithNull_ReturnsInvalidInput()
+    {
+        RepositoryResult result = await _repository.UpdateAsync(null!);
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.InvalidInput));
     }
 
     [Test]
@@ -187,9 +221,10 @@ public sealed class LaboratoryRepositoryTests
     {
         Laboratory lab = await AddLabAsync();
 
-        LabRevision[] created = await Task.WhenAll(
+        RepositoryResult<LabRevision>[] created = await Task.WhenAll(
             Enumerable.Range(0, 50).Select(_ => Task.Run(() => _repository.AddRevisionAsync(lab.Id))));
 
-        Assert.That(created.Select(r => r.Number).OrderBy(n => n), Is.EqualTo(Enumerable.Range(1, 50)));
+        Assert.That(created.All(r => r.IsSuccess), Is.True);
+        Assert.That(created.Select(r => r.Value!.Number).OrderBy(n => n), Is.EqualTo(Enumerable.Range(1, 50)));
     }
 }
