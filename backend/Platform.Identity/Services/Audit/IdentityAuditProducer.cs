@@ -2,7 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Microsoft.Extensions.Logging;
@@ -258,7 +258,11 @@ public sealed class IdentityAuditProducer(
         var oldValue = Status(oldStatus);
         var newValue = Status(newStatus);
         if (oldValue is null || newValue is null)
+        {
+            logger.LogError("Audit event {EventType} rejected with reason {Reason}; correlation {CorrelationId}",
+                AuditEventTypes.AccountStatusChanged, AuditRejectionCode.InvalidDetailValue, correlationId);
             return ValueTask.FromResult(AuditWriteResult.Rejected(AuditRejectionCode.InvalidDetailValue));
+        }
 
         return WriteAsync(
             new AuditEventDraft(

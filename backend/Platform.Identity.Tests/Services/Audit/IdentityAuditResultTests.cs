@@ -1,6 +1,6 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 
@@ -20,8 +20,9 @@ public sealed class IdentityAuditResultTests
         // Arrange
         var writer = new Mock<ITrustedAuditWriter>(MockBehavior.Strict);
         var transactional = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
+        var logger = new Mock<ILogger<IdentityAuditProducer>>();
         var producer = new IdentityAuditProducer(writer.Object, transactional.Object,
-            NullLogger<IdentityAuditProducer>.Instance);
+            logger.Object);
 
         // Act
         var result = await producer.AccountStatusChangedAsync(Guid.NewGuid(), Guid.NewGuid(),
@@ -36,5 +37,10 @@ public sealed class IdentityAuditResultTests
         });
         writer.VerifyNoOtherCalls();
         transactional.VerifyNoOtherCalls();
+        logger.Verify(x => x.Log(LogLevel.Error, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state != null && state.ToString()!.Contains(AuditEventTypes.AccountStatusChanged)
+                && state.ToString()!.Contains(nameof(AuditRejectionCode.InvalidDetailValue))
+                && state.ToString()!.Contains("server-result-323")),
+            It.Is<Exception?>(e => e == null), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once());
     }
 }

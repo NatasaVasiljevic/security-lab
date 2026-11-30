@@ -1,7 +1,7 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Access.Domain.Enums;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 
 namespace Platform.Api.Security.RevisionAuthorization;
@@ -52,9 +52,11 @@ public sealed class RevisionAccessAuditWriter(
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Convert provider failures; never propagate their potentially sensitive messages to logs/HTTP.
+            logger.LogWarning("REV-05 audit provider failed. ExceptionType: {ExceptionType}. CorrelationId: {CorrelationId}",
+                ex.GetType().Name, decision.CorrelationId);
             return AuditWriteResult.Unavailable();
         }
     }

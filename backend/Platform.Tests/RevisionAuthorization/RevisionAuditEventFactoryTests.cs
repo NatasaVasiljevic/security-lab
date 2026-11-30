@@ -1,7 +1,7 @@
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 
 namespace Platform.Tests.RevisionAuthorization;

@@ -1,6 +1,6 @@
 using Platform.Api.Middleware;
 using Platform.Audit.Contracts;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Platform.Identity.Enums;
 using Platform.Identity.Models.Sessions;
 

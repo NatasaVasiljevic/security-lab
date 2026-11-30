@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Audit.Contracts;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Platform.Api.Security.RevisionAuthorization;

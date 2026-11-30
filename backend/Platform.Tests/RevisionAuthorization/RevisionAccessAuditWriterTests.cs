@@ -4,7 +4,7 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 
 namespace Platform.Tests.RevisionAuthorization;
@@ -23,6 +23,7 @@ public sealed class RevisionAccessAuditWriterTests
         public Mock<IRevisionAuditContextProvider> Context { get; } = new(MockBehavior.Strict);
         public Mock<ILogger<RevisionAccessAuditWriter>> Logger { get; } = new();
         public List<(EventId Id, string Text, Exception? Exception)> Alarms { get; } = [];
+        public List<(EventId Id, string Text, Exception? Exception)> Diagnostics { get; } = [];
         public RevisionAccessAuditWriter Writer { get; }
 
         public Harness(AuditWriteResult result, bool missingContext = false)
@@ -41,7 +42,8 @@ public sealed class RevisionAccessAuditWriterTests
                         throw new InvalidOperationException("The test log formatter is required.");
                     var fields = state is IEnumerable<KeyValuePair<string, object?>> values
                         ? string.Join(" ", values.Select(x => $"{x.Key}={x.Value}")) : "";
-                    Alarms.Add(((EventId)call.Arguments[1]!,
+                    var entries = (EventId)call.Arguments[1]! == AccessAuditEventIds.Lost ? Alarms : Diagnostics;
+                    entries.Add(((EventId)call.Arguments[1]!,
                         $"{formatter.DynamicInvoke(state, call.Arguments[3])} {fields}", call.Arguments[3] as Exception));
                 }));
             Writer = new RevisionAccessAuditWriter(Audit.Object, Context.Object, Logger.Object);
@@ -188,6 +190,29 @@ public sealed class RevisionAccessAuditWriterTests
             await setup.Writer.WriteResultAsync(Request(), Denied(), cancellation.Token);
         });
         Assert.That(setup.Alarms, Is.Empty);
+    }
+
+    [Test]
+    public async Task WriteResult_ProviderThrows_LogsOnlyTypeAndCorrelationWithoutSensitiveMessage()
+    {
+        // Arrange
+        var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
+        setup.Audit.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .Throws(new NullReferenceException("provider-sensitive-content"));
+
+        // Act
+        var result = await setup.Writer.WriteResultAsync(Request(), Denied());
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(AuditWriteStatus.Unavailable));
+            Assert.That(setup.Diagnostics, Has.Count.EqualTo(1));
+            Assert.That(setup.Diagnostics[0].Text, Does.Contain(nameof(NullReferenceException))
+                .And.Contain("server-result-323").And.Not.Contain("provider-sensitive-content"));
+            Assert.That(setup.Diagnostics[0].Exception, Is.Null);
+            Assert.That(setup.Alarms, Is.Empty);
+        });
     }
 
     [Test]

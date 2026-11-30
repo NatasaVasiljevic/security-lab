@@ -10,8 +10,10 @@ neispravne konfiguracije.
 
 `AuditMappingResult<T>` koristi zatvorene `Success` / `Failure` record tipove,
 po uzoru na postojece rezultate revizijskog domena (`RevisionContentHash` i
-`RevisionDecisionRecord`). Nalazi se u API hostu i ne uvodi zavisnost izmedju
-Identity i Laboratories modula. `Failure` nosi postojeci `AuditRejectionCode`.
+`RevisionDecisionRecord`). Nakon premjestanja producenta kroz #327, nalazi se u
+`Platform.Identity/Models/Audit`, sa namespace-om `Platform.Identity.Models.Audit`.
+API koristi Identity model, a Identity ne referencira API. Nema nove zavisnosti
+izmedju Identity i Laboratories domena. `Failure` nosi postojeci `AuditRejectionCode`.
 
 Uspjesno pripremljen objekat nije dokaz trajnog upisa. Za upis i dalje vazi
 javni Audit ugovor `AuditWriteResult` sa Recorded / Rejected / Unavailable.
@@ -32,6 +34,18 @@ REV adapter zato za neuspjeh emituje alarm `AccessAuditEventIds.Lost`; ne baca
 poslovni izuzetak. Odbijena odluka ostaje odbijena. `RevisionAuditForwarder`
 takodje obradjuje rezultat konteksta i cuva originalni Access audit tok.
 Poruke novog adaptera ne sadrze tekst tehnickog izuzetka.
+
+RevisionAccessAuditWriter, RevisionAuditForwarder i RevisionAuditContextProvider
+su zadrzani kompatibilni adapteri pokriveni testovima; Program ih ne registruje.
+Odbijanja u produkciji upisuje CentralAccessAuditWriter. Ova dopuna ne ukljucuje
+stari forwarder u produkcioni tok.
+
+Neuspjela priprema REV ili unlock dogadjaja loguje samo stabilni razlog i
+serversku korelaciju. Odbijen nepoznat status loguje tip dogadjaja, razlog i
+korelaciju. Tehnicka greska kompatibilnog REV adaptera loguje tip izuzetka i
+korelaciju, bez poruke ili samog objekta izuzetka; Lost alarm ostaje zaseban.
+PostgresTransactionalAuditWriter za nedostajucu transakciju vraca Unavailable;
+ne otvara samostalnu transakciju i ne baca ArgumentNullException.
 
 Uspjesni dogadjaji, Anonymous/User aktor, serverska korelacija i transakcioni
 uslov `IsRecorded` ostaju isti. Standardno otkazivanje pozivaoca se propagira.
@@ -66,4 +80,7 @@ Lokalna Release provjera 30.11.2026, osnova main `e7903aed` sa ovom dopunom:
 3306 proslo, 0 palo, 131 preskoceno (ukupno 3437). Svih 881 Identity i svih
 84 Laboratories integracionih testova proslo je bez preskakanja. Skripta je
 potvrdila obavezne Audit PostgreSQL fixture-e. Dopuna ne dodaje skip markere.
-GitHub CI treba potvrditi na konkretnom PR-u.
+GitHub CI treba potvrditi na konkretnom PR-u. Ovi brojevi prethode naknadnoj
+doradi po Noletovom review-u i nisu rezultat nove osnove main-a.
+
+Naknadna provjera poslije Noletovog review-a, osnova main 715533fa: 3338 proslo, 0 palo, 131 preskoceno (ukupno 3469). Kompletna Release skripta potvrdila je obavezne Audit PostgreSQL fixture-e. Novi negativni testovi ne uvode preskakanje.

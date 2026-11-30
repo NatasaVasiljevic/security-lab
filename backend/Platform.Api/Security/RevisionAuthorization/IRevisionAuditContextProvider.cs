@@ -1,5 +1,5 @@
 using Platform.Audit.Contracts;
-using Platform.Api.Services.Audit;
+using Platform.Identity.Models.Audit;
 
 namespace Platform.Api.Security.RevisionAuthorization;
 
