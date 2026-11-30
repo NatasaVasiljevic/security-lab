@@ -71,11 +71,16 @@ You need the .NET 10 SDK, Node 22.12+ and Docker.
    ```bash
    docker compose up -d db
    ```
-2. Put the connection string in user secrets, with the values from your `.env`:
+2. Create a dedicated local PostgreSQL database for Team 21, for example `team21_dev`. Put its connection string
+   in Team 21 user secrets for Development, using your local PostgreSQL settings:
    ```bash
-   dotnet user-secrets set "ConnectionStrings:Team21" "Host=localhost;Port=5432;Database=platform;Username=platform;Password=YOUR_PASSWORD" --project backend/Team21.Acc.Infrastructure
+   dotnet user-secrets set "ConnectionStrings:Team21" "Host=localhost;Port=5432;Database=team21_dev;Username=platform;Password=YOUR_PASSWORD" --project backend/Team21.Acc.Infrastructure
    ```
-   The api and `dotnet ef` both read it from there. The environment variable `ConnectionStrings__Team21` works as well.
+   For both the API and `dotnet ef`, `ConnectionStrings__Team21` takes precedence over Development user secrets.
+   Set it in the process environment for both commands whenever targeting a database outside Development or
+   overriding the local secret. Use the same environment and connection string for migrations and startup.
+   If the API is configured through appsettings alone, set `ConnectionStrings__Team21` to the same target
+   before running either migration command. Check the PostgreSQL host and database name before applying migrations.
 3. Install the EF tool:
    ```bash
    dotnet tool install --global dotnet-ef
@@ -109,12 +114,10 @@ curl --cookie cookies.txt "$API_BASE_URL/api/courses/21000000-0000-0000-0000-000
 
 The demo ids are in `Team21.Acc.Infrastructure/Groups/Fakes/DemoIds.cs`. They describe the ACC-06 authorization fixtures, not provisioned IDN login accounts or sessions. In Development the groups demo data is seeded at startup once the groups migration is applied. The two demo courses use the same ids as the ACC-01 sample courses. A real session still needs an account and course membership recognized by the current readers; their fake/deny-all implementations have not been integrated yet. A valid login alone therefore does not guarantee a 200 response for these demo ids.
 
-If your local database was seeded before the demo courses moved to the ACC-01 ids, reset it once and apply the migrations again:
-
-```bash
-docker compose down -v
-docker compose up -d db
-```
+If your local database was seeded before the demo courses moved to the ACC-01 ids, create a new dedicated
+Team 21 development database and point `ConnectionStrings__Team21` or your Development user secret at it.
+Apply both migrations to the new database and start the Development host to seed it. Keep the original
+database and the shared PostgreSQL volume so other modules' data and the old demo history remain available.
 
 | Id ends in | Who or what |
 |---|---|
