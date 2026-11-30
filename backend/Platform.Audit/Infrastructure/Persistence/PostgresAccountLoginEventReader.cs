@@ -12,12 +12,14 @@ namespace Platform.Audit.Infrastructure.Persistence;
 /// are never read or paged (SEC-01). A failed login of an unknown account has no resource and is never
 /// returned. Order: <c>occurred_at DESC, id DESC</c>. Only the time, the outcome and the details are
 /// selected; the details are read only for the <c>sourceAddress</c> value.
+/// #323: a broken contract gives <see cref="AccountLoginEventReadResult.Invalid"/>. Database errors are not
+/// handled here; they reach the host, which answers 500, and nothing is returned (fail-closed).
 /// </summary>
 internal sealed class PostgresAccountLoginEventReader(AuditDbContext context) : IAccountLoginEventReader
 {
     internal const string SourceAddressDetail = "sourceAddress";
 
-    public async Task<IReadOnlyList<AccountLoginEvent>> ReadAsync(
+    public async Task<AccountLoginEventReadResult> ReadAsync(
         Guid accountId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
@@ -26,21 +28,32 @@ internal sealed class PostgresAccountLoginEventReader(AuditDbContext context) : 
         int take,
         CancellationToken cancellationToken = default)
     {
-        if (accountId == Guid.Empty)
-            throw new ArgumentException("A login event read needs an account.", nameof(accountId));
-        if (take <= 0)
-            throw new ArgumentException("A login event read needs a positive page size.", nameof(take));
-        if (skip < 0)
-            throw new ArgumentException("A login event read cannot skip a negative number of rows.", nameof(skip));
-        if (fromUtc > toUtc)
-            throw new ArgumentException("The start of the range must not be after its end.", nameof(fromUtc));
+        if (!IsValidRead(accountId, fromUtc, toUtc, skip, take))
+            return AccountLoginEventReadResult.Invalid;
 
         var rows = await BuildQuery(context, accountId, fromUtc, toUtc, outcome, skip, take)
             .ToListAsync(cancellationToken);
 
-        return rows
-            .Select(row => new AccountLoginEvent(row.OccurredAt, row.Outcome, ReadSourceAddress(row.DetailsJson)))
-            .ToArray();
+        return AccountLoginEventReadResult.Ok(ToEvents(rows));
+    }
+
+    private static bool IsValidRead(Guid accountId, DateTimeOffset fromUtc, DateTimeOffset toUtc, int skip, int take) =>
+        accountId != Guid.Empty && take > 0 && skip >= 0 && fromUtc <= toUtc;
+
+    /// <summary>
+    /// #323: maps the selected rows in order. A row whose details are not a JSON object is left out instead of
+    /// failing the whole page; the database keeps details as a JSON object, so this is a defensive check only.
+    /// </summary>
+    internal static IReadOnlyList<AccountLoginEvent> ToEvents(IEnumerable<LoginEventRow> rows)
+    {
+        var events = new List<AccountLoginEvent>();
+        foreach (var row in rows)
+        {
+            if (TryReadSourceAddress(row.DetailsJson, out var sourceAddress))
+                events.Add(new AccountLoginEvent(row.OccurredAt, row.Outcome, sourceAddress));
+        }
+
+        return events;
     }
 
     internal static IQueryable<LoginEventRow> BuildQuery(
@@ -75,13 +88,24 @@ internal sealed class PostgresAccountLoginEventReader(AuditDbContext context) : 
             .Select(row => new LoginEventRow(row.OccurredAt, row.Outcome, row.DetailsJson));
     }
 
-    private static string? ReadSourceAddress(string detailsJson)
+    /// <summary>
+    /// Reads <c>sourceAddress</c> from stored details (a <c>jsonb</c> column, so always valid JSON). False when the
+    /// details are not a JSON object; a missing or non-string address gives <c>null</c>.
+    /// </summary>
+    internal static bool TryReadSourceAddress(string detailsJson, out string? sourceAddress)
     {
-        // Same deserialization as AuditEventRow.ToDomain: stored details are a JSON object of strings.
-        var details = JsonSerializer.Deserialize<Dictionary<string, string>>(detailsJson)
-            ?? throw new InvalidOperationException("Stored audit details must be a JSON object.");
+        sourceAddress = null;
+        using var details = JsonDocument.Parse(detailsJson);
+        if (details.RootElement.ValueKind != JsonValueKind.Object)
+            return false;
 
-        return details.GetValueOrDefault(SourceAddressDetail);
+        if (details.RootElement.TryGetProperty(SourceAddressDetail, out var value)
+            && value.ValueKind == JsonValueKind.String)
+        {
+            sourceAddress = value.GetString();
+        }
+
+        return true;
     }
 
     /// <summary>IDN-22: the columns needed for one login event; the details never leave this reader.</summary>

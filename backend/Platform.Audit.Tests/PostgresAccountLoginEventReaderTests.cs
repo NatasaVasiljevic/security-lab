@@ -140,9 +140,14 @@ public sealed class PostgresAccountLoginEventReaderTests
     [Test]
     public async Task ReadAsync_AccountWithoutEvents_ReturnsEmptyList()
     {
-        var events = await ReadAsync(EmptyAccount, take: 100);
+        // #323: a valid read without events is Ok with an empty page, never Invalid.
+        var result = await ReadResultAsync(EmptyAccount, From, Now, skip: 0, take: 100);
 
-        Assert.That(events, Is.Empty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(AccountLoginEventReadStatus.Ok));
+            Assert.That(result.Events, Is.Empty);
+        });
     }
 
     [Test]
@@ -274,42 +279,99 @@ public sealed class PostgresAccountLoginEventReaderTests
     }
 
     [Test]
-    public void ReadAsync_WithEmptyAccount_Throws()
+    public async Task ReadAsync_WithEmptyAccount_ReturnsInvalid()
     {
-        var reader = new PostgresAccountLoginEventReader(OpenContext());
+        var result = await ReadResultAsync(Guid.Empty, From, Now, skip: 0, take: 10);
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await reader.ReadAsync(Guid.Empty, From, Now, null, 0, 10));
+        AssertInvalid(result);
     }
 
     [TestCase(0, 0)]
     [TestCase(0, -1)]
     [TestCase(-1, 10)]
-    public void ReadAsync_WithInvalidPaging_Throws(int skip, int take)
+    public async Task ReadAsync_WithInvalidPaging_ReturnsInvalid(int skip, int take)
     {
-        var reader = new PostgresAccountLoginEventReader(OpenContext());
+        var result = await ReadResultAsync(AccountA, From, Now, skip, take);
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await reader.ReadAsync(AccountA, From, Now, null, skip, take));
+        AssertInvalid(result);
     }
 
     [Test]
-    public void ReadAsync_WhenFromIsAfterTo_Throws()
+    public async Task ReadAsync_WhenFromIsAfterTo_ReturnsInvalid()
     {
-        var reader = new PostgresAccountLoginEventReader(OpenContext());
+        var result = await ReadResultAsync(AccountA, Now, From, skip: 0, take: 10);
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await reader.ReadAsync(AccountA, Now, From, null, 0, 10));
+        AssertInvalid(result);
+    }
+
+    [Test]
+    public void ReadResult_OkWithoutEvents_IsInvalid()
+    {
+        AssertInvalid(AccountLoginEventReadResult.Ok(null));
+    }
+
+    // The database keeps details as a JSON object (ck_audit_events_details_object), so a broken row cannot be
+    // stored; the mapping is checked directly.
+    [TestCase("null")]
+    [TestCase("[]")]
+    [TestCase("\"text\"")]
+    [TestCase("42")]
+    public void ToEvents_WhenDetailsAreNotJsonObject_SkipsThatRecord(string brokenDetails)
+    {
+        var rows = new[]
+        {
+            new PostgresAccountLoginEventReader.LoginEventRow(SameTime, AuditOutcome.Success, "{}"),
+            new PostgresAccountLoginEventReader.LoginEventRow(SameTime.AddMinutes(-1), AuditOutcome.Failure, brokenDetails),
+            new PostgresAccountLoginEventReader.LoginEventRow(SameTime.AddMinutes(-2), AuditOutcome.Success,
+                $"{{\"sourceAddress\":\"{SourceAddress}\"}}")
+        };
+
+        var events = PostgresAccountLoginEventReader.ToEvents(rows);
+
+        Assert.That(events, Is.EqualTo(new[]
+        {
+            new AccountLoginEvent(SameTime, AuditOutcome.Success, null),
+            new AccountLoginEvent(SameTime.AddMinutes(-2), AuditOutcome.Success, SourceAddress)
+        }));
+    }
+
+    [Test]
+    public void ToEvents_WhenSourceAddressIsNotText_ReturnsNull()
+    {
+        var rows = new[]
+        {
+            new PostgresAccountLoginEventReader.LoginEventRow(SameTime, AuditOutcome.Success, "{\"sourceAddress\":42}")
+        };
+
+        var events = PostgresAccountLoginEventReader.ToEvents(rows);
+
+        Assert.That(events.Single().SourceAddress, Is.Null);
     }
 
     private async Task<IReadOnlyList<AccountLoginEvent>> ReadAsync(
         Guid accountId, AuditOutcome? outcome = null, DateTimeOffset? from = null, DateTimeOffset? to = null,
         int skip = 0, int take = 10)
     {
+        var result = await ReadResultAsync(accountId, from ?? From, to ?? Now, skip, take, outcome);
+
+        Assert.That(result.Status, Is.EqualTo(AccountLoginEventReadStatus.Ok));
+        return result.Events;
+    }
+
+    private async Task<AccountLoginEventReadResult> ReadResultAsync(
+        Guid accountId, DateTimeOffset from, DateTimeOffset to, int skip, int take, AuditOutcome? outcome = null)
+    {
         await using var context = OpenContext();
         return await new PostgresAccountLoginEventReader(context)
-            .ReadAsync(accountId, from ?? From, to ?? Now, outcome, skip, take);
+            .ReadAsync(accountId, from, to, outcome, skip, take);
     }
+
+    private static void AssertInvalid(AccountLoginEventReadResult result) =>
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(AccountLoginEventReadStatus.Invalid));
+            Assert.That(result.Events, Is.Empty);
+        });
 
     private static AuditEvent Login(Guid id, Guid accountId, DateTimeOffset occurredAt,
         AuditOutcome outcome = AuditOutcome.Success) =>

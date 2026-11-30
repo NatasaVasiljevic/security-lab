@@ -15,12 +15,14 @@ public interface IAccountLoginEventReader
     /// <c>OccurredAt</c> descending and then by event id descending (stable across pages). The bounds are
     /// compared as instants, so a value with a non-zero offset reads the same events as its UTC form.
     /// </summary>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="accountId"/> is empty, <paramref name="take"/> is not positive,
-    /// <paramref name="skip"/> is negative or <paramref name="fromUtc"/> is after <paramref name="toUtc"/>.
-    /// These are programming errors; request validation belongs to the caller.
-    /// </exception>
-    Task<IReadOnlyList<AccountLoginEvent>> ReadAsync(
+    /// <returns>
+    /// <see cref="AccountLoginEventReadResult.Invalid"/> when <paramref name="accountId"/> is empty,
+    /// <paramref name="take"/> is not positive, <paramref name="skip"/> is negative or <paramref name="fromUtc"/>
+    /// is after <paramref name="toUtc"/> (request validation belongs to the caller); otherwise <c>Ok</c> with the
+    /// page. A stored event whose details are not a JSON object is left out. Failures of this contract are
+    /// returned as values, never raised (#323); database errors are not handled here.
+    /// </returns>
+    Task<AccountLoginEventReadResult> ReadAsync(
         Guid accountId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
