@@ -217,8 +217,14 @@ public class SessionCurrentActorHostIntegrationTests
             "members" => GroupsPath + $"{_world.GroupId}/members",
             "materials" => $"/api/courses/{_world.CourseId}/materials",
             "material" => $"/api/materials/assignment/{_world.MaterialId}",
-            _ => throw new ArgumentOutOfRangeException(nameof(resource))
+            _ => null
         };
+        if (path is null)
+        {
+            Assert.Fail($"Unknown test resource '{resource}'.");
+            return;
+        }
+
         var protectedValue = resource switch
         {
             "members" => _world.StudentA.ToString(),

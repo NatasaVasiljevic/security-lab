@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Enums;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
@@ -29,6 +30,21 @@ public class SessionCurrentActorTests
     public void MissingIdentityIsAnonymous()
     {
         AssertAnonymous(new SessionCurrentActor(new IdentityContext(null)));
+    }
+
+    [Test]
+    public void MissingContextRegistrationIsRejectedByDiValidation()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<ICurrentActor, SessionCurrentActor>();
+
+        Assert.Throws<AggregateException>(() =>
+        {
+            using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            {
+                ValidateOnBuild = true
+            });
+        });
     }
 
     [TestCase(false, AuthLevel.Active)]

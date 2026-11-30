@@ -9,7 +9,9 @@ internal sealed class SessionAccountStatusReader(IdentityAccountStatusReader ide
 {
     public async Task<Team21AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default)
     {
-        ct.ThrowIfCancellationRequested();
+        if (ct.IsCancellationRequested)
+            return await Task.FromCanceled<Team21AccountStatus>(ct);
+
         if (accountId == Guid.Empty)
             return Team21AccountStatus.Inactive;
 
