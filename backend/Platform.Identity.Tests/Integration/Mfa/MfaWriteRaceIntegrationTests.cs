@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Tests.Helpers;
@@ -86,7 +86,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
         using var client = interrupted.CreateCsrfClient();
 
         // Act
-        var response = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { }, client);
+        var response = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { Password }, client);
         await block.CommittedAfterTheWriteWaited;
 
         // Assert
@@ -107,7 +107,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
         using var client = interrupted.CreateCsrfClient();
 
         // Act
-        var response = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { }, client);
+        var response = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { Password }, client);
 
         // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));

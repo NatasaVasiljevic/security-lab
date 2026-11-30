@@ -5,7 +5,7 @@ using OtpNet;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 
@@ -279,7 +279,10 @@ public sealed class MfaVerificationIntegrationTests : MfaIntegrationTestBase
 
     private static async Task<HttpResponseMessage> EnrollWithAsync(HttpClient client, string sessionToken, CsrfPair pair)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/mfa/enroll");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/mfa/enroll")
+        {
+            Content = JsonContent.Create(new { Password })
+        };
         pair.ApplyTo(request, sessionToken);
         return await client.SendAsync(request);
     }

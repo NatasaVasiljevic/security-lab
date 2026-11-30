@@ -14,24 +14,30 @@ public sealed class InMemoryActionCatalog : IActionCatalog
     private bool isFrozen;
     private IReadOnlyCollection<ActionDefinition>? frozenDefinitions;
 
-    public InMemoryActionCatalog(
-        IEnumerable<ActionDefinition>? additionalDefinitions = null,
-        bool freezeAfterConstruction = false)
+    public InMemoryActionCatalog() : this(AccessActions.All)
     {
-        var definitions = AccessActions.All
-            .Concat(additionalDefinitions ?? [])
-            .ToArray();
-        ActionCatalogValidator.ValidateCompleteness(definitions, AccessActions.RequiredIds);
+    }
 
-        foreach (var action in definitions)
+    private InMemoryActionCatalog(IEnumerable<ActionDefinition> definitions)
+    {
+        foreach (var definition in definitions)
         {
-            Register(action);
+            actions.TryAdd(definition.Id, definition);
+        }
+    }
+
+    public static AccessResult<InMemoryActionCatalog> Create(IEnumerable<ActionDefinition>? additionalDefinitions = null)
+    {
+        var definitions = AccessActions.All.Concat(additionalDefinitions ?? []).ToArray();
+        var validation = ActionCatalogValidator.ValidateCompleteness(definitions, AccessActions.RequiredIds);
+        if (validation.Error is { } error)
+        {
+            return AccessResult<InMemoryActionCatalog>.Failure(error);
         }
 
-        if (freezeAfterConstruction)
-        {
-            Freeze();
-        }
+        var catalog = new InMemoryActionCatalog(definitions);
+        catalog.Freeze();
+        return AccessResult<InMemoryActionCatalog>.Success(catalog);
     }
 
     public IReadOnlyCollection<ActionDefinition> Definitions
@@ -45,27 +51,31 @@ public sealed class InMemoryActionCatalog : IActionCatalog
         }
     }
 
-    public void Register(string action)
-    {
+    public AccessResult Register(string action) =>
         Register(new ActionDefinition(action, ActionScope.Authenticated, null, false));
-    }
 
-    public void Register(ActionDefinition definition)
+    public AccessResult Register(ActionDefinition definition)
     {
-        ActionCatalogValidator.Validate(definition);
+        var validation = ActionCatalogValidator.Validate(definition);
+        if (validation.Error is not null)
+        {
+            return validation;
+        }
 
         lock (registrationLock)
         {
             if (isFrozen)
             {
-                throw new InvalidOperationException(
+                return AccessResult.Failure(AccessErrorCode.RegistrationClosed,
                     "Access actions cannot be registered after application startup.");
             }
 
             if (!actions.TryAdd(definition.Id, definition))
             {
-                throw new InvalidOperationException($"Action '{definition.Id}' is already registered.");
+                return AccessResult.Failure(AccessErrorCode.DuplicateAction, $"Action '{definition.Id}' is already registered.");
             }
+
+            return AccessResult.Success;
         }
     }
 
@@ -73,6 +83,11 @@ public sealed class InMemoryActionCatalog : IActionCatalog
     {
         lock (registrationLock)
         {
+            if (isFrozen)
+            {
+                return;
+            }
+
             frozenDefinitions = Array.AsReadOnly(actions.Values.ToArray());
             isFrozen = true;
         }

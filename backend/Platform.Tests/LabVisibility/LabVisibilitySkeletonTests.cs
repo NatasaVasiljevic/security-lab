@@ -72,8 +72,11 @@ public class LabVisibilitySkeletonTests
         services.AddLabVisibility();
         services.AddLabVisibilityAccess();
 
-        Assert.Throws<InvalidOperationException>(
-            () => services.AddLabVisibilityAccess());
+        services.AddLabVisibilityAccess();
+        services.AddAccessControl();
+
+        using var provider = services.BuildServiceProvider();
+        Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.DuplicateAction));
     }
 
     [Test]

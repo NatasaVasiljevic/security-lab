@@ -1,9 +1,10 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services.Audit;
 
@@ -106,9 +107,11 @@ public sealed class MfaLockoutAuditContractTests
         DateTimeOffset? mfaEnd = mfaMinutes is { } m ? End.AddMinutes(m) : null;
 
         // Act
-        var draft = IdentityAuditProducer.CreateAccountUnlockedDraft(TargetId, passwordEnd, mfaEnd);
+        var result = IdentityAuditProducer.CreateAccountUnlockedDraft(TargetId, passwordEnd, mfaEnd);
 
         // Assert
+        Assert.That(result, Is.TypeOf<AuditMappingResult<AuditEventDraft>.Success>());
+        var draft = ((AuditMappingResult<AuditEventDraft>.Success)result).Value;
         Assert.Multiple(() =>
         {
             Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AccountUnlocked));
@@ -121,24 +124,29 @@ public sealed class MfaLockoutAuditContractTests
     }
 
     [Test]
-    public void CreateAccountUnlockedDraft_NoClearedLockout_Throws()
+    public void CreateAccountUnlockedDraft_NoClearedLockout_ReturnsInvalidDetailValue()
     {
         // Arrange
         var target = TargetId;
 
-        // Act & Assert
-        Assert.That(() => IdentityAuditProducer.CreateAccountUnlockedDraft(target, null, null),
-            Throws.ArgumentException.With.Property("ParamName").EqualTo("passwordLockoutEnd"));
+        // Act
+        var result = IdentityAuditProducer.CreateAccountUnlockedDraft(target, null, null);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.InvalidDetailValue)));
     }
 
     [Test]
-    public void CreateAccountUnlockedDraft_EmptyTarget_Throws()
+    public void CreateAccountUnlockedDraft_EmptyTarget_ReturnsInvalidResource()
     {
         // Arrange
         var end = End;
 
-        // Act & Assert
-        Assert.That(() => IdentityAuditProducer.CreateAccountUnlockedDraft(Guid.Empty, end, null), Throws.ArgumentException);
+        // Act
+        var result = IdentityAuditProducer.CreateAccountUnlockedDraft(Guid.Empty, end, null);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(new AuditMappingResult<AuditEventDraft>.Failure(AuditRejectionCode.InvalidResource)));
     }
 
     [TestCase("password")]

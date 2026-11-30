@@ -20,7 +20,8 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
-
+using Platform.Identity.Services.Sessions;
+using Platform.Identity.Services.Audit;
 namespace Platform.Identity.Tests.Integration.Mfa;
 
 /// <summary>
@@ -108,7 +109,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         var session = await LoginTokenAsync(email);
 
         // Act
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var uri = (await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri;
         var secret = SecretFrom(uri);
         var pendingCiphertext = (await GetCredentialsAsync(user.Id))!.PendingTotpSecretCiphertext!;
@@ -120,7 +121,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         var verified = await PostAsync("/api/auth/mfa/verify", await LoginTokenAsync(email), new { Code = verifyCode });
         var replayed = await PostAsync("/api/auth/mfa/verify", await LoginTokenAsync(email), new { Code = verifyCode });
 
-        var wrongCode = WrongCode(secret);
+        var wrongCode = MfaTestData.WrongCode(secret);
         var pending = await LoginTokenAsync(email);
         var wrong = new List<HttpStatusCode>();
         for (var attempt = 0; attempt < MaxFailedAttempts; attempt++)
@@ -165,12 +166,12 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         const string email = "mfa-exposure-audit-down@platform.com";
         var user = await UserTestData.AddAsync(Factory, email, Password);
         var session = await LoginTokenAsync(email);
-        var secret = SecretFrom((await (await PostAsync("/api/auth/mfa/enroll", session, null))
+        var secret = SecretFrom((await (await PostAsync("/api/auth/mfa/enroll", session, new { Password }))
             .Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
         await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
         var ciphertext = (await GetCredentialsAsync(user.Id))!.TotpSecretCiphertext!;
         var pending = await LoginTokenAsync(email);
-        var wrongCode = WrongCode(secret);
+        var wrongCode = MfaTestData.WrongCode(secret);
         var verifyCode = MfaTestData.NextCode(secret);
         _auditUnavailable = true;
 
@@ -230,7 +231,7 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         var session = await LoginTokenAsync(email);
 
         // Act
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var enrollText = await TextOf(enroll);
         var secret = SecretFrom((await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
         var pendingCiphertext = (await GetCredentialsAsync(user.Id))!.PendingTotpSecretCiphertext!;
@@ -275,14 +276,14 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         const string email = "mfa-exposure-refused@platform.com";
         await UserTestData.AddAsync(Factory, email, Password);
         var session = await LoginTokenAsync(email);
-        var enroll = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var enroll = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
         var secret = SecretFrom((await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri);
 
         // Act
-        var wrongCode = WrongCode(secret);
+        var wrongCode = MfaTestData.WrongCode(secret);
         var refused = await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = wrongCode });
         await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
-        var second = await PostAsync("/api/auth/mfa/enroll", session, null);
+        var second = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
 
         // Assert
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
@@ -332,14 +333,6 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         + '\n' + await response.Content.ReadAsStringAsync();
 
     private static string SecretFrom(string uri) => HttpUtility.ParseQueryString(new Uri(uri).Query)["secret"]!;
-
-    /// <summary>A six-digit code that is valid in no step around now, so it is always refused.</summary>
-    private static string WrongCode(string secret)
-    {
-        var totp = new Totp(Base32Encoding.ToBytes(secret));
-        var valid = Enumerable.Range(-2, 5).Select(step => totp.ComputeTotp(DateTime.UtcNow.AddSeconds(30 * step)));
-        return Enumerable.Range(0, 1_000_000).Select(n => n.ToString("D6")).First(code => !valid.Contains(code));
-    }
 
     /// <summary>
     /// The code as a value of its own: not part of a longer run of digits or hex characters, as in trace IDs,

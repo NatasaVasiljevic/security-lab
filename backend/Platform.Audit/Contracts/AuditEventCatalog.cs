@@ -26,6 +26,12 @@ public static class AuditEventCatalog
     private static readonly AuditDetailField FailureReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Failure }.ToFrozenSet());
+    // IDN-06 (#252): a refused enrollment (step-up password check). Never the password itself.
+    private static readonly AuditDetailField MfaEnrollmentFailureReasonCode = new(
+        AuditDetailFormat.Code,
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        ValuesByOutcome((AuditOutcome.Failure, Codes("invalid_password", "account_locked"))));
     private static readonly AuditDetailField MfaEnabledFailureReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Failure }.ToFrozenSet(),
@@ -123,11 +129,11 @@ public static class AuditEventCatalog
 
         new AuditEventSchema(
             AuditEventTypes.AuthMfaEnrollmentStarted,
-            Outcomes((AuditOutcome.Success, User)),
+            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
             AuditPresence.Forbidden,
             AuditPresence.Required,
             AuditResourceTypes.Account,
-            Fields()),
+            Fields(("reasonCode", MfaEnrollmentFailureReasonCode))),
 
         new AuditEventSchema(
             AuditEventTypes.AuthMfaEnabled,
@@ -251,6 +257,23 @@ public static class AuditEventCatalog
                 ("filterFrom", new AuditDetailField(AuditDetailFormat.UtcTimestamp)),
                 ("filterTo", new AuditDetailField(AuditDetailFormat.UtcTimestamp)),
                 ("resultCount", new AuditDetailField(AuditDetailFormat.Count)))),
+
+        // AUT-04/AUT-07 (Team 6): student view, preview and evaluator key read/write of one lab.
+        // The evaluator reads the key as a service. No content and no answers, only the action.
+        new AuditEventSchema(
+            AuditEventTypes.LabVisibilityAccessed,
+            Outcomes(
+                (AuditOutcome.Success, Kinds(AuditActorKind.User, AuditActorKind.Service)),
+                (AuditOutcome.Denied, Kinds(AuditActorKind.User, AuditActorKind.Service, AuditActorKind.Anonymous)),
+                (AuditOutcome.Failure, Kinds(AuditActorKind.User, AuditActorKind.Service))),
+            AuditPresence.Optional,
+            AuditPresence.Forbidden,
+            null,
+            Fields(
+                ("action", new AuditDetailField(AuditDetailFormat.ActionId)),
+                ("laboratoryId", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("reasonCode", ReasonCode)),
+            new[] { "action", "laboratoryId" }.ToFrozenSet(StringComparer.Ordinal)),
 
         Revision(AuditEventTypes.RevisionSubmitted),
         Revision(AuditEventTypes.RevisionApproved),

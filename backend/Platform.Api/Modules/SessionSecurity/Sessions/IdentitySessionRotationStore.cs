@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.SessionSecurity.Contracts;
+using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 // IDN-11 TIM 09
 namespace Platform.Api.Modules.SessionSecurity.Sessions;
@@ -41,8 +43,12 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// answer for both; only the audit reason code differs.
 /// </para>
 /// </remarks>
-internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db) : ISessionRotationStore
+internal sealed class IdentitySessionRotationStore(
+    PlatformIdentityDbContext db,
+    IOptions<SessionOptions> sessionOptions) : ISessionRotationStore
 {
+    private readonly SessionOptions _sessionOptions = sessionOptions.Value;
+
     public async ValueTask<RotatableSession?> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default)
@@ -116,7 +122,10 @@ internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db)
             .SingleOrDefaultAsync(candidate => candidate.TokenHash == hash, cancellationToken);
 
         // D5: the Team 1 activity rule decides, so a later change of it applies here as well.
-        return session is not null && session.IsActiveAt(now);
+        return session is not null && session.IsActiveAt(
+            now,
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
     }
 
     public async ValueTask<int> RevokeChainAsync(
@@ -173,7 +182,7 @@ internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db)
             .SingleOrDefaultAsync(cancellationToken);
 
     // A concurrent rotation that committed first is seen here as a changed token hash.
-    private static SessionRotationStoreStatus? CheckLockedSession(
+    private SessionRotationStoreStatus? CheckLockedSession(
         Session? current,
         Guid userId,
         byte[] oldHash,
@@ -189,11 +198,18 @@ internal sealed class IdentitySessionRotationStore(PlatformIdentityDbContext db)
             return SessionRotationStoreStatus.AlreadyRevoked;
         }
 
-        return current.ExpiresAt <= now ? SessionRotationStoreStatus.Expired : null;
+        // US-14: a session past its activity timeout is treated like one past its absolute lifetime.
+        var inactive = current.HasExceededInactivityTimeoutAt(
+            now,
+            _sessionOptions.ActivityTimeout,
+            _sessionOptions.MfaPendingTimeout);
+
+        return current.ExpiresAt <= now || inactive ? SessionRotationStoreStatus.Expired : null;
     }
 
     // D4: the same row gets the new hash, so Id, SessionHandle, CreatedAt and ExpiresAt (D6) stay. The new
-    // token starts its activity now, as a Team 1 login does. RevokedAt is not written (see the remarks).
+    // token starts its activity now, as a Team 1 login does; CheckLockedSession has already refused a session
+    // past its activity timeout (US-14), so this never revives one. RevokedAt is not written (see the remarks).
     private async Task<bool> ReplaceTokenAsync(
         Session current,
         byte[] oldHash,

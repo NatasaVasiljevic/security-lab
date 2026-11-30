@@ -3,8 +3,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Audit.Contracts;
 using Platform.LabVisibility.Application.EvaluatorKeys;
 using Platform.LabVisibility.Application.Preview;
+using Platform.LabVisibility.Application.Publication;
 using Platform.LabVisibility.Application.StudentView;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Auditing;
@@ -58,7 +60,14 @@ public static class LabVisibilityServiceCollectionExtensions
             sp => sp.GetRequiredService<InMemoryCourseMembership>());
 
         services.AddLogging();
-        services.AddSingleton<ILabVisibilityAudit, LoggerLabVisibilityAudit>();
+        // KT2 (kartica 2): trajni audit kroz AUD modul kada ga host registruje (AddAudit),
+        // inače zapis u log (testovi i alati bez AUD modula).
+        services.AddSingleton<LoggerLabVisibilityAudit>();
+        services.AddSingleton<AuditWriterLabVisibilityAudit>();
+        services.AddSingleton<ILabVisibilityAudit>(sp =>
+            sp.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ITrustedAuditWriter))
+                ? sp.GetRequiredService<AuditWriterLabVisibilityAudit>()
+                : sp.GetRequiredService<LoggerLabVisibilityAudit>());
         services.AddSingleton<EvaluatorKeyReader>();
 
         services.AddScoped<GetStudentLabView>();
@@ -72,6 +81,19 @@ public static class LabVisibilityServiceCollectionExtensions
         services.AddSingleton<StubLabPublicationSource>();
         services.AddSingleton<ILabPublicationSource>(
             sp => sp.GetRequiredService<StubLabPublicationSource>());
+
+        // AUT-07 (KT2): objava i arhiviranje menjaju šta student vidi (Cvetojević).
+        services.AddSingleton<EfLabPublicationStateStore>();
+        services.AddSingleton<EfEvaluatorKeyCoverage>();
+        services.AddSingleton<ILabPublicationStateStore>(sp =>
+            LabVisibilityDatabase.IsConfigured(sp)
+                ? sp.GetRequiredService<EfLabPublicationStateStore>()
+                : sp.GetRequiredService<InMemoryLabPublicContentReader>());
+        services.AddSingleton<IEvaluatorKeyCoverage>(sp =>
+            LabVisibilityDatabase.IsConfigured(sp)
+                ? sp.GetRequiredService<EfEvaluatorKeyCoverage>()
+                : sp.GetRequiredService<InMemoryEvaluatorKeyStore>());
+        services.AddScoped<ApplyLabPublication>();
 
         return services;
     }

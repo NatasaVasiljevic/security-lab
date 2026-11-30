@@ -2,11 +2,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using OtpNet;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums.Mfa;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
-using Platform.Identity.Helpers;
+using Platform.Identity.Options.Mfa;
+using Platform.Identity.Helpers.Mfa;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 

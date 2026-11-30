@@ -12,9 +12,9 @@ The ACC-04 demo uses the real HTTPS API, Identity login, session cookies and acc
 
 | KT2 criterion | Current implementation or evidence | Still open |
 |---|---|---|
-| 1. Assigned functionality | ACC-04 ownership checks and versioned draft updates; ADM-08 scoped delegation, settings and revocation | Integration with the real ATT and persistent ACC-02 providers |
+| 1. Assigned functionality | ACC-04 ownership checks, PostgreSQL course membership and versioned draft updates; ADM-08 scoped delegation, settings and revocation | Integration with the real ATT provider |
 | 2. Module integration | Identity sessions, shared Access policies, ACC-01 catalog and supported central Audit delivery | Provider contract confirmation and remaining Audit event mappings |
-| 3. Tests and security | Both live HTTPS demonstrations passed locally; see `KT2-VALIDATION.md` | Verification against the real ATT and ACC-02 providers together |
+| 3. Tests and security | Live HTTPS demonstrations and a PostgreSQL membership withdrawal test for ACC-04; see `KT2-VALIDATION.md` | Verification against the real ATT provider |
 | 4. Startup and documentation | Demo scripts, operator commands, architecture diagrams and data flows | Startup configuration for the real ATT provider |
 | 5. Individual contribution | Published work is linked through PRs #199, #205 and #253 | Record actual Tapiz links and explain contributions during the defense |
 
@@ -110,6 +110,27 @@ ACC-04 consumer lifecycle after the suite; those repetitions do not add distinct
 NUnit cases. A general solution test run without `COURSEWORK_TEST_POSTGRES` skips the
 PostgreSQL fixtures, so it is not proof those cases executed. Actual results and
 scope are recorded in `KT2-VALIDATION.md`; new remote CI must be checked separately.
+
+## Result Pattern for ACC-04 and ADM-08
+
+Normal failures are values. Reads use `PortResult<T>` (found, missing or
+unavailable); mutations use `WriteResult` or `AdminWriteResult` (updated, denied,
+conflict or unavailable). The HTTP contract and central Access policies are
+unchanged. An unavailable provider never authorizes an operation.
+
+ADM-08 returns separate results for opening the storage session, recording the
+audit and committing the transaction. If the audit does not match the mutation,
+the session cannot commit it. Database failures are translated at the adapter;
+closing the uncommitted session rolls back the mutation. Root provisioning
+reports a conflict with an existing root as a result, and the operator reports
+a nonzero exit code. Invalid Coursework startup configuration also exits
+without exposing the module routes.
+
+The live runners stop on the first failed check and save its result and stage.
+Typed catches translate failures reported by the .NET and database APIs at their
+boundaries; cancellation remains cooperative. The Result Pattern does not
+depend on a catch to express a missing resource, denial, conflict or invalid
+application input.
 
 ## Normal ADM-08 runtime configuration
 
@@ -211,8 +232,10 @@ The source includes a real-session consumer API and adapters:
 
 The shared read policies are preserved. A resolver decorator supplies trusted owner/
 course metadata and forwards unrelated resource types to the existing resolver. A
-fresh-scope bridge consumes `Platform.Access.Contracts.IMembershipReader`; the current
-Empty provider grants nothing. No memberships are synthesized by runtime composition.
+fresh-scope bridge consumes `Platform.Access.Contracts.IMembershipReader`. Outside
+Development, [ACC-02 (#172)](https://github.com/owlCoder/security-lab/pull/172)
+registers the PostgreSQL membership reader; configure `ConnectionStrings:Membership`.
+An empty membership reader grants no access.
 
 Enable `CourseworkAttempts:Enabled=true` only with an available trusted provider.
 Configuration requires Identity plus `CourseworkAttempts:ProviderBaseUrl` (fixed HTTPS
@@ -230,12 +253,16 @@ before provider dispatch and before returning a read, but no cross-provider roll
 of an already started remote write is claimed. Local request logs are diagnostic,
 not proof of durable ATT audit.
 
-**Actual ATT read/answer/CAS and persistent ACC-02 are still absent on this main
-revision.** Positive ACC-04 HTTP cases use real Identity plus explicit ATT/membership
-contract doubles. A returned fake receipt does not certify real ATT persistence.
-The real ADM live demonstration does not start an invented ATT provider and leaves
-those routes disabled. Obtain the actual provider contract, integration and human
-acknowledgement before marking criteria 1/2 fully complete.
+The `Acc04UsesPersistentMembershipAndRejectsSameSessionAfterLeavingCourse` test
+starts the API in Production mode and uses PostgreSQL for Identity and ACC-02
+membership. The owner can read and update a draft while enrolled. After withdrawal,
+the original session remains valid, but both draft operations return HTTP 404 and
+the rejected update never reaches the ATT double.
+
+The ATT implementation for reading and saving drafts is still pending. The live
+ACC-04 demo continues to use the ATT and membership doubles. The real ADM live
+demonstration leaves ACC-04 routes disabled. Obtain the actual ATT provider contract,
+integration and human acknowledgement before marking criteria 1/2 fully complete.
 
 ## Individual defense map
 

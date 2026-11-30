@@ -6,10 +6,20 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Options.Mfa;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Accounts;
+using Platform.Identity.Services.Mfa;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity;
 
@@ -42,15 +52,39 @@ public static class IdentityModule
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<MfaLockoutOptions>, MfaLockoutOptionsValidator>();
 
+        // US-14: session lifetime and inactivity timeouts; an invalid combination stops the start.
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionOptions>, SessionOptionsValidator>();
+
+        // US-19: roles that must use MFA; an unknown role name stops the start.
+        services.AddOptions<MfaPolicyOptions>()
+            .Bind(configuration.GetSection(MfaPolicyOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
+        services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         services.TryAddSingleton<IResetTokenGenerator, ResetTokenGenerator>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<ICredentialVerifier, CredentialVerifier>();
+        services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+
+        // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
+        // with the session revocation and the Audit record.
+        services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
+        services.AddScoped<ChangeAccountStatus>();
+
+        // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
+        services.AddScoped<ISessionManager, SessionManager>();
+        services.AddScoped<ISessionCreator, StoreSessionCreator>();
+        services.AddScoped<IIdentityContext, SessionIdentityContext>();
 
         return services;
     }

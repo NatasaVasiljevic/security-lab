@@ -1,17 +1,29 @@
 using Npgsql;
 using Platform.Api.Modules.Access;
+using Platform.Api.Modules.Administration.Persistence;
 
 namespace Platform.Api.Modules.Administration.Integration;
 
-public sealed record RootProvisionResult(bool Created, Guid GrantId);
+public enum RootProvisionStatus
+{
+    Unavailable, Created, Existing, InvalidIds, InactiveCourseOrAccount, InvalidCatalogLabel, RootConflict, MultipleRoots
+}
+public sealed record RootProvisionResult(RootProvisionStatus Status, Guid? GrantId = null);
 
 /// <summary>Schema-owner operator boundary. Never exposed through HTTP or the runtime role.</summary>
 public sealed class RootProvisioner(string connection, ITrustedCourseDirectory courses, IAccountReader accounts)
 {
-    public async Task<RootProvisionResult> BootstrapAsync(Guid course, Guid account, CancellationToken ct = default)
+    public ValueTask<RootProvisionResult> BootstrapAsync(Guid course, Guid account, CancellationToken ct = default)
+        => PostgresOutcome.TranslateAsync(() => BootstrapCoreAsync(course, account, ct), () => new(RootProvisionStatus.Unavailable));
+
+    private async ValueTask<RootProvisionResult> BootstrapCoreAsync(Guid course, Guid account, CancellationToken ct)
     {
-        if (course == Guid.Empty || account == Guid.Empty) throw new ArgumentException("Confirmed nonempty IDs are required.");
+        if (course == Guid.Empty || account == Guid.Empty) return new(RootProvisionStatus.InvalidIds);
         var catalog = await ValidateAsync(course, account, ct);
+        if (catalog.Value is null) return InvalidSource(catalog.Status);
+        // The label is local ADM-08 metadata, not a rename of the ACC-01 course.
+        var label = new string(catalog.Value.Name.Where(c => !char.IsControl(c)).Take(100).ToArray()).Trim();
+        if (label.Length == 0) return new(RootProvisionStatus.InvalidCatalogLabel);
         await using var db = new NpgsqlConnection(connection);
         await db.OpenAsync(ct);
         await using var tx = await db.BeginTransactionAsync(ct);
@@ -24,9 +36,6 @@ public sealed class RootProvisioner(string connection, ITrustedCourseDirectory c
             """, db, tx))
         {
             settings.Parameters.AddWithValue("course", course);
-            // The label is local ADM-08 metadata, not a rename of the ACC-01 course.
-            var label = new string(catalog.Name.Where(c => !char.IsControl(c)).Take(100).ToArray()).Trim();
-            if (label.Length == 0) throw new InvalidOperationException("The catalog name cannot initialize administrative metadata.");
             settings.Parameters.AddWithValue("label", label);
             await settings.ExecuteNonQueryAsync(ct);
         }
@@ -39,13 +48,14 @@ public sealed class RootProvisioner(string connection, ITrustedCourseDirectory c
             current.Parameters.AddWithValue("course", course);
             await using var reader = await current.ExecuteReaderAsync(ct);
             if (await reader.ReadAsync(ct)) { existing = reader.GetGuid(0); currentAccount = reader.GetGuid(1); }
-            if (await reader.ReadAsync(ct)) throw new InvalidOperationException("Multiple legacy roots require operator review.");
+            if (await reader.ReadAsync(ct)) return new(RootProvisionStatus.MultipleRoots);
         }
         if (existing is not null && currentAccount != account)
-            throw new InvalidOperationException("A different root already exists; bootstrap cannot replace or escalate it.");
-        await ValidateAsync(course, account, ct); // fresh provider reads immediately before own commit
+            return new(RootProvisionStatus.RootConflict);
+        var currentSource = await ValidateAsync(course, account, ct); // fresh provider reads before commit
+        if (currentSource.Value is null) return InvalidSource(currentSource.Status);
         if (existing is not null)
-        { await tx.CommitAsync(ct); return new(false, existing.Value); }
+        { await tx.CommitAsync(ct); return new(RootProvisionStatus.Existing, existing.Value); }
         var grant = Guid.NewGuid();
         await using var insert = new NpgsqlCommand("""
             INSERT INTO coursework_admin.grants(grant_id,course_id,grantee_id,granted_by,capabilities,is_root)
@@ -62,16 +72,20 @@ public sealed class RootProvisioner(string connection, ITrustedCourseDirectory c
         insert.Parameters.AddWithValue("correlation", Guid.NewGuid().ToString("N"));
         await insert.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
-        return new(true, grant);
+        return new(RootProvisionStatus.Created, grant);
     }
 
-    private async Task<TrustedCourse> ValidateAsync(Guid course, Guid account, CancellationToken ct)
+    private static RootProvisionResult InvalidSource(PortStatus status)
+        => new(status == PortStatus.Unavailable ? RootProvisionStatus.Unavailable : RootProvisionStatus.InactiveCourseOrAccount);
+
+    private async ValueTask<PortResult<TrustedCourse>> ValidateAsync(Guid course, Guid account, CancellationToken ct)
     {
         var c = await courses.FindAsync(course, ct);
         var a = await accounts.FindAccountAsync(account, ct);
+        if (c.Status == PortStatus.Unavailable || a.Status == PortStatus.Unavailable) return PortResult<TrustedCourse>.Offline();
         if (c is not { Status: PortStatus.Ok, Value.Active: true } || c.Value.Id != course ||
             a is not { Status: PortStatus.Ok, Value.IsActive: true } || a.Value.Id != account)
-            throw new InvalidOperationException("An existing active catalog course and Identity account are required.");
-        return c.Value;
+            return PortResult<TrustedCourse>.Missing();
+        return c;
     }
 }

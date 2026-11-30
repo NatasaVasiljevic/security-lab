@@ -13,6 +13,7 @@ import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
+import LabCatalog from './components/catalog/LabCatalog'
 import DraftsPage from './pages/DraftsPage'
 import AuthoringSection from './components/authoring/AuthoringSection'
 import LabVisibilitySection from './labs/LabVisibilitySection'
@@ -21,6 +22,7 @@ import CompetenciesPage from './pages/CompetenciesPage'
 import SessionsPage from './pages/SessionsPage'
 import LoginHistoryPage from './pages/LoginHistoryPage'
 import MfaEnrollmentPage from './pages/MfaEnrollmentPage'
+import PrerequisitesPage from './pages/PrerequisitesPage'
 
 function LoginRoute() {
   const navigate = useNavigate()
@@ -112,9 +114,14 @@ export default function App() {
         <Route path="login" element={<LoginRoute />} />
         <Route element={<ProtectedRoute />}>
           <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
+          <Route
+            path="laboratories/:laboratoryId/prerequisites/edit"
+            element={<PrerequisitesPage />}
+          />
           <Route path="account/sessions" element={<SessionsPage />} />
           <Route path="account/mfa" element={<MfaEnrollmentPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
+          <Route path="catalog" element={<LabCatalog />} />
           <Route path="login-history" element={<LoginHistoryPage />} />
           {/*
             AUT-01: demo stranica nacrta (samo lokalno stanje, ništa se ne čuva).
