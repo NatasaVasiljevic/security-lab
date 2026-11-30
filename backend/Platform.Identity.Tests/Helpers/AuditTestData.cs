@@ -77,8 +77,16 @@ public static class AuditTestData
     public static Task<List<Row>> RowsAsync(string correlationId, string eventType) =>
         RowsWhereAsync("correlation_id", correlationId, eventType);
 
-    // The column name is one of the two fixed identifiers above, never test input.
-    private static async Task<List<Row>> RowsWhereAsync(string column, string value, string eventType)
+    /// <summary>
+    /// The rows of one event type written for one actor, such as the <c>access.denied</c> rows of a caller the
+    /// Access middleware refused. <see cref="Row.Raw"/> is the whole row as JSON.
+    /// </summary>
+    public static Task<List<Row>> ActorRowsAsync(Guid actorId, string eventType) =>
+        RowsWhereAsync("actor_id", actorId, eventType);
+
+    // The column name is one of the fixed identifiers above, never test input; the value is typed for the column
+    // (text for resource_id and correlation_id, Guid for actor_id).
+    private static async Task<List<Row>> RowsWhereAsync(string column, object value, string eventType)
     {
         await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
         await connection.OpenAsync();

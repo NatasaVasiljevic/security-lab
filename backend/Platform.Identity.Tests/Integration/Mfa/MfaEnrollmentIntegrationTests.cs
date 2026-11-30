@@ -12,16 +12,21 @@ using Platform.Identity.Tests.Helpers;
 namespace Platform.Identity.Tests.Integration.Mfa;
 
 /// <summary>IDN-06 US-17: enrollment (POST /api/auth/mfa/enroll) and its confirmation (/enroll/confirm), including parallel requests.</summary>
+[TestFixture]
 [NonParallelizable]
+[Category("IDN-06")]
 public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
 {
     [Test]
     public async Task Enroll_ActiveSession_ReturnsEnrollmentUri()
     {
+        // Arrange
         await LoginAsAsync("mfa-enroll@platform.com");
 
-        var response = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        // Act
+        var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var body = await response.Content.ReadFromJsonAsync<MfaEnrollResponse>();
         Assert.That(body, Is.Not.Null);
@@ -38,33 +43,44 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
     [Test]
     public async Task Enroll_WithoutSession_ReturnsUnauthorized()
     {
-        var response = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        // Arrange
+        ClearSessionCookie();
 
+        // Act
+        var response = await EnrollAsync();
+
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
     public async Task Enroll_AlreadyEnabled_ReturnsConflict()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-enabled@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
         SetSessionCookie(session.RawToken);
 
-        var response = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        // Act
+        var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
     }
 
     [Test]
     public async Task Enroll_MfaPendingSession_ReturnsUnauthorized()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-pending@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
         await LoginExistingAsync("mfa-enroll-pending@platform.com");
 
-        var response = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        // Act
+        var response = await EnrollAsync();
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
@@ -174,27 +190,34 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
     [Test]
     public async Task Enroll_RepeatedBeforeConfirmation_ReturnsConflict()
     {
+        // Arrange
         await LoginAsAsync("mfa-enroll-repeat@platform.com");
-        var first = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        var first = await EnrollAsync();
 
-        var second = await Client.PostAsync("/api/auth/mfa/enroll", null);
+        // Act
+        var second = await EnrollAsync();
 
+        // Assert
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
     }
 
     [Test]
     [Category("US-17")]
-    public async Task Enroll_TwoParallelFirstEnrollments_OneSucceeds_OneConflicts_NoServerError()
+    public async Task Enroll_TwoParallelFirstEnrollments_OneSucceeds_AndOneConflicts_AndNoServerError()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-parallel@platform.com", Password);
         var first = await SessionTestData.CreateAsync(Factory, user.Id);
         var second = await SessionTestData.CreateAsync(Factory, user.Id);
 
+        // Act
+        // The two requests race on purpose, so the act is the parallel pair, not one call.
         var responses = await Task.WhenAll(
-            PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { }),
-            PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { }));
+            PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { Password }),
+            PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { Password }));
 
+        // Assert
         Assert.That(responses.Select(r => r.StatusCode),
             Is.EquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
         await AssertStoredSecretMatchesTheReturnedUriAsync(user.Id, responses);
@@ -202,18 +225,22 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
 
     [Test]
     [Category("US-17")]
-    public async Task Enroll_TwoParallelEnrollmentsOverAnExpiredOne_OneSucceeds_OneConflicts()
+    public async Task Enroll_TwoParallelEnrollmentsOverAnExpiredOne_OneSucceeds_AndOneConflicts()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-parallel-expired@platform.com", Password);
         await MfaTestData.AddPendingAsync(
             Factory, user.Id, TotpHelpers.GenerateSecret(), DateTimeOffset.UtcNow.AddMinutes(-1));
         var first = await SessionTestData.CreateAsync(Factory, user.Id);
         var second = await SessionTestData.CreateAsync(Factory, user.Id);
 
+        // Act
+        // The two requests race on purpose, so the act is the parallel pair, not one call.
         var responses = await Task.WhenAll(
-            PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { }),
-            PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { }));
+            PostWithSessionAsync("/api/auth/mfa/enroll", first.RawToken, new { Password }),
+            PostWithSessionAsync("/api/auth/mfa/enroll", second.RawToken, new { Password }));
 
+        // Assert
         Assert.That(responses.Select(r => r.StatusCode),
             Is.EquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
         await AssertStoredSecretMatchesTheReturnedUriAsync(user.Id, responses);
@@ -375,6 +402,34 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         SetSessionCookie(verify);
 
         Assert.That((await Client.GetAsync("/api/auth/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    [Category("US-14")]
+    [Category("US-19")]
+    public async Task EnrollRequiredConfirm_AfterSessionExpiredAndNewLogin_AcceptsCodeFromFirstEnrollment()
+    {
+        // Arrange: the MfaPending session (5 min) ends while its enrollment (10 min) is still pending.
+        const string email = "teacher-enroll-after-expiry@platform.com";
+        var user = await UserTestData.AddAsync(Factory, email, Password, role: AccountRole.Teacher);
+        await LoginExistingAsync(email);
+        var secret = HttpUtility.ParseQueryString(new Uri((await (await Client.PostAsync(
+            "/api/auth/mfa/enroll/required", null)).Content.ReadFromJsonAsync<MfaEnrollResponse>())!.Uri).Query)["secret"]!;
+        await SessionTestData.ExpireForUserAsync(Factory, user.Id);
+        var expiredSessionConfirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+        await LoginExistingAsync(email);
+
+        // Act
+        var newEnrollment = await Client.PostAsync("/api/auth/mfa/enroll/required", null);
+        var confirm = await Client.PostAsJsonAsync(
+            "/api/auth/mfa/enroll/required/confirm", new { Code = MfaTestData.CurrentCode(secret) });
+
+        // Assert: no new QR code until the first enrollment ends, but the code from the first one still confirms it.
+        Assert.That(expiredSessionConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(newEnrollment.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.True);
     }
 
     // The URI the user got is the enrollment that is stored, so the code from the app can confirm it.

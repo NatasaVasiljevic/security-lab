@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers;
 using Platform.Identity.Tests.Helpers;
@@ -73,6 +74,7 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         {
             services.RemoveAll<TimeProvider>();
             services.AddSingleton(clock.Object);
+            services.Configure<SessionOptions>(options => options.MfaPendingTimeoutMinutes = LockoutMinutes + 1);
         }));
         using var client = shifted.CreateCsrfClient();
         var secret = TotpHelpers.GenerateSecret();

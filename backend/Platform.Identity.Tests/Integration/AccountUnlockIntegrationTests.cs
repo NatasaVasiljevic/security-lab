@@ -17,6 +17,8 @@ using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -367,8 +369,8 @@ public class AccountUnlockIntegrationTests : IntegrationTestBase
     private static async Task RevokeSessionsAsync(Guid userId)
     {
         using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-        Assert.That(await new SessionManager(db).RevokeAllForUser(userId, "test"), Is.EqualTo(1));
+        var sessionManager = scope.ServiceProvider.GetRequiredService<ISessionManager>();
+        Assert.That(await sessionManager.RevokeAllForUser(userId, "test"), Is.EqualTo(1));
     }
 
     private static string UnlockUrl(Guid accountId) => $"/api/admin/accounts/{accountId}/unlock";
