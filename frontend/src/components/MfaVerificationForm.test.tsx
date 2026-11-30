@@ -10,7 +10,7 @@ function setup(response: () => Response | Promise<Response>) {
     const url = String(input)
     if (url === '/api/auth/me') return new Response(null, { status: 401 })
     if (url === '/api/auth/mfa/verify') return response()
-    throw new Error(`Unexpected request: ${url}`)
+    expect.fail(`Unexpected request: ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
   const onSuccess = vi.fn(() => true)
@@ -167,6 +167,16 @@ describe('MfaVerificationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('Paste the code into a digit field')
+    expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+  })
+
+  it('reports when clipboard access is unavailable and still permits manual input', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Paste code from clipboard' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access is unavailable')
     expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
   })
 

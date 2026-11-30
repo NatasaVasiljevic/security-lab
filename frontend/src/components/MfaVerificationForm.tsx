@@ -56,8 +56,12 @@ export default function MfaVerificationForm({ onSuccess }: Props) {
   }
 
   const handleClipboardPaste = async () => {
+    if (!navigator.clipboard?.readText) {
+      setError('Clipboard access is unavailable. Paste the code into a digit field instead.')
+      return
+    }
+
     try {
-      if (!navigator.clipboard?.readText) throw new Error('Clipboard access is unavailable')
       const clipboardText = await navigator.clipboard.readText()
       setClipboardInvalid(!fillCode(clipboardText))
     } catch {
