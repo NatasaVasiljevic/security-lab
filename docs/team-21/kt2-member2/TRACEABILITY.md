@@ -1,0 +1,65 @@
+# KT2 sledljivost: zahtev → test
+
+Format prati specifikaciju §8.1 (Requirement ID, preduslov, akcija, očekivano, dokaz).
+
+**Provajderi:**
+- **Mem** — EF InMemory;
+- **SQLite** — SQLite in-memory;
+- **PG** — pravi PostgreSQL 17.12, šema napravljena pravim migracijama;
+- **HTTP** — pravi `Program` host preko `WebApplicationFactory`;
+- **Vitest** — frontend testovi.
+
+**Izvršeno:** 2026-11-30, na lancu grana M2-01 do M2-09 (vrh `e670c219`). Backend: 383 prošlo sa PostgreSQL-om; 355 prošlo i 28 preskočeno bez njega. Frontend: 326 prošlo.
+
+Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim frontend testova (`frontend/src/`).
+
+## ACC-01 Kreiranje i arhiviranje kursa
+
+| Scenario | Očekivano | Test(ovi) | Provajder | Ograničenje |
+|---|---|---|---|---|
+| Ovlašćen korisnik kreira kurs | 201, kurs sačuvan, audit Success | `Courses/CourseServiceTests.cs`: `Create_ValidRequest_CreatesCourse`; `Courses/CourseServiceAuthorizationTests.cs`: `Create_AuthorizedUser_RecordsSuccessAudit` | Mem | prava daje `ICourseAuthorization` (Development: fiksni test menadžer) |
+| Neovlašćen korisnik ne kreira | 403, audit Denied | `Create_UserWithoutPermission_ReturnsForbidden`, `Create_UserWithoutPermission_RecordsDeniedAudit` | Mem | — |
+| Duplirana šifra i neispravan unos | 409 / 422 | `Create_DuplicateCode_ReturnsConflict`, `Create_EmptyName_ReturnsValidationError`, `Create_InvalidInput_ReturnsValidation` | Mem | — |
+| Arhiviranje sprečava nove upise, istorija ostaje | arhiviran kurs, nema novih upisa, podaci isti | `Courses/CourseTests.cs`: `ArchiveDisallowsNewEnrollmentAndPreservesCourseData`; `Courses/CoursePersistenceTests.cs`: `ArchiveRoundTripKeepsCourseVisibleAndCreationMetadataUnchanged`, `ArchivePreservesRelatedHistoryAndRestrictForeignKeyProtectsIt` | Mem, SQLite | sprovođenje „bez novih upisa" u ACC-02 nije u ovom lancu |
+| Ponovljeno i zastarelo arhiviranje | idempotentno; prvi arhivator ostaje | `Archive_Twice_IsIdempotent`, `RepeatedArchiveKeepsOriginalActorAndTime`, `StaleArchiveCannotOverwriteFirstArchiveActor` | Mem, SQLite | — |
+| Migracija i ograničenja | migracija prolazi, CHECK ograničenje odbija loše podatke | `Courses/CoursePostgreSqlTests.cs`: `MigrationArchiveAndConstraintsWorkOnPostgreSql`; `PostgreSqlMigrationMatchesModelAndOnlyAddsCourses` | PG, SQLite | — |
+| Neovlašćeno arhiviranje | 404, bez otkrivanja postojanja | `Archive_UserWithoutPermission_ReturnsNotFound`, `Archive_CourseNotAuthorizedForCaller_ReturnsNotFound` | Mem | — |
+| Frontend: lista sa servera, sesija i CSRF | GET bez `X-Test-User`; POST sa CSRF tokenom; lista se posle izmene ponovo čita | `api/courses.test.ts`; `pages/CoursesPage.test.tsx` (15) | Vitest | prava za dugmad u UI-ju ne postoje kao API (vidi HANDOFF) |
+| Frontend: izmena uspela, osvežavanje palo | prijavljeno odvojeno, bez ponovnog slanja | `CoursesPage.test.tsx`: `reports a created course as created when only the list refresh fails…`, `reports an archive as done but drops the list…` | Vitest | — |
+
+## ACC-06 Grupe i ograničena vidljivost
+
+| Scenario | Očekivano | Test(ovi) | Provajder | Ograničenje |
+|---|---|---|---|---|
+| Nastavnik upravlja grupom i članovima | 201/204; `CreatedBy`/`DeletedBy` = korisnik iz sesije; soft delete | `Api/GroupHttpSecurityTests.cs`: `Teacher_ManagesGroupAndMembers_WithSessionAndCsrf` | HTTP + Mem/PG | ulazi o ulozi u kursu su test double |
+| Student, nastavnik drugog kursa i autsajder ne menjaju ništa | 404, baza nepromenjena, audit Denied | `NonTeacher_CannotCreateGroupOrChangeMembers` (×3) | HTTP + Mem/PG | — |
+| IDOR između kurseva i između grupa | 404, baza nepromenjena | `Teacher_CannotChangeGroupOfAnotherCourse`, `Teacher_CannotRemoveMemberOfAnotherGroupThroughWrongGroupPath` | HTTP + Mem/PG | — |
+| Član drugog kursa ili nekonzistentan čitač | odbijeno, ništa nije upisano | `Groups/GroupServiceAddMemberTests.cs`: M12, M13, M14 | Mem | — |
+| Duplirano članstvo i trke | 409; tačno jedan aktivan red | `DuplicateMembership_ReturnsConflict`; `Groups/GroupPostgreSqlTests.cs`: `AddMember_ConcurrentDuplicate_OneSucceedsOtherReturnsConflict` | HTTP, PG | — |
+| Istovremeno uklanjanje uz stvarno zaključavanje reda | jedan uspeh, jedan 404, istorija pobednika, jedan audit | `RemoveMember_LoserWaitsOnWinnersRowLock_ReturnsNotFoundAndKeepsWinnersHistory` | PG | samo READ COMMITTED |
+| Arhiviran kurs ili grupa | izmene vraćaju 409, baza nepromenjena | `ArchivedCourseAndGroup_RejectChanges` | HTTP + Mem/PG | stanje kursa je test double |
+| Grupa B ne vidi materijal grupe A | nema je u listi; direktno 404 | `GroupBStudent_CannotListOrOpenGroupARestrictedMaterial`; `Groups/MaterialVisibilityServiceTests.cs`: `CanAccess_StudentInOtherGroup_ReturnsNotFound` | HTTP + Mem/PG, Mem | **samo reference**, ne sadržaj |
+| Uklanjanje člana ukida pristup od sledećeg zahteva | 404, istorijski red ostaje | `RemovingMembership_RevokesAccessOnNextRequest`; `RemoveMember_SoftDeletedRowIsHistoryOnlyAndRestrictedMaterialIsDenied` | HTTP + Mem/PG, PG | — |
+| Ponovni ulazak posle uklanjanja | novi red; stari nepromenjen; indeks dozvoljava samo jedan aktivan | `ReAddAfterRemoval_KeepsDeletedRowAndIndexAllowsOnlyOneActiveRow` | PG | — |
+| Migracija grupa | šema, FK, 4 filtrirana jedinstvena indeksa, nema pending izmena | `Migration_EmptyDatabase_CreatesGroupsSchemaKeysAndFilteredUniqueIndexes` | PG | snapshot bez linije tokena (HANDOFF) |
+| ASN-05 preko ACC-06 adaptera | A vidi i pokreće; B ne; ceo kurs dostupan; drugi kurs ne važi; uklanjanje ukida; greška čitača odbija; otkazivanje se širi; nijedan odbijen zahtev ne pravi pokušaj | `Groups/AssignmentGroupIntegrationTests.cs` IN01–IN08; `Groups/AssignmentGroupMembershipAdapterTests.cs` (37) | Mem/PG | ASN nije hostovan; ASN skladišta su test double |
+| Demo podaci izolovani | seed samo uz Development i opt-in | `Groups/DemoSeedHostedServiceTests.cs` (27) | Mem | — |
+| Frontend ACC-06 | sesija i CSRF; arhivirano samo za pregled; 401/403/404 brišu podatke; kasni odgovori se odbacuju; nema dvostrukog slanja | `components/acc06/Acc06.test.tsx` (12); `api/acc06.test.ts`; `api/team21Http.test.ts` | Vitest | — |
+
+## SEC i OPS
+
+| ID | Kontrola | Dokaz | Status |
+|---|---|---|---|
+| SEC-01 | Server odlučuje o svemu; IDOR između kurseva i grupa se odbija | M2-08 H02–H04, H08; M2-01 M12–M14; M2-09 IN02, IN04 | VERIFIKOVANO za ACC-01/06 endpointe; **nije** za sadržaj ASN/LAB |
+| SEC-03 | Sesija i CSRF | M2-08 H05; `SessionCurrentActorHostIntegrationTests`; frontend `acc06.test.ts`, `courses.test.ts` | VERIFIKOVANO za ACC-01/06 putanje |
+| SEC-05 | Validacija ulaza; bezbedan prikaz grešaka | `GroupService*Tests`, `CourseServiceTests`; adapter AD06; frontend `team21Http.test.ts` (nasleđeni ključevi i neočekivan status) | VERIFIKOVANO |
+| SEC-02 | Bez tajni u logu i odgovorima | `DemoSeedHostedServiceTests` DS09/DS10; M2-08 provera tela odgovora | delimično |
+| SEC-08 | — | Istorija članstva u grupama **nije** dokaz za SEC-08 (zahtev se odnosi na pokušaje i revizije laboratorija) | ne tvrdi se |
+| OPS-01 | Migracije na praznoj bazi; demo seed samo uz opt-in | PG-A; `CoursePostgreSqlTests`; DS01–DS03 | VERIFIKOVANO lokalno |
+| OPS-02 | Pozitivni i negativni testovi, mutacione provere | svi gore | VERIFIKOVANO |
+| OPS-03 | CI pokreće testove | PostgreSQL testovi se u CI-u preskaču | **BLOKIRANO** (M1-10) |
+| OPS-05 | Bez lomljenja ugovora i migracija | `HasPendingModelChanges == false` (PG-A, `GroupMemberPersistenceTests`) | VERIFIKOVANO |
+| OPS-07 | Bezbedne poruke o grešci | M2-08 provera tela; frontend mapiranje grešaka | VERIFIKOVANO |
+| ACC-05 | Podrazumevano odbijanje | `CanAccess_UnknownAction_ReturnsNotFound`; deny-all čitači van Development-a; adapter AD04/AD06 | VERIFIKOVANO |
+
+Kriterijumi eliminacije: poseban dokument ne postoji u repozitorijumu, pa se usklađenost **ne tvrdi**.
