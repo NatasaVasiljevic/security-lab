@@ -1,8 +1,8 @@
 using Moq;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Identity.Tests.Services.Accounts;
 

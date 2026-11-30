@@ -16,7 +16,12 @@ using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Mfa;
+using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity;
 
@@ -68,9 +73,20 @@ public static class IdentityModule
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<ICredentialVerifier, CredentialVerifier>();
+        services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+
+        // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
+        // with the session revocation and the Audit record.
+        services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
+        services.AddScoped<ChangeAccountStatus>();
+
+        // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
+        services.AddScoped<ISessionManager, SessionManager>();
+        services.AddScoped<ISessionCreator, StoreSessionCreator>();
+        services.AddScoped<IIdentityContext, SessionIdentityContext>();
 
         return services;
     }

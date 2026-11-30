@@ -1,5 +1,5 @@
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Persistence.Sessions;
 

@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
@@ -12,6 +11,12 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Federation;
 
 namespace Platform.Identity.Tests.Services;
 

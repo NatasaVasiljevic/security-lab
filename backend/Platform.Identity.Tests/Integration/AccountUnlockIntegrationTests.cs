@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
@@ -18,6 +17,8 @@ using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration;
 

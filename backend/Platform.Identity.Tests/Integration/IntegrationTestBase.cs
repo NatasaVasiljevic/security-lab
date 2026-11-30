@@ -7,6 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -98,6 +101,18 @@ public abstract class IntegrationTestBase
     protected static WebApplicationFactory<Program> HostWithClientAddress(IPAddress clientAddress) =>
         Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddSingleton<IStartupFilter>(new ClientAddressStartupFilter(clientAddress))));
+
+    /// <summary>
+    /// A variant of <see cref="Factory"/> whose PlatformIdentityDbContext runs <paramref name="interceptor"/>, for tests
+    /// that inject a concurrent change at an exact point of a save. <see cref="Factory"/> itself stays without it.
+    /// </summary>
+    protected static WebApplicationFactory<Program> HostWithIdentityInterceptor(IInterceptor interceptor) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
+            services.AddDbContext<PlatformIdentityDbContext>(options =>
+                options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor));
+        }));
     #endregion
 
     private sealed class ClientAddressStartupFilter(IPAddress clientAddress) : IStartupFilter

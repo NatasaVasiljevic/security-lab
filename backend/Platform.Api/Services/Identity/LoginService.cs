@@ -8,7 +8,9 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Exceptions.Sessions;
-
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Services.Identity;
 
 /// <summary>

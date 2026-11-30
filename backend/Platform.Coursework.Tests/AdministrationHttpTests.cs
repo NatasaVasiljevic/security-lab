@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -31,6 +31,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
 
@@ -65,7 +66,7 @@ public sealed partial class AdministrationHttpTests
             catalog.Courses.Add(new Course("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin) { Id=DemoStore.OtherCourse });
             await catalog.SaveChangesAsync();
         }
-        await AdministrationSchema.MigrateAsync(connection);
+        Assert.That(await AdministrationSchema.MigrateAsync(connection), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         password = Guid.NewGuid().ToString("N"); // disposable test credentials, never project configuration
         var hash = new BCryptPasswordHasher().Hash(password);
         await using (var db = IdentityDb())

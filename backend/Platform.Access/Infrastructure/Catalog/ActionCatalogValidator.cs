@@ -1,3 +1,4 @@
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Domain.ValueObjects;
@@ -6,81 +7,66 @@ namespace Platform.Access.Infrastructure.Catalog;
 
 internal static class ActionCatalogValidator
 {
-    public static void Validate(ActionDefinition definition)
+    public static AccessResult Validate(ActionDefinition? definition)
     {
-        ArgumentNullException.ThrowIfNull(definition);
+        if (definition is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition, "An action definition is required.");
+        }
 
         if (!ActionId.IsValid(definition.Id))
         {
-            throw new ActionCatalogValidationException(
-                $"Action '{definition.Id}' has an invalid ActionId format.");
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition,
+                $"An action has an invalid ActionId format (length {definition.Id?.Length ?? 0}).");
         }
 
         if (definition.Scope == ActionScope.Unknown || !Enum.IsDefined(definition.Scope))
         {
-            throw new ActionCatalogValidationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition,
                 $"Action '{definition.Id}' has an invalid scope.");
         }
 
         if (definition.ResourceType is not null && !ResourceType.IsValid(definition.ResourceType))
         {
-            throw new ActionCatalogValidationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition,
                 $"Action '{definition.Id}' has an invalid resource type.");
         }
 
         if (definition.Scope == ActionScope.Course && definition.ResourceType is null)
         {
-            throw new ActionCatalogValidationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition,
                 $"Course action '{definition.Id}' must declare a resource type.");
         }
 
         if (definition.Scope != ActionScope.Course && definition.ResourceType is not null)
         {
-            throw new ActionCatalogValidationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidDefinition,
                 $"Non-course action '{definition.Id}' cannot declare a resource type.");
         }
+        return AccessResult.Success;
     }
 
-    public static void ValidateCompleteness(IEnumerable<ActionDefinition> definitions)
+    public static AccessResult ValidateCompleteness(IEnumerable<ActionDefinition> definitions, IReadOnlySet<string> requiredIds)
     {
-        var materialized = definitions.ToArray();
-        var duplicateIds = materialized
-            .GroupBy(definition => definition.Id, StringComparer.Ordinal)
-            .Where(group => group.Count() > 1)
-            .Select(group => group.Key)
-            .ToArray();
-
-        if (duplicateIds.Length > 0)
+        var actualIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var definition in definitions)
         {
-            throw new ActionCatalogValidationException(
-                $"Duplicate action definitions: {string.Join(", ", duplicateIds)}.");
+            var result = Validate(definition);
+            if (result.Error is not null)
+            {
+                return result;
+            }
+
+            if (!actualIds.Add(definition.Id))
+            {
+                return AccessResult.Failure(AccessErrorCode.DuplicateAction, $"Action '{definition.Id}' is already registered.");
+            }
         }
 
-        foreach (var definition in materialized)
-        {
-            Validate(definition);
-        }
-    }
-
-    public static void ValidateCompleteness(
-        IEnumerable<ActionDefinition> definitions,
-        IReadOnlySet<string> requiredIds)
-    {
-        var materialized = definitions.ToArray();
-        ValidateCompleteness(materialized);
-
-        var actualIds = materialized
-            .Select(definition => definition.Id)
-            .ToHashSet(StringComparer.Ordinal);
-        var missingIds = requiredIds
-            .Where(requiredId => !actualIds.Contains(requiredId))
-            .ToArray();
-
-        if (missingIds.Length > 0)
-        {
-            throw new ActionCatalogValidationException(
+        var missingIds = requiredIds.Where(id => !actualIds.Contains(id)).ToArray();
+        return missingIds.Length == 0
+            ? AccessResult.Success
+            : AccessResult.Failure(AccessErrorCode.InvalidDefinition,
                 $"Required actions are missing from the catalog: {string.Join(", ", missingIds)}.");
-        }
     }
-
 }

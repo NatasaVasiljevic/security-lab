@@ -164,6 +164,9 @@ Runtime nalog ne dobija DDL prava radi ove pripreme.
 
 ## Provjere i granice
 
+Za obradu ocekivanih gresaka bez poslovnih izuzetaka vidjeti
+[Result Pattern i Audit rezultati](RESULT-PATTERN.md) (issue #323).
+
 Pozitivni HTTP test ne zamjenjuje sesije, prava, publication source ili audit writer
 fake servisima: koristi produkcioni host, stvarne PostgreSQL adaptere, validirane
 sesije i testne podatke u izolovanom Docker kontejneru. Provjerava i stvarni upis

@@ -49,7 +49,7 @@ internal sealed class DemoFixture : IAsyncDisposable
     public CoursesDbContext Catalog() => new(new DbContextOptionsBuilder<CoursesDbContext>()
         .UseNpgsql(Connection, p => p.MigrationsHistoryTable("__EFMigrationsHistory", "courses")).Options);
 
-    public async Task InitializeAsync(CancellationToken ct, Action<string>? stage = null, bool includeAdministration = true)
+    public async Task<bool> InitializeAsync(CancellationToken ct, Action<string>? stage = null, bool includeAdministration = true)
     {
         stage?.Invoke("create-own-isolated-database");
         await using (var db = new NpgsqlConnection(bootstrap))
@@ -76,7 +76,7 @@ internal sealed class DemoFixture : IAsyncDisposable
         }
         stage?.Invoke("migrate-real-central-audit-schema");
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(Connection, ct);
-        if (!includeAdministration) return;
+        if (!includeAdministration) return true;
 
         stage?.Invoke("migrate-and-seed-isolated-catalog");
         await using (var courses = Catalog())
@@ -88,29 +88,30 @@ internal sealed class DemoFixture : IAsyncDisposable
         }
         // Use the real operator executable, including its normal argument/configuration handling.
         stage?.Invoke("operator-migrate-and-bootstrap-two-roots");
-        await OperatorAsync(["migrate"], ct);
-        await OperatorAsync(["bootstrap-root", CourseA.ToString("D"), RootA.ToString("D"), "--confirm-initial-root"], ct);
-        await OperatorAsync(["bootstrap-root", CourseB.ToString("D"), RootB.ToString("D"), "--confirm-initial-root"], ct);
+        return await OperatorAsync(["migrate"], ct) &&
+            await OperatorAsync(["bootstrap-root", CourseA.ToString("D"), RootA.ToString("D"), "--confirm-initial-root"], ct) &&
+            await OperatorAsync(["bootstrap-root", CourseB.ToString("D"), RootB.ToString("D"), "--confirm-initial-root"], ct);
     }
 
-    public async Task OperatorAsync(string[] arguments, CancellationToken ct)
+    public async Task<bool> OperatorAsync(string[] arguments, CancellationToken ct)
     {
         var dll = Path.Combine(root, "backend", "Platform.Coursework.AdminTool", "bin", "Release", "net10.0", "Platform.Coursework.AdminTool.dll");
-        if (!File.Exists(dll)) throw new FileNotFoundException("Build the operator tool first.");
+        if (!File.Exists(dll)) return false;
         var start = ChildProcess.StartInfo(dll, PrivateDirectory);
         start.Environment["COURSEWORK_MIGRATION_CONNECTION"] = Connection;
         start.Environment["ConnectionStrings__Identity"] = Connection;
         start.Environment["ConnectionStrings__Team21"] = Connection;
         start.Environment["ConnectionStrings__Audit"] = Connection;
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the operator tool.");
+        using var process = Process.Start(start);
+        if (process is null) return false;
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var errors = process.StandardError.ReadToEndAsync(ct);
         try
         {
             await process.WaitForExitAsync(ct);
             await Task.WhenAll(output, errors);
-            if (process.ExitCode != 0) throw new InvalidOperationException("The operator command failed.");
+            return process.ExitCode == 0;
         }
         finally
         {

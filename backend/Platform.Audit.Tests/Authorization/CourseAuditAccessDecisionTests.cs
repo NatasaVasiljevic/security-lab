@@ -151,7 +151,10 @@ public sealed class CourseAuditAccessDecisionTests
         // registering after the Access module was composed.
         var services = new ServiceCollection();
         services.AddAudit();
-        Assert.Throws<InvalidOperationException>(() =>
-            services.AddAccessPolicy<CourseAuditReadPolicy>(CourseAuditReadPolicy.ActionId));
+        services.AddAccessPolicy<CourseAuditReadPolicy>(CourseAuditReadPolicy.ActionId);
+        services.AddAccessControl();
+
+        using var provider = services.BuildServiceProvider();
+        Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.DuplicatePolicy));
     }
 }

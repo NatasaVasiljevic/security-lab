@@ -2,6 +2,7 @@ using System.Net;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Mfa;
 

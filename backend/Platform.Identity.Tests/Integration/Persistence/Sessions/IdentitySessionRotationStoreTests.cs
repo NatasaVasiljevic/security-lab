@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Moq;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Modules.SessionSecurity.Sessions;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -11,6 +10,7 @@ using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;
 using Platform.SessionSecurity.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
 
 // IDN-11 TIM 09
 namespace Platform.Identity.Tests.Integration.Persistence.Sessions;

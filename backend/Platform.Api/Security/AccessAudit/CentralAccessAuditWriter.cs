@@ -1,3 +1,4 @@
+using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -15,36 +16,44 @@ public sealed class CentralAccessAuditWriter(
         AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
-        if (decision.Outcome == AccessOutcome.Allow)
-        {
-            return;
-        }
-
-        if (request.Subject is { } subject
-            && (!Guid.TryParse(subject.Id, out var userId) || userId == Guid.Empty))
-        {
-            LogAuditLost("invalid_subject_id", decision.CorrelationId);
-            return;
-        }
-
-        var draft = mapper.CreateDraft(request, decision);
-        var context = mapper.CreateContext(request, decision);
-
-        await using var scope = scopes.CreateAsyncScope();
-        var writer = scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>();
-        var result = await writer.WriteAsync(draft, context, cancellationToken);
-
-        if (!result.IsRecorded)
-        {
-            LogAuditLost(result.Status.ToString(), decision.CorrelationId);
-        }
+        var outcome = await WriteResultAsync(request, decision, cancellationToken);
+        AccessAuditLog.ReportOutcome(logger, outcome, decision.CorrelationId);
     }
 
-    private void LogAuditLost(string status, string correlationId) =>
-        logger.LogError(
-            AccessAuditEventIds.Lost,
-            "Access denial audit was not saved. EventType: {EventType}, Status: {Status}, CorrelationId: {CorrelationId}",
-            AccessAuditEventIds.DeniedEventType,
-            status,
-            correlationId);
+    public async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        CancellationToken cancellationToken = default)
+    {
+        if (decision.Outcome == AccessOutcome.Allow)
+        {
+            return AccessAuditWriteOutcome.Skipped;
+        }
+
+        var context = mapper.CreateContext(request, decision);
+        if (context.Error?.Code == AccessErrorCode.InvalidSubject)
+        {
+            return AccessAuditWriteOutcome.InvalidSubjectId;
+        }
+
+        if (context.Value is not { } auditContext || mapper.CreateDraft(request, decision).Value is not { } draft)
+        {
+            return AccessAuditWriteOutcome.Failed;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        if (scope.ServiceProvider.GetService<ITrustedAuditWriter>() is not { } writer)
+        {
+            return AccessAuditWriteOutcome.Unavailable;
+        }
+        var result = await writer.WriteAsync(draft, auditContext, cancellationToken);
+
+        return result.Status switch
+        {
+            AuditWriteStatus.Recorded => AccessAuditWriteOutcome.Recorded,
+            AuditWriteStatus.Rejected => AccessAuditWriteOutcome.Rejected,
+            AuditWriteStatus.Unavailable => AccessAuditWriteOutcome.Unavailable,
+            _ => AccessAuditWriteOutcome.Failed
+        };
+    }
 }

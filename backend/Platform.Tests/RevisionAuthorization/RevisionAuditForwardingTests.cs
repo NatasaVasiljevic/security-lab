@@ -2,15 +2,17 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Middleware;
-using Platform.Api.Models.Identity;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Tests.RevisionAuthorization;
 
@@ -41,7 +43,7 @@ public sealed class RevisionAuditForwardingTests
         {
             Assert.That(inner.Count, Is.EqualTo(1));
             Assert.That(audit.Count, Is.EqualTo(1));
-            Assert.That(audit.LastContext, Is.EqualTo(new Context().GetContext()));
+            Assert.That(audit.LastContext, Is.EqualTo(new AuditContext(AuditActor.Anonymous, "server-correlation")));
             Assert.That(audit.LastDraft!.EventType, Is.EqualTo(AuditEventTypes.AccessDenied));
         });
     }
@@ -63,6 +65,34 @@ public sealed class RevisionAuditForwardingTests
 
         await writer.WriteAsync(Request(), Denial());
         Assert.That(logger.Errors, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Write_ContextUnavailable_LogsAlarmWithoutWritingOrSkippingOriginalAudit()
+    {
+        // Arrange
+        var context = new Mock<IRevisionAuditContextProvider>(MockBehavior.Strict);
+        context.Setup(x => x.GetContext()).Returns(
+            new AuditMappingResult<AuditContext>.Failure(AuditRejectionCode.InvalidContext));
+        var collection = new ServiceCollection();
+        collection.AddScoped<IRevisionAuditContextProvider>(_ => context.Object);
+        var audit = new RecordingTrustedWriter();
+        collection.AddScoped<ITrustedAuditWriter>(_ => audit);
+        using var services = collection.BuildServiceProvider();
+        var original = new RecordingAccessWriter();
+        var logger = new RecordingLogger();
+        var writer = new RevisionAuditForwarder(original, services.GetRequiredService<IServiceScopeFactory>(), logger);
+
+        // Act
+        await writer.WriteAsync(Request(), Denial());
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(original.Count, Is.EqualTo(1));
+            Assert.That(audit.Count, Is.Zero);
+            Assert.That(logger.Errors, Is.EqualTo(1));
+        });
     }
 
     [TestCase(true, RevisionActions.Read)]
@@ -93,7 +123,8 @@ public sealed class RevisionAuditForwardingTests
         http.Items[SessionCheckMiddleware.SessionItemKey] =
             new ValidateSession(Guid.NewGuid(), user, AuthLevel.Active);
         var provider = new RevisionAuditContextProvider(new HttpContextAccessor { HttpContext = http });
-        Assert.That(provider.GetContext(), Is.EqualTo(new AuditContext(AuditActor.ForUser(user), "server-correlation")));
+        Assert.That(provider.GetContext(), Is.EqualTo(new AuditMappingResult<AuditContext>.Success(
+            new AuditContext(AuditActor.ForUser(user), "server-correlation"))));
     }
 
     [Test]
@@ -103,7 +134,21 @@ public sealed class RevisionAuditForwardingTests
         http.Items[SessionCheckMiddleware.SessionItemKey] =
             new ValidateSession(Guid.NewGuid(), Guid.NewGuid(), AuthLevel.MfaPending);
         var provider = new RevisionAuditContextProvider(new HttpContextAccessor { HttpContext = http });
-        Assert.That(provider.GetContext().Actor, Is.EqualTo(AuditActor.Anonymous));
+        Assert.That(provider.GetContext(), Is.EqualTo(new AuditMappingResult<AuditContext>.Success(
+            new AuditContext(AuditActor.Anonymous, "server-correlation"))));
+    }
+
+    [Test]
+    public void GetContext_WithoutHttpContext_ReturnsInvalidContext()
+    {
+        // Arrange
+        var provider = new RevisionAuditContextProvider(new HttpContextAccessor { HttpContext = null });
+
+        // Act
+        var result = provider.GetContext();
+
+        // Assert
+        Assert.That(result, Is.EqualTo(new AuditMappingResult<AuditContext>.Failure(AuditRejectionCode.InvalidContext)));
     }
 
     [TestCase(RevisionActions.Create)]
@@ -119,7 +164,8 @@ public sealed class RevisionAuditForwardingTests
 
     private sealed class Context : IRevisionAuditContextProvider
     {
-        public AuditContext GetContext() => new(AuditActor.Anonymous, "server-correlation");
+        public AuditMappingResult<AuditContext> GetContext() => new AuditMappingResult<AuditContext>.Success(
+            new AuditContext(AuditActor.Anonymous, "server-correlation"));
     }
 
     private sealed class RecordingAccessWriter : IAccessAuditWriter
