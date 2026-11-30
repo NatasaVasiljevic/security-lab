@@ -14,7 +14,7 @@ dotnet build backend/Team21.Acc.slnx
 dotnet test backend/Team21.Acc.Tests/Team21.Acc.Tests.csproj
 ```
 
-Očekivano: **355 prošlo, 0 palo, 28 preskočeno**. Preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`).
+Očekivano: **359 prošlo, 0 palo, 31 preskočeno**. Preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`).
 
 ## 2. Backend testovi sa privremenim PostgreSQL-om
 
@@ -47,7 +47,7 @@ docker exec "$NAME" psql -U t21_test -d t21_test_admin -Atc "SELECT count(*) FRO
 docker stop "$NAME"; unset PGPW
 ```
 
-Očekivano: **383 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
+Očekivano: **390 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
 
 **Mutaciona provera:** posle privremene izmene koda **ponovo izgradi projekat** pre `dotnet test --no-build`. U suprotnom se izvršavaju stari DLL-ovi (M2-08).
 
@@ -56,7 +56,7 @@ Očekivano: **383 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako
 ```bash
 cd frontend
 npm ci          # tačne verzije iz package-lock.json
-npm test        # očekivano: 31 fajl, 326 prošlo
+npm test        # očekivano: 32 fajla, 359 prošlo
 npm run build   # tsc --noEmit && vite build
 ```
 
@@ -64,11 +64,23 @@ npm run build   # tsc --noEmit && vite build
 
 Postavka baze i migracija je ista kao u [`../README.md`](../README.md): `docker compose up -d db`, `ConnectionStrings:Team21` u user-secrets, pa `dotnet ef database update` za `CoursesDbContext` i `GroupsDbContext`.
 
-Novo u KT2: demo podaci se **ne** upisuju sami pri pokretanju (M2-05). Za samostalni demo:
+Novo u KT2: demo podaci se **ne** upisuju sami pri pokretanju (M2-05). Upisuju se samo u Development okruženju, uz izričit opt-in.
+
+**Izolacija demo baze:** samostalni demo pokreći nad **posebnom lokalnom bazom**, napravljenom samo za demo. Tako demo redovi (fiksni ID-jevi iz `DemoIds.cs`) ne ulaze u bazu koju koristiš za drugi rad. Postojeće baze ne briši; posebno ne briši deljene ili tuđe baze radi čišćenja demo podataka.
 
 ```bash
+# 1) posebna demo baza u tvom lokalnom db kontejneru (iz docker-compose.yml); ništa postojeće se ne briše
+docker compose up -d db
+docker compose exec db sh -c 'createdb -U "$POSTGRES_USER" team21_demo'
+
+# 2) migracije i pokretanje samo nad tom bazom (lozinku uzmi iz svog lokalnog .env, ne commit-uj je)
+export ConnectionStrings__Team21="Host=localhost;Port=5432;Database=team21_demo;Username=<user>;Password=<password>"
+dotnet ef database update --context CoursesDbContext --project backend/Team21.Acc.Infrastructure --startup-project backend/Team21.Acc.Infrastructure
+dotnet ef database update --context GroupsDbContext --project backend/Team21.Acc.Infrastructure --startup-project backend/Team21.Acc.Infrastructure
 Team21__DemoSeed__Enabled=true dotnet run --project backend/Platform.Api --urls http://localhost:5080 -- --environment Development
 ```
+
+Razvojne baze koje su seed-ovane pre M2-05 već sadrže demo grupe i članstva. Za njih važi isto: za demo koristi novu, posebnu bazu umesto da brišeš postojeće redove.
 
 Bez opt-in-a log prikazuje `ACC-06 demo seed is off (Development and Team21:DemoSeed:Enabled=true required)`.
 

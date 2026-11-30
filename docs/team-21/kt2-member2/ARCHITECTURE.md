@@ -10,7 +10,7 @@ flowchart TB
     CP["pages/CoursesPage<br/>ACC-01"]
     A6["components/acc06<br/>Acc06, GroupManagement, StudentMaterials"]
     HK["hooks/useTeam21Action<br/>jedan zahtev, abort na unmount"]
-    TH["api/team21Http<br/>transport + bezbedne greške"]
+    TH["api/team21Http<br/>transport, Team21Result, bezbedne greške"]
     CA["api/courses"]
     GA["api/acc06"]
     AC["auth/AuthContext, apiClient, csrf<br/>deljeno, nije menjano"]
@@ -72,7 +72,7 @@ flowchart TB
 | ACC-01 i ACC-06 endpointi, servisi, EF konteksti i migracije | IMPLEMENTIRANO, VERIFIKOVANO (InMemory, SQLite, PostgreSQL) |
 | `SessionCurrentActor` kroz pravi host | IMPLEMENTIRANO (Član 1), VERIFIKOVANO kroz HTTP (M2-08) |
 | `AssignmentGroupMembershipAdapter` | IMPLEMENTIRANO, VERIFIKOVANO sa pravim ASN servisima (M2-09); **nije registrovan u DI** |
-| ACC-01 i ACC-06 frontend preko `AuthContext.request` | IMPLEMENTIRANO, VERIFIKOVANO (Vitest) |
+| ACC-01 i ACC-06 frontend preko `AuthContext.request` | IMPLEMENTIRANO, VERIFIKOVANO (Vitest). Result Pattern (RP-03): svaki API poziv vraća `Team21Result<T>` (`{ ok: true, data }` ili `{ ok: false, error }`, isti oblik kao deljeni `ApiResult<T>`); u Team 21 frontend modulima nema `throw` |
 | `ICourseMembershipReader` van Development-a | `NoCourseMembershipReader` (odbija sve); **BLOKIRANO** dok ne postoji ACC-02 adapter |
 | `IAccountStatusReader` van Development-a | `DenyAllAccountStatusReader` na ovoj grani; integracija IDN statusa postoji na grani Člana 1 `acc-integration-m1-02`, nije spojena |
 | `ICourseAuthorization` van Development-a | `DenyAllCourseAuthorization`: niko ne vidi, ne kreira i ne arhivira kurs. **BLOKIRANO** (prava nad kursevima, Član 1 i ACC-02) |
@@ -163,7 +163,7 @@ U tabeli: D = dozvoljeno, N = odbijeno.
 | Nastavnik kursa | bilo koja grupna akcija | grupa drugog kursa (zamenjen ID) | **N** 404 | M2-08 H03, `ValidTeacherCannotReadGroupFromAnotherCourseThroughSwappedId` |
 | Nastavnik kursa | `group.member.remove` | student druge grupe preko putanje pogrešne grupe | **N** 404, članstvo ostaje | M2-08 H04 |
 | Nastavnik drugog kursa, student, autsajder | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, audit Denied | M2-08 H02; `GroupService*Tests` |
-| Asistent kursa (i sa `CanReview`) | grupne izmene | grupe kursa | **N** 404: `CheckTeacherAccessAsync` traži ulogu Teacher | samo pravilo u kodu; **nije posebno testirano** sa asistentom kao pozivaocem |
+| Asistent kursa (i sa `CanReview`) | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, audit Denied: `CheckTeacherAccessAsync` traži ulogu Teacher | M2-08 H02 (asistent i asistent sa pravom pregleda), H10 (L4) |
 | Student, član grupe A | `material.read` | referenca ograničena na grupu A | **D** | M2-08 H08, H09 |
 | Student, član grupe B | `material.read` (lista i direktan pristup) | referenca ograničena na grupu A | **N**; nema je u listi, direktno 404 | M2-08 H08 |
 | Student bez grupe | `material.read` | referenca za ceo kurs (`CourseWide`) | **D** | `CanAccess_CourseWideMaterial_EnrolledStudentSucceeds` |

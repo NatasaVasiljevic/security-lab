@@ -1,6 +1,6 @@
 # Team 21 — KT2: ACC-01 i ACC-06 (Član 2)
 
-Ova sekcija dokumentuje stanje ACC-01 i ACC-06 posle zadataka M2-01 do M2-09. Ne menja KT1 dokaze ni integracione dokumente Člana 1:
+Ova sekcija dokumentuje stanje ACC-01 i ACC-06 posle zadataka M2-01 do M2-09 i završnih ispravki T1, RP-03, L4, T3 i T4. Ne menja KT1 dokaze ni integracione dokumente Člana 1:
 
 - [`../README.md`](../README.md)
 - [`../acc-integration/`](../acc-integration/INTEGRATION_PLAN.md)
@@ -22,6 +22,7 @@ Zahtevi iz specifikacije (`docs/spec/PROJECT_SPECIFICATION_OIB.pdf`, §4.2 „Č
 | [TRACEABILITY.md](TRACEABILITY.md) | Zahtev → kontrola → test → provajder → rezultat → ograničenje |
 | [RUNBOOK.md](RUNBOOK.md) | Postavka, pokretanje testova, demonstracija (pozitivni i negativni scenariji) |
 | [HANDOFF.md](HANDOFF.md) | Blokeri, odgovorni timovi, potrebni ugovori, završni handoff Članu 1 |
+| [AI_USAGE.md](AI_USAGE.md) | Upotreba AI alata (pravilo 10.1): alati, način provere, ograničenja, odgovornost studenta |
 
 ## Oznake statusa
 
@@ -36,11 +37,16 @@ Svaka tvrdnja u ovim dokumentima nosi jednu od oznaka:
 
 ## Poslednji izvršeni rezultati (2026-11-30)
 
+Istorijski dokaz iz stvarnih izvršenja; tokom ažuriranja dokumentacije testovi **nisu** ponovo pokretani.
+- **Backend:** izvršeno 2026-11-30 na `95e5c83d` (`feature/acc-m2-final-fixes`, ceo M2 lanac i završne ispravke), u koracima T3 i T4.
+- **Frontend:** izvršeno 2026-11-30 u završnom pregledu RP-03 (`51996c97`). Frontend kod se posle toga nije menjao (do `95e5c83d`).
+- Stariji rezultati (npr. 383 backend / 326 frontend iz M2-09 i M2-10) su zamenjeni ovima.
+
 | Skup | Rezultat | Napomena |
 |---|---|---|
-| `Team21.Acc.Tests` sa PostgreSQL-om | **383 prošlo**, 0 palo, 0 preskočeno | privremeni `postgres:17-alpine` (17.12), vezan samo na loopback |
-| `Team21.Acc.Tests` bez PostgreSQL-a | **355 prošlo**, 0 palo, 28 preskočeno | preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`) |
-| Frontend `npm test` | **326 prošlo**, 0 palo | Vitest + jsdom |
+| `Team21.Acc.Tests` sa PostgreSQL-om | **390 prošlo**, 0 palo, 0 preskočeno | privremeni `postgres:17-alpine` (17.12), vezan samo na loopback |
+| `Team21.Acc.Tests` bez PostgreSQL-a | **359 prošlo**, 0 palo, 31 preskočeno | preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`) |
+| Frontend `npm test` | **359 prošlo**, 0 palo (32 fajla) | Vitest + jsdom |
 | Frontend `npm run build` | uspeo | `tsc --noEmit && vite build` |
 
 Ovi rezultati **ne dokazuju**:
@@ -51,7 +57,7 @@ Ovi rezultati **ne dokazuju**:
 
 ## Doprinos Člana 2 i istorija commit-ova
 
-Svaki zadatak je na svojoj grani, napravljenoj od prethodnog zadatka (lanac), i push-ovan je bez force-a. Nijedna grana nije spojena.
+Svaki zadatak M2-01 do M2-10 je na svojoj grani, napravljenoj od prethodne (lanac). Završne ispravke su na `feature/acc-m2-final-fixes`, napravljenoj od `d2b45b79`. Sve je push-ovano bez force-a, a nijedna grana nije spojena.
 
 | Zadatak | Commit | Grana | Sadržaj |
 |---|---|---|---|
@@ -64,6 +70,13 @@ Svaki zadatak je na svojoj grani, napravljenoj od prethodnog zadatka (lanac), i 
 | M2-07 | `c25a5959` | `feature/acc01-m2-07-frontend` | ACC-01 frontend sa sesijom; zajednički Team 21 transport (`team21Http.ts`), mapiranje grešaka preko `Map` vezano za HTTP status |
 | M2-08 | `93ff7c9b` | `feature/acc06-m2-08-http-tests` | ACC-06 HTTP bezbednosni testovi kroz pravi host (InMemory i PostgreSQL) |
 | M2-09 | `e670c219` | `feature/acc06-m2-09-asn-lab-integration` | Integracija ASN-05 servisa sa ACC-06 adapterom i čitačem (InMemory i PostgreSQL) |
-| M2-10 | — | `feature/acc-m2-10-documentation` | Ova dokumentacija |
+| M2-10 | `d2b45b79` | `feature/acc-m2-10-documentation` | KT2 dokumentacija (ovaj folder) |
+| T1 | `649d7671` | `feature/acc-m2-final-fixes` | `CoursesPage`: detalji i dijalog prate listu sa servera; 401/403 brišu sve; posle gubitka pristupa poruka ne sadrži naziv kursa |
+| RP-03 | `51996c97` | `feature/acc-m2-final-fixes` | Frontend Result Pattern: `Team21Result<T>`, nijedan `throw` u Team 21 modulima |
+| L4 | `f3e17e4c` | `feature/acc-m2-final-fixes` | HTTP testovi: asistent (i sa `CanReview`) ne upravlja grupama; pravo pregleda ostaje |
+| T3 | `95e5c83d` | `feature/acc-m2-final-fixes` | Snapshot modela grupa sadrži concurrency token za `GroupMember.IsDeleted`; test poredi snapshot sa modelom |
+| T4 | — (provera) | `feature/acc-m2-final-fixes` | Potvrđeno bez izmene koda: demo publike ne utiču na ASN odluke |
 
 Član 1 je vlasnik deljenog host-a (`Program.cs`, middleware), integracije Identity i Membership adaptera, centralnog audita, deljene PostgreSQL infrastrukture (M1-10) i CI-ja. Član 2 nije menjao nijedan od tih fajlova.
+
+Upotreba AI alata je opisana u [AI_USAGE.md](AI_USAGE.md).
