@@ -13,8 +13,6 @@ import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
-
-import PrerequisitesPage from './pages/PrerequisitesPage'
 import LabCatalog from './components/catalog/LabCatalog'
 import DraftsPage from './pages/DraftsPage'
 import AuthoringSection from './components/authoring/AuthoringSection'
@@ -23,7 +21,7 @@ import TeacherMetadataPage from './pages/TeacherMetadataPage'
 import CompetenciesPage from './pages/CompetenciesPage'
 import SessionsPage from './pages/SessionsPage'
 import LoginHistoryPage from './pages/LoginHistoryPage'
-
+import PrerequisitesPage from './pages/PrerequisitesPage'
 
 function LoginRoute() {
   const navigate = useNavigate()
@@ -113,13 +111,11 @@ export default function App() {
         <Route path="teacher/labs/new" element={<TeacherMetadataPage />} />
         <Route path="teacher/labs/:labId/edit" element={<TeacherMetadataPage />} />
         <Route path="login" element={<LoginRoute />} />
-
-       
-           <Route element={<ProtectedRoute />}>
+        <Route element={<ProtectedRoute />}>
           <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
           <Route
             path="laboratories/:laboratoryId/prerequisites/edit"
-            element={<PrerequisitesPage mode="teacher" />}
+            element={<PrerequisitesPage />}
           />
           <Route path="account/sessions" element={<SessionsPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
@@ -131,7 +127,6 @@ export default function App() {
           */}
           {import.meta.env.DEV && <Route path="drafts" element={<DraftsPage />} />}
         </Route>
-
       </Route>
     </Routes>
   </AuthProvider>
