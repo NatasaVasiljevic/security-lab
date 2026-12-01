@@ -91,6 +91,8 @@ public static class IdentityModule
         // with the session revocation and the Audit record.
         services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
         services.AddScoped<ChangeAccountStatus>();
+        // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
+        services.AddScoped<UnlockAccount>();
 
         // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
         services.AddScoped<ISessionManager, SessionManager>();

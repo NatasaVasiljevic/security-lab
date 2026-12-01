@@ -1,14 +1,14 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Platform.Identity.Models.Audit;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Accounts;
 using Platform.Audit.Contracts;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Audit;
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Accounts;
 
 /// <summary>
 /// IDN-05: an administrator clears the lockout of one account. A successful unlock is one transaction: the
