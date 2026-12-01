@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Options;
 
-namespace Platform.Identity;
+namespace Platform.Identity.Options.Login;
 
 /// <summary>
 /// IDN-05: privremeno zaključavanje naloga posle uzastopnih neuspešnih prijava.

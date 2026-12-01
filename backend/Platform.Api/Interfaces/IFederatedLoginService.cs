@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Models.Login;
 
 namespace Platform.Api.Interfaces.Identity;
 
