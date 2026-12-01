@@ -185,7 +185,7 @@ public partial class CoursePostgreSqlTests
                     new CourseAuditRecord("course.archived", "Success", teacherId, existing.Id, "Course",
                         existing.Id.ToString("D"), CorrelationOf(archive), null, null),
                     new CourseAuditRecord("access.denied", "Denied", teacherId, null, null,
-                        null, CorrelationOf(deniedCreate), "course.create", "policy_denied")
+                        null, CorrelationOf(deniedCreate), "course.create", null)
                 }));
             }
 

@@ -31,17 +31,15 @@ internal sealed class TransactionalCourseAudit(
         return result.IsRecorded;
     }
 
-    public Task RecordCreationDeniedAsync() => RecordDenialAsync("course.create", "policy_denied");
+    public Task RecordCreationDeniedAsync() => RecordDenialAsync("course.create");
 
     public Task RecordArchiveDeniedAsync() => RecordDenialAsync("course.archive");
 
-    private async Task RecordDenialAsync(string action, string? reason = null)
+    private async Task RecordDenialAsync(string action)
     {
         // This service-level denial follows ACC-05 Allow and gets its own bounded Audit write.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
         var details = new Dictionary<string, string> { ["action"] = action };
-        if (reason is not null)
-            details["denialReason"] = reason;
         var draft = new AuditEventDraft(AuditEventTypes.AccessDenied, AuditOutcome.Denied, Details: details);
 
         try
