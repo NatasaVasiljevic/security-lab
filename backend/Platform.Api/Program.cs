@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
 using Platform.Api.Security.RevisionAuthorization;
@@ -128,10 +127,7 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
 
 builder.Services.AddAuthoring();
 builder.Services.AddLabVisibility();
-
-
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
-
 builder.Services.AddControllers();
 // US-15 / SEC-03: antiforgery makes and checks the CSRF token pair. AuthController writes the cookie itself with
 // Secure always on (CsrfToken.Options), so SameAsRequest only keeps antiforgery from refusing plain HTTP in dev and tests.
@@ -295,19 +291,7 @@ app.UseRouting();
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
 app.UseCorrelationContext();
 
-app.Use(async (context, next) =>
-{
-    if (HttpMethods.IsPut(context.Request.Method) && context.Request.Path.StartsWithSegments("/api/labs") && context.Request.Path.Value?.TrimEnd('/').EndsWith("/evaluator-key", StringComparison.OrdinalIgnoreCase) == true)
-    {
-        context.Response.OnStarting(() =>
-        {
-            context.Response.Headers.CacheControl = "no-store";
-            return Task.CompletedTask;
-        });
-    }
-
-    await next(context);
-});
+app.UseEvaluatorKeyNoStore();
 
 // US-15 / SEC-03: right after routing and correlation, before session checks, Access, rate limiting, audit and
 // authentication, so a refused request has no side effect (US-14: the session is not extended). The token is bound
