@@ -47,7 +47,6 @@ flowchart LR
     D2[("D2 identity.sessions: token_hash, auth_level, expiry, revoked_at")]
     D3[("D3 audit.audit_events - Audit module (AUD-01)")]
     D6[("D6 identity.mfa_credentials: protected TOTP secret, pending enrollment, last step, MFA attempts, MFA lockout")]
-    D5[("D5 identity.AspNetUsers - IDN-01 registration, not shared with D1")]
   end
 
   E1 <-->|"F1 email, password / session cookie or generic error"| P1
@@ -83,14 +82,14 @@ flowchart LR
   OM <-->|"F19 lock account, write status, revoke sessions, write Audit record - one transaction"| D1
   OM -->|"F19 revoke all sessions"| D2
   OM -->|"F19 account.status.changed"| D3
-  OM -->|"F20 create account"| D5
+  OM -->|"F20 create account"| D1
 
   classDef planned stroke-dasharray: 5 3,fill:#f5f5f5,color:#000;
   classDef stub fill:#fff3cd,color:#000;
   classDef implemented fill:#d4edda,color:#000;
   classDef neighbour fill:#e2e3f3,color:#000;
   class P1,P2,P3,P4,P5,P6,P7,D1,D2,D6 implemented;
-  class OM,D3,D5 neighbour;
+  class OM,D3 neighbour;
 ```
 
 Legend: circle = process, rectangle = external actor or module, cylinder = data store, double-headed arrow = request and response of one named flow, dotted line = out-of-band channel or planned flow. Dashed grey = planned, not implemented yet. Green = implemented. Blue-grey = owned by another module, shown because it touches our data or contracts (D3 is owned by the Audit module).
@@ -101,7 +100,7 @@ Legend: circle = process, rectangle = external actor or module, cylinder = data 
 
 | ID | Actor | Notes |
 |-|-|-|
-| E1 | User (browser) | Student, teacher or administrator, using the React SPA (`frontend/src/auth/authApi.ts`). Untrusted input. Teacher and administrator would have mandatory MFA (proposed, to be confirmed). |
+| E1 | User (browser) | Student, teacher or administrator, using the React SPA (`frontend/src/auth/authApi.ts`). Untrusted input. Mandatory MFA is determined by `Identity:Mfa:RequiredForRoles` (US-19). |
 | E2 | Authenticator app | On the user's phone. Receives the TOTP secret from the QR code, shows a 6-digit code. Outside our control. Used by IDN-06 (US-17, US-18). |
 | E3 | Other modules | In-process consumers: IDN-03 `ChangeAccountStatus` and `AdminAccountsController`, IDN-01 `AccountEndpoints` and `AccountRegistrationService`. They should use only our contracts. |
 | E4 | Developer | Provides `ConnectionStrings__Identity` and `Seed__DevelopmentPassword` through the git-ignored `.env` or user-secrets. Exists only in Development. |
@@ -124,11 +123,10 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 
 | ID | Store | Content | Status |
 |-|-|-|-|
-| D1 | `identity.accounts` (`PlatformIdentityDbContext`, entity `UserAccount`) | `id`, `email` (unique, lower-case), `status` (`Active`, `Blocked`, `Archived`), `role` (`Student`, `Teacher`, `Administrator`), `password_hash` (BCrypt, nullable), `failed_login_count`, `lockout_end` (IDN-05). MFA data is in D6, not here | implemented. Read and written by login (F6, `EfCredentialStore`, the writes touch only `failed_login_count` and `lockout_end`), written by the seeder (P6). Migrations `InitialIdentity`, `AddAccountPasswordHash`, `AddAccountRole`, `AddAccountLockout` |
+| D1 | `identity.accounts` (`PlatformIdentityDbContext`, entity `UserAccount`) | `id`, `email` (unique, lower-case), `status` (`Active`, `Blocked`, `Archived`), `role` (`Student`, `Teacher`, `Administrator`), `password_hash` (BCrypt, nullable), `failed_login_count`, `lockout_end` (IDN-05). MFA data is in D6, not here | implemented. Read and written by login (F6, `EfCredentialStore`, the writes touch only `failed_login_count` and `lockout_end`), written by the seeder (P6) and IDN-01 registration (F20). Migrations `InitialIdentity`, `AddAccountPasswordHash`, `AddAccountRole`, `AddAccountLockout` |
 | D2 | `identity.sessions` (entity `Session`) | `id`, `user_id` (FK to D1, cascade), `token_hash` (SHA-256, unique, never the token), `session_handle` (public, unique), `auth_level` (`MfaPending` or `Active`), `created_at`, `expires_at`, `last_activity_at`, `revoked_at` (concurrency token) | implemented (migration `AddSessions`), accessed through `ISessionStore` and `SessionManager` |
 | D3 | `audit.audit_events` (Audit module, AUD-01) | event type, outcome, actor kind and id, resource, correlation ID, server UTC time, `reasonCode` and other catalog details | Login, logout and MFA refusals: `IdentityAuditProducer` through `ITrustedAuditWriter`. MFA enabled and MFA verified: `ITransactionalAuditWriter` in the same transaction as D6 and D2. IDN-03 status changes and IDN-05 unlock: `ITransactionalAuditWriter`, in the same transaction as D1 and D2 |
 | D4 | (removed) | `InMemoryAccountRepository` no longer exists | IDN-03 writes to D1 |
-| D5 | `identity.AspNetUsers` (`AccountDbContext`, ASP.NET Core Identity) | accounts created by IDN-01 registration | implemented by IDN-01, **not the same data as D1**, not migrated on startup |
 | D6 | `identity.mfa_credentials` (entity `MfaCredentials`) | `user_id` (PK, FK to D1, cascade), `mfa_enabled`, `totp_secret_ciphertext` and `totp_secret_key_version` (Data Protection), `pending_totp_secret_ciphertext`, `pending_totp_secret_key_version`, `pending_enrollment_expires_at`, `last_totp_time_step`, `mfa_failed_attempts`, `mfa_locked_until` | implemented (US-17, US-18), accessed through `IMfaCredentialsStore` (`EfMfaCredentialsStore`) |
 
 ## Data flows
@@ -154,7 +152,7 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | F17 | E4 -> P6 | Connection string and seed password from `.env` or user-secrets. Not in the repository | `Seed:DevelopmentPassword`, `ConnectionStrings:Identity` | none | implemented, Development only |
 | F18 | P6 -> D1 | Pending migrations applied. Four accounts upserted (administrator, student, teacher, blocked student), BCrypt hash set only if missing | `ApplyIdentityMigrationsAsync`, `SeedDevelopmentAccountsAsync` | `identity.accounts`, creates `identity.sessions` | implemented. Outside Development, seeding returns `NotDevelopment` and migrations return `false`; neither touches the database |
 | F19 | E3 <-> D1, D2, D3 | IDN-03 locks the account row, writes the new status, revokes all sessions (Blocked, Archived) and writes the `account.status.changed` Audit record in one transaction. Rolled back as a whole if any step fails | `ChangeAccountStatus`, `IAccountStatusStore` (`EfAccountStatusStore`), `ITransactionalAuditWriter` | `identity.accounts`, `identity.sessions`, `audit.audit_events` | implemented. Login and the session check read the same status |
-| F20 | E3 -> D5 | IDN-01 creates an account for the administrator-only endpoint | `POST /api/admin/accounts`, `IAccountRegistration` | `identity.AspNetUsers` | implemented by IDN-01. The new account cannot log in (see [Known deviations](#known-deviations)) |
+| F20 | E3 -> D1 | IDN-01 creates an account for the administrator-only endpoint | `POST /api/admin/accounts`, `IAccountRegistration` | `identity.accounts` | implemented by IDN-01. Stores normalized email, BCrypt password hash, status `Active` and role `Student`. |
 | F21 | E1 <-> P7 | Token request. Out: HttpOnly cookie `__Host-SecurityLab.Csrf` (only when missing), readable cookie `__Host-SecurityLab.CsrfToken` and `{ token }`, `no-store`. The request token is bound to the session cookie sent with it (SHA-256 inside the encrypted token); login sets a new readable token for the new session, logout removes both cookies. In, on every state-changing request: header `X-CSRF-TOKEN` and the HttpOnly cookie | `GET /api/auth/csrf`, `IAntiforgery` | none (Data Protection key ring) | implemented |
 | F22 | P7 -> P1, P3 and every other endpoint | A state-changing request with a valid session, or a login, passes only with a valid token for that session. Otherwise `403 csrf_invalid` before any session check, Access decision, rate limit or audit, so nothing changes, not even `last_activity_at`. Whether the session is valid is read without recording activity. `GET`, logout, the OIDC callback and requests without a valid session are not checked; an invalid session still gets `401` from P3 | `CsrfProtectionMiddleware` | none | implemented |
 | F23 | P1 -> D6 | After a valid password for an `Active` account: is MFA enabled? Decides the level in F9 and `mfaRequired` in F1. Nothing is written. A database error gives `503 login_unavailable` and no session (`auth.login` Failure, `mfa_unavailable`) | `IMfaCredentialsStore.GetAsync` | `identity.mfa_credentials` | implemented |
@@ -218,11 +216,7 @@ The phone (E2) is outside all boundaries. The TOTP secret leaves the server once
 
 ## Known deviations
 
-These are the places where the code and the intended single data model differ. They matter for the diagram because several stores hold account data:
-
-- **Two account stores.** Login, the seeder and the IDN-03 status change use D1 (`identity.accounts`); IDN-01 registration uses D5 (`identity.AspNetUsers`). An account created through `POST /api/admin/accounts` cannot log in. Resolved when registration uses D1 (ADM-02). An account blocked through `PUT /api/admin/accounts/{id}/status` can no longer log in and its sessions are revoked.
-- **Administrator check is a stub.** `ConfigAdminDirectory` reads `Stub:AdminIds` from configuration. The `role` column in D1 is not used for authorization yet.
-- **`POST /api/admin/accounts` resolves the caller from `Identity:DevSubjectId`** (`DevelopmentSubjectResolver`), not from the session. Outside Development the caller is always unauthenticated.
+- **Administrator checks are configuration-based.** `ConfigAdminDirectory` reads `Stub:AdminIds` for account administration checks. For IDN-01 account creation, `CreateAccountPolicy` uses `Identity:AdminAccountIds`. The caller of `POST /api/admin/accounts` is resolved from the server-side session because `identity.account.create` belongs to `IdentityAccessActions.SessionBound`. The account role alone does not grant permission to create accounts.
 
 ## Implementation status
 
@@ -240,7 +234,7 @@ Present in the repository now:
 - Frontend: `frontend/src/auth/authApi.ts` calls `/api/auth/me`, `/api/auth/login` and `/api/auth/logout`, `frontend/src/api/accounts.ts` calls `POST /api/admin/accounts`.
 - The unused `StubIdentityContext` and `AnonymousIdentityContext` and the old `StoreSessionManager` stub have been deleted.
 
-Open decisions that can change this diagram (to confirm with the assistant): when D5 is merged into D1.
+Open decisions that can change this diagram (to confirm with the assistant): when `AccountDbContext` is removed (IDN-04 still depends on it).
 
 ## Evidence of work
 

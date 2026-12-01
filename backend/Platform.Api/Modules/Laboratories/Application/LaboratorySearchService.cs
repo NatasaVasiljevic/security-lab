@@ -175,14 +175,19 @@ public sealed class LaboratorySearchService(
     private async ValueTask<bool> CanReadAsync(
         IIdentityContext caller, Guid callerId, Laboratory laboratory, CancellationToken cancellationToken)
     {
+        // LAB-03: pretraga za platformskog studenta zadrzava ponasanje od pre dozvole laboratory.read
+        // za studenta, dok LAB-05 ne odluci o ulozi po kursu.
         if (!accessDecision.Decide(caller, LabActions.Read, laboratory.Id.ToString()).Allowed
+            || caller.Role == PlatformRole.Student
             || laboratory.CourseId == Guid.Empty)
         {
             return false;
         }
 
         CourseRole role = await courseMembership.GetRoleAsync(laboratory.CourseId, callerId, cancellationToken);
+        // LAB-03: objavljenost jos nije povezana sa pretragom (LAB-05), pa student ovde ne vidi
+        // laboratorije, isto kao do sada.
         return LabOpenPolicy.DecideOpen(laboratory.CourseId, role,
-            isCreator: laboratory.CreatedBy == callerId).Allowed;
+            isCreator: laboratory.CreatedBy == callerId, isPublished: false).Allowed;
     }
 }

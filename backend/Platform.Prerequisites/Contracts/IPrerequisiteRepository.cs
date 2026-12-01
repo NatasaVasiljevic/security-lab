@@ -4,15 +4,15 @@ namespace Platform.Prerequisites.Contracts;
 
 public interface IPrerequisiteRepository
 {
-    Task<AddPrerequisiteResult> AddAsync(
+    Task<PrerequisiteRepositoryResult<AddPrerequisiteResult>> AddAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default);
 
-    Task<bool> RemoveAsync(
+    Task<PrerequisiteRepositoryResult<bool>> RemoveAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<LabPrerequisite>> GetForLaboratoryAsync(
+    Task<PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>> GetForLaboratoryAsync(
         Guid laboratoryId,
         CancellationToken cancellationToken = default);
 }
