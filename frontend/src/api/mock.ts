@@ -163,12 +163,18 @@ function handleLogin(body: { email?: string; password?: string }): Response {
 }
 
 export const mockFetcher: Fetcher = async (input, init) => {
-  await new Promise(r => setTimeout(r, 250)) // simulacija mreze
   const method = init?.method ?? 'GET'
-  const body = init?.body ? JSON.parse(String(init.body)) : {}
-  const headers = (init?.headers ?? {}) as Record<string, string>
   const url = new URL(input, 'http://mock')
   const path = url.pathname
+
+  if ((method === 'GET' && path === '/api/auth/me')
+    || (method === 'POST' && path === '/api/auth/logout')) {
+    return fetch(input, init)
+  }
+
+  await new Promise(r => setTimeout(r, 250)) // simulacija mreze
+  const body = init?.body ? JSON.parse(String(init.body)) : {}
+  const headers = (init?.headers ?? {}) as Record<string, string>
   const labResponse = handleLabMock(input, init)
 
     if (labResponse !== undefined) {
