@@ -63,7 +63,7 @@ public async Task Login_InvalidPayload_ShouldReturn400()
 ```
 
 - Use `// Act & Assert` only when the assertion is the act itself, for example
-  `Assert.That(() => manager.ListForUser(Guid.Empty), Throws.ArgumentException)`.
+  `Assert.That(await manager.ListForUser(Guid.Empty), Is.Empty)`.
 - Use the constraint model: `Assert.That(actual, Is...)`.
 - Other comments are welcome when they explain why the test is built the way it is.
 

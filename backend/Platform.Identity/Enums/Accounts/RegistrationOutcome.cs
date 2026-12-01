@@ -4,5 +4,8 @@ public enum RegistrationOutcome
 {
     Created,
     IdentifierTaken,
-    InvalidInput
+    InvalidInput,
+
+    /// <summary>The database or the Audit record failed. Nothing was stored; the client may try again (503).</summary>
+    Unavailable
 }

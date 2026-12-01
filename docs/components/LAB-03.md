@@ -116,6 +116,7 @@ flowchart LR
   D1[("D1 Clanstvo na kursu")]
   D2[("D2 Laboratorije<br/>Id, CourseId, Title, CreatedBy")]
   D3[("D3 Serverski log")]
+  D4[("D4 Audit (AUD-01)<br/>access.denied")]
 
   N -->|"title, courseId, X-Test-User"| P1
   P1 -->|"401 / 403"| N
@@ -126,6 +127,7 @@ flowchart LR
   D1 -->|"CourseRole"| P3
   P3 -->|"403 Access denied (isti za svaki razlog)"| N
   P3 -->|"kod odbijanja"| D3
+  P3 -->|"laboratory.create, courseId, lab03.kod"| D4
   P3 -->|"dozvoljeno"| P4
   P4 -->|"nova laboratorija"| D2
   P4 -->|"kod CourseTeacher"| D3
@@ -176,19 +178,72 @@ sequenceDiagram
 
 - `LaboratoryService.GetAsync` posle ucitavanja laboratorije pita `ICourseMembership` za ulogu pozivaoca na `laboratory.CourseId` i odluku prepusta `LabOpenPolicy.DecideOpen`.
 - Odbijanje vraca isti `404 NOT_FOUND` kao nepostojeca laboratorija. Razlog se pise samo u serverski log: `action`, `laboratoryId`, `courseId`, `callerId`, `reason`.
-- Nije menjano: `RenameAsync`, lista laboratorija, `FakeAccessDecision`, `Platform.Access` i Mihailov deo (kreiranje).
+- Nije menjano: lista laboratorija, `Platform.Access` i Mihailov deo (kreiranje). U KT2 su dopunjeni `FakeAccessDecision` i `RenameAsync` (vidi ispod).
 
-Pravila `LabOpenPolicy.DecideOpen(courseId, roleOnCourse, isCreator)`, redom; podrazumevano odbijanje:
+Pravila `LabOpenPolicy.DecideOpen(courseId, roleOnCourse, isCreator, isPublished)`, redom; podrazumevano odbijanje:
 
 | Uslov | Odluka | Kod |
 | --- | --- | --- |
 | laboratorija nema kurs (`Guid.Empty`) | odbij | `NoCourse` |
-| student na kursu | dozvoli | `CourseStudent` |
-| nastavnik na kursu i autor laboratorije | dozvoli | `CourseTeacher` |
+| student na kursu, laboratorija objavljena | dozvoli | `CourseStudent` |
+| student na kursu, laboratorija nije objavljena (nacrt, LAB-04) | odbij | `StudentDraft` |
+| nastavnik na kursu i autor laboratorije (i nacrt) | dozvoli | `CourseTeacher` |
 | nastavnik na kursu, ali nije autor | odbij | `NotOwner` (pravilo vlasnistva iz LAB-01) |
 | nije clan kursa / nepoznata uloga | odbij | `NotCourseMember` |
 
-Vlasnistvo iz LAB-01 (nastavnik vidi samo svoje laboratorije) vazi samo za nastavnike na kursu; studenti nikad nisu autori, pa za njih odlucuje upis na kurs. Autor koji vise nije clan kursa gubi pristup svojoj laboratoriji.
+Vlasnistvo iz LAB-01 (nastavnik vidi samo svoje laboratorije) vazi samo za nastavnike na kursu; studenti nikad nisu autori, pa za njih odlucuje upis na kurs i objavljenost. Autor koji vise nije clan kursa gubi pristup svojoj laboratoriji.
+
+### KT2: student kursa otvara objavljenu laboratoriju
+
+- Student upisan na kurs sada otvara **objavljenu** laboratoriju svog kursa kroz pravi API (`GET /api/laboratories/{id}`, 200). Nacrt mu se ne otvara: dobija isti 404 kao za nepostojecu laboratoriju (`StudentDraft` samo u logu).
+- **Objavljena** = laboratorija nije `LabStatus.Archived`, a `ILabPublicContentReader` (LabVisibility, isti izvor kao katalog LAB-02, LAB-06 i studentski prikaz AUT-04) vraca sadrzaj sa `content.LabId == laboratory.Id`, `State == Published` **i** `content.CourseId == laboratory.CourseId` (ista provera kao u `CompetencyLinkService`, PRG-04). Sadrzaj sa drugog kursa ili druge laboratorije i povucen (`Archived`) sadrzaj ne otvaraju laboratoriju. Citac je obavezna zavisnost servisa i pita se samo za studenta kursa.
+- `FakeAccessDecision` (zamena za ACC) sada daje `laboratory.read` i ulozi `Student`; uloga je samo prvi uslov, a kurs, objavljenost i vlasnistvo odlucuje `LaboratoryService`. `laboratory.rename` ostaje samo za nastavnika.
+- **Odlucuje uloga na kursu** (specifikacija, pogl. 2): korisnik koji je na kursu nastavnik i autor otvara svoj nacrt i kad salje platformsku ulogu `Student`.
+- Pretraga (LAB-05) se ne menja: za platformskog studenta i dalje ne vraca laboratorije, a `isPublished` joj je za sada `false` (vidi KT2 stavke).
+
+### KT2: preimenovanje samo za nastavnika kursa koji je autor
+
+`RenameAsync` vise ne koristi `LaboratoryVisibility.IsVisibleTo` (samo autor), vec `LabRenamePolicy.DecideRename(courseId, roleOnCourse, isCreator)`. Uloga se cita preko `ICourseMembership` za `laboratory.CourseId` iz sacuvane laboratorije, nikad iz zahteva. Odbijanje vraca isti 404 kao nepostojeca laboratorija; razlog ide samo u serverski log (`Laboratory rename denied: action=... laboratoryId=... courseId=... by=... reason=...`). Provera pristupa je pre validacije naslova.
+
+| Uslov | Odluka | Kod |
+| --- | --- | --- |
+| laboratorija nema kurs (`Guid.Empty`) | odbij | `NoCourse` |
+| uloga na kursu nije `Teacher` (student, nije clan, nepoznata uloga) | odbij | `NotCourseTeacher` |
+| nastavnik na kursu, ali nije autor | odbij | `NotOwner` |
+| nastavnik na kursu i autor | dozvoli | `CourseTeacher` |
+
+Posledica: autor koji vise nije nastavnik na kursu ne moze da preimenuje svoju laboratoriju, a laboratorija bez kursa se ne menja ni autoru. Platformski `Student` i dalje dobija 403 iz globalne provere (`FakeAccessDecision`, `laboratory.rename` samo za `Teacher`); LAB-03 pravilo vidi korisnik koji globalnu proveru prolazi (npr. platformski `Teacher` koji je na kursu student dobija 404). `LaboratoryVisibility.cs` (LAB-05) nije menjan i posle ove izmene ga vise niko ne koristi.
+
+Testovi: `LabRenamePolicyTests` (svaki kod); servisni `Rename_WhenCourseTeacherIsAuthor_SavesNewTitle`, `Rename_WhenStudentOnCourse_...`, `Rename_WhenCourseTeacherIsNotAuthor_...`, `Rename_WhenNotCourseMember_...`, `Rename_WhenAuthorLeftCourse_...`, `Rename_WhenCallerIsAnonymous_ReturnsUnauthenticated`, `Rename_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToAuthor`, `Rename_WhenLaboratoryDoesNotExist_ReturnsNotFound`; HTTP `PatchLabTitle_WhenCourseTeacherIsNotAuthor_Returns404SameAsMissingAndKeepsTitle`, `PatchLabTitle_WhenTeacherRoleUserIsStudentOnCourse_Returns404AndKeepsTitle`, `PatchLabTitle_WhenAuthorLeftCourse_Returns404AndKeepsTitle`, `PatchLabTitle_WhenAnonymous_Returns401AndKeepsTitle`, uz postojece `PatchLabTitle_WhenTeacherRenamesLab_UpdatesTitleAndKeepsSameId`, `PatchLabTitle_WhenAnotherTeacherRenames_Returns404AndKeepsTitle`, `PatchLabTitle_WhenLabDoesNotExist_Returns404` i `PatchLabTitle_WhenStudentRenames_Returns403AndKeepsTitle`.
+
+**Lista (`GET /api/laboratories/`, `laboratory.list`) nije menjana:** uvek vraca praznu listu, pa ne otkriva laboratorije van kursa. Lista filtrirana po kursu vec postoji kao LAB-05 pretraga (`GET /search`, `LaboratorySearchService`, koristi `LabOpenPolicy`); prava lista bi dupla pretragu ili menjala LAB-05 kod.
+
+### KT2: Audit odbijanja (Mihailo Vojinović)
+
+**Student:** Mihailo Vojinović / PR84-2021
+
+Kad LAB-03 pravilo odbije pristup, odluka se pored serverskog loga upisuje i u centralni audit (AUD-01) kroz `IAuditWriter`, kao `access.denied` dogadjaj. Pokrivena su tri odbijanja: kreiranje (`LabCoursePolicy`), otvaranje (`LabOpenPolicy`) i preimenovanje (`LabRenamePolicy`). Kod je u `ILabAccessAudit` / `AuditLabAccessAudit`; politike nisu menjane.
+
+| Polje | Vrednost |
+| --- | --- |
+| tip / ishod | `access.denied` / `Denied` |
+| `action` | `laboratory.create`, `laboratory.read` ili `laboratory.rename` |
+| `denialReason` | `policy_denied` |
+| `policyId` | `lab03.<kod>`, npr. `lab03.not_course_member`, `lab03.student_draft`, `lab03.not_owner`, `lab03.not_course_teacher`, `lab03.no_course` |
+| `policyVersion` | `v1` |
+| kurs | `CourseId` laboratorije (za kreiranje: kurs iz zahteva, posle provere); prazan kurs se ne salje |
+
+- U audit ne idu naslov, sadrzaj ni licni podaci. Odgovor korisniku je isti kao ranije (403 za kreiranje, 404 za otvaranje i preimenovanje); kod razloga je samo u auditu i logu.
+- Result pattern, bez izuzetaka: `IAuditWriter` po ugovoru (CONTRACTS.md) ne baca za ocekivane greske, nego vraca `AuditWriteResult`. Sve osim `Recorded` (`Rejected`, `Unavailable`) je samo tehnicki alarm u log bez sadrzaja, a odbijanje ostaje isto. Upis se poziva sa `CancellationToken.None` (obaveza proizvodjaca 3: odluka je vec doneta, otkazan HTTP zahtev ne gubi zapis), pa writer nema razlog da baca `OperationCanceledException`.
+- Upis nema sopstveni rok: spor Audit (npr. baza koja ne odgovara) moze da uspori odgovor na **odbijanje** do roka same baze; dozvoljeni zahtevi nisu pogodjeni jer se audit pise samo za odbijanja.
+- Audit se ne pise za odbijanja koja nisu odluka LAB-03 politike (neprijavljen korisnik, nepostojeca laboratorija, neispravan unos).
+
+**Ograničenja:**
+
+- **Akter i vreme** odredjuje Audit iz serverskog konteksta: akter iz IDN sesije (`ServerAuditContextProvider`), vreme iz Audit-ovog `TimeProvider`-a. Draft ih namerno nema. U Development rezimu sa `X-Test-User` (bez IDN sesije) akter je `Anonymous`; zadavanje aktera preko `ITrustedAuditWriter` iz zaglavlja bi krsilo ugovor Audit-a.
+- **ID laboratorije** nije u auditu: `access.denied` nema polje za njega, a `Platform.Audit` ne menjamo. Audit zapis i serverski log (`Laboratory ... denied: ... laboratoryId=... reason=...`) povezuju se preko **correlation ID-a**: isti ID je u auditu (iz `CorrelationMiddleware`) i u log scope-u tog zahteva.
+
+Testovi: `AuditLabAccessAuditTests` (sadrzaj draft-a, prevod koda, upis bez otkazivanja, alarm za `Rejected` i `Unavailable` i bez alarma za `Recorded`, draft prihvata pravi Audit katalog), servisni `Audit_*` u `LaboratoryServiceTests` (tri odbijanja sa tacnim kodom, dozvoljene akcije bez dogadjaja, neuspeh audita ne menja odgovor) i HTTP `Audit_*` u `LaboratoriesHttpTests` (dogadjaj upisan, status i telo isti, kod razloga nije u odgovoru).
 
 ### DFD: otvaranje laboratorije
 
@@ -206,7 +261,8 @@ flowchart LR
 
   D1[("D1 Laboratorije<br/>Id, CourseId, CreatedBy")]
   D2[("D2 Clanstvo na kursu")]
-  D3[("D3 Serverski log")]
+  D3[("D3 Serverski log<br/>sa ID-em laboratorije")]
+  D4[("D4 Audit (AUD-01)<br/>access.denied")]
 
   A -->|"id, X-Test-User"| P1
   P1 -->|"404 ako id nije Guid"| A
@@ -220,6 +276,7 @@ flowchart LR
   P4 -->|"(CourseId, userId)"| D2
   D2 -->|"CourseRole"| P4
   P4 -->|"kod odbijanja"| D3
+  P4 -->|"laboratory.read / rename, courseId, lab03.kod"| D4
   P4 -->|"404 NOT_FOUND, isto kao nepostojeca"| A
   P4 -->|"200 LaboratoryResponse"| A
 ```
@@ -240,7 +297,7 @@ Laboratorija ucitana kroz privremeni `Rehydrate` bez kursa (PostgreSQL pre migra
 
 ### Globalna provera i studenti
 
-`FakeAccessDecision` dozvoljava `laboratory.read` samo platformskoj ulozi `Teacher`. Student zato preko HTTP-a dobija `403` u `AccessCheckFilter`, pre `GetAsync` — za svaki ID, pa ni tako ne saznaje da li laboratorija postoji. Studentski slucajevi su pokriveni servisnim testovima (servis se poziva direktno); preko HTTP-a se LAB-03 provera dokazuje na nastavniku drugog kursa, koji globalnu proveru prolazi. `FakeAccessDecision` i `Platform.Access` nisu menjani.
+KT1: `FakeAccessDecision` je davao `laboratory.read` samo platformskoj ulozi `Teacher`, pa je student preko HTTP-a dobijao `403` pre `GetAsync`. KT2: `laboratory.read` je dozvoljen i studentu, pa student stize do `GetAsync`, gde odlucuju kurs i objavljenost; studentski slucajevi su sada pokriveni i HTTP testovima. `Platform.Access` nije menjan.
 
 ### Test scenariji (format iz specifikacije 8.1)
 
@@ -253,13 +310,23 @@ Laboratorija ucitana kroz privremeni `Rehydrate` bez kursa (PostgreSQL pre migra
 | LAB-03 | neprijavljen korisnik | `GetAsync` / `GET /{id}` | Unauthenticated / 401 | `Open_WhenCallerIsAnonymous_ReturnsUnauthenticated`, `GetLabById_WhenAnonymous_Returns401` (LAB-01) |
 | LAB-03, SEC-01 | jelena je nastavnica drugog kursa | `GET /{id}` tudje i nepostojece laboratorije | isti 404, isto telo, bez naslova, ID-a i kursa | `GetLabById_WhenTeacherOfOtherCourseOpens_Returns404SameAsMissing`, `Open_ForeignAndMissingLaboratory_GiveSameResult` |
 | LAB-03 | laboratorija bez kursa (`Rehydrate` bez kursa) | `GetAsync` od strane autora | NotFound | `Open_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToCreator` |
-| LAB-03 | — | `DecideOpen` za svaki ishod | kodovi `CourseStudent`, `CourseTeacher`, `NotOwner`, `NotCourseMember`, `NoCourse`; nepoznata uloga odbijena | `LabOpenPolicyTests` |
+| LAB-03 | — | `DecideOpen` za svaki ishod | kodovi `CourseStudent`, `StudentDraft`, `CourseTeacher`, `NotOwner`, `NotCourseMember`, `NoCourse`; nepoznata uloga odbijena | `LabOpenPolicyTests` |
+| LAB-03 (KT2) | ana je studentkinja kursa, laboratorija objavljena | `GET /{id}` | 200 | `GetLabById_WhenCourseStudentOpensPublishedLab_Returns200` |
+| LAB-03, LAB-04 (KT2) | ana je studentkinja kursa, laboratorija je nacrt | `GET /{id}` / `GetAsync` | 404 identican nepostojecoj (status i telo) | `GetLabById_WhenStudentReadsDraft_Returns404SameAsMissing`, `Open_WhenStudentEnrolledAndLaboratoryIsDraft_ReturnsNotFound` |
+| LAB-03, SEC-01 (KT2) | luka je student drugog kursa, laboratorija objavljena | `GET /{id}` / `GetAsync` | 404 identican nepostojecoj | `GetLabById_WhenStudentOfOtherCourseOpensPublishedLab_Returns404SameAsMissing`, `Open_WhenStudentOfOtherCourseAndLaboratoryIsPublished_ReturnsNotFound` |
+| LAB-03 (KT2) | objavljen sadrzaj pripada drugom kursu | `GetAsync` | NotFound | `Open_WhenPublishedContentBelongsToOtherCourse_ReturnsNotFound` |
+| LAB-03 (KT2) | neprijavljen korisnik, laboratorija objavljena | `GET /{id}` | 401 | `GetLabById_WhenStudentIsAnonymous_Returns401` |
+| LAB-03 (KT2) | marko je nastavnik kursa i autor, nacrt | `GET /{id}` / `GetAsync` | 200 / Ok | `GetLabById_WhenTeacherAuthorOpensDraft_Returns200`, `Open_WhenCourseTeacherIsCreator_OpensDraft` |
+| LAB-03 (KT2) | marko je na kursu nastavnik i autor, salje platformsku ulogu `Student` | `GET /{id}` | 200 (odlucuje uloga na kursu) | `GetLabById_WhenCourseTeacherAuthorUsesStudentPlatformRole_OpensOwnDraft` |
+| LAB-03 (review #304) | ana je studentkinja kursa, javni sadrzaj je `Archived` | `GET /{id}` / `GetAsync` | 404 identican nepostojecoj | `GetLabById_WhenCourseStudentOpensArchivedContent_Returns404SameAsMissing`, `Open_WhenStudentEnrolledAndContentIsArchived_ReturnsNotFound` |
+| LAB-03 (review #304) | laboratorija je `LabStatus.Archived`, javni sadrzaj `Published` | `GetAsync` | NotFound | `Open_WhenLaboratoryIsArchivedButContentIsPublished_ReturnsNotFound` |
+| LAB-03 (review #304) | citac vraca sadrzaj druge laboratorije (`content.LabId` razlicit) | `GetAsync` | NotFound | `Open_WhenPublishedContentIsForAnotherLaboratory_ReturnsNotFound` |
 
 Rezultat: `Laboratories.Tests` 150/150 prolazi (2026-11-06, grana `feature/LAB-03-provera-konteksta`). Kontrolna provera: sa starim `GetAsync` (samo vlasnistvo) padaju `Open_WhenStudentEnrolledOnCourse_ReturnsLaboratory` i `Open_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToCreator`; negativni testovi prolaze i sa starim pravilom jer je ono strozije, pa cuvaju granicu od buduceg popustanja.
 
 ### Demonstracija
 
-Tok preko HTTP-a demonstrira se na nastavniku koji nije nastavnik kursa laboratorije: prolazi globalnu proveru (`Teacher`), a LAB-03 provera ga odbija sa 404. Studentski slucajevi se demonstriraju kroz servisne testove.
+Tok preko HTTP-a demonstrira se na nastavniku koji nije nastavnik kursa laboratorije: prolazi globalnu proveru (`Teacher`), a LAB-03 provera ga odbija sa 404. KT2: studentski slucajevi (objavljena 200, nacrt i drugi kurs 404) demonstriraju se HTTP testovima: `dotnet test backend/Laboratories.Tests --filter "FullyQualifiedName~GetLabById_"`.
 
 ```powershell
 # 1) nastavnik 1111 pravi laboratoriju na kursu aaaa -> 201, zapamtiti "id"
@@ -288,10 +355,13 @@ U Development podacima nema nastavnika drugog kursa, pa se u koracima 3 i 4 kori
 
 ### Sta ostaje za KT2
 
-- **ACC: `laboratory.read` za studente.** Dok ACC (sada `FakeAccessDecision`) ne dozvoli citanje studentima, student preko HTTP-a dobija 403 pre LAB-03 provere. Tada dodati HTTP testove za studentske slucajeve.
-- **Rizik LAB-04 / LAB-09 (nije reseno u LAB-03):** sve laboratorije su sada `Draft`, jer objava jos ne postoji. Kad student dobije citanje, student na kursu bi otvorio nacrt i video pun `LaboratoryResponse` (ukljucujuci `CreatedBy`). LAB-04 trazi da student ne vidi nacrt, a LAB-09 da studentski prikaz sadrzi samo dozvoljene metapodatke.
-- **`RenameAsync`:** i dalje proverava samo vlasnistvo. Treba ista provera (nastavnik na kursu i autor): sada autor koji vise nije na kursu i dalje moze da preimenuje svoju laboratoriju, ukljucujuci laboratoriju bez kursa.
-- **Lista (`GET /`):** sada vraca praznu listu. Kad se implementira, mora da filtrira po istoj politici (LAB-05: rezultati postuju prava pristupa korisnika).
+- **ACC: `laboratory.read` za studente.** Uradjeno u KT2 preko `FakeAccessDecision`; kad ACC objavi pravu odluku po kursu, ona zamenjuje fake, a provera u `GetAsync` ostaje.
+- **LAB-04 (nacrt):** reseno u KT2 za `GET /{id}`: student kursa otvara samo objavljenu laboratoriju (`StudentDraft` za nacrt).
+- **Ogranicenje: izvor objavljenosti (zavisnost REV / AUT tima, review #304).** `IsPublishedAsync` cita javni sadrzaj LabVisibility modula (`lab_public_content`), koji trenutno puni samo demo seed. Objava preko REV (odobrena revizija) ne azurira LabVisibility, pa student za **stvarno objavljenu** laboratoriju i dalje dobija 404. Potreban je jedan izvor istine za objavljenost, ili da objava u REV azurira LabVisibility; dogovor sa REV i AUT timom.
+- **Rizik LAB-09 (`CreatedBy` u odgovoru):** student koji otvori objavljenu laboratoriju dobija isti `LaboratoryResponse` kao nastavnik, ukljucujuci `CreatedBy` (ID autora). Studentski prikaz treba da sadrzi samo dozvoljene metapodatke (LAB-09 / AUT-04, `GetStudentLabView`); dogovoriti poseban studentski odgovor ili preusmerenje na studentski prikaz.
+- **Pretraga (LAB-05):** povezati `ILabPublicContentReader` sa pretragom, da student kursa vidi objavljene laboratorije svog kursa (sada `isPublished: false` i platformski student ne vidi nista, isto kao pre). Dogovor sa Milijom, ukljucujuci da li pretraga prelazi na ulogu po kursu.
+- **`RenameAsync`:** uradjeno u KT2 (`LabRenamePolicy`, vidi "KT2: preimenovanje samo za nastavnika kursa koji je autor").
+- **Lista (`GET /`):** i dalje vraca praznu listu (namerno nije menjana u KT2). Ako se implementira, mora da filtrira po istoj politici kao pretraga (LAB-05: rezultati postuju prava pristupa korisnika); dogovor sa Milijom.
 - **PostgreSQL:** dok Tim 20 ne doda kolonu `CourseId`, sve laboratorije iz baze su bez kursa i ne otvaraju se nikome (vidi Prazan `CourseId`).
 - **Audit:** kodovi odbijanja idu u serverski log; za `Platform.Audit` vazi isti predlog kao za kreiranje (Otvorene stavke).
 - **Status upisa i stanje kursa:** `ICourseMembership` vraca samo ulogu; ispisan student (ACC-15) ili arhiviran kurs (ACC-02) zavise od ACC ugovora.

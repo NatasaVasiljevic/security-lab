@@ -16,6 +16,16 @@
 
 Cookie `SecurityLab.Session`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, expires with the session. The session token is **never** in the response body. A successful login also sets a new readable CSRF token `__Host-SecurityLab.CsrfToken` for the new session, because the CSRF token is bound to the session (US-15). Responses carry `Cache-Control: no-store`.
 
+## Frontend MFA flow (US-21)
+
+When login returns `mfaRequired: true`, the frontend keeps the user on `/login` and displays the six-digit authenticator-code form instead of treating the password step as a completed sign-in. It sends the code to `POST /api/auth/mfa/verify`; only after a successful response does it refresh `/api/auth/me` and navigate. It returns to the requested protected path only when that path is present in the router's `from` state and is a valid local path; otherwise it defaults to `/access-demo`. The code is held only in the form state and is not persisted. The pending state remains visible until the session refresh finishes.
+
+If a login response includes `mfaEnrollmentRequired: true`, the frontend shows enrollment guidance rather than requesting a TOTP code. Enrollment setup is not available through this screen and is not part of US-21; the user can restart sign-in to revoke the pending session.
+
+The verification endpoint deliberately returns the same `401 invalid_mfa` for an invalid code and an exceeded-attempt lockout. The UI allows the user to enter another code and gives a message that also explains how to recover from an attempt lockout. A `401 session_invalid` returns the user to password sign-in, and `403 csrf_invalid` has a distinct security-check message. Verification errors clear the entered digits so the code can be re-entered on devices whose keyboards do not report digits through `keydown`.
+
+The verification-in-progress state and its error are kept above the login route. If the user navigates away from `/login` and returns before a verification request finishes, the code fields and submit button remain disabled, preventing a duplicate request; its eventual response is still handled. After successful verification, the frontend refreshes `/api/auth/me` before navigating. If the user has left the login route by then, the response updates authentication state without forcing navigation from the unmounted route. An authenticated user who later returns to `/login` is redirected according to the same `from`-state rule above, usually to `/access-demo` when no path was carried. Restarting sign-in returns to the password form even if logout fails; the UI reports that failure and prevents duplicate restart requests. Refreshing the page also returns to password sign-in because the pending UI state is held only in memory. A route guard is only a navigation aid; protected API actions must continue enforcing authorization on the server.
+
 ```
 curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: application/json" -d "{\"email\":\"student@example.com\",\"password\":\"<password>\"}"
 ```
@@ -49,7 +59,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 
 - Per-account lockout (IDN-05) is in `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md).
 - An account with MFA enabled, or whose role is listed in `Identity:Mfa:RequiredForRoles` (US-19), gets a `MfaPending` session and must pass `POST /api/auth/mfa/verify` ([IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md)). A role that requires MFA, for an account without it, first enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm`. Decisions: [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
-- No registration (IDN-01): accounts exist only through seeding or direct database work.
+- Account registration (IDN-01): administrators create accounts through `POST /api/admin/accounts` in the same `identity.accounts` table used by login. Public registration is not available.
 - The login does not revoke a session that was sent with the request.
 - `SessionCheckMiddleware` validates the session and `SessionIdentityContext` derives the caller identity from it.
 - The DFD said "ASP.NET Core Identity" for the hash check. This implementation uses BCrypt (`BCrypt.Net-Next`) directly, as decided by the team member working on US-04. Confirm with the team (US-12 ADR).

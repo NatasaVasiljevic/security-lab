@@ -8,9 +8,11 @@ public sealed class FakeAccessDecision : IAccessDecision
     {
         [LabActions.List] = [PlatformRole.Student, PlatformRole.Teacher, PlatformRole.Assistant, PlatformRole.Administrator],
         [LabActions.Create] = [PlatformRole.Teacher],
-        // LAB-01 API: citanje i preimenovanje nacrta su nastavnicke radnje.
+        // LAB-01 API: preimenovanje je nastavnicka radnja.
         // Uloga je samo prvi uslov; vlasnistvo nad konkretnom laboratorijom proverava LaboratoryService.
-        [LabActions.Read] = [PlatformRole.Teacher],
+        // LAB-03 (KT2): student sme da cita; kurs, objavljenost (student ne vidi nacrt) i
+        // vlasnistvo odlucuje LaboratoryService (LabOpenPolicy).
+        [LabActions.Read] = [PlatformRole.Student, PlatformRole.Teacher],
         [LabActions.Rename] = [PlatformRole.Teacher],
         [LabActions.Search] = [PlatformRole.Student, PlatformRole.Teacher, PlatformRole.Assistant, PlatformRole.Administrator],
     };
