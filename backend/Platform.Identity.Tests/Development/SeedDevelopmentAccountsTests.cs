@@ -13,6 +13,7 @@ using Platform.Identity;
 using Platform.Identity.Enums.Development;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Development;
