@@ -292,7 +292,7 @@ describe('MfaVerificationForm', () => {
     expect(alert.textContent).toContain('wait for the lockout to expire, then start sign-in again')
     expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
       .map(element => (element as HTMLInputElement).value).join('')).toBe('')
-    expect(document.activeElement).toBe(firstDigit)
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit))
     await waitFor(() => expect(onVerifyingChange).toHaveBeenLastCalledWith(false))
 
     fireEvent.change(firstDigit, { target: { value: '987654' } })
