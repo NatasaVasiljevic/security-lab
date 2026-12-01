@@ -56,7 +56,7 @@ Očekivano: **449 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako
 ```bash
 cd frontend
 npm ci          # tačne verzije iz package-lock.json
-npm test        # očekivano: 32 fajla, 359 prošlo
+npm test        # očekivano: 36 fajlova, 428 prošlo
 npm run build   # tsc --noEmit && vite build
 ```
 

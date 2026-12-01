@@ -37,7 +37,7 @@ Svaka tvrdnja u ovim dokumentima nosi jednu od oznaka:
 
 ## Poslednji izvršeni rezultati (2026-12-01)
 
-Novo izvršenje u zadatku M2-04-FINAL, na grani `feature/acc06-m2-04-attachment-visibility` (osnova `a899ba9a`, tri nova test fajla i obrada otkaza zavisnosti u `MaterialVisibilityService`). Frontend nije menjan; njegov rezultat je iz istog dana, pre pregleda.
+Izvršeno 2026-12-01 na konsolidovanoj M2 isporuci `integration/team21-m2-consolidated`: M2 baseline `19a80f43` + PR #367 (ACC-01 frontend, aleksandarskopljak) + PR #369 (ACC-06 frontend, Migee12) + dokument modela kursa (donovina). Backend se posle M2-04-FINAL nije menjao; frontend je porastao za 69 testova iz dva PR-a.
 - Prethodni dokaz (2026-11-30, na `95e5c83d` i `a899ba9a`): backend 390 sa PostgreSQL-om, 359 + 31 preskočeno bez njega; frontend 359. Razliku čini 59 novih slučajeva: 38 za priloge (19 InMemory i 19 PostgreSQL) i 21 jedinični za otkaz zavisnosti.
 - Stariji rezultati (npr. 383 backend / 326 frontend iz M2-09 i M2-10) su zamenjeni.
 
@@ -46,7 +46,7 @@ Novo izvršenje u zadatku M2-04-FINAL, na grani `feature/acc06-m2-04-attachment-
 | `Team21.Acc.Tests` sa PostgreSQL-om | **449 prošlo**, 0 palo, 0 preskočeno; 0 zaostalih test baza | privremeni `postgres:17-alpine` (17.12), vezan samo na loopback |
 | `Team21.Acc.Tests` bez PostgreSQL-a | **399 prošlo**, 0 palo, 50 preskočeno | preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`) |
 | Build `Team21.Acc.slnx` i `Platform.Api` | uspeo | 8 postojećih upozorenja, nijedno novo |
-| Frontend `npm test` | **359 prošlo**, 0 palo (32 fajla) | Vitest + jsdom; frontend nije menjan |
+| Frontend `npm test` | **428 prošlo**, 0 palo (36 fajlova) | Vitest + jsdom; 359 iz M2 baseline-a + 64 iz PR #367 + 5 iz PR #369 |
 | Frontend `npm run build` | uspeo | `tsc --noEmit && vite build` |
 
 Ovi rezultati **ne dokazuju**:
