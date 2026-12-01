@@ -208,6 +208,7 @@ rejected backup code or an attempt-limit denial.
 | `auth.session.revoked` | Identity (IDN-07) | Success, Failure | `User` | forbidden | `Account` (required) | `revocationCause` (`user_request`, `mfa_attempts_exceeded`), `revokedHandle` (optional), `reasonCode` (Failure only, free Code) |
 | `account.status.changed` | Identity (IDN-03), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `oldStatus`, `newStatus`, `reasonCode` |
 | `account.unlocked` | Identity (IDN-05, administrator unlock) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `lockoutEnd`, optional `lockoutKind` = `password`, `mfa`, `both` (both fields Success only), `reasonCode` |
+| `account.created` | Identity (IDN-01, administrator creates an account), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (optional: Success names the new account, a refusal has none) | `reasonCode` required on Failure: `invalid_email`, `weak_password`, `identifier_taken`. The e-mail is never recorded |
 | `session.rotated` | Session security, Team 09 (IDN-11) | Success, Denied, Failure | `User` | forbidden | `Account` (required) | `trigger`, `reasonCode` |
 | `course.member.role.changed` | Memberships, Team 10 (ACC-02 enrollment), Memberships (ACC-03) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `oldRole`, `newRole`, `reasonCode` |
 | `course.delegation.granted` | Memberships (ACC-07) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `action`, `delegationId`, `reasonCode` |
@@ -283,7 +284,8 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 
 | Team / module | Events | Current state |
 |-|-|-|
-| Identity, Teams 1 and 2 (IDN-02, IDN-03, IDN-05, IDN-06) | `auth.*`, `account.status.changed`, `account.unlocked` | Uses this contract. `IdentityAuditProducer` maps login, logout and MFA outcomes (`ITrustedAuditWriter`; MFA enabled and MFA verified through `ITransactionalAuditWriter` in the identity transaction). Status change and unlock write through `ITransactionalAuditWriter`. The old `LoggerAuditWriter` is removed. |
+|-|-|-|
+| Identity, Teams 1 and 2 (IDN-01, IDN-02, IDN-03, IDN-05, IDN-06) | `auth.*`, `account.created`, `account.status.changed`, `account.unlocked` | Uses this contract. `IdentityAuditProducer` maps login, logout and MFA outcomes (`ITrustedAuditWriter`; MFA enabled and MFA verified through `ITransactionalAuditWriter` in the identity transaction). Account creation, status change and unlock write through `ITransactionalAuditWriter`. The old `LoggerAuditWriter` is removed. |
 | Access, Team 3 (ACC-05, ACC-08) | `access.denied` | Calls `IAccessAuditWriter`; today `NullAccessAuditWriter`. Connected by the host adapter (S-13). |
 | Memberships and delegation (ACC-03, ACC-07) | `course.*` | Not on `main` yet. |
 | Revision publishing (AUD-02) | not in this version | Can add its event type through a catalog change. |
@@ -343,6 +345,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-11-28 | `course.member.role.changed`: Memberships, Team 10 (ACC-02 enrollment) added as a producer (`oldRole=none`, `newRole=student`), in the same PostgreSQL transaction as the membership (S11-06). Confirmed by Team 12 on PR #172. Additive change: existing event types and producers are not affected, the schema version stays 1 |
 | 0.1 | 2026-11-29 | `auth.mfa.enrollment.started`: `Failure` with a required `reasonCode` (`invalid_password`, `account_locked`) for the IDN-06 step-up (#252). Additive change; schema version stays 1. Confirmed by Team 12 on PR #276 |
 | 0.1 | 2026-11-29 | Team 12 accepts the #278 contract (PR #301): `auth.mfa.throttled` and `account.unlocked.lockoutKind`. For `both`, `lockoutEnd` is the latest cleared end; no separate MFA expiry field. No schema change; agreement in [INTEGRATION.md](INTEGRATION.md) S11-07 and status row S11-12. `auth.login` actor wording aligned with `LoginService` |
+| 0.1 | 2026-12-01 | `account.created` event type added (IDN-01, administrator creates an account, ADM-01/AUD-01). The account and its record are one transaction; a refusal is a Failure with a closed `reasonCode` list and no resource. Additive change: existing event types and producers are not affected, the schema version stays 1. Needs Team 12 confirmation on the PR |
 
 ## REV-05 integration (2026-11-06)
 
