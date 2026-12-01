@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -66,21 +67,19 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
     [Category("US-18")]
     public async Task Verification_AfterLockoutMinutes_CorrectCodeWorksAgain()
     {
+        // Arrange
         // The system clock moved by offset; the other TimeProvider members keep their behavior (CallBase).
         var offset = TimeSpan.Zero;
         var clock = new Mock<TimeProvider> { CallBase = true };
         clock.Setup(provider => provider.GetUtcNow()).Returns(() => DateTimeOffset.UtcNow + offset);
-        using var shifted = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<TimeProvider>();
-            services.AddSingleton(clock.Object);
-            services.Configure<SessionOptions>(options => options.MfaPendingTimeoutMinutes = LockoutMinutes + 1);
-        }));
+        using var shifted = HostWithClock(clock.Object);
         using var client = shifted.CreateCsrfClient();
         var secret = TotpHelpers.GenerateSecret();
         var user = await UserTestData.AddAsync(Factory, "mfa-lockout-expiry@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, secret);
         var locking = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+
+        // Act
         for (var attempt = 0; attempt < MaxFailedAttempts; attempt++)
             await PostWithSessionAsync("/api/auth/mfa/verify", locking.RawToken, new { Code = "000000" }, client);
         Assert.That((await GetCredentialsAsync(user.Id))!.MfaLockedUntil, Is.Not.Null);
@@ -90,6 +89,7 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         var response = await PostWithSessionAsync(
             "/api/auth/mfa/verify", fresh.RawToken, new { Code = MfaTestData.CurrentCode(secret) }, client);
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await SessionTestData.GetAsync(Factory, fresh.Session.Id))!.RevokedAt, Is.Not.Null);
         Assert.That((await SessionTestData.FindByTokenAsync(Factory, SessionTokenFrom(response)))!.AuthLevel,
@@ -118,6 +118,14 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         Assert.That(locked!.MfaFailedAttempts, Is.EqualTo(MaxFailedAttempts));
         Assert.That(locked.MfaLockedUntil, Is.GreaterThan(DateTimeOffset.UtcNow));
     }
+
+    private static WebApplicationFactory<Program> HostWithClock(TimeProvider clock) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton(clock);
+            services.Configure<SessionOptions>(options => options.MfaPendingTimeoutMinutes = LockoutMinutes + 1);
+        }));
 
     private static async Task<IEnumerable<Task<HttpResponseMessage>>> WrongCodesInParallelAsync(Guid userId, int count)
     {
