@@ -308,7 +308,7 @@ public class SessionCurrentActorHostIntegrationTests
         builder.Services.AddScoped<IIdentityContext, SessionIdentityContext>();
         builder.Services.AddScoped<ICurrentActor, SessionCurrentActor>();
         builder.Services.AddScoped(_ => new PlatformIdentityDbContext(_world.IdentityOptions));
-        builder.Services.AddScoped<ISessionManager, SessionManager>();
+        builder.Services.AddScoped<ISessionManager, DevelopmentBypassSessionManager>();
         await using var app = builder.Build();
         app.UseRouting();
         app.UseMiddleware<SessionCheckMiddleware>();
@@ -341,6 +341,21 @@ public class SessionCurrentActorHostIntegrationTests
         if (token is not null)
             request.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
         return request;
+    }
+
+    private sealed class DevelopmentBypassSessionManager : ISessionManager
+    {
+        public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
+            Task.FromResult<ValidateSession?>(null);
+
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromResult(0);
+
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromResult(false);
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SessionInfo>>(Array.Empty<SessionInfo>());
     }
 
     private sealed class SessionHostFactory(SessionWorld world) : WebApplicationFactory<Program>

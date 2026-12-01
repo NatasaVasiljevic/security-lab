@@ -71,6 +71,51 @@ public class SessionManagerTests
     }
 
     [Test]
+    [Category("IDN-03")]
+    public async Task RevokeAllForUser_RevokesOnlyActiveSessionsForRequestedUser()
+    {
+        var userId = Guid.NewGuid();
+        var otherUserId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var activeSession = new Session(
+            Guid.NewGuid(), userId, TokenHash(), Guid.NewGuid(),
+            Platform.Identity.Enums.AuthLevel.Active, now, now.AddHours(8));
+        var secondActiveSession = new Session(
+            Guid.NewGuid(), userId, TokenHash(), Guid.NewGuid(),
+            Platform.Identity.Enums.AuthLevel.Active, now, now.AddHours(8));
+        var alreadyRevokedSession = new Session(
+            Guid.NewGuid(), userId, TokenHash(), Guid.NewGuid(),
+            Platform.Identity.Enums.AuthLevel.Active, now, now.AddHours(8));
+        alreadyRevokedSession.Revoke(now);
+        var otherUserSession = new Session(
+            Guid.NewGuid(), otherUserId, TokenHash(), Guid.NewGuid(),
+            Platform.Identity.Enums.AuthLevel.Active, now, now.AddHours(8));
+
+        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        await using var db = new PlatformIdentityDbContext(options);
+        db.Sessions.AddRange(activeSession, secondActiveSession, alreadyRevokedSession, otherUserSession);
+        await db.SaveChangesAsync();
+
+        var manager = CreateManager(db);
+
+        var revokedCount = await manager.RevokeAllForUser(userId, "test");
+        var savedSessions = await db.Sessions.AsNoTracking().ToListAsync();
+
+        Assert.That(revokedCount, Is.EqualTo(2));
+        Assert.Multiple(() =>
+        {
+            Assert.That(savedSessions.Single(session => session.Id == activeSession.Id).RevokedAt, Is.Not.Null);
+            Assert.That(savedSessions.Single(session => session.Id == secondActiveSession.Id).RevokedAt, Is.Not.Null);
+            Assert.That(savedSessions.Single(session => session.Id == alreadyRevokedSession.Id).RevokedAt,
+                Is.EqualTo(now));
+            Assert.That(savedSessions.Single(session => session.Id == otherUserSession.Id).RevokedAt, Is.Null);
+        });
+    }
+
+    [Test]
     public async Task ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser()
     {
         // Arrange
