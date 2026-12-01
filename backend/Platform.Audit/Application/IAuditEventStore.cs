@@ -7,12 +7,14 @@ internal interface IAuditEventStore
 {
     // In an existing transaction, the caller must commit before reporting success.
     Task<AuditAppendStatus> AppendAsync(AuditEvent record, CancellationToken cancellationToken = default);
-    Task<AuditEvent?> FindAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<AuditEventReadResult> FindAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
 internal enum AuditAppendStatus
 {
     Appended,
     AlreadyPresent,
-    Conflict
+    Conflict,
+    Invalid,
+    Unavailable
 }

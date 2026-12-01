@@ -17,7 +17,7 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
 
     public async Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default)
     {
-        if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
+        if (userId == Guid.Empty) return 0;
 
         var sessions = await db.Sessions
             .Where(session => session.UserId == userId && session.RevokedAt == null)
@@ -35,8 +35,7 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
 
     public async Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default)
     {
-        if (ownerUserId == Guid.Empty) throw new ArgumentException("ownerUserId is required", nameof(ownerUserId));
-        if (sessionHandle == Guid.Empty) throw new ArgumentException("sessionHandle is required", nameof(sessionHandle));
+        if (ownerUserId == Guid.Empty || sessionHandle == Guid.Empty) return false;
 
         var session = await db.Sessions.FirstOrDefaultAsync(
             candidate => candidate.SessionHandle == sessionHandle && candidate.UserId == ownerUserId,
@@ -119,7 +118,7 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
 
     public async Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default)
     {
-        if (userId == Guid.Empty) throw new ArgumentException("userId is required", nameof(userId));
+        if (userId == Guid.Empty) return new List<SessionInfo>();
 
         var now = clock.GetUtcNow();
         var activityTimeout = options.ActivityTimeout;

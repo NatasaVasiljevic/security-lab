@@ -29,17 +29,25 @@ public class GetLabContentTests
     }
 
     private Task AddTranslation(LabLanguage language, string title, Guid? revisionId = null) =>
-        _localizations.AddAsync(LabLocalization.Create(revisionId ?? RevisionId, language, title, title + " description", title + " instructions"));
+        _localizations.AddAsync(LabLocalization.Create(revisionId ?? RevisionId, language, title, title + " description", title + " instructions").Value!);
 
-    private static string CodeOf(AsyncTestDelegate act) => Assert.ThrowsAsync<DomainRuleException>(act)!.Code;
+    private async Task<LabContentView> Read(Guid labId, string? requested)
+    {
+        var result = await _getContent.ExecuteAsync(labId, requested);
+        Assert.That(result.Error, Is.Null);
+        return result.Value!;
+    }
+
+    private async Task<string?> CodeOf(Guid labId, string? requested) =>
+        (await _getContent.ExecuteAsync(labId, requested)).Error;
 
     [Test]
     public async Task Sr_and_en_show_the_same_revision_and_evaluator_with_different_text()
     {
         await AddTranslation(LabLanguage.En, "Access control");
 
-        var sr = await _getContent.ExecuteAsync(LabId, "sr");
-        var en = await _getContent.ExecuteAsync(LabId, "en");
+        var sr = await Read(LabId, "sr");
+        var en = await Read(LabId, "en");
 
         Assert.That(en.RevisionId, Is.EqualTo(sr.RevisionId));
         Assert.That(en.EvaluatorVersion, Is.EqualTo(sr.EvaluatorVersion));
@@ -52,7 +60,7 @@ public class GetLabContentTests
     [Test]
     public async Task Serbian_text_is_the_revision_text_without_any_stored_translation()
     {
-        var content = await _getContent.ExecuteAsync(LabId, "sr");
+        var content = await Read(LabId, "sr");
 
         Assert.That(content.Language, Is.EqualTo(LabLanguage.Sr));
         Assert.That((content.Title, content.Description, content.Instructions),
@@ -64,7 +72,7 @@ public class GetLabContentTests
     {
         await AddTranslation(LabLanguage.Sr, "Neodobren tekst");
 
-        var content = await _getContent.ExecuteAsync(LabId, "sr");
+        var content = await Read(LabId, "sr");
 
         Assert.That(content.Title, Is.EqualTo(SerbianText.Title));
     }
@@ -75,7 +83,7 @@ public class GetLabContentTests
     {
         await AddTranslation(LabLanguage.En, "Access control");
 
-        var content = await _getContent.ExecuteAsync(LabId, requested);
+        var content = await Read(LabId, requested);
 
         Assert.That(content.Language, Is.EqualTo(LabLanguage.Sr));
         Assert.That(content.Title, Is.EqualTo("Kontrola pristupa"));
@@ -84,7 +92,7 @@ public class GetLabContentTests
     [Test]
     public async Task Missing_translation_falls_back_to_sr_on_the_same_revision()
     {
-        var content = await _getContent.ExecuteAsync(LabId, "en");
+        var content = await Read(LabId, "en");
 
         Assert.That(content.Language, Is.EqualTo(LabLanguage.Sr));
         Assert.That(content.Title, Is.EqualTo("Kontrola pristupa"));
@@ -94,15 +102,15 @@ public class GetLabContentTests
 
     [TestCase("xx")]
     [TestCase("1")]
-    public void Unsupported_language_is_rejected(string requested)
+    public async Task Unsupported_language_is_rejected(string requested)
     {
-        Assert.That(CodeOf(() => _getContent.ExecuteAsync(LabId, requested)), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
+        Assert.That(await CodeOf(LabId, requested), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
     }
 
     [Test]
-    public void Laboratory_without_a_current_revision_is_not_found()
+    public async Task Laboratory_without_a_current_revision_is_not_found()
     {
-        Assert.That(CodeOf(() => _getContent.ExecuteAsync(Guid.NewGuid(), "sr")), Is.EqualTo(LocalizationErrorCodes.NotFound));
+        Assert.That(await CodeOf(Guid.NewGuid(), "sr"), Is.EqualTo(LocalizationErrorCodes.NotFound));
     }
 
     [Test]
@@ -110,7 +118,7 @@ public class GetLabContentTests
     {
         await AddTranslation(LabLanguage.En, "Old revision text", revisionId: Guid.NewGuid());
 
-        var content = await _getContent.ExecuteAsync(LabId, "en");
+        var content = await Read(LabId, "en");
 
         Assert.That(content.Title, Is.EqualTo("Kontrola pristupa"));
     }

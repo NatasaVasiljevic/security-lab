@@ -1,7 +1,7 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.LabLocalization.Application;
 
 namespace Platform.Api.Modules.LabLocalization.Infrastructure;

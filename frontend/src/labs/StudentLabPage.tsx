@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext'
 import { getStudentLab } from './api'
 import type { LabDevUser } from './api'
 import LabView from './LabView'
+import StudentPrerequisites from '../components/prerequisites/StudentPrerequisites'
 
 type StudentLabPageProps = {
     labId: string
@@ -50,10 +51,25 @@ export default function StudentLabPage({
             aria-label="Studentski prikaz laboratorije"
         >
             <LabView
-                key={JSON.stringify([labId, user, sessionKey])}
+                key={JSON.stringify([
+                    'lab-view',
+                    labId,
+                    user,
+                    sessionKey,
+                ])}
                 labId={labId}
                 user={user}
                 load={getStudentLab}
+            />
+
+            <StudentPrerequisites
+                key={JSON.stringify([
+                    'prerequisites',
+                    labId,
+                    user,
+                    sessionKey,
+                ])}
+                laboratoryId={labId}
             />
         </section>
     )

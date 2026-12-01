@@ -12,11 +12,8 @@ public sealed class InMemoryLabLocalizationRepository : ILabLocalizationReposito
     public Task<LabLocalization?> GetAsync(Guid revisionId, LabLanguage language, CancellationToken ct = default) =>
         Task.FromResult(_store.GetValueOrDefault((revisionId, language)));
 
-    public Task AddAsync(LabLocalization localization, CancellationToken ct = default)
-    {
-        if (!_store.TryAdd((localization.RevisionId, localization.Language), localization))
-            throw new DomainRuleException(LocalizationErrorCodes.Conflict);
-
-        return Task.CompletedTask;
-    }
+    public Task<LocalizationResult<LabLocalization>> AddAsync(LabLocalization localization, CancellationToken ct = default) =>
+        Task.FromResult(_store.TryAdd((localization.RevisionId, localization.Language), localization)
+            ? LocalizationResult<LabLocalization>.Success(localization)
+            : LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.Conflict));
 }

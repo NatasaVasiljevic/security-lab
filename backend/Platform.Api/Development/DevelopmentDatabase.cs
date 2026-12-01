@@ -38,9 +38,10 @@ public static class DevelopmentDatabase
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(DatabaseTimeout);
+
             using var scope = services.CreateScope();
             var scoped = scope.ServiceProvider;
-            // IDN-01: AspNetUsers is in the same identity schema and shares the migration history table.
+            // IDN-04: AspNetUsers is still used by IDN-04 and shares the identity schema and migration history table.
             await scoped.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync(timeout.Token);
             await scoped.GetRequiredService<AccountDbContext>().Database.MigrateAsync(timeout.Token);
 

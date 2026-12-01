@@ -251,3 +251,50 @@ describe('Status i pristup formi', () => {
         ).toBeNull()
     })
 })
+
+describe('Studentski prikaz sa LAB-06 preduslovima', () => {
+    it('uz prijavljenu sesiju prikazuje javni sadržaj i nedostajući preduslov', async () => {
+        vi.stubEnv('MODE', 'development')
+
+        setFetcher(async path => {
+            if (path === `/api/labs/${LAB_ID}/student-view`) {
+                return jsonResponse(200, publicView)
+            }
+
+            if (path === `/api/laboratories/${LAB_ID}/access`) {
+                return jsonResponse(200, {
+                    isUnlocked: false,
+                    missingPrerequisites: ['lab-prerequisite'],
+                })
+            }
+
+            if (path === '/api/catalog/lab-prerequisite') {
+                return jsonResponse(200, {
+                    title: 'Preduslov iz LAB-06',
+                })
+            }
+
+            return jsonResponse(404, {})
+        })
+
+        renderPage(
+            <StudentLabPage labId={LAB_ID} user="student" />,
+        )
+
+        await screen.findByRole('heading', {
+            name: 'Test laboratorija',
+        })
+        await screen.findByText('Preduslov iz LAB-06')
+
+        expect(
+            screen.getByRole('heading', {
+                name: 'Šta treba prvo da završiš',
+            }),
+        ).toBeTruthy()
+        expect(
+            screen.queryByRole('button', {
+                name: 'Unesi evaluator ključ',
+            }),
+        ).toBeNull()
+    })
+})
