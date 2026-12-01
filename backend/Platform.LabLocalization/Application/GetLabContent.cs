@@ -24,33 +24,34 @@ public sealed record LabContentView(
 /// </summary>
 public sealed class GetLabContent(ILabRevisionReader revisions, ILabLocalizationRepository localizations)
 {
-    /// <exception cref="DomainRuleException">INVALID_LANGUAGE or NOT_FOUND.</exception>
-    public async Task<LabContentView> ExecuteAsync(Guid labId, string? requestedLanguage, CancellationToken ct = default)
+    /// <summary>A failure carries INVALID_LANGUAGE or NOT_FOUND.</summary>
+    public async Task<LocalizationResult<LabContentView>> ExecuteAsync(
+        Guid labId, string? requestedLanguage, CancellationToken ct = default)
     {
         if (!LabLanguages.TryParse(requestedLanguage, out var language))
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidLanguage);
+            return LocalizationResult<LabContentView>.Failure(LocalizationErrorCodes.InvalidLanguage);
 
-        var revision = await revisions.FindCurrentForLabAsync(labId, ct)
-            ?? throw new DomainRuleException(LocalizationErrorCodes.NotFound);
+        if (await revisions.FindCurrentForLabAsync(labId, ct) is not { } revision)
+            return LocalizationResult<LabContentView>.Failure(LocalizationErrorCodes.NotFound);
 
         if (language != LabLanguages.Default &&
             await localizations.GetAsync(revision.RevisionId, language, ct) is { } translation)
         {
-            return new LabContentView(
+            return LocalizationResult<LabContentView>.Success(new LabContentView(
                 revision.RevisionId,
                 revision.EvaluatorVersion,
                 translation.Language,
                 translation.Title,
                 translation.Description,
-                translation.Instructions);
+                translation.Instructions));
         }
 
-        return new LabContentView(
+        return LocalizationResult<LabContentView>.Success(new LabContentView(
             revision.RevisionId,
             revision.EvaluatorVersion,
             LabLanguages.Default,
             revision.Text.Title,
             revision.Text.Description,
-            revision.Text.Instructions);
+            revision.Text.Instructions));
     }
 }
