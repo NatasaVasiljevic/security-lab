@@ -2,6 +2,8 @@
 using Platform.LaboratoryPersistence.Application;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -191,14 +193,103 @@ public class LabPrerequisiteStoreAdapterTests
         });
     }
 
+    private sealed class SimulatedDbException : DbException
+    {
+        public SimulatedDbException()
+            : base("Simulated database failure")
+        {
+        }
+    }
+
+    [Test]
+    public async Task Storage_DbException_ReturnsFailure()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore(
+                new SimulatedDbException()));
+
+        var result = await adapter.GetForLaboratoryAsync(_labA);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Error,
+            Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+    }
+
+    [Test]
+    public async Task Storage_DbUpdateException_ReturnsFailure()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore(
+                new DbUpdateException(
+                    "Simulated database update failure",
+                    new SimulatedDbException())));
+
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
+
+        var result = await adapter.AddAsync(prerequisite);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Error,
+            Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+    }
+
+    [Test]
+    public void Storage_Cancellation_IsPropagated()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore(
+                new OperationCanceledException(cts.Token)));
+
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
+
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+        {
+            await adapter.AddAsync(prerequisite, cts.Token);
+        });
+
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+        {
+            await adapter.RemoveAsync(prerequisite, cts.Token);
+        });
+
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+        {
+            await adapter.GetForLaboratoryAsync(_labA, cts.Token);
+        });
+    }
+
+    [Test]
+    public void Storage_UnexpectedException_IsNotHidden()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore(
+                new InvalidOperationException("Unexpected failure")));
+
+        Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await adapter.GetForLaboratoryAsync(_labA);
+        });
+    }
+
     private sealed class FailingPrerequisiteStore : ILabPrerequisiteStore
     {
+        private readonly Exception _exception;
+
+        public FailingPrerequisiteStore(Exception? exception = null)
+        {
+            _exception = exception ??
+                new TimeoutException("Simulated storage failure");
+        }
+
         public Task<IReadOnlyList<Guid>> GetIdsAsync(
             Guid laboratoryId,
             CancellationToken ct = default)
         {
             return Task.FromException<IReadOnlyList<Guid>>(
-                new TimeoutException("Simulated storage failure"));
+                _exception);
         }
 
         public Task AddAsync(
@@ -206,8 +297,7 @@ public class LabPrerequisiteStoreAdapterTests
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
-            return Task.FromException(
-                new TimeoutException("Simulated storage failure"));
+            return Task.FromException(_exception);
         }
 
         public Task RemoveAsync(
@@ -215,8 +305,7 @@ public class LabPrerequisiteStoreAdapterTests
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
-            return Task.FromException(
-                new TimeoutException("Simulated storage failure"));
+            return Task.FromException(_exception);
         }
 
         public Task<T> RunInPrerequisiteLockAsync<T>(

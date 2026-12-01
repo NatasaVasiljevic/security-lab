@@ -1,6 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 
@@ -57,15 +56,37 @@ public sealed class PrerequisiteAccessService : IPrerequisiteAccessService
         IReadOnlyList<LabPrerequisite> prerequisites =
             prerequisitesResult.Value!;
 
-        IReadOnlySet<Guid> completedLaboratories =
-            await _completedLaboratories.GetCompletedAsync(
-                studentId,
-                cancellationToken);
+        IReadOnlySet<Guid> completedLaboratories;
+
+        try
+        {
+            completedLaboratories =
+                await _completedLaboratories.GetCompletedAsync(
+                    studentId,
+                    cancellationToken);
+        }
+        catch (DbException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
+        catch (DbUpdateException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
+        catch (TimeoutException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
 
         List<Guid> missingPrerequisites = prerequisites
             .Where(prerequisite =>
-                !completedLaboratories.Contains(prerequisite.RequiredLaboratoryId))
-            .Select(prerequisite => prerequisite.RequiredLaboratoryId)
+                !completedLaboratories.Contains(
+                    prerequisite.RequiredLaboratoryId))
+            .Select(prerequisite =>
+                prerequisite.RequiredLaboratoryId)
             .ToList();
 
         return new PrerequisiteAccessResult(

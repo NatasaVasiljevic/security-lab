@@ -208,8 +208,8 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
     }
 
     private static async Task<PrerequisiteRepositoryResult<T>>
-        ExecuteStorageOperationAsync<T>(
-            Func<Task<PrerequisiteRepositoryResult<T>>> operation)
+    ExecuteStorageOperationAsync<T>(
+        Func<Task<PrerequisiteRepositoryResult<T>>> operation)
     {
         try
         {
@@ -226,6 +226,12 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
                 .Failure(PrerequisiteRepositoryError.StorageUnavailable);
         }
         catch (TimeoutException)
+        {
+            return PrerequisiteRepositoryResult<T>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
+        catch (InvalidOperationException ex)
+            when (ex.InnerException is DbException or TimeoutException)
         {
             return PrerequisiteRepositoryResult<T>
                 .Failure(PrerequisiteRepositoryError.StorageUnavailable);

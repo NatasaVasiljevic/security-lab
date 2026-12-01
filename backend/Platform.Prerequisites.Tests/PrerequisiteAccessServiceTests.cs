@@ -2,6 +2,8 @@
 using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
+using Platform.Prerequisites.Contracts;
+using Microsoft.EntityFrameworkCore;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -201,5 +203,113 @@ public class PrerequisiteAccessServiceTests
             Assert.That(result.Error,
                 Is.EqualTo(PrerequisiteAccessError.StorageUnavailable));
         });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task CheckAccessAsync_CompletedStorageTimeout_ReturnsFailureAndLocked(
+    bool hasPrerequisites)
+    {
+        Guid studentId = Guid.NewGuid();
+        Guid laboratoryId = Guid.NewGuid();
+
+        var repository = new InMemoryPrerequisiteRepository();
+
+        if (hasPrerequisites)
+        {
+            var added = await repository.AddAsync(
+                LabPrerequisite.Create(
+                    laboratoryId, Guid.NewGuid()).Value!);
+
+            Assert.That(added.IsSuccess, Is.True);
+        }
+
+        var service = new PrerequisiteAccessService(
+            repository,
+            new FailingCompletedLaboratories(
+                new TimeoutException()));
+
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteAccessError.StorageUnavailable));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task CheckAccessAsync_CompletedDatabaseFailure_ReturnsFailureAndLocked(
+        bool hasPrerequisites)
+    {
+        Guid studentId = Guid.NewGuid();
+        Guid laboratoryId = Guid.NewGuid();
+
+        var repository = new InMemoryPrerequisiteRepository();
+
+        if (hasPrerequisites)
+        {
+            var added = await repository.AddAsync(
+                LabPrerequisite.Create(
+                    laboratoryId, Guid.NewGuid()).Value!);
+
+            Assert.That(added.IsSuccess, Is.True);
+        }
+
+        var service = new PrerequisiteAccessService(
+            repository,
+            new FailingCompletedLaboratories(
+                new DbUpdateException("Simulated database failure")));
+
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteAccessError.StorageUnavailable));
+        });
+    }
+
+    [Test]
+    public void CheckAccessAsync_CompletedStorageCancellation_PropagatesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+
+        var service = new PrerequisiteAccessService(
+            new InMemoryPrerequisiteRepository(),
+            new FailingCompletedLaboratories(
+                new OperationCanceledException(cancellation.Token)));
+
+        Assert.ThrowsAsync<OperationCanceledException>(
+            async () => await service.CheckAccessAsync(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                cancellation.Token));
+    }
+
+    private sealed class FailingCompletedLaboratories
+        : ICompletedLaboratories
+    {
+        private readonly Exception _exception;
+
+        public FailingCompletedLaboratories(Exception exception)
+        {
+            _exception = exception;
+        }
+
+        public Task<IReadOnlySet<Guid>> GetCompletedAsync(
+            Guid studentId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromException<IReadOnlySet<Guid>>(
+                _exception);
+        }
     }
 }

@@ -7,7 +7,6 @@ using Platform.Prerequisites.Application;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
-using Platform.Prerequisites.Infrastructure;
 using Platform.Access.Middleware;
 
 namespace Platform.Api.Controllers;
@@ -47,15 +46,6 @@ public sealed class PrerequisitesController(
         if (decision.Outcome != AccessOutcome.Allow)
         {
             return StatusCode(403, new { code = "forbidden" });
-        }
-
-
-        if (repository is UnavailablePrerequisiteRepository)
-        {
-            return StatusCode(503, new
-            {
-                code = "prerequisite_storage_unavailable"
-            });
         }
 
         var prerequisites = await repository.GetForLaboratoryAsync(
@@ -124,14 +114,6 @@ public sealed class PrerequisitesController(
             return NotFound(new
             {
                 code = "prerequisite_laboratory_not_found"
-            });
-        }
-
-        if (repository is UnavailablePrerequisiteRepository)
-        {
-            return StatusCode(503, new
-            {
-                code = "prerequisite_storage_unavailable"
             });
         }
 
@@ -212,14 +194,6 @@ public sealed class PrerequisitesController(
         }
 
         var prerequisite = creationResult.Value!;
-
-        if (repository is UnavailablePrerequisiteRepository)
-        {
-            return StatusCode(503, new
-            {
-                code = "prerequisite_storage_unavailable"
-            });
-        }
 
         var result = await repository.RemoveAsync(
             prerequisite,
