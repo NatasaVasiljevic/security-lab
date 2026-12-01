@@ -8,8 +8,10 @@ using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Interfaces.Login;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
@@ -21,6 +23,7 @@ using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Credentials;
+using Platform.Identity.Services.Login;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
@@ -98,6 +101,10 @@ public static class IdentityModule
         services.AddScoped<ISessionManager, SessionManager>();
         services.AddScoped<ISessionCreator, StoreSessionCreator>();
         services.AddScoped<IIdentityContext, SessionIdentityContext>();
+
+        // IDN-05 / login, logout
+        services.AddScoped<ILoginService, LoginService>();
+        services.AddScoped<ILogoutService, LogoutService>();
 
         return services;
     }

@@ -1,6 +1,6 @@
-using Platform.Api.Models.Identity;
+using Platform.Identity.Models.Login;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Login;
 
 public interface ILoginService
 {

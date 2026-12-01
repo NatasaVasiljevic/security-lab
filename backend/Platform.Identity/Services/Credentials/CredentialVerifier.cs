@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
+using Platform.Identity.Options.Login;
 
 namespace Platform.Identity.Services.Credentials;
 

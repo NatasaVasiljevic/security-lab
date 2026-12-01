@@ -3,9 +3,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Login;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Models.Login;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 

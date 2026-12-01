@@ -1,8 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Login;
 
-namespace Platform.Identity.Tests;
+namespace Platform.Identity.Tests.Options;
 
 // IDN-05: lockout settings. No database needed.
 [TestFixture]

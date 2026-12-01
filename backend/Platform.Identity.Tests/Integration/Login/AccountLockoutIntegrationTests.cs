@@ -9,6 +9,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Interfaces.Accounts;
