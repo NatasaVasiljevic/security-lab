@@ -8,7 +8,7 @@ namespace Platform.Api.Modules.SessionSecurity.LoginHistory;
 /// <summary>
 /// IDN-22: <see cref="ILoginHistorySource"/> over the real audit trail (<c>auth.login</c> events).
 /// SEC-01: the subject filter is applied in SQL by <see cref="IAccountLoginEventReader"/>; there is no
-/// extra filtering in memory. A subject that is not a Guid has no events (empty list, never an exception).
+/// extra filtering in memory. A subject that is not a Guid has no events (an empty list; nothing is raised).
 /// The full source address stays on the server; the core masks it (AUD-19).
 /// #323: nothing here raises an error. A read the audit reader answers with
 /// <see cref="AccountLoginEventReadStatus.Invalid"/>, or an unknown outcome filter, gives an empty list and

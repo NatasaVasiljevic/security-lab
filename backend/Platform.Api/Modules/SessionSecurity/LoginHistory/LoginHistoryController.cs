@@ -14,6 +14,9 @@ namespace Platform.Api.Modules.SessionSecurity.LoginHistory;
 /// (<see cref="IIdentityContext"/>), so <c>?userId=</c> or <c>?subjectId=</c> are ignored.
 /// ACC-05: gated by <see cref="LoginHistoryAccessActions.Read"/>. SEC-04: rate limited per client.
 /// OPS-07: errors carry only a stable <c>code</c>, never a message or internal detail.
+/// A missing, unknown, revoked or expired session, a blocked or archived account and an MFA-pending session get
+/// the generic 401 from Access. The action is SessionBound but not IdentityOwned, so this route does not answer
+/// <c>session_invalid</c> and does not clear the cookie; the frontend signs out on any 401.
 /// Public because MVC does not discover internal controllers.
 /// </summary>
 [ApiController]

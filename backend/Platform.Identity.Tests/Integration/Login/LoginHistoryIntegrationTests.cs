@@ -1,18 +1,20 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Platform.Audit.Composition;
+using Platform.Identity.Enums;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 using Platform.SessionSecurity.Contracts;
 
 // IDN-22 TIM 09
-namespace Platform.Identity.Tests.Integration.LoginHistory;
+namespace Platform.Identity.Tests.Integration.Login;
 
 /// <summary>
 /// IDN-22 through the real HTTP pipeline: Access (ACC-05), the session from PostgreSQL, the rate limit (SEC-04) and
@@ -37,6 +39,7 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
         $"from={Uri.EscapeDataString(Base.AddDays(-30).ToString("O"))}&to={Uri.EscapeDataString(Base.ToString("O"))}";
 
     // Own host and client address, so this class has its own rate limiter partition (fewer than 30 requests).
+    // Both are set in [OneTimeSetUp], which NUnit runs before any test of the class.
     private static WebApplicationFactory<Program> _host = null!;
     private static HttpClient _http = null!;
 
@@ -112,15 +115,73 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
     {
         // Arrange
         var source = new Mock<ILoginHistorySource>(MockBehavior.Strict);
-        using var host = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ILoginHistorySource>();
-            services.AddSingleton(source.Object);
-        }));
+        using var host = HostWithSource(source.Object);
         using var client = NewClient(host);
 
         // Act
         using var response = await GetAsync(client, Url, token);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        source.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task GetLoginHistory_MfaPendingSession_ShouldReturn401_AndCallNoSource()
+    {
+        // Arrange: the user passed only the password step. Access gives such a session no subject and the controller
+        // refuses a caller that is not authenticated, so only removing both checks lets the request through.
+        var user = await UserTestData.AddAsync(Factory, UserA, Password);
+        var (token, _) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        var source = new Mock<ILoginHistorySource>(MockBehavior.Strict);
+        using var host = HostWithSource(source.Object);
+        using var client = NewClient(host);
+
+        // Act
+        using var response = await GetAsync(client, $"{Url}?{Range}", token);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        source.VerifyNoOtherCalls();
+    }
+
+    [TestCase(SessionEnd.Revoked)]
+    [TestCase(SessionEnd.Expired)]
+    public async Task GetLoginHistory_RevokedOrExpiredSession_ShouldReturn401_AndCallNoSource(SessionEnd end)
+    {
+        // Arrange: IDN-07, a fully signed-in session that is revoked or expires gets 401 on the next request.
+        var user = await UserTestData.AddAsync(Factory, UserA, Password);
+        var (token, session) = await SessionTestData.CreateAsync(Factory, user.Id);
+        if (end == SessionEnd.Revoked)
+            await SessionTestData.RevokeAsync(session.Id);
+        else
+            await SessionTestData.ExpireForUserAsync(Factory, user.Id);
+        var source = new Mock<ILoginHistorySource>(MockBehavior.Strict);
+        using var host = HostWithSource(source.Object);
+        using var client = NewClient(host);
+
+        // Act
+        using var response = await GetAsync(client, $"{Url}?{Range}", token);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        source.VerifyNoOtherCalls();
+    }
+
+    [TestCase(AccountStatus.Blocked)]
+    [TestCase(AccountStatus.Archived)]
+    public async Task GetLoginHistory_BlockedOrArchivedAccount_ShouldReturn401_AndCallNoSource(AccountStatus status)
+    {
+        // Arrange: IDN-03, the session of a blocked or archived account is refused even though it was not revoked.
+        var user = await UserTestData.AddAsync(Factory, UserA, Password);
+        var (token, _) = await SessionTestData.CreateAsync(Factory, user.Id);
+        await UserTestData.SetStatusAsync(Factory, user.Id, status);
+        var source = new Mock<ILoginHistorySource>(MockBehavior.Strict);
+        using var host = HostWithSource(source.Object);
+        using var client = NewClient(host);
+
+        // Act
+        using var response = await GetAsync(client, $"{Url}?{Range}", token);
 
         // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
@@ -204,14 +265,14 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
     }
 
     [Test]
-    public async Task GetLoginHistory_NoEventsMatch_ShouldReturnEmptyList()
+    public async Task GetLoginHistory_OnlyEventIsOutsideRange_ShouldReturnEmptyList()
     {
-        // Arrange
+        // Arrange: no outcome filter, so only the time range can leave the event out.
         var (userA, token) = await SignedInUserAsync(UserA);
         await LoginAuditTestData.AddLoginAsync(Factory, userA, Base.AddDays(-60));
 
         // Act
-        using var response = await GetAsync($"{Url}?{Range}&outcome=failed", token);
+        using var response = await GetAsync($"{Url}?{Range}", token);
 
         // Assert
         var items = await ItemsAsync(response);
@@ -219,6 +280,32 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(items, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task GetLoginHistory_EventsOnAndJustOutsideBounds_ShouldReturnOnlyEventsOnBounds()
+    {
+        // Arrange: both bounds are inclusive and 1 ms outside either bound is out. No outcome filter, so only the
+        // time range decides.
+        var (userA, token) = await SignedInUserAsync(UserA);
+        var from = Base.AddDays(-1);
+        var to = Base;
+        await LoginAuditTestData.AddLoginAsync(Factory, userA, from.AddMilliseconds(-1));
+        await LoginAuditTestData.AddLoginAsync(Factory, userA, from);
+        await LoginAuditTestData.AddLoginAsync(Factory, userA, to);
+        await LoginAuditTestData.AddLoginAsync(Factory, userA, to.AddMilliseconds(1));
+
+        // Act
+        using var response = await GetAsync($"{Url}?from={Escape(from)}&to={Escape(to)}", token);
+
+        // Assert
+        var items = await ItemsAsync(response);
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(items.Select(item => item.GetProperty("occurredAt").GetString()),
+                Is.EqualTo(new[] { "2026-11-10T09:00:00Z", "2026-11-09T09:00:00Z" }));
         });
     }
 
@@ -274,11 +361,67 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
         });
     }
 
+    [Test]
+    public async Task GetLoginHistory_SecondAddressAfterFirstIsLimited_ShouldReturn200()
+    {
+        // Arrange: one fresh host, so both addresses go through the same limiter. The address is set per request.
+        // The first address uses its 30 requests and is then limited.
+        const int allowedPerMinute = 30;
+        using var host = Factory.WithWebHostBuilder(_ => { });
+        var (_, token) = await SignedInUserAsync(UserA);
+        var firstAddressStatuses = new List<int>();
+        for (var request = 0; request <= allowedPerMinute; request++)
+            firstAddressStatuses.Add(await StatusFromAddressAsync(host, "192.0.2.40", token));
+
+        // Act
+        var secondAddressStatus = await StatusFromAddressAsync(host, "192.0.2.41", token);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(firstAddressStatuses.Take(allowedPerMinute), Is.All.EqualTo(StatusCodes.Status200OK));
+            Assert.That(firstAddressStatuses[^1], Is.EqualTo(StatusCodes.Status429TooManyRequests));
+            Assert.That(secondAddressStatus, Is.EqualTo(StatusCodes.Status200OK));
+        });
+    }
+
+    /// <summary>IDN-07: how a fully signed-in session stops being valid before the next request.</summary>
+    public enum SessionEnd
+    {
+        Revoked,
+        Expired,
+    }
+
     private static async Task<(Guid UserId, string Token)> SignedInUserAsync(string email)
     {
         var user = await UserTestData.AddAsync(Factory, email, Password);
         var session = await SessionTestData.CreateAsync(Factory, user.Id);
         return (user.Id, session.RawToken);
+    }
+
+    // A variant of the class host with the given login history source.
+    private static WebApplicationFactory<Program> HostWithSource(ILoginHistorySource source) =>
+        _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ILoginHistorySource>();
+            services.AddSingleton(source);
+        }));
+
+    private static string Escape(DateTimeOffset time) => Uri.EscapeDataString(time.ToString("O"));
+
+    // Sends one request straight to the test server, so the client address can differ per request.
+    private static async Task<int> StatusFromAddressAsync(
+        WebApplicationFactory<Program> host, string address, string token)
+    {
+        var context = await host.Server.SendAsync(http =>
+        {
+            http.Request.Method = HttpMethods.Get;
+            http.Request.Path = Url;
+            http.Request.QueryString = new QueryString($"?{Range}");
+            http.Request.Headers.Cookie = $"{SessionCookie.Name}={token}";
+            http.Connection.RemoteIpAddress = IPAddress.Parse(address);
+        });
+        return context.Response.StatusCode;
     }
 
     // Cookies are sent explicitly per request, so no cookie jar can hide a stale or missing cookie.

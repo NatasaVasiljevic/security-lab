@@ -4,6 +4,8 @@ using Platform.SessionSecurity.Domain;
 // IDN-22 TIM 09
 namespace Platform.Tests.SessionSecurity.Api;
 
+// `query!` and `FromUtc!` are safe where they are used: each such test checks that TryParse returned true, TryParse
+// always sets the query when it does (NotNullWhen(true)), and the test passed a time for the value it reads.
 [TestFixture]
 public sealed class LoginHistoryRequestParserTests
 {
@@ -129,26 +131,54 @@ public sealed class LoginHistoryRequestParserTests
         Assert.That(parsedTo, Is.False);
     }
 
+    // Forms a lenient parser would accept, but that are not the documented ISO 8601 date and time.
+    [TestCase("00:00")]
+    [TestCase("2026-11")]
+    [TestCase("2026-11-10")]
+    [TestCase("11/10/2026")]
+    [TestCase("10.11.2026.")]
+    [TestCase("Nov 10")]
+    [TestCase("10 Nov 2026 09:00:00Z")]
+    [TestCase("2026-11-10 09:00:00Z")]
+    [TestCase("2026-11-10T09:00Z")]
+    [TestCase("2026-11-10T9:00:00Z")]
+    [TestCase("2026-11-10T09:00:00.12345678Z")]
+    [TestCase(" 2026-11-10T09:00:00Z")]
+    [TestCase("2026-11-10T09:00:00Z ")]
+    public void TryParse_WhenTimeIsNotIso8601_Fails(string value)
+    {
+        var parsedFrom = LoginHistoryRequestParser.TryParse(value, null, null, null, null, out _);
+        var parsedTo = LoginHistoryRequestParser.TryParse(null, value, null, null, null, out _);
+
+        Assert.That(parsedFrom, Is.False);
+        Assert.That(parsedTo, Is.False);
+    }
+
+    [Test]
+    public void TryParse_WhenTimeHasSevenFractionalDigitsAndOffset_AdjustsToUtc()
+    {
+        // The longest accepted form.
+        var parsed = LoginHistoryRequestParser.TryParse(
+            "2026-11-10T10:00:00.1234567+01:00", null, null, null, null, out var query);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(parsed, Is.True);
+            Assert.That(query!.FromUtc,
+                Is.EqualTo(new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero).AddTicks(1_234_567)));
+            Assert.That(query.FromUtc!.Value.Offset, Is.EqualTo(TimeSpan.Zero));
+        });
+    }
+
     [Test]
     public void TryParse_WhenTimeIsLongerThan40Characters_Fails()
     {
-        // A valid timestamp padded with trailing fractional zeros to 41 characters.
+        // Refused by length before it is parsed.
         var value = "2026-11-10T09:00:00.123456700000000+00:00";
         Assert.That(value, Has.Length.EqualTo(LoginHistoryRequestParser.MaxTimestampLength + 1));
 
         var parsed = LoginHistoryRequestParser.TryParse(value, null, null, null, null, out _);
 
         Assert.That(parsed, Is.False);
-    }
-
-    [Test]
-    public void TryParse_WhenTimeIsExactly40Characters_IsAccepted()
-    {
-        var value = "2026-11-10T09:00:00.12345670000000+00:00";
-        Assert.That(value, Has.Length.EqualTo(LoginHistoryRequestParser.MaxTimestampLength));
-
-        var parsed = LoginHistoryRequestParser.TryParse(value, null, null, null, null, out _);
-
-        Assert.That(parsed, Is.True);
     }
 }

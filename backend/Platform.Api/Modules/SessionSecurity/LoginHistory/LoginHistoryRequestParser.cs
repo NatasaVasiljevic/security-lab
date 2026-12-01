@@ -11,6 +11,9 @@ namespace Platform.Api.Modules.SessionSecurity.LoginHistory;
 /// Only the format is checked here (length, culture-invariant syntax); ranges and limits are the core's job
 /// (<see cref="LoginHistoryQueryValidator"/>). Empty values mean "not set". The rejected value is never
 /// returned or logged.
+/// A time is accepted only in the ISO 8601 form <c>yyyy-MM-ddTHH:mm:ss</c>, with an optional fraction of up to
+/// seven digits and an optional <c>Z</c> or <c>+hh:mm</c>/<c>-hh:mm</c> offset (no offset means UTC). Any other
+/// form, such as <c>00:00</c>, <c>2026-11</c>, <c>11/10/2026</c> or <c>Nov 10</c>, is invalid.
 /// </summary>
 internal static class LoginHistoryRequestParser
 {
@@ -21,6 +24,14 @@ internal static class LoginHistoryRequestParser
     internal const string SucceededValue = "succeeded";
 
     internal const string FailedValue = "failed";
+
+    // The only accepted time formats. "K" reads Z, an offset or nothing; "FFFFFFF" reads up to seven fractional
+    // digits and also allows none.
+    private static readonly string[] TimeFormats =
+    [
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ssK",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFFK",
+    ];
 
     public static bool TryParse(
         string? from,
@@ -53,8 +64,9 @@ internal static class LoginHistoryRequestParser
         }
 
         if (value.Length > MaxTimestampLength ||
-            !DateTimeOffset.TryParse(
+            !DateTimeOffset.TryParseExact(
                 value,
+                TimeFormats,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
                 out var parsed))

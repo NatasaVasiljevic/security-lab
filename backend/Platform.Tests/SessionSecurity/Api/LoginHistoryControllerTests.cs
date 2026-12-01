@@ -28,10 +28,12 @@ public sealed class LoginHistoryControllerTests
     private static readonly DateTimeOffset Now = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
 
     [Test]
-    public async Task Get_WhenCallerIsNotAuthenticated_Returns401AndCallsNoSource()
+    public async Task Get_WhenSessionIsMfaPending_Returns401AndCallsNoSource()
     {
+        // The shape SessionIdentityContext gives a session that only passed the password step: the user and the
+        // session handle are known, but the caller is not authenticated. Only IsAuthenticated stops it here.
         var source = Source();
-        var controller = Controller(new CallerIdentity(false, null, AuthLevel.MfaPending, null), source);
+        var controller = Controller(new CallerIdentity(false, UserA, AuthLevel.MfaPending, SessionHandle), source);
 
         var result = await controller.Get(null, null, null, null, null, CancellationToken.None);
 
@@ -64,6 +66,7 @@ public sealed class LoginHistoryControllerTests
 
         var result = await controller.Get(null, null, null, null, null, CancellationToken.None);
 
+        // Safe: the controller answers an authenticated caller with Ok(body), so the value is set.
         var body = (LoginHistoryResponse)((OkObjectResult)result).Value!;
         Assert.Multiple(() =>
         {
@@ -135,7 +138,7 @@ public sealed class LoginHistoryControllerTests
     [TestCase("Unspecified")]
     public async Task Get_WhenSearchIsRejectedWithAnotherCode_Returns400WithGenericCode(string code)
     {
-        var controller = Controller(Caller(UserA), new RejectingSearch(code));
+        var controller = Controller(Caller(UserA), new RejectingLoginHistorySearch(code));
 
         var result = await controller.Get(null, null, null, null, null, CancellationToken.None);
 
@@ -150,7 +153,7 @@ public sealed class LoginHistoryControllerTests
     [Test]
     public async Task Get_WhenSearchSaysNotAuthenticated_Returns401()
     {
-        var controller = Controller(Caller(UserA), new RejectingSearch(LoginHistoryCodes.NotAuthenticated));
+        var controller = Controller(Caller(UserA), new RejectingLoginHistorySearch(LoginHistoryCodes.NotAuthenticated));
 
         var result = await controller.Get(null, null, null, null, null, CancellationToken.None);
 
@@ -185,16 +188,6 @@ public sealed class LoginHistoryControllerTests
 
     private static CallerIdentity Caller(Guid userId) =>
         new(true, userId, AuthLevel.Active, SessionHandle);
-
-    // A use case that always refuses with one code, to check how the controller maps it.
-    private sealed class RejectingSearch(string code) : ISearchLoginHistoryUseCase
-    {
-        public ValueTask<LoginHistoryResult> SearchAsync(
-            AuthenticatedSubject? subject,
-            SearchLoginHistoryQuery? query,
-            CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(LoginHistoryResult.Rejected(code));
-    }
 
     private static int? StatusOf(IActionResult result) => (result as IStatusCodeActionResult)?.StatusCode;
 
