@@ -2,31 +2,40 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Models;
-using Platform.Identity.Persistence;
-using Platform.Identity.Services;
 using Platform.Identity.Enums.Federation;
 using Platform.Identity.Models.Federation;
+using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity.Tests.Integration;
 
 /// <summary>
-/// IDN-08 acceptance criterion against a real PostgreSQL: a repeated external identity
-/// maps to one internal account, without duplicates.
+/// IDN-08 acceptance criterion against a real PostgreSQL:
+/// a repeated external identity maps to one internal account,
+/// without duplicates.
 /// </summary>
 [TestFixture]
+[NonParallelizable]
 [Category("IDN-08")]
 public class ExternalIdentityLinkerPostgresTests
 {
-    private const string Issuer = "https://idp.example.test/realms/security-lab";
-    private const string OtherIssuer = "https://other-idp.example.test";
-    private const string Subject = "3f6c0a52-7d1e-4b8a-9c2f-000000000001";
+    private const string Issuer =
+        "https://idp.example.test/realms/security-lab";
+
+    private const string OtherIssuer =
+        "https://other-idp.example.test";
+
+    private const string Subject =
+        "3f6c0a52-7d1e-4b8a-9c2f-000000000001";
+
     private const string StudentEmail = "student@example.com";
     private const string TeacherEmail = "teacher@example.com";
 
-    private static readonly Guid StudentId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-    private static readonly Guid TeacherId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    private static readonly Guid StudentId =
+        Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private static readonly Guid TeacherId =
+        Guid.Parse("44444444-4444-4444-4444-444444444444");
 
     private MovableClock _clock = null!;
 
@@ -34,25 +43,46 @@ public class ExternalIdentityLinkerPostgresTests
     public async Task SetUp()
     {
         await TestDatabaseFixture.ResetDatabaseAsync();
+
         _clock = new MovableClock();
 
         await using var db = NewContext();
-        db.Accounts.Add(new UserAccount(StudentId, StudentEmail, AccountStatus.Active, AccountRole.Student));
-        db.Accounts.Add(new UserAccount(TeacherId, TeacherEmail, AccountStatus.Active, AccountRole.Teacher));
+
+        db.Accounts.Add(new UserAccount(
+            StudentId,
+            StudentEmail,
+            AccountStatus.Active,
+            AccountRole.Student));
+
+        db.Accounts.Add(new UserAccount(
+            TeacherId,
+            TeacherEmail,
+            AccountStatus.Active,
+            AccountRole.Teacher));
+
         await db.SaveChangesAsync();
     }
 
-    // ---------- Acceptance criterion: repeated identity -> one account, no duplicates ----------
+    // ---------- Acceptance criterion ----------
 
     [Test]
     public async Task FirstLogin_WithVerifiedEmail_LinksTheExistingAccount()
     {
-        var result = await ResolveAsync(Verified());
+        // Arrange
+        var identity = Verified();
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
         Assert.That(result.AccountId, Is.EqualTo(StudentId));
 
         var link = (await LinksAsync()).Single();
+
         Assert.Multiple(() =>
         {
             Assert.That(link.AccountId, Is.EqualTo(StudentId));
@@ -64,21 +94,31 @@ public class ExternalIdentityLinkerPostgresTests
     [Test]
     public async Task RepeatedLogin_ReturnsTheSameAccount_WithoutASecondLink()
     {
+        // Arrange
         await ResolveAsync(Verified());
+
         _clock.Advance(TimeSpan.FromHours(1));
 
+        // Act
         var second = await ResolveAsync(Verified());
         var third = await ResolveAsync(Verified());
 
+        // Assert
         Assert.Multiple(() =>
         {
-            Assert.That(second.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+            Assert.That(
+                second.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.Linked));
+
             Assert.That(second.AccountId, Is.EqualTo(StudentId));
             Assert.That(third.AccountId, Is.EqualTo(StudentId));
         });
 
         var link = (await LinksAsync()).Single();
-        Assert.That(link.LastLoginAt, Is.EqualTo(_clock.GetUtcNow()));
+
+        Assert.That(
+            link.LastLoginAt,
+            Is.EqualTo(_clock.GetUtcNow()));
     }
 
     [Test]
@@ -92,7 +132,10 @@ public class ExternalIdentityLinkerPostgresTests
         var result = await ResolveAsync(identity);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
         Assert.That(result.AccountId, Is.EqualTo(TeacherId));
         Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
     }
@@ -103,13 +146,17 @@ public class ExternalIdentityLinkerPostgresTests
     {
         // Arrange
         var identity = Verified(email: TeacherEmail);
+
         await ResolveAsync(identity);
 
         // Act
         var result = await ResolveAsync(identity);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.Linked));
+
         Assert.That(result.AccountId, Is.EqualTo(TeacherId));
         Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
     }
@@ -117,69 +164,251 @@ public class ExternalIdentityLinkerPostgresTests
     [Test]
     public async Task RepeatedLogin_AfterTheEmailChangedAtTheProvider_StillMapsToTheSameAccount()
     {
+        // Arrange
         await ResolveAsync(Verified());
 
-        // The provider now reports another (even unverified) e-mail: only (issuer, subject) decides.
-        var result = await ResolveAsync(new ExternalIdentity(Issuer, Subject, TeacherEmail, EmailVerified: false));
+        var identity = new ExternalIdentity(
+            Issuer,
+            Subject,
+            TeacherEmail,
+            EmailVerified: false);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+        // Act
+        // Only (issuer, subject) decides after the first linking.
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.Linked));
+
         Assert.That(result.AccountId, Is.EqualTo(StudentId));
         Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
     }
 
+    // ---------- Concurrent requests ----------
+
     [Test]
     public async Task ConcurrentFirstLogins_OfTheSameIdentity_CreateExactlyOneLink()
     {
+        // Arrange
         const int parallel = 10;
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
 
         var tasks = Enumerable.Range(0, parallel)
             .Select(async _ =>
             {
-                await gate.Task;                 // all requests start at the same moment
+                await gate.Task;
                 return await ResolveAsync(Verified());
             })
             .ToArray();
 
+        // Act
         gate.SetResult();
+
         var results = await Task.WhenAll(tasks);
 
+        // Assert
         Assert.Multiple(() =>
         {
-            Assert.That(results.Select(r => r.Outcome),
-                Has.All.AnyOf(FederatedLoginOutcome.NewlyLinked, FederatedLoginOutcome.Linked));
-            Assert.That(results.Select(r => r.AccountId), Has.All.EqualTo(StudentId));
-            Assert.That(results.Count(r => r.Outcome == FederatedLoginOutcome.NewlyLinked), Is.EqualTo(1));
+            Assert.That(
+                results.Select(r => r.Outcome),
+                Has.All.AnyOf(
+                    FederatedLoginOutcome.NewlyLinked,
+                    FederatedLoginOutcome.Linked));
+
+            Assert.That(
+                results.Select(r => r.AccountId),
+                Has.All.EqualTo(StudentId));
+
+            Assert.That(
+                results.Count(r =>
+                    r.Outcome == FederatedLoginOutcome.NewlyLinked),
+                Is.EqualTo(1));
         });
+
         Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
     }
 
     [Test]
+    public async Task ResolveAsync_ConcurrentDifferentSubjectsForSameAccount_CreatesOnlyOneLink()
+    {
+        // Arrange
+        var firstIdentity = Verified(subject: "subject-one");
+        var secondIdentity = Verified(subject: "subject-two");
+
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var identities = new[]
+        {
+            firstIdentity,
+            secondIdentity
+        };
+
+        var tasks = identities
+            .Select(async identity =>
+            {
+                await gate.Task;
+                return await ResolveAsync(identity);
+            })
+            .ToArray();
+
+        // Act
+        gate.SetResult();
+
+        var results = await Task.WhenAll(tasks);
+        var links = await LinksAsync();
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                results.Count(result =>
+                    result.Outcome ==
+                    FederatedLoginOutcome.NewlyLinked),
+                Is.EqualTo(1));
+
+            Assert.That(
+                results.Count(result =>
+                    result.Outcome ==
+                    FederatedLoginOutcome.AccountAlreadyLinked),
+                Is.EqualTo(1));
+
+            Assert.That(links, Has.Count.EqualTo(1));
+        });
+
+        Assert.That(
+            links.Single().AccountId,
+            Is.EqualTo(StudentId));
+
+        var winningSubject = links.Single().Subject;
+
+        Assert.That(
+            winningSubject,
+            Is.AnyOf("subject-one", "subject-two"));
+    }
+
+    // ---------- Database constraints ----------
+
+    [Test]
     public async Task Database_RejectsADuplicateIssuerSubject_EvenWithoutTheService()
     {
+        // Arrange
         await using (var db = NewContext())
         {
-            db.ExternalLogins.Add(new ExternalLogin(Guid.NewGuid(), StudentId, Issuer, Subject, _clock.GetUtcNow()));
+            db.ExternalLogins.Add(new ExternalLogin(
+                Guid.NewGuid(),
+                StudentId,
+                Issuer,
+                Subject,
+                _clock.GetUtcNow()));
+
             await db.SaveChangesAsync();
         }
 
         await using var second = NewContext();
-        second.ExternalLogins.Add(new ExternalLogin(Guid.NewGuid(), TeacherId, Issuer, Subject, _clock.GetUtcNow()));
 
-        var ex = await Assert.ThrowsAsync<DbUpdateException>(() => second.SaveChangesAsync());
+        second.ExternalLogins.Add(new ExternalLogin(
+            Guid.NewGuid(),
+            TeacherId,
+            Issuer,
+            Subject,
+            _clock.GetUtcNow()));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(
+            () => second.SaveChangesAsync());
+
         var pg = ex!.InnerException as PostgresException;
-        Assert.That(pg?.ConstraintName, Is.EqualTo(ExternalIdentityLinker.IssuerSubjectIndex));
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(pg, Is.Not.Null);
+
+            Assert.That(
+                pg?.SqlState,
+                Is.EqualTo(PostgresErrorCodes.UniqueViolation));
+
+            Assert.That(
+                pg?.ConstraintName,
+                Is.EqualTo(ExternalIdentityLinker.IssuerSubjectIndex));
+        });
+
+        Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
     }
 
-    // ---------- First-login rules: no account takeover, no automatic accounts ----------
+    [Test]
+    public async Task Database_DifferentSubjectsForSameAccountAndIssuer_RejectsDuplicateLink()
+    {
+        // Arrange
+        await using (var db = NewContext())
+        {
+            db.ExternalLogins.Add(new ExternalLogin(
+                Guid.NewGuid(),
+                StudentId,
+                Issuer,
+                "subject-one",
+                _clock.GetUtcNow()));
+
+            await db.SaveChangesAsync();
+        }
+
+        await using var second = NewContext();
+
+        second.ExternalLogins.Add(new ExternalLogin(
+            Guid.NewGuid(),
+            StudentId,
+            Issuer,
+            "subject-two",
+            _clock.GetUtcNow()));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(
+            () => second.SaveChangesAsync());
+
+        var pg = ex!.InnerException as PostgresException;
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(pg, Is.Not.Null);
+
+            Assert.That(
+                pg?.SqlState,
+                Is.EqualTo(PostgresErrorCodes.UniqueViolation));
+
+            Assert.That(
+                pg?.ConstraintName,
+                Is.EqualTo(ExternalIdentityLinker.AccountIssuerIndex));
+        });
+
+        Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
+    }
+
+    // ---------- First-login rules ----------
 
     [Test]
     public async Task FirstLogin_WithUnverifiedEmail_IsRefused_AndNothingIsStored()
     {
-        // Someone registers teacher@example.com at the provider without proving it.
-        var result = await ResolveAsync(new ExternalIdentity(Issuer, Subject, TeacherEmail, EmailVerified: false));
+        // Arrange
+        var identity = new ExternalIdentity(
+            Issuer,
+            Subject,
+            TeacherEmail,
+            EmailVerified: false);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.EmailNotVerified));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.EmailNotVerified));
+
         Assert.That(result.AccountId, Is.Null);
         Assert.That(await LinksAsync(), Is.Empty);
     }
@@ -187,55 +416,111 @@ public class ExternalIdentityLinkerPostgresTests
     [Test]
     public async Task FirstLogin_WithoutEmail_IsRefused()
     {
-        var result = await ResolveAsync(new ExternalIdentity(Issuer, Subject, null, EmailVerified: true));
+        // Arrange
+        var identity = new ExternalIdentity(
+            Issuer,
+            Subject,
+            null,
+            EmailVerified: true);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.EmailNotVerified));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.EmailNotVerified));
+
+        Assert.That(result.AccountId, Is.Null);
         Assert.That(await LinksAsync(), Is.Empty);
     }
 
     [Test]
     public async Task FirstLogin_WithUnknownEmail_IsRefused_AndNoAccountIsCreated()
     {
-        var result = await ResolveAsync(Verified(email: "stranger@example.com"));
+        // Arrange
+        var identity = Verified(
+            email: "stranger@example.com");
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NoMatchingAccount));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.NoMatchingAccount));
+
+        Assert.That(result.AccountId, Is.Null);
         Assert.That(await LinksAsync(), Is.Empty);
 
         await using var db = NewContext();
-        Assert.That(await db.Accounts.CountAsync(), Is.EqualTo(2));
+
+        Assert.That(
+            await db.Accounts.CountAsync(),
+            Is.EqualTo(2));
     }
 
     [Test]
     public async Task FirstLogin_NormalizesTheEmail_LikePasswordLogin()
     {
-        var result = await ResolveAsync(Verified(email: "  Student@Example.COM "));
+        // Arrange
+        var identity = Verified(
+            email: "  Student@Example.COM ");
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
         Assert.That(result.AccountId, Is.EqualTo(StudentId));
     }
 
     [Test]
     public async Task SecondIdentity_FromTheSameIssuer_ForAnAlreadyLinkedAccount_IsRefused()
     {
+        // Arrange
         await ResolveAsync(Verified());
 
-        var result = await ResolveAsync(Verified(subject: "another-subject"));
+        var identity = Verified(subject: "another-subject");
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.AccountAlreadyLinked));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.AccountAlreadyLinked));
+
+        Assert.That(result.AccountId, Is.Null);
         Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
     }
 
     [Test]
     public async Task SameSubject_FromAnotherIssuer_IsADifferentIdentity()
     {
+        // Arrange
         await ResolveAsync(Verified());
 
-        var result = await ResolveAsync(Verified(issuer: OtherIssuer));
+        var identity = Verified(issuer: OtherIssuer);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
         var links = await LinksAsync();
+
         Assert.That(links, Has.Count.EqualTo(2));
-        Assert.That(links.Select(l => l.AccountId), Has.All.EqualTo(StudentId));
+
+        Assert.That(
+            links.Select(l => l.AccountId),
+            Has.All.EqualTo(StudentId));
     }
 
     // ---------- Invalid input ----------
@@ -244,22 +529,91 @@ public class ExternalIdentityLinkerPostgresTests
     [TestCase("   ", Subject)]
     [TestCase(Issuer, "")]
     [TestCase(Issuer, "   ")]
-    public async Task MissingIssuerOrSubject_IsInvalid(string issuer, string subject)
+    public async Task MissingIssuerOrSubject_IsInvalid(
+        string issuer,
+        string subject)
     {
-        var result = await ResolveAsync(Verified(issuer: issuer, subject: subject));
+        // Arrange
+        var identity = Verified(
+            issuer: issuer,
+            subject: subject);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.InvalidIdentity));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.InvalidIdentity));
+
+        Assert.That(result.AccountId, Is.Null);
         Assert.That(await LinksAsync(), Is.Empty);
     }
 
     [Test]
     public async Task TooLongSubject_IsInvalid()
     {
-        var subject = new string('s', ExternalLogin.MaxSubjectLength + 1);
+        // Arrange
+        var subject = new string(
+            's',
+            ExternalLogin.MaxSubjectLength + 1);
 
-        var result = await ResolveAsync(Verified(subject: subject));
+        var identity = Verified(subject: subject);
 
-        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.InvalidIdentity));
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.InvalidIdentity));
+
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_IssuerExceedsMaximumLength_ReturnsInvalidIdentity()
+    {
+        // Arrange
+        var issuer = new string(
+            'i',
+            ExternalLogin.MaxIssuerLength + 1);
+
+        var identity = Verified(issuer: issuer);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(FederatedLoginOutcome.InvalidIdentity));
+
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    // ---------- Cancellation ----------
+
+    [Test]
+    public async Task ResolveAsync_CancelledRequest_CreatesNoLink()
+    {
+        // Arrange
+        using var cancellation = new CancellationTokenSource();
+
+        cancellation.Cancel();
+
+        var identity = Verified();
+
+        // Act & Assert
+        Assert.That(
+            async () => await ResolveAsync(
+                identity,
+                cancellation.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        Assert.That(await LinksAsync(), Is.Empty);
     }
 
     // ---------- Helpers ----------
@@ -269,28 +623,44 @@ public class ExternalIdentityLinkerPostgresTests
             .UseNpgsql(TestDatabaseFixture.ConnectionString)
             .Options);
 
-    // Every call gets its own DbContext, like a separate HTTP request.
-    private async Task<FederatedLoginResult> ResolveAsync(ExternalIdentity identity)
+    // Every call gets its own DbContext,
+    // like a separate HTTP request.
+    private async Task<FederatedLoginResult> ResolveAsync(
+        ExternalIdentity identity,
+        CancellationToken ct = default)
     {
         await using var db = NewContext();
-        return await new ExternalIdentityLinker(db, _clock).ResolveAsync(identity);
+
+        return await new ExternalIdentityLinker(db, _clock)
+            .ResolveAsync(identity, ct);
     }
 
     private static ExternalIdentity Verified(
-        string email = StudentEmail, string subject = Subject, string issuer = Issuer) =>
-        new(issuer, subject, email, EmailVerified: true);
+        string email = StudentEmail,
+        string subject = Subject,
+        string issuer = Issuer) =>
+        new(
+            issuer,
+            subject,
+            email,
+            EmailVerified: true);
 
     private static async Task<List<ExternalLogin>> LinksAsync()
     {
         await using var db = NewContext();
-        return await db.ExternalLogins.AsNoTracking().ToListAsync();
+
+        return await db.ExternalLogins
+            .AsNoTracking()
+            .ToListAsync();
     }
 
     private sealed class MovableClock : TimeProvider
     {
-        private DateTimeOffset _now = new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset _now =
+            new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => _now;
+
         public void Advance(TimeSpan by) => _now += by;
     }
 }
