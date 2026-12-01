@@ -178,8 +178,6 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
-builder.Services.AddScoped<UnlockAccount>();
 builder.Services.AddScoped<ILoginService, LoginService>();
 // IDN-08: login via an external OIDC identity
 builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
@@ -297,6 +295,9 @@ app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
 app.UseCorrelationContext();
+
+app.UseEvaluatorKeyNoStore();
+
 // US-15 / SEC-03: right after routing and correlation, before session checks, Access, rate limiting, audit and
 // authentication, so a refused request has no side effect (US-14: the session is not extended). The token is bound
 // to the session cookie (CsrfSessionBinding), not to HttpContext.User.

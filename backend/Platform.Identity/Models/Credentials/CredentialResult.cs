@@ -1,6 +1,6 @@
 using Platform.Identity.Enums;
 
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.Credentials;
 
 /// <param name="IsValid">True only when the account exists, is not locked and the password matches.</param>
 /// <param name="Role">No default: a place that forgets the role would silently get Student, which needs no MFA.</param>

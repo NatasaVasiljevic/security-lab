@@ -7,8 +7,9 @@ using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 
 namespace Platform.Identity.Tests.Development;
 

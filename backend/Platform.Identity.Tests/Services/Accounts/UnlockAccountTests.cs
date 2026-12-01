@@ -2,8 +2,8 @@ using System.Data.Common;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums.Accounts;
+using Platform.Identity.Services.Accounts;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
@@ -12,7 +12,7 @@ using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Accounts;
 
 /// <summary>
 /// IDN-05 administrator unlock / AUD-01 / AUD-03. Mock callbacks model commit/disposal and validate

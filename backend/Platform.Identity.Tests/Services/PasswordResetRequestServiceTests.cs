@@ -2,7 +2,9 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Services;
 
 namespace Platform.Identity.Tests.Services;

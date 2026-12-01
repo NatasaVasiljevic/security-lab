@@ -7,13 +7,14 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Mfa;
 using Platform.Identity.Helpers.Mfa;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Credentials;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 namespace Platform.Identity.Services.Mfa;
