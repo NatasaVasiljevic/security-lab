@@ -15,7 +15,8 @@
 | Ko kreira naloge | Samo administrator, nema javne samoregistracije | Manja površina napada; isti model koristi i IDN-08 |
 | Identifikator | Email, normalizovan (`Trim` + mala slova); `Id` je `Guid` koji se ne menja | Jedinstvenost garantuje unique indeks u bazi, ne samo kod |
 | Brisanje | Nalozi se ne brišu fizički; arhiviran ili blokiran nalog zadržava email i `Id` | Identifikator se ne može ponovo dodeliti |
-| Kriptografija | Samo gotove biblioteke: ASP.NET Core Identity (heš lozinke), `Microsoft.AspNetCore.Authentication.OpenIdConnect` (tokeni) | Specifikacija zabranjuje sopstvenu kriptografiju |
+| Kriptografija | Samo gotove biblioteke: BCrypt preko `IPasswordHasher` (heš lozinke, isti kao kod prijave), `Microsoft.AspNetCore.Authentication.OpenIdConnect` (tokeni) | Spec zabranjuje sopstvenu kriptografiju |
+| Jedno skladište naloga | Nalozi se pišu u `identity.accounts`, istu tabelu koju koriste prijava (IDN-02), statusi (IDN-03) i OIDC (IDN-08) | Nalog koji admin napravi odmah može da se prijavi i da se poveže preko OIDC-a |
 | Ključ spoljnog identiteta | Par `(issuer, sub)` iz validiranog `id_token`-a, nikad email | `sub` je stabilan; email kod IdP-a može da se promeni |
 | Prvo povezivanje (IDN-08) | Samo sa postojećim nalogom i samo preko emaila koji je IdP potvrdio (`email_verified = true`); nalog se nikad ne pravi automatski | Smanjuje rizik od preuzimanja naloga, uz poverenje u konfigurisanog IdP-a |
 | OIDC tok | Authorization code + PKCE, public klijent (bez client secret-a) | Nema tajne u Git-u |
@@ -29,11 +30,11 @@
 
 | Deo | Student | IDN-01 | IDN-08 |
 |---|---|---|---|
-| Domen i ugovori | Antonija | `AppUser`, `RegistrationOutcome`, `RegisterAccountCommand/Result`, `IAccountRegistration` | `ExternalLogin`, `FederatedLoginOutcome`, `ExternalIdentity`, `FederatedLoginResult`, `IExternalIdentityLinker` |
+| Domen i ugovori | Antonija | `RegistrationOutcome`, `RegisterAccountCommand/Result`, `IAccountRegistration` | `ExternalLogin`, `FederatedLoginOutcome`, `ExternalIdentity`, `FederatedLoginResult`, `IExternalIdentityLinker` |
 | Prijava i endpointi | Antonija | admin endpoint i `CreateAccountPolicy` (zajedno sa timom) | `FederatedLoginService`, OIDC handler, `GET /api/auth/oidc/start`, callback |
-| Baza | Nina | `AccountDbContext`, unique indeks, migracija | tabela `identity.external_logins`, migracija `AddExternalLogins`, Keycloak realm i Docker profil |
-| Servis | Milica | `AccountRegistrationService` | `ExternalIdentityLinker`, `Oidc:PublicOrigin`, usklađivanje sa ACC-05 |
-| Testovi | Anđela | `AccountRegistrationTests` | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
+| Baza | Nina | migracija `InitialAccounts` nad `AccountDbContext` (prvobitno skladište IDN-01, sada ga koristi samo IDN-04); unique indeks `ux_accounts_email` u `identity.accounts` potiče iz IDN-02 migracije `InitialIdentity` | tabela `identity.external_logins`, migracija `AddExternalLogins`, Keycloak realm i Docker profil |
+| Servis | Milica | `AccountRegistrationService`, prebacivanje na `identity.accounts` | `ExternalIdentityLinker`, `Oidc:PublicOrigin`, usklađivanje sa ACC-05 |
+| Testovi | Anđela | `AccountRegistrationIntegrationTests` (26, nad `identity.accounts`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
 | Frontend i dokumentacija | Jovana | `CreateAccountForm` | dugme „Sign in with external account (OIDC)“, poruka za `?oidc=failed`, ovaj dokument |
 
 Individualni doprinos dodatnim unapređenjima proverava se kroz Git istoriju, commitove i pull requestove.
@@ -45,7 +46,8 @@ Individualni doprinos dodatnim unapređenjima proverava se kroz Git istoriju, co
 1. Administrator se prijavljuje lozinkom (IDN-02) i otvara `/access-demo`, formu „Kreiranje naloga (administrator)“.
 2. Forma šalje `POST /api/admin/accounts` sa `{ email, password }`.
 3. ACC-05 middleware traži odluku za radnju `identity.account.create`. Pozivalac dolazi iz session kolačića, nikad iz zaglavlja ili tela. Dozvolu daje samo `CreateAccountPolicy` za naloge iz `Identity:AdminAccountIds`.
-4. `AccountRegistrationService` normalizuje email, proverava format i dužine, primenjuje pravila lozinke (najmanje 12 znakova, veliko i malo slovo, broj, specijalan znak), hešira lozinku preko ASP.NET Identity-ja i upisuje nalog.
+4. `AccountRegistrationService` normalizuje email, proverava format i dužine, primenjuje pravila lozinke (najmanje 12 znakova, veliko i malo slovo, broj, specijalan znak), hešira lozinku preko `IPasswordHasher` (BCrypt) i upisuje nalog u `identity.accounts` sa ulogom `Student`.
+5. Nalog odmah može da se prijavi lozinkom (IDN-02) i da se poveže sa spoljnim identitetom (IDN-08), jer sve tri komponente koriste istu tabelu.
 
 | Status | Telo | Značenje |
 |---|---|---|
@@ -123,8 +125,8 @@ flowchart LR
   ACCD1 --> POL1[CreateAccountPolicy]
   EP --> SUBJ[IAccessSubjectProvider subjekat iz sesije]
   EP --> REG[IAccountRegistration AccountRegistrationService]
-  REG --> UM[UserManager AppUser]
-  UM --> DB1[(PostgreSQL identity.AspNetUsers)]
+  REG --> HASH[IPasswordHasher BCrypt]
+  REG --> DB2[(PostgreSQL identity.accounts, identity.external_logins)]
 
   USER[Login stranica OidcLoginButton] -->|GET /api/auth/oidc/start| OC[OidcController]
   OC --> ACCD2[IAccessDecision identity.login]
@@ -149,11 +151,12 @@ flowchart LR
 
 | Interfejs | Implementacija | Modul / vlasnik | Uloga |
 |---|---|---|---|
-| `IAccessDecision` | `DefaultDenyAccessDecision` + `CreateAccountPolicy`, `PublicAuthenticationPolicy` | Platform.Access (ACC-05) | Odluka o pristupu za zaštićene radnje |
-| `IAccessSubjectProvider` | `ResolverAccessSubjectProvider` | Platform.Api | Pozivalac iz session kolačića |
-| `IAccountRegistration` | `AccountRegistrationService` | Platform.Identity (IDN-01) | Validacija, heširanje, jedinstvenost |
+| `IAccessDecision` | `DefaultDenyAccessDecision` + `CreateAccountPolicy`, `PublicAuthenticationPolicy` | Platform.Access (ACC-05) | Odluka pre svakog endpointa |
+| `IAccessSubjectProvider` | `ResolverAccessSubjectProvider` | Platform.Api | Pozivalac iz session kolačića, nikad iz zahteva |
+| `IAccountRegistration` | `AccountRegistrationService` (`PlatformIdentityDbContext`) | Platform.Identity (IDN-01) | Validacija, pravila lozinke, jedinstvenost, upis u `identity.accounts` |
+| `IPasswordHasher` | `BCryptPasswordHasher` | Platform.Identity (IDN-02) | Isti heš pri kreiranju naloga (IDN-01) i proveri lozinke pri prijavi |
 | `IFederatedLoginService` | `FederatedLoginService` | Platform.Api (IDN-08) | Validiran principal → nalog → MFA → sesija i audit |
-| `IExternalIdentityLinker` | `ExternalIdentityLinker` | Platform.Identity (IDN-08) | `(issuer, sub)` → jedan unutrašnji nalog |
+| `IExternalIdentityLinker` | `ExternalIdentityLinker` | Platform.Identity (IDN-08) | `(issuer, sub)` → tačno jedan nalog |
 | `IMfaCredentialsStore` | MFA skladište | IDN-06 | Čitanje MFA stanja naloga |
 | `IMfaPolicy` | MFA politika | IDN-06 / US-19 | Provera obaveznog MFA prema ulozi |
 | `ISessionCreator`, `ISessionStore`, `ISessionManager` | `StoreSessionCreator`, `SessionStore`, `SessionManager` | IDN-02, IDN-03 | Sesija, provera statusa naloga, opoziv |
@@ -188,8 +191,6 @@ flowchart LR
     P8[8 MFA provera]
     P9[9 ISessionManager]
     P10[10 ILogger]
-
-    D1[(identity.AspNetUsers)]
     D2[(identity.accounts)]
     D3[(identity.external_logins)]
     D4[(identity.sessions)]
@@ -198,7 +199,7 @@ flowchart LR
 
   ADMIN -->|email, lozinka| FORM -->|HTTPS POST + session kolačić| P1
   P1 -->|Allow| P2
-  P2 -->|normalizovan email, heš lozinke| D1
+  P2 -->|normalizovan email, BCrypt heš, uloga Student| D2
   P2 -->|201 400 409 bez tajni| FORM
 
   USER --> PAGE -->|GET /api/auth/oidc/start| P1
@@ -231,7 +232,7 @@ flowchart LR
 **Procesi:**
 
 1. **`IAccessDecision`:** default-deny. Dozvoljava `identity.account.create` samo administratoru, a `identity.login` (pokretanje OIDC prijave) svima, uz rate limiting.
-2. **`IAccountRegistration`:** normalizacija i validacija, heširanje preko ASP.NET Identity-ja, unique indeks.
+2. **`IAccountRegistration`:** normalizacija i validacija, heš preko `IPasswordHasher` (BCrypt), upis u `identity.accounts` uz unique indeks `ux_accounts_email`.
 3. **`OpenIdConnectHandler`:** biblioteka obavlja validaciju OIDC tokena i protokolskih parametara.
 4. **`IFederatedLoginService`:** čita claim-ove iz validiranog tokena, proverava rezultat povezivanja, koordinira MFA, sesiju i audit. Očekivane infrastrukturne greške obrađuju se kontrolisano.
 5. **`IExternalIdentityLinker`:** `(issuer, sub)` mapira se na jedan nalog; prvo povezivanje samo preko potvrđenog emaila; nikad ne pravi nalog automatski.
@@ -257,20 +258,14 @@ Identitet i uloga iz zaglavlja, tela i query stringa se ne koriste kao dokaz ide
 Demonstracija veza je u odeljku 4: posle uspešne OIDC prijave `/api/auth/me` vraća isti nalog kada je sesija na odgovarajućem nivou autentikacije, blokiran nalog se odbija, a dostupna audit infrastruktura evidentira `auth.login` događaje.
 
 ### Preostala ograničenja
-
-- **Dva skladišta naloga.** IDN-01 upisuje naloge u `identity.AspNetUsers` (ASP.NET Identity, `AccountDbContext`). Prijava (IDN-02), statusi (IDN-03) i IDN-08 rade nad `identity.accounts` (`PlatformIdentityDbContext`). Nalog napravljen kroz admin formu zato još ne može da se prijavi ni da se poveže preko OIDC-a u verziji sa odvojenim skladištima. Prelazak `AccountRegistrationService` na `identity.accounts` (`UserAccount` + `IPasswordHasher`) rešava se zasebnim PR-om.
-
-- **Administratori za IDN-01:** zadaju se u konfiguraciji (`Identity:AdminAccountIds`), ne preko uloge naloga.
-
-- **MFA (IDN-06, US-19):** OIDC prijava primenjuje istu politiku kao prijava lozinkom: sesija je `MfaPending` kada nalog ima uključen MFA ili njegova uloga traži MFA (`Identity:Mfa:RequiredForRoles`), inače `Active`. Ako se MFA stanje ne može pročitati, sesija se ne pravi. OIDC odgovor je preusmeravanje, pa klijent polje `mfaEnrollmentRequired` ne dobija direktno. Završetak odgovarajućeg korisničkog toka zahteva usklađivanje sa frontend implementacijom.
-
-- **IdP:** podržan je jedan IdP iz konfiguracije. Keycloak služi samo za lokalni razvoj; za produkciju je potreban HTTPS `Authority`, HTTPS `PublicOrigin` i uključena provera HTTPS metadata.
-
-- **Povezivanje naloga:** radi automatski pri prvoj prijavi. Ručno povezivanje ili raskidanje veze iz korisničkog interfejsa nije implementirano.
-
+- **Postojeći nalozi iz starog skladišta:** redovi iz `identity.AspNetUsers` ne prenose se automatski u `identity.accounts`. Nalozi koji postoje samo u starom skladištu ne mogu da se prijave i potrebno ih je ponovo kreirati preko administratorske forme.
+- **Uloga novog naloga:** admin forma šalje samo email i lozinku, pa nov nalog uvek dobija ulogu `Student`. Izbor uloge pri kreiranju nije implementiran.
+- **IDN-04 (drugi tim):** `PasswordChangeService` i dalje menja lozinku preko ASP.NET Identity-ja u `identity.AspNetUsers`, dok prijava čita `identity.accounts`. Ispravka je u nadležnosti tima za IDN-04; `AccountDbContext` je zbog njih zadržan.
+- **Administratori za IDN-01** se zadaju u konfiguraciji (`Identity:AdminAccountIds`), ne preko uloge naloga.
+- **MFA (IDN-06, US-19):** OIDC prijava primenjuje istu politiku kao prijava lozinkom: sesija je `MfaPending` kada nalog ima uključen MFA ili njegova uloga traži MFA (`Identity:Mfa:RequiredForRoles`), inače `Active`. Ako se MFA stanje ne može pročitati, sesija se ne pravi. OIDC odgovor je preusmeravanje, pa klijent polje `mfaEnrollmentRequired` ne dobija; ekran za taj tok je posao frontenda.
+- **IdP:** podržan je jedan IdP iz konfiguracije. Keycloak služi samo za lokalni razvoj; za produkciju je potreban HTTPS `Authority` i `PublicOrigin` (proverava se pri startu).
+- **Povezivanje naloga** radi samo automatski pri prvoj prijavi. Ručno povezivanje ili raskidanje veze iz korisničkog interfejsa nije implementirano.
 - **Transakcijska konzistentnost sesije i audita:** ako evidentiranje uspešne prijave ne uspe, token sesije se ne izdaje korisniku. Sistem pokušava opoziv novokreirane sesije, a neuspešan opoziv evidentira kroz strukturisani log. Ako skladište sesija nije dostupno, nije garantovano da je sesija opozvana u bazi. Potpuna atomarnost kreiranja sesije i audit zapisa zahteva koordinaciju sa modulima za sesije i audit.
-
-- **Audit kreiranja naloga:** potrebno je uskladiti administrativno kreiranje naloga sa zahtevima za evidentiranje privilegovanih akcija i odgovarajućim katalogom audit događaja. Ovo unapređenje nije deo PR-a za obradu grešaka IDN-08.
 
 ## 3. Testovi i bezbednost
 
@@ -278,7 +273,7 @@ Demonstracija veza je u odeljku 4: posle uspešne OIDC prijave `/api/auth/me` vr
 
 ```powershell
 # IDN-01
-dotnet test backend/Platform.Identity.Tests --filter "FullyQualifiedName~AccountRegistrationTests"
+dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-01"
 
 # Svi IDN-08 testovi
 dotnet test backend/Platform.Identity.Tests -c Release --filter "Category=IDN-08"
@@ -311,11 +306,12 @@ Lokalne rezultate testiranja i rezultate CI provera potrebno je evidentirati u o
 
 | Kriterijum | Kako je ispunjeno | Dokaz (test) |
 |---|---|---|
-| **IDN-01:** kreira se jedinstven nalog | `Guid` kao `Id`, unique indeks na normalizovanom emailu | `Valid_registration_creates_active_account_with_hashed_password` |
-| IDN-01: duplikat se odbija | provera + hvatanje `UniqueViolation` | `Duplicate_email_is_rejected`, `Duplicate_email_differing_only_in_case_or_whitespace_is_rejected` |
-| IDN-01: trka dva zahteva | unique indeks u bazi | `Concurrent_registrations_of_same_email_create_exactly_one_account` |
-| IDN-01: identifikator se ne dodeljuje ponovo | nalozi se ne brišu | `Identifier_of_archived_account_cannot_be_reused` |
-| IDN-01: nevalidan unos | validacija emaila i lozinke | `Invalid_email_is_rejected`, `Weak_password_is_rejected_and_no_account_is_created` |
+| **IDN-01:** kreira se jedinstven nalog | `Guid` kao `Id`, unique indeks na normalizovanom emailu | `Register_ValidInput_ShouldCreateActiveStudentAccountWithHashedPassword` |
+| IDN-01: duplikat se odbija | provera + hvatanje `UniqueViolation` | `Register_SameEmailTwice_ShouldReturnIdentifierTakenTheSecondTime`, `Register_EmailDifferingOnlyInCaseAndWhitespace_ShouldReturnIdentifierTaken` |
+| IDN-01: trka dva zahteva | unique indeks u bazi | `Register_ConcurrentRequestsWithSameEmail_ShouldCreateExactlyOneAccount` |
+| IDN-01: identifikator se ne dodeljuje ponovo | nalozi se ne brišu; arhiviran i blokiran nalog zadržavaju email | `Register_EmailOfExistingAccount_ShouldReturnIdentifierTaken_WhateverItsStatus` (Active, Blocked, Archived) |
+| IDN-01: nevalidan unos | validacija emaila i lozinke | `Register_InvalidEmail_ShouldReturnInvalidInput_AndCreateNoAccount`, `Register_WeakPassword_ShouldReturnInvalidInput_AndCreateNoAccount`, `Register_PasswordLongerThan128Characters_ShouldReturnInvalidInput_AndCreateNoAccount` |
+| IDN-01: nalog radi u celoj platformi | jedno skladište `identity.accounts` | `Register_ValidInput_ShouldCreateAccountThatCanLogIn`, `Register_ValidInput_ShouldCreateAccountThatTheFirstOidcLoginLinks_AndRepeatLoginReturnsSameAccount` |
 | IDN-01: samo administrator | `CreateAccountPolicy` preko ACC-05 | `Admin_can_create_account_through_central_access_policy`, `Authenticated_non_admin_cannot_create_account` |
 | **IDN-08:** ponovljeni identitet → jedan nalog | traženje po `(issuer, sub)` | `RepeatedLogin_ReturnsTheSameAccount_WithoutASecondLink`, `RepeatedLogin_AfterTheEmailChangedAtTheProvider_StillMapsToTheSameAccount` |
 | IDN-08: bez dupliranja | unique indeks `(issuer, subject)` | `ConcurrentFirstLogins_OfTheSameIdentity_CreateExactlyOneLink`, `Database_RejectsADuplicateIssuerSubject_EvenWithoutTheService` |
@@ -579,6 +575,7 @@ Svaki scenario izvršiti u novom inkognito prozoru. Koristiti `localhost`, ne `1
 | # | Koraci | Očekivano |
 |---|---|---|
 | 1 | Prijava lozinkom kao `admin@example.com`, `/access-demo`, kreiranje naloga sa novim emailom | `201` i `id` novog naloga |
+| 1a | Odjava, pa prijava lozinkom kao upravo napravljeni nalog | uspešna prijava, `/api/auth/me` vraća `id` iz koraka 1 |
 | 2 | Isti email ponovo, pa sa velikim slovima | `409 identifier_taken` |
 | 3 | Slaba lozinka ili neispravan email | `400 invalid_input`, ništa nije upisano |
 | 4 | Prijava kao `student@example.com`, pa pokušaj kreiranja naloga | `403` |
@@ -641,7 +638,7 @@ Pre odbrane potrebno je potvrditi da se projekat može pokrenuti iz čistog klon
 
 | Implementirano | Planirano / preostalo |
 |---|---|
-| IDN-01: servis, validacija, heširanje, unique indeks, admin endpoint preko ACC-05, React forma, testovi | Prebacivanje IDN-01 na `identity.accounts` kroz zaseban PR |
+| IDN-01: servis nad `identity.accounts` (isto skladište kao prijava i OIDC), validacija, BCrypt heš, unique indeks, admin endpoint preko ACC-05, React forma, 26 testa | Izbor uloge pri kreiranju naloga |
 | IDN-01: administratorska kontrola kreiranja naloga | Usklađivanje audita kreiranja naloga i dodatna obrada infrastrukturnih grešaka |
 | IDN-08: OIDC prijava (code + PKCE), mapiranje bez dupliranja, platform­ska sesija i audit kao IDN-02 | Potpuna transakcijska konzistentnost sesije i audita |
 | MFA politika za federativnu prijavu na backendu | Završetak odgovarajućeg frontend MFA toka |
