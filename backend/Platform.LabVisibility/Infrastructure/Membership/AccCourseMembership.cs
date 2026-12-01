@@ -29,10 +29,22 @@ public sealed class AccCourseMembership(
         Guid userId,
         CancellationToken cancellationToken = default)
     {
+        if (courseId == Guid.Empty || userId == Guid.Empty)
+            return LabCourseRole.None;
+
         try
         {
             var membership = await memberships.GetAsync(userId, courseId, cancellationToken);
-            return ToRole(membership?.Role, membership?.Status);
+
+            // Proverava da li clanstvo pripada trazenom korisniku i kursu.
+            if (membership is null ||
+                membership.AccountId != userId ||
+                membership.CourseId != courseId)
+            {
+                return LabCourseRole.None;
+            }
+
+            return ToRole(membership.Role, membership.Status);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

@@ -47,6 +47,42 @@ public class AccCourseMembershipTests
     }
 
     [Test]
+    public async Task MembershipReturnedForWrongUser_IsDenied()
+    {
+        var reader = new FakeMembershipReader
+        {
+            ForcedMembership = new CourseMembership(
+                Guid.NewGuid(), CourseId, AccessCourseRole.Teacher,
+                MembershipStatus.Active, new HashSet<string>())
+        };
+
+        var adapter = new AccCourseMembership(
+            reader, new CapturingLogger<AccCourseMembership>());
+
+        Assert.That(
+            await adapter.GetRoleAsync(CourseId, TeacherId),
+            Is.EqualTo(LabCourseRole.None));
+    }
+
+    [Test]
+    public async Task MembershipReturnedForWrongCourse_IsDenied()
+    {
+        var reader = new FakeMembershipReader
+        {
+            ForcedMembership = new CourseMembership(
+                TeacherId, Guid.NewGuid(), AccessCourseRole.Teacher,
+                MembershipStatus.Active, new HashSet<string>())
+        };
+
+        var adapter = new AccCourseMembership(
+            reader, new CapturingLogger<AccCourseMembership>());
+
+        Assert.That(
+            await adapter.GetRoleAsync(CourseId, TeacherId),
+            Is.EqualTo(LabCourseRole.None));
+    }
+
+    [Test]
     public async Task MissingMembership_IsNone()
     {
         var adapter = new AccCourseMembership(new FakeMembershipReader(), new CapturingLogger<AccCourseMembership>());
@@ -193,6 +229,8 @@ public class AccCourseMembershipTests
     {
         private readonly ConcurrentDictionary<(Guid AccountId, Guid CourseId), CourseMembership> memberships = new();
 
+        public CourseMembership? ForcedMembership { get; set; }
+
         public Exception? Failure { get; set; }
 
         public void Set(Guid accountId, Guid courseId, AccessCourseRole role, MembershipStatus status) =>
@@ -208,6 +246,9 @@ public class AccCourseMembershipTests
             {
                 throw Failure;
             }
+
+            if (ForcedMembership is not null)
+                return ValueTask.FromResult<CourseMembership?>(ForcedMembership);
 
             return ValueTask.FromResult(memberships.TryGetValue((accountId, courseId), out var membership)
                 ? membership
