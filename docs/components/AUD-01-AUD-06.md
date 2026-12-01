@@ -304,8 +304,9 @@ session rotation. The detailed diagram still shows this path as active.
   (1 s by default) that is not linked to the request. A failed write never changes the denial and
   raises the alarm `access.audit.lost` (event ID 6102). There is no volume limit yet (D6).
 - **Failed audit write:** the result depends on the producer:
-  - **Fail closed:** after a successful login, the new session is revoked and the answer is 503.
-    Session rotation follows the same rule, but is not called yet.
+  - **Fail closed:** if the record of a successful login is not stored, the new session is revoked and
+    its cookie is not sent. Password login answers 503; OIDC login redirects to `FailureRedirect`.
+    Session rotation is also fail closed, but is not called yet.
   - **Same transaction:** account status change, unlock, MFA enabled and verified, revision review
     and course enrollment are not committed without their record. Refused status changes and unlocks
     are best effort.
@@ -359,12 +360,12 @@ tests describe only merged work.
 | 1 | Bogdan Pećanac | `Bogdan00004` | S-01, S-18 | #35, #247; #354 open | `Platform.Audit` skeleton, `SecurityLab.slnx`, CI test discovery, `DI-GUIDELINES.md`; S-18 update of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` and `audit-dfd.svg` | `CompositionScopeTests`, `HostStartupScopeTests` | Strict DI validation; CI fails when zero tests run; security documents match the inspected code |
 | 2 | Aleksandar Petrović | `AcoProgramer` | S-05, S-16, T13, #326, #336 | #73, #203, #269, #347, #374 | `PostgresAuditEventStore`, `AuditEventRow`, migrations `InitialAudit`, `ProtectAuditHistory` and `IndexAccountLoginEvents`, `IAuditEventStore`, `AuditEventReadResult`, `PERSISTENCE.md`, `S16-RUNTIME-TRANSACTIONS.md`, `T13-BACKUP-RESTORE.md`, `STORAGE-RESULTS.md` | `AuditPersistenceMappingTests`, `AuditRuntimePermissionsTests`, `PostgresAuditEventStoreTests`, `AuditBackupRestoreTests`, `AuditStoreFailureTests`, `AuditLoginIndexTests`; extended `AccountStatusChangeIntegrationTests` | Append-only storage protected by rights and a trigger; business change and record roll back together; a restore that is checked; storage errors returned as results; an index that keeps history and is used by the real query in the test |
 | 3 | Mladen Kovačević | `mladenkovacevic901` | S-06, S-12 | #72, #113; #361 open | `Application/AuditWriter.cs`, `ServerAuditContextProvider`, first version of `IdentityAuditProducer` (login, logout) | `AuditWriterTests`, `IdentityAuditProducerTests`, `ServerAuditContextProviderTests` | Trusted context, validation before storage, `Unavailable` without leaking errors; login is refused when its record is not stored |
-| 4 | Konstantin Ristivojević | `cvetko1e` (commits as `kiksaros`) | S-07, S-11 | #53, #98, #206, #211, #301 | `Contracts/CourseAuditQuery.cs`, `CourseAuditQueryNormalizer`, `CourseAuditQueryService`, `PostgresCourseAuditEventReader`, `INTEGRATION.md`, D2 and D5 | `CourseAuditQueryNormalizerTests`, `CourseAuditQueryServiceTests`, `PostgresCourseAuditQueryTests`, `AccessDenialAuditPostgresTests`, `AccessDenialAuditFailureTests` | One course per query, bounded filters, stable sorting; every denial in a burst is stored and stays a 403 when the audit store is down |
+| 4 | Konstantin Ristivojević | `cvetko1e` (commits as `kiksaros`) | S-07, S-11 | #53, #98, #206, #211, #301 | `Contracts/CourseAuditQuery.cs`, `CourseAuditQueryNormalizer`, `CourseAuditQueryService`, `PostgresCourseAuditEventReader`; first version of `INTEGRATION.md` (#53), its update and S11-12 (#301); in `DECISIONS.md`: D5, updates of D2, D6, D13 and D15 (#206) | `CourseAuditQueryNormalizerTests`, `CourseAuditQueryServiceTests`, `PostgresCourseAuditQueryTests`, `AccessDenialAuditPostgresTests`, `AccessDenialAuditFailureTests` | One course per query, bounded filters, stable sorting; every denial in a burst is stored and stays a 403 when the audit store is down. Wrote the S-11 proposals and the Team 12 answer for S11-13 ([#326](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066)); its row in `INTEGRATION.md` was added in #374 |
 | 5 | Bojan Kostić | `Bojan763` | S-08 | #57 | `Application/Authorization/CourseAuditReadPolicy.cs`, registration in `AddAudit`, `S08-COURSE-AUTHORIZATION.md` | `CourseAuditReadPolicyTests`, `CourseAuditAccessDecisionTests`, `CourseAuditHostRegistrationTests` | Default deny, membership and delegation rules |
 | 6 | Nikola Zeković | `nikolazekovic` | S-09, S-17 | #82; #221 open | `AuditHostFactory`, PostgreSQL CI job, `S09-TESTING.md` | `AuditHostPostgresTests`, `AuditProductionIsolationTests` | Tests against real PostgreSQL; no test stubs in Production |
 | 7 | Vanja Jovanov | `VanjaSigma` | S-04 | #76 | First versions of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` | — (documentation) | Threat → control → test → owner |
 | 8 | Nikola Jevtić | `jevt1c` | S-02, S-03, S-20, #336 | #42, #51, #177, #341, this PR | `Contracts/*` from S-02 (writer interfaces, draft, catalog, schemas), `AuditDraftValidator`, `AuditDetailFormats`, `Domain/AuditEvent.cs`, `Domain/AuditEventResult.cs`, `CONTRACTS.md`, `DECISIONS.md`, this document | `AuditDraftValidatorTests`, `AuditEventCatalogTests`, `AuditEventTests` | T03: unknown type, disallowed outcome or detail schema rejected; immutable record; a refused record is a code, not an exception |
-| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #151 closed without merging; #182 open | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. S-13 is covered by PR #197 (Team 3). The plan assigns S-14 to member 4, but member 9 opened PR #182 |
+| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #151 closed without merging; #182 open | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). The plan assigns S-14 to member 4, but member 9 opened PR #182 |
 | 10 | Kristijan Oros | `Kikiriki007` | S-10 | #88 | `Correlation/*`, `ICorrelationContext`, `UseCorrelationContext`, `CORRELATION.md` | `CorrelationContextTests` | Server-generated correlation ID, assigned once per request |
 
 Main contributions from other teams to the module or its integration:
@@ -411,7 +412,8 @@ own database scripts.
 
 To run the API locally, first follow "Local Audit database required by Identity login" in
 [docs/DEVELOPMENT.md](../DEVELOPMENT.md). Without the Audit schema, the restricted role and
-`ConnectionStrings:Audit`, login returns 503. Details: [PERSISTENCE.md](audit/PERSISTENCE.md).
+`ConnectionStrings:Audit`, password login returns 503. Details:
+[PERSISTENCE.md](audit/PERSISTENCE.md).
 
 ### Tests and results
 
@@ -460,7 +462,8 @@ member 1 and S-21 from member 1 to member 7.
 | Seed, demo script and README commands (S-19) | 10 | S-14 |
 | Release check from a clean clone (S-21) | 7 | all above |
 | Confirm D2 and D6 (PR #197) and agree a volume limit for denials | 1, 9 with Team 3 | measured volume |
-| Accept the remaining S-11 proposals with links; decisions D4 and D8 | 9, with owners | assistant for D4 |
+| Accept the remaining S-11 proposals with links | 9 in the plan; 4 wrote them and offers to take this over (member 9 has not confirmed yet) | answers from the other owners |
+| Decisions D4 and D8 | 9, with owners | assistant for D4 |
 | Update the threat model, security matrix and detailed DFD for PR #269, #341, #347 and #375, and for the inactive session rotation | 1 | — |
 | Connect the event types without an active producer | their owners; 9 coordinates | #270, IDN-06, IDN-11, ACC-07 |
 | Verify production database grants for each transactional producer | 2, with producer owners | D3 |
@@ -472,3 +475,4 @@ member 1 and S-21 from member 1 to member 7.
 | 2026-11-09 | Initial component document and individual evidence (S-20) |
 | 2026-11-09 | Review: REV-05 Access audit path, 13 event types, database rights per write path, public API of the module, S-16 |
 | 2026-12-01 | KT2 update to `698f6440`: 25 event types and those without an active producer, current producers, host context provider, central Access audit (PR #197), database rights and append-only trigger, diagrams, Result pattern state (#336), KT2 checklist, individual contributions, test results and next steps. S-18 moved to member 1 and S-21 to member 7 |
+| 2026-12-01 | Review of PR #383 (member 4): separate password and OIDC responses when the login record is not stored, D6, D13 and D15 added to member 4, S-11 work of members 4 and 9 described separately |
