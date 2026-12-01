@@ -50,21 +50,18 @@ public sealed class PrerequisitesController(
         }
 
 
-        try
-        {
-            var prerequisites = await repository.GetForLaboratoryAsync(
-                laboratoryId, cancellationToken);
-
-            return Ok(prerequisites.Select(p => p.RequiredLaboratoryId));
-        }
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (repository is UnavailablePrerequisiteRepository)
         {
             return StatusCode(503, new
             {
                 code = "prerequisite_storage_unavailable"
             });
         }
+
+        var prerequisites = await repository.GetForLaboratoryAsync(
+            laboratoryId, cancellationToken);
+
+        return Ok(prerequisites.Select(p => p.RequiredLaboratoryId));
 
     }
 
@@ -92,18 +89,16 @@ public sealed class PrerequisitesController(
         {
             return StatusCode(403, new { code = "forbidden" });
         }
-        LabPrerequisite prerequisite;
-
-        try
-        {
-            prerequisite = new LabPrerequisite(
-                laboratoryId,
-                request.RequiredLaboratoryId);
-        }
-        catch (ArgumentException)
+        if (laboratoryId == Guid.Empty ||
+            request.RequiredLaboratoryId == Guid.Empty ||
+            laboratoryId == request.RequiredLaboratoryId)
         {
             return BadRequest(new { code = "invalid_prerequisite" });
         }
+
+        var prerequisite = new LabPrerequisite(
+            laboratoryId,
+            request.RequiredLaboratoryId);
 
         var requiredLaboratory = await laboratories.GetByIdAsync(
             prerequisite.RequiredLaboratoryId,
@@ -117,21 +112,16 @@ public sealed class PrerequisitesController(
             });
         }
 
-        AddPrerequisiteResult result;
-
-        try
-        {
-            result = await repository.AddAsync(
-                prerequisite, cancellationToken);
-        }
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (repository is UnavailablePrerequisiteRepository)
         {
             return StatusCode(503, new
             {
                 code = "prerequisite_storage_unavailable"
             });
         }
+
+        var result = await repository.AddAsync(
+            prerequisite, cancellationToken);
 
 
         return result switch
@@ -180,21 +170,9 @@ public sealed class PrerequisitesController(
             return StatusCode(403, new { code = "forbidden" });
         }
 
-        try
-        {
-            var prerequisite = new LabPrerequisite(
-                laboratoryId,
-                requiredLaboratoryId);
-
-            await repository.RemoveAsync(
-                prerequisite,
-                cancellationToken);
-
-            return NoContent();
-        }
-
-
-        catch (ArgumentException)
+        if (laboratoryId == Guid.Empty ||
+            requiredLaboratoryId == Guid.Empty ||
+            laboratoryId == requiredLaboratoryId)
         {
             return BadRequest(new
             {
@@ -202,15 +180,23 @@ public sealed class PrerequisitesController(
             });
         }
 
+        var prerequisite = new LabPrerequisite(
+            laboratoryId,
+            requiredLaboratoryId);
 
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (repository is UnavailablePrerequisiteRepository)
         {
             return StatusCode(503, new
             {
                 code = "prerequisite_storage_unavailable"
             });
         }
+
+        await repository.RemoveAsync(
+            prerequisite,
+            cancellationToken);
+
+        return NoContent();
 
     }
 
