@@ -115,10 +115,12 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         var user = await UserTestData.AddAsync(Factory, "mfa-lockout-parallel@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
 
-        // Act
+        // Act (first phase)
         // One short of the threshold, all at once: no attempt may be lost.
         await Task.WhenAll(await WrongCodesInParallelAsync(user.Id, MaxFailedAttempts - 1));
         var belowThreshold = await GetCredentialsAsync(user.Id);
+
+        // Assert (first phase)
         Assert.That(belowThreshold!.MfaFailedAttempts, Is.EqualTo(MaxFailedAttempts - 1));
         Assert.That(belowThreshold.MfaLockedUntil, Is.Null);
 
