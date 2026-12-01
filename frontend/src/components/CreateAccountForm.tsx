@@ -19,6 +19,8 @@ function messageFor(outcome: CreateAccountOutcome): { ok: boolean; lines: string
       return { ok: false, lines: ['Niste prijavljeni.'] }
     case 'forbidden':
       return { ok: false, lines: ['Nemate dozvolu za kreiranje naloga.'] }
+    case 'unavailable':
+      return { ok: false, lines: ['Servis trenutno nije dostupan. Nalog nije kreiran, pokušajte ponovo.'] }
     default:
       return { ok: false, lines: ['Došlo je do greške. Pokušajte ponovo.'] }
   }
