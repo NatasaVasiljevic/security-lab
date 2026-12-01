@@ -40,6 +40,7 @@ const catalog: ErrorCatalog = {
     ['Student is already a member of this group.', { message: 'Student je već član ove grupe.', status: 409 }],
     ['Group member not found.', { message: 'Student više nije član ove grupe.', reason: 'memberNotFound', status: 404 }],
     ['Group name is required.', { message: 'Naziv grupe je obavezan.', status: 422 }],
+    ['Group name cannot exceed 100 characters.', { message: 'Naziv grupe ne sme biti duži od 100 znakova.', status: 422 }],
     ['Group name cannot have leading or trailing whitespace.', { message: 'Naziv grupe ne sme počinjati ni završavati se razmakom.', status: 422 }],
     ['Group name cannot contain control characters.', { message: 'Naziv grupe sadrži nedozvoljene znakove.', status: 422 }],
     ['Invalid user ID.', { message: 'ID studenta nije ispravan.', status: 422 }],

@@ -154,6 +154,32 @@ describe('errors', () => {
     expect(error).toMatchObject({ kind, message, status })
   })
 
+  it('shows a specific validation message when a group name exceeds 100 characters', async () => {
+    serve(() => problem(422, 'Group name cannot exceed 100 characters.'))
+
+    const error = await errorOf(createGroup(send, course, 'A'.repeat(101)))
+
+    expect(error).toEqual({
+      kind: 'validation',
+      message: 'Naziv grupe ne sme biti duži od 100 znakova.',
+      reason: null,
+      status: 422,
+    })
+  })
+
+  it('does not use the group name length message under an unexpected status', async () => {
+    serve(() => problem(500, 'Group name cannot exceed 100 characters.'))
+
+    const error = await errorOf(createGroup(send, course, 'A'.repeat(101)))
+
+    expect(error).toEqual({
+      kind: 'unknown',
+      message: 'Zahtev nije uspeo. Pokušaj ponovo.',
+      reason: null,
+      status: 500,
+    })
+  })
+
   it('never shows an unknown server text, even inside a known status', async () => {
     serve(() => problem(409, '<img src=x onerror=alert(1)> internal state'))
 
