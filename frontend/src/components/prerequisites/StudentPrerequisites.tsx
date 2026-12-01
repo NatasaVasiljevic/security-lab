@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getLabTitle, getUnlockStatus } from '../../api/prerequisites'
+import type { UnlockStatus } from '../../api/prerequisites'
 
 type MissingItem = { id: string; title: string }
 
@@ -10,9 +11,21 @@ type ViewState =
 
 const UNKNOWN_TITLE = 'Laboratorija (naziv nije dostupan)'
 
+function isValidStatus(data: unknown): data is UnlockStatus {
+  if (typeof data !== 'object' || data === null) {
+    return false
+  }
+  const candidate = data as Partial<UnlockStatus>
+  return (
+    typeof candidate.isUnlocked === 'boolean' &&
+    Array.isArray(candidate.missingPrerequisites) &&
+    candidate.missingPrerequisites.every((id) => typeof id === 'string')
+  )
+}
+
 async function loadState(laboratoryId: string): Promise<ViewState> {
   const status = await getUnlockStatus(laboratoryId)
-  if (!status.ok || !Array.isArray(status.data.missingPrerequisites)) {
+  if (!status.ok || !isValidStatus(status.data)) {
     return { kind: 'error' }
   }
   const missing = await Promise.all(
