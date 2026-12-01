@@ -78,6 +78,7 @@ public static class IdentityModule
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+        services.AddScoped<IAccountRegistration, AccountRegistrationService>();
 
         // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
         // with the session revocation and the Audit record.
