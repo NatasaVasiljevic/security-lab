@@ -116,6 +116,7 @@ flowchart LR
   D1[("D1 Clanstvo na kursu")]
   D2[("D2 Laboratorije<br/>Id, CourseId, Title, CreatedBy")]
   D3[("D3 Serverski log")]
+  D4[("D4 Audit (AUD-01)<br/>access.denied")]
 
   N -->|"title, courseId, X-Test-User"| P1
   P1 -->|"401 / 403"| N
@@ -126,6 +127,7 @@ flowchart LR
   D1 -->|"CourseRole"| P3
   P3 -->|"403 Access denied (isti za svaki razlog)"| N
   P3 -->|"kod odbijanja"| D3
+  P3 -->|"laboratory.create, courseId, lab03.kod"| D4
   P3 -->|"dozvoljeno"| P4
   P4 -->|"nova laboratorija"| D2
   P4 -->|"kod CourseTeacher"| D3
@@ -216,6 +218,33 @@ Testovi: `LabRenamePolicyTests` (svaki kod); servisni `Rename_WhenCourseTeacherI
 
 **Lista (`GET /api/laboratories/`, `laboratory.list`) nije menjana:** uvek vraca praznu listu, pa ne otkriva laboratorije van kursa. Lista filtrirana po kursu vec postoji kao LAB-05 pretraga (`GET /search`, `LaboratorySearchService`, koristi `LabOpenPolicy`); prava lista bi dupla pretragu ili menjala LAB-05 kod.
 
+### KT2: Audit odbijanja (Mihailo Vojinović)
+
+**Student:** Mihailo Vojinović / PR84-2021
+
+Kad LAB-03 pravilo odbije pristup, odluka se pored serverskog loga upisuje i u centralni audit (AUD-01) kroz `IAuditWriter`, kao `access.denied` dogadjaj. Pokrivena su tri odbijanja: kreiranje (`LabCoursePolicy`), otvaranje (`LabOpenPolicy`) i preimenovanje (`LabRenamePolicy`). Kod je u `ILabAccessAudit` / `AuditLabAccessAudit`; politike nisu menjane.
+
+| Polje | Vrednost |
+| --- | --- |
+| tip / ishod | `access.denied` / `Denied` |
+| `action` | `laboratory.create`, `laboratory.read` ili `laboratory.rename` |
+| `denialReason` | `policy_denied` |
+| `policyId` | `lab03.<kod>`, npr. `lab03.not_course_member`, `lab03.student_draft`, `lab03.not_owner`, `lab03.not_course_teacher`, `lab03.no_course` |
+| `policyVersion` | `v1` |
+| kurs | `CourseId` laboratorije (za kreiranje: kurs iz zahteva, posle provere); prazan kurs se ne salje |
+
+- U audit ne idu naslov, sadrzaj ni licni podaci. Odgovor korisniku je isti kao ranije (403 za kreiranje, 404 za otvaranje i preimenovanje); kod razloga je samo u auditu i logu.
+- Result pattern, bez izuzetaka: `IAuditWriter` po ugovoru (CONTRACTS.md) ne baca za ocekivane greske, nego vraca `AuditWriteResult`. Sve osim `Recorded` (`Rejected`, `Unavailable`) je samo tehnicki alarm u log bez sadrzaja, a odbijanje ostaje isto. Upis se poziva sa `CancellationToken.None` (obaveza proizvodjaca 3: odluka je vec doneta, otkazan HTTP zahtev ne gubi zapis), pa writer nema razlog da baca `OperationCanceledException`.
+- Upis nema sopstveni rok: spor Audit (npr. baza koja ne odgovara) moze da uspori odgovor na **odbijanje** do roka same baze; dozvoljeni zahtevi nisu pogodjeni jer se audit pise samo za odbijanja.
+- Audit se ne pise za odbijanja koja nisu odluka LAB-03 politike (neprijavljen korisnik, nepostojeca laboratorija, neispravan unos).
+
+**Ograničenja:**
+
+- **Akter i vreme** odredjuje Audit iz serverskog konteksta: akter iz IDN sesije (`ServerAuditContextProvider`), vreme iz Audit-ovog `TimeProvider`-a. Draft ih namerno nema. U Development rezimu sa `X-Test-User` (bez IDN sesije) akter je `Anonymous`; zadavanje aktera preko `ITrustedAuditWriter` iz zaglavlja bi krsilo ugovor Audit-a.
+- **ID laboratorije** nije u auditu: `access.denied` nema polje za njega, a `Platform.Audit` ne menjamo. Audit zapis i serverski log (`Laboratory ... denied: ... laboratoryId=... reason=...`) povezuju se preko **correlation ID-a**: isti ID je u auditu (iz `CorrelationMiddleware`) i u log scope-u tog zahteva.
+
+Testovi: `AuditLabAccessAuditTests` (sadrzaj draft-a, prevod koda, upis bez otkazivanja, alarm za `Rejected` i `Unavailable` i bez alarma za `Recorded`, draft prihvata pravi Audit katalog), servisni `Audit_*` u `LaboratoryServiceTests` (tri odbijanja sa tacnim kodom, dozvoljene akcije bez dogadjaja, neuspeh audita ne menja odgovor) i HTTP `Audit_*` u `LaboratoriesHttpTests` (dogadjaj upisan, status i telo isti, kod razloga nije u odgovoru).
+
 ### DFD: otvaranje laboratorije
 
 ```mermaid
@@ -232,7 +261,8 @@ flowchart LR
 
   D1[("D1 Laboratorije<br/>Id, CourseId, CreatedBy")]
   D2[("D2 Clanstvo na kursu")]
-  D3[("D3 Serverski log")]
+  D3[("D3 Serverski log<br/>sa ID-em laboratorije")]
+  D4[("D4 Audit (AUD-01)<br/>access.denied")]
 
   A -->|"id, X-Test-User"| P1
   P1 -->|"404 ako id nije Guid"| A
@@ -246,6 +276,7 @@ flowchart LR
   P4 -->|"(CourseId, userId)"| D2
   D2 -->|"CourseRole"| P4
   P4 -->|"kod odbijanja"| D3
+  P4 -->|"laboratory.read / rename, courseId, lab03.kod"| D4
   P4 -->|"404 NOT_FOUND, isto kao nepostojeca"| A
   P4 -->|"200 LaboratoryResponse"| A
 ```

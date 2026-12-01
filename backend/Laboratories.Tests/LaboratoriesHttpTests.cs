@@ -865,6 +865,115 @@ public sealed class LaboratoriesHttpTests
         Assert.That(await StoredTitleAsync(factory, created.Id), Is.EqualTo("Originalni naslov"));
     }
 
+    // ---------- Audit odbijanja kroz HTTP (LAB-03, KT2) ----------
+    // Centralni IAuditWriter se zamenjuje beleznim; odgovor korisniku ostaje isti.
+
+    [Test]
+    public async Task Audit_WhenOpenIsDeniedOverHttp_RecordsAccessDeniedAndKeepsSame404()
+    {
+        var writer = new RecordingAuditWriter();
+        using var factory = new LaboratoriesHostFactory("Development", services => UseAuditWriter(services, writer));
+        using var client = factory.CreateClient();
+        LaboratoryResponse created = await CreateLabAsync(client, Teacher, "Tudji nacrt");
+
+        using var denied = await client.SendAsync(CreateRequest("GET", $"{Route}{created.Id}", OtherTeacher));
+        using var missing = await client.SendAsync(CreateRequest("GET", $"{Route}{Guid.NewGuid()}", OtherTeacher));
+        string deniedBody = await denied.Content.ReadAsStringAsync();
+        string missingBody = await missing.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(deniedBody, Is.EqualTo(missingBody));
+            Assert.That(deniedBody, Does.Not.Contain("not_course_member"));
+        });
+        Assert.That(writer.Lab03Denials(), Is.EqualTo(new[] { ("laboratory.read", "lab03.not_course_member") }));
+    }
+
+    [Test]
+    public async Task Audit_WhenRenameIsDeniedOverHttp_RecordsAccessDeniedAndKeeps404()
+    {
+        var writer = new RecordingAuditWriter();
+        using var factory = new LaboratoriesHostFactory("Development", services => UseAuditWriter(services, writer));
+        using var client = factory.CreateClient();
+        factory.Services.GetRequiredService<InMemoryCourseMembership>()
+            .Set(CourseId, UserGuid("jelena"), CourseRole.Teacher);
+        LaboratoryResponse created = await CreateLabAsync(client, Teacher, "Originalni naslov");
+
+        using var patch = await client.SendAsync(CreateJsonRequest("PATCH", $"{Route}{created.Id}/title", OtherTeacher, new { title = "Tudja izmena" }));
+
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await patch.Content.ReadAsStringAsync(), Does.Not.Contain("not_owner"));
+        Assert.That(writer.Lab03Denials(), Is.EqualTo(new[] { ("laboratory.rename", "lab03.not_owner") }));
+    }
+
+    [Test]
+    public async Task Audit_WhenCreateIsDeniedOverHttp_RecordsAccessDeniedAndKeeps403()
+    {
+        var writer = new RecordingAuditWriter();
+        using var factory = new LaboratoriesHostFactory("Development", services => UseAuditWriter(services, writer));
+        using var client = factory.CreateClient();
+
+        using var response = await client.SendAsync(CreateJsonRequest("POST", Route, OtherTeacher, new { title = "Tudji kurs", courseId = CourseId }));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain("not_course_teacher"));
+        Assert.That(writer.Lab03Denials(), Is.EqualTo(new[] { ("laboratory.create", "lab03.not_course_teacher") }));
+    }
+
+    [Test]
+    public async Task Audit_WhenTeacherAuthorWorks_RecordsNoLab03Denial()
+    {
+        var writer = new RecordingAuditWriter();
+        using var factory = new LaboratoriesHostFactory("Development", services => UseAuditWriter(services, writer));
+        using var client = factory.CreateClient();
+        LaboratoryResponse created = await CreateLabAsync(client, Teacher, "Moja vezba");
+
+        using var read = await client.SendAsync(CreateRequest("GET", $"{Route}{created.Id}", Teacher));
+        using var patch = await client.SendAsync(CreateJsonRequest("PATCH", $"{Route}{created.Id}/title", Teacher, new { title = "Novi naslov" }));
+
+        Assert.That(read.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(writer.Lab03Denials(), Is.Empty);
+    }
+
+    private static void UseAuditWriter(IServiceCollection services, RecordingAuditWriter writer)
+    {
+        services.RemoveAll<Platform.Audit.Contracts.IAuditWriter>();
+        services.AddSingleton<Platform.Audit.Contracts.IAuditWriter>(writer);
+    }
+
+    // Pamti sve audit dogadjaje; Lab03Denials vraca samo access.denied sa lab03.* politikom.
+    private sealed class RecordingAuditWriter : Platform.Audit.Contracts.IAuditWriter
+    {
+        private readonly List<Platform.Audit.Contracts.AuditEventDraft> _drafts = new();
+
+        public ValueTask<Platform.Audit.Contracts.AuditWriteResult> WriteAsync(
+            Platform.Audit.Contracts.AuditEventDraft draft, CancellationToken cancellationToken = default)
+        {
+            lock (_drafts)
+            {
+                _drafts.Add(draft);
+            }
+
+            return ValueTask.FromResult(Platform.Audit.Contracts.AuditWriteResult.Recorded(Guid.NewGuid()));
+        }
+
+        public (string Action, string PolicyId)[] Lab03Denials()
+        {
+            lock (_drafts)
+            {
+                return _drafts
+                    .Where(d => d.EventType == Platform.Audit.Contracts.AuditEventTypes.AccessDenied
+                        && d.Details is not null
+                        && d.Details.TryGetValue("policyId", out string? policyId)
+                        && policyId.StartsWith("lab03.", StringComparison.Ordinal))
+                    .Select(d => (d.Details!["action"], d.Details["policyId"]))
+                    .ToArray();
+            }
+        }
+    }
+
     // ---------- Neocekivana greska ----------
 
     [Test]

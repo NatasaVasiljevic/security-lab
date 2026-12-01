@@ -25,6 +25,8 @@ public static class LaboratoriesModule
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
         services.AddScoped<LaboratoryService>();
+        // LAB-03 (KT2): odbijanja u centralni audit; IAuditWriter registruje AddAudit u Program.cs.
+        services.AddScoped<ILabAccessAudit, AuditLabAccessAudit>();
         services.AddScoped<LaboratorySearchService>();
 
         if (environment.IsDevelopment())
