@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
@@ -36,9 +37,15 @@ public static class IdentityModule
 
         services.AddDbContext<PlatformIdentityDbContext>(options => options.UseIdentityNpgsql(connectionString));
 
-        // US-22: where the keys are kept and how they are encrypted at rest is set only by AddMfaKeyRing
-        // (Program.cs), which needs the environment to refuse a start without a protected key ring.
         services.AddDataProtection().SetApplicationName(MfaKeyRingRegistration.ApplicationName);
+        // US-22: where the keys are kept and how they are encrypted at rest is set only by AddMfaKeyRing, which needs
+        // the environment to refuse a start without a protected key ring. The host adds its environment to the
+        // services before any module is registered. A container without a host (Platform.Coursework.AdminTool) has
+        // none and does not use MFA, so it gets no key ring.
+        if (services.LastOrDefault(service => service.ServiceType == typeof(IHostEnvironment))?.ImplementationInstance
+            is IHostEnvironment environment)
+            services.AddMfaKeyRing(configuration, environment);
+
         // IDN-06: no plain IDataProtector is registered; only MFA gets the MFA purpose.
         services.AddSingleton<ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 
