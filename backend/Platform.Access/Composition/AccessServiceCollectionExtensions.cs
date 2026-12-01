@@ -126,7 +126,8 @@ public static class AccessServiceCollectionExtensions
             sp.GetRequiredService<IMembershipReader>(),
             sp.GetServices<IResourceAttributeResolver>(),
             sp.GetRequiredService<IElevatedGrantReader>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<ICourseStatusAttributeReader>()));
         services.TryAddSingleton<IElevatedGrantReader, EmptyElevatedGrantReader>();
         services.TryAddSingleton<OwnershipScopeGuard>();
 

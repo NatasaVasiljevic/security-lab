@@ -9,6 +9,7 @@ using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.Access.Development;
+using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
 using Platform.Api.Modules.Laboratories.Application;
@@ -246,6 +247,10 @@ builder.Services.AddSingleton(new AccessConfigurationOptions
 builder.Services.AddPrg04CompetencyOperations();
 // ACC-08: probni izvori clanstva i resursa. Rade samo u Development uz Access__DevelopmentSources=true.
 builder.Services.AddAccessDevelopmentSources(builder.Environment, builder.Configuration);
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSingleton<ICourseStatusAttributeReader, Team21CourseStatusAttributeReader>();
+}
 
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(

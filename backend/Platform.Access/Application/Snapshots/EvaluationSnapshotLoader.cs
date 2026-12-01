@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Domain.ValueObjects;
@@ -12,6 +13,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
 {
     private readonly IMembershipReader membershipReader;
     private readonly IElevatedGrantReader grantReader;
+    private readonly ICourseStatusAttributeReader? courseStatusAttributeReader;
     private readonly IReadOnlyDictionary<string, IResourceAttributeResolver> resolvers;
     private readonly TimeProvider timeProvider;
 
@@ -19,10 +21,12 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
         IMembershipReader membershipReader,
         IEnumerable<IResourceAttributeResolver> resolvers,
         IElevatedGrantReader grantReader,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ICourseStatusAttributeReader? courseStatusAttributeReader)
     {
         this.membershipReader = membershipReader;
         this.grantReader = grantReader;
+        this.courseStatusAttributeReader = courseStatusAttributeReader;
         this.timeProvider = timeProvider;
         var byType = new Dictionary<string, IResourceAttributeResolver>(StringComparer.Ordinal);
         this.resolvers = byType;
@@ -53,7 +57,8 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
         IMembershipReader? membershipReader,
         IEnumerable<IResourceAttributeResolver>? resolvers,
         IElevatedGrantReader? grantReader,
-        TimeProvider? timeProvider)
+        TimeProvider? timeProvider,
+        ICourseStatusAttributeReader? courseStatusAttributeReader = null)
     {
         if (membershipReader is null || resolvers is null || grantReader is null || timeProvider is null)
         {
@@ -61,7 +66,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "Snapshot loader requires membership, resource and grant sources and a clock.");
         }
 
-        var loader = new EvaluationSnapshotLoader(membershipReader, resolvers, grantReader, timeProvider);
+        var loader = new EvaluationSnapshotLoader(membershipReader, resolvers, grantReader, timeProvider, courseStatusAttributeReader);
         return loader.Configuration.Error is { } error
             ? AccessResult<EvaluationSnapshotLoader>.Failure(error)
             : AccessResult<EvaluationSnapshotLoader>.Success(loader);
@@ -81,7 +86,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "A snapshot requires an authenticated subject.");
         }
 
-        // The caller owns the policy deadline. The operation still returns promptly on cancellation.
+        
         var result = await AccessOperation.RunAsync(
             token => LoadCoreAsync(request, subject, token), Timeout.InfiniteTimeSpan, cancellationToken)
             .ConfigureAwait(false);
@@ -95,10 +100,10 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
     {
         var now = timeProvider.GetUtcNow();
         var accountId = ParseAccountId(subject.Id);
-        var resourceTask = ResolveResourceAsync(request.Resource, subject, cancellationToken);
+        var resourceTask = ResolveResourceAsync(request.Resource, subject, request.Action, cancellationToken);
         var grantsTask = LoadGrantsAsync(accountId, request.Action, cancellationToken);
 
-        // WhenAll observes faults from both sources, even when the caller stops waiting.
+        
         await Task.WhenAll(resourceTask, grantsTask).ConfigureAwait(false);
         var resource = await resourceTask.ConfigureAwait(false);
         if (resource.Error is { } resourceError)
@@ -119,7 +124,11 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 new EvaluationSnapshot(subject, membership.Value, resource.Value, grants, now));
     }
 
-    private async Task<AccessResult<ResourceDescriptor>> ResolveResourceAsync(ResourceRef? resource, SubjectRef subject, CancellationToken cancellationToken)
+    private async Task<AccessResult<ResourceDescriptor>> ResolveResourceAsync(
+        ResourceRef? resource,
+        SubjectRef subject,
+        string action,
+        CancellationToken cancellationToken)
     {
         if (resource?.Type is null || !resolvers.TryGetValue(resource.Type, out var resolver))
         {
@@ -137,6 +146,26 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
         {
             return AccessResult<ResourceDescriptor>.Failure(AccessErrorCode.DependencyFailure,
                 "Resolver returned a descriptor for a different resource.");
+        }
+
+        if (action == AccessActions.AttemptCreate.Id && courseStatusAttributeReader is not null)
+        {
+            var status = descriptor.CourseId is { } courseId && courseId != Guid.Empty
+                ? await courseStatusAttributeReader.GetStatusAttributeAsync(courseId, cancellationToken)
+                    .ConfigureAwait(false)
+                : AttributeValue.Missing;
+
+            var attributes = new Dictionary<string, AttributeValue>(StringComparer.Ordinal);
+            if (descriptor.Attributes is not null)
+            {
+                foreach (var attribute in descriptor.Attributes)
+                {
+                    attributes[attribute.Key] = attribute.Value;
+                }
+            }
+
+            attributes[ResourceAttributeKeys.CourseStatus] = status;
+            descriptor = descriptor with { Attributes = new ReadOnlyDictionary<string, AttributeValue>(attributes) };
         }
 
         return AccessResult<ResourceDescriptor>.Success(Freeze(descriptor));

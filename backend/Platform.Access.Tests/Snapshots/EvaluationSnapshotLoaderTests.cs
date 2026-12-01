@@ -47,22 +47,42 @@ public class EvaluationSnapshotLoaderTests
         FakeGrantReader? grants = null,
         TimeProvider? time = null,
         IResourceAttributeResolver? resolver = null,
-        IReadOnlyList<IResourceAttributeResolver>? resolvers = null) =>
+        IReadOnlyList<IResourceAttributeResolver>? resolvers = null,
+        ICourseStatusAttributeReader? courseStatus = null) =>
         EvaluationSnapshotLoader.Create(membership ?? new FakeMembershipReader(),
             resolvers ?? (resolver is null ? [] : [resolver]),
             grants ?? new FakeGrantReader(),
-            time ?? new ManualTimeProvider(Start));
+            time ?? new ManualTimeProvider(Start),
+            courseStatus);
 
     private static EvaluationSnapshotLoader Loader(
         FakeMembershipReader? membership = null,
         FakeGrantReader? grants = null,
         TimeProvider? time = null,
         IResourceAttributeResolver? resolver = null,
-        IReadOnlyList<IResourceAttributeResolver>? resolvers = null) =>
-        CreateLoader(membership, grants, time, resolver, resolvers).RequireValue();
+        IReadOnlyList<IResourceAttributeResolver>? resolvers = null,
+        ICourseStatusAttributeReader? courseStatus = null) =>
+        CreateLoader(membership, grants, time, resolver, resolvers, courseStatus).RequireValue();
 
     private static FakeResourceResolver ResolverReturning(ResourceDescriptor? descriptor, string type = "attempt") =>
         new(type, (_, _) => ValueTask.FromResult(descriptor));
+
+    private sealed class FakeCourseStatusAttributeReader(
+        Func<Guid, CancellationToken, ValueTask<AttributeValue>> handler) : ICourseStatusAttributeReader
+    {
+        private readonly List<Guid> calls = [];
+
+        public IReadOnlyList<Guid> Calls
+        {
+            get { lock (calls) { return calls.ToArray(); } }
+        }
+
+        public ValueTask<AttributeValue> GetStatusAttributeAsync(Guid courseId, CancellationToken cancellationToken)
+        {
+            lock (calls) { calls.Add(courseId); }
+            return handler(courseId, cancellationToken);
+        }
+    }
 
     // ---------- Pozitivni tok ----------
 
@@ -84,6 +104,114 @@ public class EvaluationSnapshotLoaderTests
         Assert.That(snapshot.Grants.Count, Is.EqualTo(1));
         Assert.That(snapshot.Grants[0], Is.EqualTo(grant));
         Assert.That(snapshot.Now, Is.EqualTo(Start));
+    }
+
+    [TestCase("Active")]
+    [TestCase("Archived")]
+    public async Task ACC08_AttemptCreate_UsesAuthoritativeCourseStatus(string status)
+    {
+        var source = new FakeCourseStatusAttributeReader(
+            (_, _) => ValueTask.FromResult(AttributeValue.Of(status)));
+        var descriptor = Descriptor(
+            type: "assignment",
+            id: "assignment-1",
+            attributes: new Dictionary<string, AttributeValue>
+            {
+                [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of("stale")
+            });
+        var resolver = ResolverReturning(descriptor, type: "assignment");
+
+        var snapshot = await Loader(
+                resolver: resolver,
+                courseStatus: source)
+            .LoadSnapshotAsync(
+                Request(
+                    action: AccessActions.AttemptCreate.Id,
+                    resource: new ResourceRef("assignment", "assignment-1")),
+                CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.Resource!.Attributes[ResourceAttributeKeys.CourseStatus].Value, Is.EqualTo(status));
+            Assert.That(source.Calls, Is.EqualTo(new[] { Course }));
+        });
+    }
+
+    [Test]
+    public async Task ACC08_AttemptCreate_MissingCourseStatusRemainsMissing()
+    {
+        var source = new FakeCourseStatusAttributeReader(
+            (_, _) => ValueTask.FromResult(AttributeValue.Missing));
+        var resolver = ResolverReturning(
+            Descriptor(type: "assignment", id: "assignment-1"),
+            type: "assignment");
+
+        var snapshot = await Loader(resolver: resolver, courseStatus: source)
+            .LoadSnapshotAsync(
+                Request(
+                    action: AccessActions.AttemptCreate.Id,
+                    resource: new ResourceRef("assignment", "assignment-1")),
+                CancellationToken.None);
+
+        Assert.That(
+            snapshot.Resource!.Attributes[ResourceAttributeKeys.CourseStatus].IsPresent,
+            Is.False);
+    }
+
+    [Test]
+    public async Task ACC08_AttemptCreate_DescriptorWithoutCourseIdDoesNotQueryCourseState()
+    {
+        var source = new FakeCourseStatusAttributeReader(
+            (_, _) => throw new InvalidOperationException("must not be called"));
+        var resolver = ResolverReturning(
+            Descriptor(type: "assignment", id: "assignment-1") with { CourseId = null },
+            type: "assignment");
+
+        var snapshot = await Loader(resolver: resolver, courseStatus: source)
+            .LoadSnapshotAsync(
+                Request(
+                    action: AccessActions.AttemptCreate.Id,
+                    resource: new ResourceRef("assignment", "assignment-1")),
+                CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.Resource!.Attributes[ResourceAttributeKeys.CourseStatus].IsPresent, Is.False);
+            Assert.That(source.Calls, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task ACC08_AttemptCreate_CourseStateFailureIsDependencyFailure()
+    {
+        var source = new FakeCourseStatusAttributeReader(
+            (_, _) => throw new InvalidOperationException("course state source unavailable"));
+        var resolver = ResolverReturning(
+            Descriptor(type: "assignment", id: "assignment-1"),
+            type: "assignment");
+
+        var result = await Loader(resolver: resolver, courseStatus: source)
+            .LoadAsync(
+                Request(
+                    action: AccessActions.AttemptCreate.Id,
+                    resource: new ResourceRef("assignment", "assignment-1")),
+                CancellationToken.None);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
+    }
+
+    [Test]
+    public async Task ACC08_OtherActions_DoNotQueryCourseState()
+    {
+        var source = new FakeCourseStatusAttributeReader(
+            (_, _) => throw new InvalidOperationException("must not be called"));
+        var loader = Loader(
+            resolver: ResolverReturning(Descriptor()),
+            courseStatus: source);
+
+        await loader.LoadSnapshotAsync(Request(action: AccessActions.AttemptRead.Id), CancellationToken.None);
+
+        Assert.That(source.Calls, Is.Empty);
     }
 
     [Test]

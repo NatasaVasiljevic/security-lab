@@ -19,7 +19,7 @@ Politike ACC-08 odlučuju na osnovu činjenica koje modul Access ne poseduje: ko
 flowchart LR
   subgraph Izvori["Izvori van modula Access"]
     A["Članstvo: ACC-02, ACC-07"]
-    B["Status kursa: Team21"]
+    B["Status kursa: Team21 (povezan)"]
     C["Dodele i rok: Tim 15"]
     D["Laboratorije: Laboratories"]
     E["Pokušaji: ATT, ne postoji"]
@@ -30,7 +30,7 @@ flowchart LR
   end
   S["Development seed, samo uz flag"]
   A -.->|kad stigne| R
-  B -.->|kad stigne| R
+  B -->|za attempt.create| R
   C -.->|kad stigne| R
   D -.->|kad stigne| R
   E -.->|kad stigne| R
@@ -39,7 +39,7 @@ flowchart LR
   G -->|Permit ili Deny| O["Odluka o pristupu"]
 ```
 
-Isprekidane linije su pravi izvori koji još ne postoje; do tada podatke daje seed, i to samo u `Development`.
+Isprekidane linije označavaju izvore koji još nisu dostupni. Status kursa je povezan za `attempt.create`; drugi nedostupni izvori ostaju pokriveni seed-om samo u `Development`.
 
 ## 2. Pravila koja važe za sve izvore
 
@@ -56,17 +56,18 @@ Isprekidane linije su pravi izvori koji još ne postoje; do tada podatke daje se
 | S2 | Delegirane radnje saradnika | `CourseMembership.DelegatedActions` | Tim ACC-07 (`CourseDelegation`, grane `acc07/zadatak-*`) | Implementacija je u izradi i spaja se posle ACC-02. `StoreMembershipReader` vraća samo važeće i neopozvane delegacije po serverskom vremenu, bez keša. U `CourseMembership.DelegatedActions` se pune: `lab.read`, `attempt.read.course`, `attempt.review`, `audit.events.read`; ostale uloge imaju prazan skup. Rok potvrđen 01.12.2026. | Prazan skup: saradnik dobija `Deny` |
 | S3 | Kurs kome resurs pripada | `ResourceDescriptor.CourseId` (`IResourceAttributeResolver`); za kapiju G6 i `IResourceDescriptorResolver` | laboratory: `LabRevision.CourseId` (Laboratories); assignment: `Assignment.CourseId` (Tim 15); attempt: nema modula | Neutralan metod čitanja laboratorije po ID-u nije potvrđen. Dodele nemaju produkcionu implementaciju `IAssignmentRepository`. | Seed |
 | S4 | Vlasnik resursa | `ResourceDescriptor.OwnerId`; za kapiju G6 i `IResourceOwnershipResolver` | attempt: ATT modul (ne postoji). KT1 `AttemptSnapshot.OwnerId` je samo Development simulator. | Nema produkcionog izvora | Seed |
-| S5 | Status kursa | atribut `CourseStatus` | Team21, `CourseStatus` | `ICourseService` je scoped, vezan za trenutnog korisnika i sam proverava dozvolu. Nema neutralnog čitača. | `Missing` → `Deny` (ili seed) |
+| S5 | Status kursa | atribut `CourseStatus` | Tim 21 / ACC-01, `ICourseStateReader` | Neutralni scoped čitač vraća `Active`, `Archived` ili `null`. API adapter ga razrešava unutar scope-a i mapira stanje u Access atribut za `attempt.create`, koristeći `CourseId` iz resursnog deskriptora. Nepostojeći kurs ostaje `Missing`; greška izvora propagira se kao dependency failure i ne daje dozvolu. | `Missing` → `Deny` (ili Development seed) |
 | S6 | Dostupnost dodele i rok | atributi `Availability`, `DueAtUtc`, `AvailableFromUtc`, `AllowStartAfterDeadline` | Tim 15, `Assignment.GetAvailability(now, individualDue)` | Metod postoji u domenu. Tim 15 predlaže uključiv rok (`now <= EffectiveDueAtUtc`); konačna potvrda asistenta i razjasnjenje da li pravilo važi i za predaju su otvoreni. Produkciona implementacija čitača još nije dostupna. | Seed; inače `Missing` → `Deny` |
 | S7 | Broj pokušaja | atributi `MaxAttempts`, `AttemptsUsed` | Tim 15 | `Assignment.MaxAttempts` postoji. `IAttemptStore` iz Assignments nudi samo `TryStartAsync`, bez čitanja broja pokušaja. | Seed |
 | S8 | Status pokušaja | `ResourceDescriptor.Status` | ATT modul (ne postoji); KT1 `AttemptState` je simulator | Nema produkcionog izvora. Podrazumevano samo `InProgress` (odluka P2). | Seed |
 
-Ugovor v2 (`IResourceAttributeResolver`, `ResourceDescriptor`) je isporučen. Imena atributa i vrednosti statusa su u `ResourceAttributeKeys`. Izvori S5–S8 još nemaju pravu implementaciju, pa seed puni atribute probnim vrednostima.
+Ugovor v2 (`IResourceAttributeResolver`, `ResourceDescriptor`) je isporučen. Imena atributa i vrednosti statusa su u `ResourceAttributeKeys`. Produkcioni izvor S5 je povezan za `attempt.create`; izvori dodela, pokušaja i laboratorijskih deskriptora i dalje moraju da obezbede pouzdan `CourseId` i svoje ostale atribute. Dok ti izvori nisu dostupni, Development seed puni probne atribute.
 
 ## 4. Ograničenja koja utiču na dizajn adaptera
 
 1. **Isti objekat, dva interfejsa.** `CourseRoleAccessPolicy` za akcije sa vlasništvom (`attempt.read`, `attempt.submit`, `assignment.read.own`) proverava da objekat registrovan kao `IResourceDescriptorResolver` istovremeno implementira `IResourceOwnershipResolver`. Inače je odgovor `Deny`.
 2. **Singleton i scope.** Host ima `ValidateScopes = true` i `ValidateOnBuild = true`, a registar politika se gradi kao singleton. Adapter ne sme direktno da zavisi od scoped servisa (npr. Team21 `ICourseService`).
+   `Team21CourseStatusAttributeReader` koristi `IServiceScopeFactory` za scoped `ICourseStateReader`.
 3. **Redosled registracije.** `AddAccessControl()` koristi `TryAdd` za čitač članstva i resolver. Registracija mora doći pre njega, kao što to radi `AddMembership(...)` na grani ACC-02.
 4. **Čitač članstva.** Seed ne zamenjuje već registrovan pravi `IMembershipReader` (`TryAdd`), pa pravi čitač može da se koristi uz razvojne seed resurse.
 5. **Bez mešanja izvora resursa.** Ako je pre `AddAccessDevelopmentSources` registrovan bilo koji `IResourceDescriptorResolver`, `IResourceOwnershipResolver` ili `IResourceAttributeResolver`, uključivanje seed-a uz `Access:DevelopmentSources=true` odmah baca grešku. Time se sprečava da G6 i G7 čitaju različite verzije kursa/vlasnika ili da se za isti tip resursa koriste seed i pravi resolver. Kad se uvede pravi izvor resursa, isključi se flag i registrišu se zajedno odgovarajući resolveri.
@@ -78,7 +79,7 @@ Ugovor v2 (`IResourceAttributeResolver`, `ResourceDescriptor`) je isporučen. Im
 |---|---|---|
 | Tim ACC-02 | Završeno: production čitač je spojen i poznato je ponašanje za `Active`, `Left`, `Suspended`, neupisanog korisnika i nedostupnu bazu | `StoreMembershipReader`, `AddMembership(...)` |
 | Tim ACC-07 | Čitač vraća samo trenutno važeće delegacije (`RevokedAt == null && ExpiresAt > now`) kao ID-jeve radnji iz kataloga: `lab.read`, `attempt.read.course`, `attempt.review`, `audit.events.read` | `CourseMembership.DelegatedActions` |
-| Team21 | Neutralan način čitanja statusa kursa bez korisničkog konteksta | `CourseStatus` |
+| Team21 | Isporučeno: neutralni `ICourseStateReader`, implementacija i scoped DI registracija; ACC-08 povezuje stanje sa Access atributom | `ICourseStateReader` → `CourseStatus` |
 | Tim 15 | Produkciona implementacija repozitorijuma dodela, izvor broja iskorišćenih pokušaja, potvrda granice roka (P1) | `IAssignmentRepository`, `Assignment.GetAvailability` |
 | Laboratories | Neutralno čitanje kursa laboratorije po ID-u | `LabRevision.CourseId` |
 | ATT | Izvor vlasnika i statusa pokušaja, odluka o statusima (P2) | — |
