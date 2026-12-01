@@ -69,29 +69,30 @@ public static class AuthoringEndpoints
             return Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId);
         }
 
-        try
+        //invalid content is an expected failure of the request, not an exception
+        var created = LabContent.Create(request.Title, request.Goal, type);
+        if (created is not AuthoringResult<LabContent>.Success { value: var content })
         {
-            var content = LabContent.Create(request.Title, request.Goal, type);
-            var result = await drafts.CreateDraftAsync(actorId, content, cancellationToken);
-
-            //translate the service result into the existing HTTP response
-            return result switch
-            {
-                AuthoringResult<LabDraft>.Success success =>
-                    Results.Json(ToResponse(success.value, correlationId),
-                        statusCode: StatusCodes.Status201Created),
-
-                AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Forbidden } =>
-                    Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
-
-                _ => Error(StatusCodes.Status500InternalServerError, "internal_error", correlationId)
-            };
+            return MapError(CodeOf(created), correlationId);
         }
-        catch (DomainRuleException ex)
+
+        var result = await drafts.CreateDraftAsync(actorId, content, cancellationToken);
+
+        //translate the service result into the existing HTTP response
+        return result switch
         {
-            //temporary: domain and repository still use exceptions
-            return MapError(ex, correlationId);
-        }
+            AuthoringResult<LabDraft>.Success success =>
+                Results.Json(ToResponse(success.value, correlationId),
+                    statusCode: StatusCodes.Status201Created),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Forbidden } =>
+                Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Conflict } =>
+                Error(StatusCodes.Status409Conflict, "conflict", correlationId),
+
+            _ => Error(StatusCodes.Status500InternalServerError, "internal_error", correlationId)
+        };
     }
 
     public static async Task<IResult> GetDraftAsync(Guid draftId, HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
@@ -138,37 +139,34 @@ public static class AuthoringEndpoints
             return Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId);
         }
 
-        try
+        var created = LabContent.Create(request.Title, request.Goal, type);
+        if (created is not AuthoringResult<LabContent>.Success { value: var content })
         {
-            var content = LabContent.Create(request.Title, request.Goal, type);
-            var result = await drafts.EditDraftAsync(
-                actorId, draftId, request.ExpectedVersion, content, cancellationToken);
-
-            return result switch
-            {
-                AuthoringResult<LabDraft>.Success success =>
-                    Results.Ok(ToResponse(success.value, correlationId)),
-
-                AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Forbidden } =>
-                    Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
-
-                AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.NotFound } =>
-                    Error(StatusCodes.Status404NotFound, "draft_not_found", correlationId),
-
-                AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Conflict } =>
-                    Error(StatusCodes.Status409Conflict, "conflict", correlationId),
-
-                AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.DraftNotEditable } =>
-                    Error(StatusCodes.Status409Conflict, "draft_not_editable", correlationId),
-
-                _ => Error(StatusCodes.Status500InternalServerError, "internal_error", correlationId)
-            };
+            return MapError(CodeOf(created), correlationId);
         }
-        catch (DomainRuleException ex)
+
+        var result = await drafts.EditDraftAsync(
+            actorId, draftId, request.ExpectedVersion, content, cancellationToken);
+
+        return result switch
         {
-            //temporary: LabContent.Create still reports validation through exceptions
-            return MapError(ex, correlationId);
-        }
+            AuthoringResult<LabDraft>.Success success =>
+                Results.Ok(ToResponse(success.value, correlationId)),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Forbidden } =>
+                Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.NotFound } =>
+                Error(StatusCodes.Status404NotFound, "draft_not_found", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Conflict } =>
+                Error(StatusCodes.Status409Conflict, "conflict", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.DraftNotEditable } =>
+                Error(StatusCodes.Status409Conflict, "draft_not_editable", correlationId),
+
+            _ => Error(StatusCodes.Status500InternalServerError, "internal_error", correlationId)
+        };
     }
 
     public static async Task<IResult> ListDraftAsync(HttpContext context, [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver, AuthoringAccessDecision accessDecision, [FromServices] DraftService drafts, CancellationToken cancellationToken)
@@ -210,17 +208,16 @@ public static class AuthoringEndpoints
             context, subjectResolver, accessDecision, AuthoringActions.TemplateList, null, correlationId, cancellationToken);
         if (denied is not null) return denied;
 
-        try
+        var result = await catalog.ListAsync(actorId, cancellationToken);
+        return result switch
         {
-            var templates = await catalog.ListAsync(actorId, cancellationToken);
-            return Results.Ok(new TemplateListResponse(
-                templates.Select(ToResponse).ToList(),
-                correlationId));
-        }
-        catch (DomainRuleException ex)
-        {
-            return MapError(ex, correlationId);
-        }
+            AuthoringResult<IReadOnlyList<LabTemplate>>.Success success =>
+                Results.Ok(new TemplateListResponse(
+                    success.value.Select(ToResponse).ToList(),
+                    correlationId)),
+
+            _ => MapError(CodeOf(result), correlationId)
+        };
     }
 
     public static async Task<IResult> CopyTemplateAsync(
@@ -244,15 +241,14 @@ public static class AuthoringEndpoints
             cancellationToken);
         if (denied is not null) return denied;
 
-        try
+        var result = await drafts.CreateDraftFromTemplateAsync(actorId, templateId, cancellationToken);
+        return result switch
         {
-            var draft = await drafts.CreateDraftFromTemplateAsync(actorId, templateId, cancellationToken);
-            return Results.Json(ToResponse(draft, correlationId), statusCode: StatusCodes.Status201Created);
-        }
-        catch (DomainRuleException ex)
-        {
-            return MapError(ex, correlationId);
-        }
+            AuthoringResult<LabDraft>.Success success =>
+                Results.Json(ToResponse(success.value, correlationId), statusCode: StatusCodes.Status201Created),
+
+            _ => MapError(CodeOf(result), correlationId)
+        };
     }
 
     private static async Task<(IResult? Denied, Guid ActorId)> AuthorizeAsync(
@@ -285,7 +281,11 @@ public static class AuthoringEndpoints
         return (null, actorId);
     }
 
-    private static IResult MapError(DomainRuleException ex, string correlationId) => ex.Code switch
+    //the error code of a failed result (empty for a success, which callers have already handled)
+    private static string CodeOf<T>(AuthoringResult<T> result) =>
+        result is AuthoringResult<T>.Failure failure ? failure.code : string.Empty;
+
+    private static IResult MapError(string code, string correlationId) => code switch
     {
         AuthoringErrorCodes.Forbidden => Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
         AuthoringErrorCodes.NotFound => Error(StatusCodes.Status404NotFound, "template_not_found", correlationId),

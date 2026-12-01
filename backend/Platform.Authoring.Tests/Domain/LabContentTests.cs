@@ -1,16 +1,15 @@
 using Platform.Authoring.Domain;
+using Platform.Authoring.Tests.Support;
 
 namespace Platform.Authoring.Tests.Domain;
 
 [TestFixture]
 public class LabContentTests
 {
-    private static string CodeOf(TestDelegate act) => Assert.Throws<DomainRuleException>(act)!.Code;
-
     [Test]
     public void Create_trims_title_and_goal()
     {
-        var content = LabContent.Create("  Access control  ", "  Decide.  ", LabType.AccessControl);
+        var content = LabContent.Create("  Access control  ", "  Decide.  ", LabType.AccessControl).Value();
 
         Assert.That(content.Title, Is.EqualTo("Access control"));
         Assert.That(content.Goal, Is.EqualTo("Decide."));
@@ -20,8 +19,8 @@ public class LabContentTests
     [Test]
     public void Contents_with_the_same_values_are_equal()
     {
-        var a = LabContent.Create("Lab", "Goal", LabType.LogAnalysis);
-        var b = LabContent.Create(" Lab ", "Goal", LabType.LogAnalysis);
+        var a = LabContent.Create("Lab", "Goal", LabType.LogAnalysis).Value();
+        var b = LabContent.Create(" Lab ", "Goal", LabType.LogAnalysis).Value();
 
         Assert.That(a, Is.EqualTo(b));
     }
@@ -34,17 +33,17 @@ public class LabContentTests
     [TestCase("nul\0char")]
     public void Title_must_be_present_and_free_of_control_characters(string? title)
     {
-        Assert.That(CodeOf(() => LabContent.Create(title, "goal", LabType.AccessControl)),
+        Assert.That(LabContent.Create(title, "goal", LabType.AccessControl).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidTitle));
     }
 
     [Test]
     public void Title_length_limit_is_inclusive()
     {
-        var ok = LabContent.Create(new string('a', LabContent.MaxTitleLength), "", LabType.AccessControl);
+        var ok = LabContent.Create(new string('a', LabContent.MaxTitleLength), "", LabType.AccessControl).Value();
         Assert.That(ok.Title.Length, Is.EqualTo(LabContent.MaxTitleLength));
 
-        Assert.That(CodeOf(() => LabContent.Create(new string('a', LabContent.MaxTitleLength + 1), "", LabType.AccessControl)),
+        Assert.That(LabContent.Create(new string('a', LabContent.MaxTitleLength + 1), "", LabType.AccessControl).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidTitle));
     }
 
@@ -53,7 +52,7 @@ public class LabContentTests
     [TestCase("   ")]
     public void A_draft_may_have_an_empty_goal(string? goal)
     {
-        var content = LabContent.Create("Lab", goal, LabType.AccessControl);
+        var content = LabContent.Create("Lab", goal, LabType.AccessControl).Value();
 
         Assert.That(content.Goal, Is.EqualTo(""));
     }
@@ -61,20 +60,20 @@ public class LabContentTests
     [Test]
     public void Goal_may_contain_line_breaks_but_not_other_control_characters()
     {
-        var ok = LabContent.Create("Lab", "line one\r\nline two\tindented", LabType.AccessControl);
+        var ok = LabContent.Create("Lab", "line one\r\nline two\tindented", LabType.AccessControl).Value();
         Assert.That(ok.Goal, Is.EqualTo("line one\r\nline two\tindented"));
 
-        Assert.That(CodeOf(() => LabContent.Create("Lab", "bad\0goal", LabType.AccessControl)),
+        Assert.That(LabContent.Create("Lab", "bad\0goal", LabType.AccessControl).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidGoal));
     }
 
     [Test]
     public void Goal_length_limit_is_inclusive()
     {
-        var ok = LabContent.Create("Lab", new string('g', LabContent.MaxGoalLength), LabType.AccessControl);
+        var ok = LabContent.Create("Lab", new string('g', LabContent.MaxGoalLength), LabType.AccessControl).Value();
         Assert.That(ok.Goal.Length, Is.EqualTo(LabContent.MaxGoalLength));
 
-        Assert.That(CodeOf(() => LabContent.Create("Lab", new string('g', LabContent.MaxGoalLength + 1), LabType.AccessControl)),
+        Assert.That(LabContent.Create("Lab", new string('g', LabContent.MaxGoalLength + 1), LabType.AccessControl).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidGoal));
     }
 
@@ -83,8 +82,14 @@ public class LabContentTests
     [TestCase(-1)]
     public void Undefined_lab_type_is_rejected(int raw)
     {
-        Assert.That(CodeOf(() => LabContent.Create("Lab", "goal", (LabType)raw)),
+        Assert.That(LabContent.Create("Lab", "goal", (LabType)raw).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidLabType));
+    }
+
+    [Test]
+    public void Invalid_content_is_reported_as_a_result_and_never_thrown()
+    {
+        Assert.DoesNotThrow(() => LabContent.Create(null, null, (LabType)99));
     }
 
     [Test]

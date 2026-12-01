@@ -5,12 +5,13 @@ namespace Platform.Authoring.Application;
 /// <summary>Lists the templates an author can start from (AUT-06). Read-only: nothing here can change a template.</summary>
 public sealed class TemplateCatalogService(ITemplateRepository templates, IAuthoringAccess access)
 {
-    /// <exception cref="DomainRuleException">FORBIDDEN.</exception>
-    public async Task<IReadOnlyList<LabTemplate>> ListAsync(Guid actorId, CancellationToken ct = default)
+    /// <returns>The templates, or a failure with FORBIDDEN.</returns>
+    public async Task<AuthoringResult<IReadOnlyList<LabTemplate>>> ListAsync(Guid actorId, CancellationToken ct = default)
     {
         if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.ListTemplates, null))
-            throw new DomainRuleException(AuthoringErrorCodes.Forbidden);
+            return new AuthoringResult<IReadOnlyList<LabTemplate>>.Failure(AuthoringErrorCodes.Forbidden);
 
-        return await templates.ListAsync(ct);
+        var items = await templates.ListAsync(ct);
+        return new AuthoringResult<IReadOnlyList<LabTemplate>>.Success(items);
     }
 }

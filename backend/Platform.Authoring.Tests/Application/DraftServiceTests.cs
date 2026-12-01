@@ -2,6 +2,7 @@ using Platform.Authoring.Application;
 using Platform.Authoring.Domain;
 using Platform.Authoring.Infrastructure;
 using Platform.Authoring.Tests.Fakes;
+using Platform.Authoring.Tests.Support;
 
 namespace Platform.Authoring.Tests.Application;
 
@@ -27,9 +28,8 @@ public class DraftServiceTests
             new FakeAuthoringAccess(_drafts, _author, _otherAuthor));
     }
 
-    private static LabContent Content(string title = "Lab one") => LabContent.Create(title, "Goal", LabType.AccessControl);
+    private static LabContent Content(string title = "Lab one") => LabContent.Create(title, "Goal", LabType.AccessControl).Value();
 
-    private static string CodeOf(AsyncTestDelegate act) => Assert.ThrowsAsync<DomainRuleException>(act)!.Code;
     //verify success before accessing its value
     private static T Succeeded<T>(AuthoringResult<T> result)
     {
@@ -43,9 +43,8 @@ public class DraftServiceTests
     {
         var draft = Succeeded(await _service.CreateDraftAsync(_author, Content()));
 
-        var stored = await _drafts.GetAsync(draft.Id);
-        Assert.That(stored, Is.Not.Null);
-        Assert.That(stored!.OwnerId, Is.EqualTo(_author));
+        var stored = (await _drafts.GetAsync(draft.Id)).Value();
+        Assert.That(stored.OwnerId, Is.EqualTo(_author));
         Assert.That(stored.Content.Title, Is.EqualTo("Lab one"));
     }
 
@@ -175,9 +174,9 @@ public class DraftServiceTests
     {
         var inReview = LabDraft.Rehydrate(
             Guid.NewGuid(), _author, null, DraftStatus.InReview,
-            Content(), version: 2, labId: Guid.NewGuid());
+            Content(), version: 2, labId: Guid.NewGuid()).Value();
 
-        await _drafts.AddAsync(inReview);
+        (await _drafts.AddAsync(inReview)).AssertSuccess();
 
         var result = await _service.EditDraftAsync(
             _author, inReview.Id, 2, Content("Late change"));
@@ -206,7 +205,7 @@ public class DraftServiceTests
     {
         var template = BuiltInTemplates.All.First(t => t.Id == BuiltInTemplates.AccessControlId);
 
-        var draft = await _service.CreateDraftFromTemplateAsync(_author, template.Id);
+        var draft = (await _service.CreateDraftFromTemplateAsync(_author, template.Id)).Value();
 
         Assert.That(draft.Id, Is.Not.EqualTo(template.Id));
         Assert.That(draft.OwnerId, Is.EqualTo(_author));
@@ -220,7 +219,7 @@ public class DraftServiceTests
     {
         var repo = new BuiltInTemplateRepository();
         var before = await repo.GetAsync(BuiltInTemplates.LogAnalysisId);
-        var draft = await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.LogAnalysisId);
+        var draft = (await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.LogAnalysisId)).Value();
 
         await _service.EditDraftAsync(_author, draft.Id, 1, Content("Completely my own lab"));
 
@@ -232,25 +231,25 @@ public class DraftServiceTests
     [Test]
     public async Task Each_copy_of_a_template_is_a_separate_draft()
     {
-        var first = await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.SecureConfigurationId);
-        var second = await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.SecureConfigurationId);
+        var first = (await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.SecureConfigurationId)).Value();
+        var second = (await _service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.SecureConfigurationId)).Value();
 
         Assert.That(first.Id, Is.Not.EqualTo(second.Id));
         Assert.That(_drafts.Count, Is.EqualTo(2));
     }
 
     [Test]
-    public void Unknown_template_is_not_found()
+    public async Task Unknown_template_is_not_found()
     {
-        Assert.That(CodeOf(() => _service.CreateDraftFromTemplateAsync(_author, Guid.NewGuid())),
+        Assert.That((await _service.CreateDraftFromTemplateAsync(_author, Guid.NewGuid())).Code(),
             Is.EqualTo(AuthoringErrorCodes.NotFound));
         Assert.That(_drafts.Count, Is.EqualTo(0));
     }
 
     [Test]
-    public void Actor_without_authoring_rights_cannot_copy_a_template_and_nothing_is_stored()
+    public async Task Actor_without_authoring_rights_cannot_copy_a_template_and_nothing_is_stored()
     {
-        Assert.That(CodeOf(() => _service.CreateDraftFromTemplateAsync(_student, BuiltInTemplates.AccessControlId)),
+        Assert.That((await _service.CreateDraftFromTemplateAsync(_student, BuiltInTemplates.AccessControlId)).Code(),
             Is.EqualTo(AuthoringErrorCodes.Forbidden));
         Assert.That(_drafts.Count, Is.EqualTo(0));
     }

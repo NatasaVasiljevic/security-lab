@@ -8,6 +8,7 @@ using Platform.Authoring.Application;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Authoring.Tests.Fakes;
+using Platform.Authoring.Tests.Support;
 
 using Microsoft.Extensions.Configuration;
 
@@ -71,7 +72,7 @@ public sealed class AuthoringHttpRequests
 
         var draft = body.RootElement;
         var draftId = draft.GetProperty("id").GetGuid();
-        var storedDraft = await repository.GetAsync(draftId);
+        var storedDraft = (await repository.GetAsync(draftId)).Value();
 
         Assert.That(storedDraft, Is.Not.Null);
 
@@ -151,8 +152,8 @@ public sealed class AuthoringHttpRequests
         //in one case the draft belongs to another author, in the other the requested ID doesn't exist
         if(draftExists)
         {
-            var content = LabContent.Create("Private draft", "Private goal", LabType.AccessControl);
-            await repository.AddAsync(LabDraft.Create(draftId, otherAuthorId, content));
+            var content = LabContent.Create("Private draft", "Private goal", LabType.AccessControl).Value();
+            await repository.AddAsync(LabDraft.Create(draftId, otherAuthorId, content).Value());
         }
 
         using var baseFactory = new AuthoringHostFactory();
@@ -200,13 +201,13 @@ public sealed class AuthoringHttpRequests
         var expectedIds = new List<Guid>();
 
         //a foreign draft must never appear in the author's list
-        await repository.AddAsync(LabDraft.Create(Guid.NewGuid(), otherAuthorId, LabContent.Create("Foreign draft", "", LabType.AccessControl)));
+        await repository.AddAsync(LabDraft.Create(Guid.NewGuid(), otherAuthorId, LabContent.Create("Foreign draft", "", LabType.AccessControl).Value()).Value());
 
         for(var index = 0; index < ownDraftCount; index++)
         {
             var draftId = Guid.NewGuid();
             expectedIds.Add(draftId);
-            await repository.AddAsync(LabDraft.Create(draftId, authorId, LabContent.Create($"My draft {index + 1}", "Practice access control", LabType.AccessControl)));
+            await repository.AddAsync(LabDraft.Create(draftId, authorId, LabContent.Create($"My draft {index + 1}", "Practice access control", LabType.AccessControl).Value()).Value());
         }
 
         using var baseFactory = new AuthoringHostFactory();
@@ -409,7 +410,7 @@ public sealed class AuthoringHttpRequests
 
         //check the same repository that DraftService writes to
         var repository = factory.Services.GetRequiredService<IDraftRepository>();
-        var storedDraft = await repository.GetAsync(draftId);
+        var storedDraft = (await repository.GetAsync(draftId)).Value();
 
         Assert.Multiple(() =>
         {
@@ -574,7 +575,7 @@ public sealed class AuthoringHttpRequests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var draftId = body.RootElement.GetProperty("id").GetGuid();
         var repository = factory.Services.GetRequiredService<IDraftRepository>();
-        var storedDraft = await repository.GetAsync(draftId);
+        var storedDraft = (await repository.GetAsync(draftId)).Value();
         Assert.That(body.RootElement.GetProperty("ownerId").GetGuid(), Is.EqualTo(assistantId));
         Assert.That(storedDraft, Is.Not.Null);
         Assert.That(storedDraft!.OwnerId, Is.EqualTo(assistantId));
@@ -590,10 +591,10 @@ public sealed class AuthoringHttpRequests
         var templateId = Guid.NewGuid();
         var repository = new InMemoryDraftRepository();
 
-        var draft = LabDraft.Create(draftId, authorId, LabContent.Create("Initial title", "", LabType.AccessControl), sourceTemplateId: templateId);
+        var draft = LabDraft.Create(draftId, authorId, LabContent.Create("Initial title", "", LabType.AccessControl).Value(), sourceTemplateId: templateId).Value();
 
         //prepare a draft whose current saved version is 2
-        draft.Edit(LabContent.Create("Current saved title", "", LabType.AccessControl), expectedVersion: 1);
+        draft.Edit(LabContent.Create("Current saved title", "", LabType.AccessControl).Value(), expectedVersion: 1).Value();
         await repository.AddAsync(draft);
 
         using var baseFactory = new AuthoringHostFactory();
@@ -621,7 +622,7 @@ public sealed class AuthoringHttpRequests
         using var response = await client.PutAsJsonAsync($"/api/authoring/drafts/{draftId}", new{title = "Updated title", goal = "Updated goal", type = "LogAnalysis", expectedVersion});
         Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
 
-        var stored = await repository.GetAsync(draftId);
+        var stored = (await repository.GetAsync(draftId)).Value();
         Assert.That(stored, Is.Not.Null);
 
         //successful updates advance the version; reject updated preserve content
@@ -658,12 +659,12 @@ public sealed class AuthoringHttpRequests
         var draftId = Guid.NewGuid();
         var repository = new InMemoryDraftRepository();
 
-        var originalContent = LabContent.Create("Saved title", "Saved goal", LabType.AccessControl);
+        var originalContent = LabContent.Create("Saved title", "Saved goal", LabType.AccessControl).Value();
 
         if(draftExists)
         {
             //rehydrate allows the test to prepare a draft already in preview
-            var draft = LabDraft.Rehydrate(draftId, ownerId, null, status, originalContent, 1, Guid.NewGuid());
+            var draft = LabDraft.Rehydrate(draftId, ownerId, null, status, originalContent, 1, Guid.NewGuid()).Value();
             await repository.AddAsync(draft);
         }
 
@@ -702,7 +703,7 @@ public sealed class AuthoringHttpRequests
         //a rejected update preserves all previously saved data
         if(draftExists)
         {
-            var stored = await repository.GetAsync(draftId);
+            var stored = (await repository.GetAsync(draftId)).Value();
             Assert.That(stored, Is.Not.Null);
             Assert.That(stored!.Content, Is.EqualTo(originalContent));
             Assert.That(stored.OwnerId, Is.EqualTo(ownerId));
@@ -718,9 +719,9 @@ public sealed class AuthoringHttpRequests
     {
         var authorId = Guid.NewGuid();
         var repository = new InMemoryDraftRepository();
-        var originalContent = LabContent.Create("Original draft", "Original goal", LabType.AccessControl);
+        var originalContent = LabContent.Create("Original draft", "Original goal", LabType.AccessControl).Value();
 
-        var original = LabDraft.Create(Guid.NewGuid(), authorId, originalContent);
+        var original = LabDraft.Create(Guid.NewGuid(), authorId, originalContent).Value();
         await repository.AddAsync(original);
 
         using var baseFactory = new AuthoringHostFactory();
@@ -751,7 +752,7 @@ public sealed class AuthoringHttpRequests
 
         Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
         //a rejected request must preserve content, ownership and identifiers
-        var stored = await repository.GetAsync(original.Id);
+        var stored = (await repository.GetAsync(original.Id)).Value();
         Assert.That(stored, Is.Not.Null);
         Assert.That(repository.Count, Is.EqualTo(1));
         Assert.That(stored!.Content, Is.EqualTo(originalContent));
