@@ -3,10 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Credentials;
 using System.Globalization;
 using System.Text;
 

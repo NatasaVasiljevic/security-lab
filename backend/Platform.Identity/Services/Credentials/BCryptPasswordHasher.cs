@@ -1,7 +1,7 @@
 using BCrypt.Net;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Credentials;
 
 public sealed class BCryptPasswordHasher : IPasswordHasher
 {

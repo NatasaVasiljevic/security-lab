@@ -1,10 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Platform.Identity.Entities;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Persistence;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Persistence.Credentials;
 
 internal sealed class EfCredentialStore(PlatformIdentityDbContext db) : ICredentialStore
 {

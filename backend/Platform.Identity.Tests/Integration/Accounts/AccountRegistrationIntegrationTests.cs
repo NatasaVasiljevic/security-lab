@@ -2,7 +2,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Accounts;
 using Platform.Identity.Enums.Federation;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Models.Accounts;
