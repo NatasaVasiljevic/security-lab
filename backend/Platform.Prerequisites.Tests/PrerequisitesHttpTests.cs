@@ -1,13 +1,17 @@
-﻿
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NUnit.Framework;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
+using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.Prerequisites.Contracts;
+using Platform.Prerequisites.Infrastructure;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -25,6 +29,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -36,7 +50,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
@@ -66,6 +82,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -77,10 +103,12 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var authors = factory.Services
+        var authors = scope.ServiceProvider
              .GetRequiredService<Platform.Authoring.Application.IAuthorDirectory>();
 
         Assert.That(authors.IsAuthor(authorA), Is.True,
@@ -113,6 +141,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -124,7 +162,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
@@ -151,6 +191,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -162,7 +212,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
@@ -190,6 +242,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -202,7 +264,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
@@ -232,6 +296,16 @@ public class PrerequisitesHttpTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
+
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -243,7 +317,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
@@ -281,6 +357,16 @@ public class PrerequisitesHttpTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
+
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -292,7 +378,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
@@ -338,6 +426,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
+                // Repository-registration behavior has separate tests.
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
@@ -349,7 +447,9 @@ public class PrerequisitesHttpTests
                 });
             });
 
-        var laboratories = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = new Laboratory(
