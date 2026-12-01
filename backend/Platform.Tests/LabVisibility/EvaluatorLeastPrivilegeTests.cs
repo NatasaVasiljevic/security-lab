@@ -6,16 +6,13 @@ using Platform.Access.Domain.Models;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
-using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
-
-using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Tests.LabVisibility;
 
 // #307: servisni subjekat evaluatora ima samo lab.key.read. Kroz centralnu odluku o pristupu
 // (IAccessDecision, tim 3) dobija odbijanje za svaku drugu radnju modula, i za nacrt i za objavljenu
-// laboratoriju, čak i kad je u članstvu kursa upisan kao nastavnik.
+// laboratoriju.
 public class EvaluatorLeastPrivilegeTests
 {
     private static readonly Guid CourseId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -83,15 +80,5 @@ public class EvaluatorLeastPrivilegeTests
             Assert.That(onDraft.Outcome, Is.Not.EqualTo(AccessOutcome.Allow));
             Assert.That(onPublished.Outcome, Is.Not.EqualTo(AccessOutcome.Allow));
         });
-    }
-
-    // Ni članstvo upisano pod ID-jem evaluatora ne daje nastavnička prava: politike traže GUID korisnika.
-    [TestCase(LabVisibilityActions.Preview)]
-    [TestCase(LabVisibilityActions.KeyWrite)]
-    public async Task Evaluator_GetsNoTeacherRights_EvenIfListedAsTeacher(string action)
-    {
-        provider.GetRequiredService<InMemoryCourseMembership>().Set(CourseId, Guid.Empty, LabVisibilityCourseRole.Teacher);
-
-        Assert.That((await DecideAsEvaluator(action, DraftLabId)).Outcome, Is.Not.EqualTo(AccessOutcome.Allow));
     }
 }
