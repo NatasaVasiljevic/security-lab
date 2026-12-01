@@ -231,9 +231,17 @@ Responses:
 At the course service boundary, both missing and forbidden courses return the same
 `Course not found.` message to avoid revealing resource existence.
 
-### Development course authorization
+### ACC-01 teacher demonstration (M1-07)
 
-The parent ACC-01 service authorization remains in place. After validated session identity and an Active account pass Access, Development permits viewing courses for a non-empty user ID and permits creating/archiving only for the configured demo manager ID `00000000-0000-0000-0000-000000000001`. This ID is not a login credential; sending it in a header does not authenticate a caller. Outside Development, course permissions retain the parent's deny-all fallback until real permission integration is approved.
+ACC-01 uses the same authorization rules in all environments. An active Identity administrator can create a course. An active course membership permits reading and listing, and only an active `Teacher` membership on that course permits archiving. `CreatedBy` records the creator for audit and grants no permission.
+
+Use a disposable local Development database. Point `ConnectionStrings__Team21`, `ConnectionStrings__Identity` and `ConnectionStrings__Membership` at the isolated database, set the local `Seed__DevelopmentPassword`, and apply the Courses and Groups migrations before starting the host. See [Development accounts](../DEVELOPMENT.md#development-accounts-us-09).
+
+1. Start the Development API with `Team21__SeedTeacherDemo=true` in the process environment. The flag is off by default. After the existing Development seeds run, it records one explicit Teacher membership for `teacher@example.com` (`44444444-4444-4444-4444-444444444444`) on active `OIB-2026` (`21000000-0000-0000-0000-000000000001`) through the ACC-02 store and its transactional audit. Existing membership records are preserved, including revoked or suspended memberships.
+2. Sign in with the real Development account. The teacher can get and list `OIB-2026` and archive it using the session's CSRF token. The same teacher receives `404` for a different course without membership. The seeded administrator can create a course but receives `404` when reading or archiving it until granted an appropriate membership.
+3. Archiving is a persisted change. Use a fresh disposable database for a fresh scenario.
+
+ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture data for this Development demonstration. Production assignment and changes to existing course roles still depend on ACC-03.
 
 ## Adding a table
 

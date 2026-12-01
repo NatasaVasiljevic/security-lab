@@ -82,6 +82,12 @@ if (builder.Environment.IsDevelopment())
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
 
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Team21:SeedTeacherDemo"))
+{
+    // Run after the Team 21 demo course seed registered by AddTeam21Acc().
+    builder.Services.AddHostedService<Team21DevelopmentTeacherSeed>();
+}
+
 var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
 builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
