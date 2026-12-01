@@ -5,6 +5,7 @@ namespace Platform.Authoring.Application;
 /// <summary>
 /// Use cases for AUT-01 (create and edit drafts) and AUT-06 (create a draft from a template).
 /// Every use case authorises first, on the server, before touching any data.
+/// Expected failures are returned as <see cref="AuthoringResult{T}"/>; nothing here throws for them.
 /// </summary>
 public sealed class DraftService(
     IDraftRepository drafts,
@@ -15,7 +16,7 @@ public sealed class DraftService(
     private readonly Func<Guid> _newId = newId ?? (() => Guid.NewGuid());
 
     public async Task<AuthoringResult<LabDraft>> CreateDraftAsync(
-    Guid actorId, LabContent content, CancellationToken ct = default)
+        Guid actorId, LabContent content, CancellationToken ct = default)
     {
         if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.CreateDraft, null))
         {
@@ -23,29 +24,28 @@ public sealed class DraftService(
         }
 
         //the server assigns the draft identity and authenticated owner
-        var draft = LabDraft.Create(_newId(), actorId, content);
-        await drafts.AddAsync(draft, ct);
-
-        return new AuthoringResult<LabDraft>.Success(draft);
+        var created = LabDraft.Create(_newId(), actorId, content);
+        return await StoreNewAsync(created, ct);
     }
 
     //returns an expected failure instead of throwing for denied/missing drafts
     public async Task<AuthoringResult<LabDraft>> GetDraftAsync(Guid actorId, Guid draftId, CancellationToken ct = default)
     {
-        if(actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.ReadDraft, draftId))
+        if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.ReadDraft, draftId))
         {
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.Forbidden);
         }
 
-        var draft = await drafts.GetAsync(draftId, ct);
+        var found = await drafts.GetAsync(draftId, ct);
+        if (found is not AuthoringResult<LabDraft>.Success { value: var draft }) return found;
 
         //foreign and missing drafts produce the same result
-        if(draft is null || draft.OwnerId != actorId)
+        if (draft.OwnerId != actorId)
         {
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.NotFound);
         }
 
-        return new AuthoringResult<LabDraft>.Success(draft);
+        return found;
     }
 
     //returns drafts belonging to the authenticated author
@@ -57,17 +57,15 @@ public sealed class DraftService(
         }
 
         //the owner filter comes from the authenticated caller
-        var items = await drafts.ListByOwnerAsync(actorId, ct);
-        return new AuthoringResult<IReadOnlyList<LabDraft>>.Success(items);
+        return await drafts.ListByOwnerAsync(actorId, ct);
     }
-
 
     /// <summary>
     /// Edits a draft. <paramref name="expectedVersion"/> is the version the caller last saw.
     /// A draft the actor may not edit gives FORBIDDEN whether or not it exists.
+    /// Fails with FORBIDDEN, NOT_FOUND, CONFLICT or DRAFT_NOT_EDITABLE.
     /// </summary>
-    /// <exception cref="DomainRuleException">FORBIDDEN, NOT_FOUND, CONFLICT or DRAFT_NOT_EDITABLE.</exception>
-        public async Task<AuthoringResult<LabDraft>> EditDraftAsync(
+    public async Task<AuthoringResult<LabDraft>> EditDraftAsync(
         Guid actorId, Guid draftId, int expectedVersion, LabContent content, CancellationToken ct = default)
     {
         if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.EditDraft, draftId))
@@ -75,46 +73,63 @@ public sealed class DraftService(
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.Forbidden);
         }
 
-        var draft = await drafts.GetAsync(draftId, ct);
+        var found = await drafts.GetAsync(draftId, ct);
+        if (found is not AuthoringResult<LabDraft>.Success { value: var draft }) return found;
 
-        if (draft is null || draft.OwnerId != actorId)
+        if (draft.OwnerId != actorId)
         {
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.NotFound);
         }
 
-        try
-        {
-            var previousVersion = draft.Version;
+        var previousVersion = draft.Version;
 
-            if (draft.Edit(content, expectedVersion))
+        var edited = draft.Edit(content, expectedVersion);
+        if (edited is AuthoringResult<bool>.Failure editFailure)
+        {
+            return new AuthoringResult<LabDraft>.Failure(editFailure.code);
+        }
+
+        if (edited is AuthoringResult<bool>.Success { value: true })
+        {
+            var saved = await drafts.SaveAsync(draft, previousVersion, ct);
+            if (saved is AuthoringResult.Failure saveFailure)
             {
-                await drafts.SaveAsync(draft, previousVersion, ct);
+                return new AuthoringResult<LabDraft>.Failure(saveFailure.code);
             }
-
-            return new AuthoringResult<LabDraft>.Success(draft);
         }
-        catch (DomainRuleException ex)
+
+        return found;
+    }
+
+    /// <summary>Creates an independent draft from a template. The template is never modified. Fails with FORBIDDEN or NOT_FOUND.</summary>
+    public async Task<AuthoringResult<LabDraft>> CreateDraftFromTemplateAsync(Guid actorId, Guid templateId, CancellationToken ct = default)
+    {
+        if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.CreateDraftFromTemplate, templateId))
         {
-            //temporary bridge until the domain and repository return results
-            return new AuthoringResult<LabDraft>.Failure(ex.Code);
+            return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.Forbidden);
         }
+
+        var template = await templates.GetAsync(templateId, ct);
+        if (template is null)
+        {
+            return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.NotFound);
+        }
+
+        var created = template.CreateDraft(_newId(), actorId);
+        return await StoreNewAsync(created, ct);
     }
 
-    /// <summary>Creates an independent draft from a template. The template is never modified.</summary>
-    /// <exception cref="DomainRuleException">FORBIDDEN or NOT_FOUND.</exception>
-    public async Task<LabDraft> CreateDraftFromTemplateAsync(Guid actorId, Guid templateId, CancellationToken ct = default)
+    //stores a freshly created draft; a failed creation or a failed store is returned as it is
+    private async Task<AuthoringResult<LabDraft>> StoreNewAsync(AuthoringResult<LabDraft> created, CancellationToken ct)
     {
-        Authorize(actorId, AuthoringAction.CreateDraftFromTemplate, templateId);
+        if (created is not AuthoringResult<LabDraft>.Success { value: var draft }) return created;
 
-        var template = await templates.GetAsync(templateId, ct) ?? throw new DomainRuleException(AuthoringErrorCodes.NotFound);
-        var draft = template.CreateDraft(_newId(), actorId);
-        await drafts.AddAsync(draft, ct);
-        return draft;
-    }
+        var stored = await drafts.AddAsync(draft, ct);
+        if (stored is AuthoringResult.Failure storeFailure)
+        {
+            return new AuthoringResult<LabDraft>.Failure(storeFailure.code);
+        }
 
-    private void Authorize(Guid actorId, AuthoringAction action, Guid? resourceId)
-    {
-        if (actorId == Guid.Empty || !access.IsAllowed(actorId, action, resourceId))
-            throw new DomainRuleException(AuthoringErrorCodes.Forbidden);
+        return created;
     }
 }

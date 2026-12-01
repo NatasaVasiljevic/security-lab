@@ -5,6 +5,7 @@ using Platform.Authoring.Composition;
 using Platform.Authoring.Domain;
 using Platform.Authoring.Infrastructure;
 using Platform.Authoring.Infrastructure.Persistence;
+using Platform.Authoring.Tests.Support;
 
 namespace Platform.Authoring.Tests.Persistence;
 
@@ -40,27 +41,31 @@ public sealed class PostgresDraftRepositoryTests
         .Options);
 
     private static LabContent Content(string title = "Lab one", string goal = "Goal") =>
-        LabContent.Create(title, goal, LabType.AccessControl);
+        LabContent.Create(title, goal, LabType.AccessControl).Value();
 
     private async Task<LabDraft> AddNewDraftAsync(LabContent? content = null, Guid? source = null)
     {
-        var draft = LabDraft.Create(Guid.NewGuid(), _owner, content ?? Content(), source);
+        var draft = LabDraft.Create(Guid.NewGuid(), _owner, content ?? Content(), source).Value();
         await using var db = OpenContext();
-        await new PostgresDraftRepository(db).AddAsync(draft);
+        (await new PostgresDraftRepository(db).AddAsync(draft)).AssertSuccess();
         return draft;
     }
 
-    private async Task<LabDraft?> ReadAsync(Guid id)
+    private async Task<AuthoringResult<LabDraft>> ReadResultAsync(Guid id)
     {
         await using var db = OpenContext();
         return await new PostgresDraftRepository(db).GetAsync(id);
     }
 
+    // The stored draft, or null when there is none.
+    private async Task<LabDraft?> ReadAsync(Guid id) =>
+        await ReadResultAsync(id) is AuthoringResult<LabDraft>.Success { value: var draft } ? draft : null;
+
     [Test]
     public async Task A_stored_draft_is_read_back_unchanged_by_a_new_context()
     {
         var source = BuiltInTemplates.LogAnalysisId;
-        var draft = await AddNewDraftAsync(LabContent.Create("Stored lab", "Line one\nLine two", LabType.LogAnalysis), source);
+        var draft = await AddNewDraftAsync(LabContent.Create("Stored lab", "Line one\nLine two", LabType.LogAnalysis).Value(), source);
 
         var read = await ReadAsync(draft.Id);
 
@@ -76,21 +81,21 @@ public sealed class PostgresDraftRepositoryTests
     }
 
     [Test]
-    public async Task An_unknown_draft_is_null()
+    public async Task An_unknown_draft_is_NOT_FOUND()
     {
-        Assert.That(await ReadAsync(Guid.NewGuid()), Is.Null);
+        Assert.That((await ReadResultAsync(Guid.NewGuid())).Code(), Is.EqualTo(AuthoringErrorCodes.NotFound));
     }
 
     [Test]
     public async Task Adding_an_existing_id_is_CONFLICT_and_keeps_the_stored_draft()
     {
         var draft = await AddNewDraftAsync(Content("Original"));
-        var duplicate = LabDraft.Create(draft.Id, Guid.NewGuid(), Content("Overwrite attempt"));
+        var duplicate = LabDraft.Create(draft.Id, Guid.NewGuid(), Content("Overwrite attempt")).Value();
 
         await using var db = OpenContext();
-        var ex = Assert.ThrowsAsync<DomainRuleException>(() => new PostgresDraftRepository(db).AddAsync(duplicate));
+        var result = await new PostgresDraftRepository(db).AddAsync(duplicate);
 
-        Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
         var read = await ReadAsync(draft.Id);
         Assert.That(read!.Content.Title, Is.EqualTo("Original"));
         Assert.That(read.OwnerId, Is.EqualTo(_owner));
@@ -101,10 +106,10 @@ public sealed class PostgresDraftRepositoryTests
     {
         var draft = await AddNewDraftAsync();
         var loaded = (await ReadAsync(draft.Id))!;
-        Assert.That(loaded.Edit(Content("Edited", "New goal"), expectedVersion: 1), Is.True);
+        Assert.That(loaded.Edit(Content("Edited", "New goal"), expectedVersion: 1).Value(), Is.True);
 
         await using (var db = OpenContext())
-            await new PostgresDraftRepository(db).SaveAsync(loaded, previousVersion: 1);
+            (await new PostgresDraftRepository(db).SaveAsync(loaded, previousVersion: 1)).AssertSuccess();
 
         var read = (await ReadAsync(draft.Id))!;
         Assert.That(read.Version, Is.EqualTo(2));
@@ -118,16 +123,16 @@ public sealed class PostgresDraftRepositoryTests
         var draft = await AddNewDraftAsync();
         var first = (await ReadAsync(draft.Id))!;
         var second = (await ReadAsync(draft.Id))!;
-        first.Edit(Content("First editor"), 1);
-        second.Edit(Content("Second editor"), 1);
+        first.Edit(Content("First editor"), 1).Value();
+        second.Edit(Content("Second editor"), 1).Value();
 
         await using (var db = OpenContext())
-            await new PostgresDraftRepository(db).SaveAsync(first, 1);
+            (await new PostgresDraftRepository(db).SaveAsync(first, 1)).AssertSuccess();
 
         await using var db2 = OpenContext();
-        var ex = Assert.ThrowsAsync<DomainRuleException>(() => new PostgresDraftRepository(db2).SaveAsync(second, 1));
+        var result = await new PostgresDraftRepository(db2).SaveAsync(second, 1);
 
-        Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
         Assert.That((await ReadAsync(draft.Id))!.Content.Title, Is.EqualTo("First editor"));
     }
 
@@ -137,14 +142,16 @@ public sealed class PostgresDraftRepositoryTests
         var draft = await AddNewDraftAsync();
         var a = (await ReadAsync(draft.Id))!;
         var b = (await ReadAsync(draft.Id))!;
-        a.Edit(Content("Writer A"), 1);
-        b.Edit(Content("Writer B"), 1);
+        a.Edit(Content("Writer A"), 1).Value();
+        b.Edit(Content("Writer B"), 1).Value();
 
         async Task<bool> TrySave(LabDraft d)
         {
             await using var db = OpenContext();
-            try { await new PostgresDraftRepository(db).SaveAsync(d, 1); return true; }
-            catch (DomainRuleException ex) when (ex.Code == AuthoringErrorCodes.Conflict) { return false; }
+            var result = await new PostgresDraftRepository(db).SaveAsync(d, 1);
+            if (result is AuthoringResult.Success) return true;
+            Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
+            return false;
         }
 
         var results = await Task.WhenAll(TrySave(a), TrySave(b));
@@ -156,13 +163,13 @@ public sealed class PostgresDraftRepositoryTests
     [Test]
     public async Task Saving_a_draft_that_does_not_exist_is_NOT_FOUND_and_stores_nothing()
     {
-        var ghost = LabDraft.Create(Guid.NewGuid(), _owner, Content());
-        ghost.Edit(Content("Changed"), 1);
+        var ghost = LabDraft.Create(Guid.NewGuid(), _owner, Content()).Value();
+        ghost.Edit(Content("Changed"), 1).Value();
 
         await using var db = OpenContext();
-        var ex = Assert.ThrowsAsync<DomainRuleException>(() => new PostgresDraftRepository(db).SaveAsync(ghost, 1));
+        var result = await new PostgresDraftRepository(db).SaveAsync(ghost, 1);
 
-        Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.NotFound));
+        Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.NotFound));
         Assert.That(await ReadAsync(ghost.Id), Is.Null);
     }
 
@@ -176,7 +183,7 @@ public sealed class PostgresDraftRepositoryTests
         await using (var db = OpenContext())
         {
             var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone());
-            copy = await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.AccessControlId);
+            copy = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.AccessControlId)).Value();
         }
 
         var read = (await ReadAsync(copy.Id))!;
@@ -199,9 +206,8 @@ public sealed class PostgresDraftRepositoryTests
         await using (var db = OpenContext())
         {
             var service = new DraftService(new PostgresDraftRepository(db), new BuiltInTemplateRepository(), new DenyEveryone());
-            var ex = Assert.ThrowsAsync<DomainRuleException>(
-                () => service.CreateDraftFromTemplateAsync(Guid.NewGuid(), BuiltInTemplates.AccessControlId));
-            Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.Forbidden));
+            var result = await service.CreateDraftFromTemplateAsync(Guid.NewGuid(), BuiltInTemplates.AccessControlId);
+            Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Forbidden));
         }
 
         Assert.That(await CountRowsAsync(), Is.EqualTo(rowsBefore));
@@ -225,9 +231,9 @@ public sealed class PostgresDraftRepositoryTests
         for (var version = 1; version <= 3; version++)
         {
             var loaded = (await ReadAsync(draft.Id))!;
-            Assert.That(loaded.Edit(Content($"Edit {version}"), version), Is.True);
+            Assert.That(loaded.Edit(Content($"Edit {version}"), version).Value(), Is.True);
             await using var db = OpenContext();
-            await new PostgresDraftRepository(db).SaveAsync(loaded, version);
+            (await new PostgresDraftRepository(db).SaveAsync(loaded, version)).AssertSuccess();
         }
 
         var read = (await ReadAsync(draft.Id))!;
@@ -240,12 +246,12 @@ public sealed class PostgresDraftRepositoryTests
     public async Task Two_drafts_cannot_share_a_lab_id()
     {
         var first = await AddNewDraftAsync();
-        var second = LabDraft.Create(Guid.NewGuid(), _owner, Content("Second"), labId: first.LabId);
+        var second = LabDraft.Create(Guid.NewGuid(), _owner, Content("Second"), labId: first.LabId).Value();
 
         await using var db = OpenContext();
-        var ex = Assert.ThrowsAsync<DomainRuleException>(() => new PostgresDraftRepository(db).AddAsync(second));
+        var result = await new PostgresDraftRepository(db).AddAsync(second);
 
-        Assert.That(ex!.Code, Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
         Assert.That(await ReadAsync(second.Id), Is.Null);
     }
 
@@ -257,8 +263,8 @@ public sealed class PostgresDraftRepositoryTests
         await using (var db = OpenContext())
         {
             var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone());
-            first = await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId);
-            second = await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId);
+            first = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId)).Value();
+            second = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId)).Value();
         }
 
         Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));
@@ -274,20 +280,20 @@ public sealed class PostgresDraftRepositoryTests
         var mine = new List<LabDraft>();
         for (var i = 0; i < 3; i++)
         {
-            var d = LabDraft.Create(Guid.NewGuid(), me, Content($"Mine {i}"));
+            var d = LabDraft.Create(Guid.NewGuid(), me, Content($"Mine {i}")).Value();
             await using var db = OpenContext();
-            await new PostgresDraftRepository(db).AddAsync(d);
+            (await new PostgresDraftRepository(db).AddAsync(d)).AssertSuccess();
             mine.Add(d);
         }
-        var foreign = LabDraft.Create(Guid.NewGuid(), someoneElse, Content("Not mine"));
+        var foreign = LabDraft.Create(Guid.NewGuid(), someoneElse, Content("Not mine")).Value();
         await using (var db = OpenContext())
-            await new PostgresDraftRepository(db).AddAsync(foreign);
+            (await new PostgresDraftRepository(db).AddAsync(foreign)).AssertSuccess();
 
         IReadOnlyList<LabDraft> list, again;
         await using (var db = OpenContext())
-            list = await new PostgresDraftRepository(db).ListByOwnerAsync(me);
+            list = (await new PostgresDraftRepository(db).ListByOwnerAsync(me)).Value();
         await using (var db = OpenContext())
-            again = await new PostgresDraftRepository(db).ListByOwnerAsync(me);
+            again = (await new PostgresDraftRepository(db).ListByOwnerAsync(me)).Value();
 
         using (Assert.EnterMultipleScope())
         {
@@ -304,7 +310,7 @@ public sealed class PostgresDraftRepositoryTests
     {
         await using var db = OpenContext();
 
-        var list = await new PostgresDraftRepository(db).ListByOwnerAsync(Guid.NewGuid());
+        var list = (await new PostgresDraftRepository(db).ListByOwnerAsync(Guid.NewGuid())).Value();
 
         Assert.That(list, Is.Empty);
     }

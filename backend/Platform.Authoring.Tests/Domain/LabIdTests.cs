@@ -2,6 +2,7 @@ using Platform.Authoring.Application;
 using Platform.Authoring.Domain;
 using Platform.Authoring.Infrastructure;
 using Platform.Authoring.Tests.Fakes;
+using Platform.Authoring.Tests.Support;
 
 namespace Platform.Authoring.Tests.Domain;
 
@@ -14,9 +15,7 @@ public class LabIdTests
 {
     private readonly Guid _author = Guid.NewGuid();
 
-    private static LabContent Content(string title = "Lab one") => LabContent.Create(title, "Goal", LabType.AccessControl);
-
-    private static string CodeOf(TestDelegate act) => Assert.Throws<DomainRuleException>(act)!.Code;
+    private static LabContent Content(string title = "Lab one") => LabContent.Create(title, "Goal", LabType.AccessControl).Value();
 
     private static DraftService NewService(IDraftRepository drafts) =>
         new(drafts, new BuiltInTemplateRepository(), new AllowAllAccess());
@@ -24,7 +23,7 @@ public class LabIdTests
     [Test]
     public void A_new_draft_gets_a_lab_id_different_from_its_own_id()
     {
-        var draft = LabDraft.Create(Guid.NewGuid(), _author, Content());
+        var draft = LabDraft.Create(Guid.NewGuid(), _author, Content()).Value();
 
         Assert.That(draft.LabId, Is.Not.EqualTo(Guid.Empty));
         Assert.That(draft.LabId, Is.Not.EqualTo(draft.Id));
@@ -33,8 +32,8 @@ public class LabIdTests
     [Test]
     public void Two_new_drafts_get_different_lab_ids()
     {
-        var first = LabDraft.Create(Guid.NewGuid(), _author, Content());
-        var second = LabDraft.Create(Guid.NewGuid(), _author, Content());
+        var first = LabDraft.Create(Guid.NewGuid(), _author, Content()).Value();
+        var second = LabDraft.Create(Guid.NewGuid(), _author, Content()).Value();
 
         Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));
     }
@@ -44,21 +43,21 @@ public class LabIdTests
     {
         var labId = Guid.NewGuid();
 
-        Assert.That(LabDraft.Create(Guid.NewGuid(), _author, Content(), labId: labId).LabId, Is.EqualTo(labId));
-        Assert.That(CodeOf(() => LabDraft.Create(Guid.NewGuid(), _author, Content(), labId: Guid.Empty)),
+        Assert.That(LabDraft.Create(Guid.NewGuid(), _author, Content(), labId: labId).Value().LabId, Is.EqualTo(labId));
+        Assert.That(LabDraft.Create(Guid.NewGuid(), _author, Content(), labId: Guid.Empty).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidId));
-        Assert.That(CodeOf(() => LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.Draft, Content(), 1, Guid.Empty)),
+        Assert.That(LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.Draft, Content(), 1, Guid.Empty).Code(),
             Is.EqualTo(AuthoringErrorCodes.InvalidId));
     }
 
     [Test]
     public void Editing_never_changes_the_lab_id()
     {
-        var draft = LabDraft.Create(Guid.NewGuid(), _author, Content());
+        var draft = LabDraft.Create(Guid.NewGuid(), _author, Content()).Value();
         var labId = draft.LabId;
 
-        draft.Edit(Content("Changed"), expectedVersion: 1);
-        draft.Edit(Content("Changed again"), expectedVersion: 2);
+        draft.Edit(Content("Changed"), expectedVersion: 1).Value();
+        draft.Edit(Content("Changed again"), expectedVersion: 2).Value();
 
         Assert.That(draft.Version, Is.EqualTo(3));
         Assert.That(draft.LabId, Is.EqualTo(labId));
@@ -69,7 +68,7 @@ public class LabIdTests
     {
         var labId = Guid.NewGuid();
 
-        var draft = LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.Draft, Content(), 5, labId);
+        var draft = LabDraft.Rehydrate(Guid.NewGuid(), _author, null, DraftStatus.Draft, Content(), 5, labId).Value();
 
         Assert.That(draft.LabId, Is.EqualTo(labId));
     }
@@ -80,14 +79,14 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
 
-        var created = Succeeded(await service.CreateDraftAsync(_author, Content()));
-        var edited = Succeeded(await service.EditDraftAsync(
-            _author, created.Id, 1, Content("Edited")));
-        var read = await store.GetAsync(created.Id);
+        var created = (await service.CreateDraftAsync(_author, Content())).Value();
+        var edited = (await service.EditDraftAsync(
+            _author, created.Id, 1, Content("Edited"))).Value();
+        var read = (await store.GetAsync(created.Id)).Value();
 
         Assert.That(created.LabId, Is.Not.EqualTo(Guid.Empty));
         Assert.That(edited.LabId, Is.EqualTo(created.LabId));
-        Assert.That(read!.LabId, Is.EqualTo(created.LabId));
+        Assert.That(read.LabId, Is.EqualTo(created.LabId));
     }
 
     [Test]
@@ -96,13 +95,13 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
 
-        var first = await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId);
-        var second = await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId);
+        var first = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId)).Value();
+        var second = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId)).Value();
 
         Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));
         Assert.That(first.LabId, Is.Not.EqualTo(BuiltInTemplates.AccessControlId));
         Assert.That(first.LabId, Is.Not.EqualTo(first.Id));
-        Assert.That((await store.GetAsync(first.Id))!.LabId, Is.EqualTo(first.LabId));
+        Assert.That((await store.GetAsync(first.Id)).Value().LabId, Is.EqualTo(first.LabId));
     }
 
     [Test]
@@ -111,18 +110,11 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
         var other = Guid.NewGuid();
-        var mine = Succeeded(await service.CreateDraftAsync(_author, Content("Mine")));
+        var mine = (await service.CreateDraftAsync(_author, Content("Mine"))).Value();
         await service.CreateDraftAsync(other, Content("Not mine"));
 
-        var list = await store.ListByOwnerAsync(_author);
+        var list = (await store.ListByOwnerAsync(_author)).Value();
 
         Assert.That(list.Select(d => d.Id), Is.EqualTo(new[] { mine.Id }));
-    }
-
-    //verify success before accessing its value
-    private static T Succeeded<T>(AuthoringResult<T> result)
-    {
-        Assert.That(result, Is.InstanceOf<AuthoringResult<T>.Success>());
-        return ((AuthoringResult<T>.Success)result).value;
     }
 }

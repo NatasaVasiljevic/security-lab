@@ -21,20 +21,20 @@ public sealed record LabContent
     /// <summary>
     /// A draft may be incomplete (empty goal); completeness is checked at publication (REV-02, AUT-03).
     /// </summary>
-    /// <exception cref="DomainRuleException">INVALID_TITLE, INVALID_GOAL or INVALID_LAB_TYPE.</exception>
-    public static LabContent Create(string? title, string? goal, LabType type)
+    /// <returns>The content, or a failure with INVALID_TITLE, INVALID_GOAL or INVALID_LAB_TYPE.</returns>
+    public static AuthoringResult<LabContent> Create(string? title, string? goal, LabType type)
     {
         var cleanTitle = title?.Trim() ?? "";
         if (cleanTitle.Length == 0 || cleanTitle.Length > MaxTitleLength || cleanTitle.Any(char.IsControl))
-            throw new DomainRuleException(AuthoringErrorCodes.InvalidTitle);
+            return new AuthoringResult<LabContent>.Failure(AuthoringErrorCodes.InvalidTitle);
 
         var cleanGoal = goal?.Trim() ?? "";
         if (cleanGoal.Length > MaxGoalLength || cleanGoal.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')))
-            throw new DomainRuleException(AuthoringErrorCodes.InvalidGoal);
+            return new AuthoringResult<LabContent>.Failure(AuthoringErrorCodes.InvalidGoal);
 
         if (!Enum.IsDefined(type))
-            throw new DomainRuleException(AuthoringErrorCodes.InvalidLabType);
+            return new AuthoringResult<LabContent>.Failure(AuthoringErrorCodes.InvalidLabType);
 
-        return new LabContent { Title = cleanTitle, Goal = cleanGoal, Type = type };
+        return new AuthoringResult<LabContent>.Success(new LabContent { Title = cleanTitle, Goal = cleanGoal, Type = type });
     }
 }
