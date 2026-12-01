@@ -1,13 +1,13 @@
 using Platform.Access.Domain.Enums;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Modules.AssignmentsAccess;
 
 // ASN-04 / ASN-06 TIM 15
 // Reads the account status from the Identity module through its public contract
-// (IIdentityContext). It never exposes passwords, tokens or session identifiers.
-public sealed class IdentityAccountStateReader(IIdentityContext identity) : IAccountStateReader
+// (IAccountStatusReader). It never exposes passwords, tokens or session identifiers.
+public sealed class IdentityAccountStateReader(IAccountStatusReader accounts) : IAccountStateReader
 {
     public async ValueTask<AccountState> GetStateAsync(
         Guid accountId,
@@ -18,7 +18,7 @@ public sealed class IdentityAccountStateReader(IIdentityContext identity) : IAcc
             return AccountState.Unknown;
         }
 
-        var account = await identity.FindByIdAsync(accountId, cancellationToken).ConfigureAwait(false);
+        var account = await accounts.FindAsync(accountId, cancellationToken).ConfigureAwait(false);
 
         return account?.Status switch
         {

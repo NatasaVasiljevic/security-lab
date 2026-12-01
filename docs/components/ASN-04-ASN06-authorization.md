@@ -11,7 +11,7 @@
 - Processes and user scenarios: answers "may this account start an attempt on this assignment?" (ASN-04) and "may this account extend a deadline of this assignment?" (ASN-06). The Assignments module asks these questions through its own ports and never reads roles, memberships or accounts itself.
 - Contracts with other modules:
   - Implements `IStartAttemptAuthorization`, `IDeadlineExtensionAuthorization` and `ICourseEnrollmentCheck` (owned by `Platform.Assignments`).
-  - Calls `IAccessDecision` and `IMembershipReader` (owned by `Platform.Access`) and `IIdentityContext` (owned by `Platform.Identity`).
+  - Calls `IAccessDecision` and `IMembershipReader` (owned by `Platform.Access`) and `IAccountStatusReader` (owned by `Platform.Identity`).
   - `Platform.Assignments` does not reference `Platform.Access`; the adapters live in the host (`Platform.Api/Modules/AssignmentsAccess`), which already references both.
 - Implementation status: adapters, the account-state reader, the dependency injection extension `AddAssignmentsAccess()` and NUnit tests are implemented. They are **not** called from an HTTP endpoint yet (member 5) and the assignment-to-course lookup for the real database is still planned (see Open points).
 

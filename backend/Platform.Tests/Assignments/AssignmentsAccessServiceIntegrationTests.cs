@@ -1,6 +1,8 @@
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
+using Platform.Assignments.Domain.Enums;
+using Platform.Assignments.Infrastructure;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -118,12 +120,13 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         var f = new Fixture();
         var student = f.AddAccount();
         f.AddMember(student, f.CourseId, CourseRole.Student);
-        var service = new StartAttemptService(
+         var service = new StartAttemptService(
             f.Repository,
             f.Attempts,
             new AccessStartAttemptAuthorization(
                 new ThrowingEngine(new OperationCanceledException("engine timeout")),
-                f.Accounts));
+                f.Accounts),
+            new InMemoryGroupMembership());
 
         // The caller's token is not cancelled, so this is a dependency timeout, not a cancellation.
         Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
@@ -284,13 +287,14 @@ public sealed class AssignmentsAccessServiceIntegrationTests
 
             // The course ID of an assignment is the course GUID in "D" format, because the access
             // module identifies courses with a GUID (see the open point in the component document).
-            Assignment = new Assignment(
+                Assignment = new Assignment(
                 Guid.NewGuid(),
                 CourseId.ToString("D"),
                 "revision-1",
                 now.AddDays(-1),
                 Due,
-                maxAttempts);
+                maxAttempts,
+                AssignmentScope.Course);
 
             Repository = new FakeAssignmentRepository(Assignment);
             Attempts = new FakeAttemptStore();
@@ -312,10 +316,11 @@ public sealed class AssignmentsAccessServiceIntegrationTests
                 AccessAudit,
                 new AccessDecisionOptions());
 
-            StartService = new StartAttemptService(
+                StartService = new StartAttemptService(
                 Repository,
                 Attempts,
-                new AccessStartAttemptAuthorization(engine, Accounts));
+                new AccessStartAttemptAuthorization(engine, Accounts),
+                new InMemoryGroupMembership());
 
             ExtendService = new ExtendDeadlineService(
                 Repository,

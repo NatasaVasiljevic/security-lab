@@ -7,9 +7,9 @@ namespace Platform.Api.Modules.AssignmentsAccess;
 public static class AssignmentsAccessServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the authorization adapters for the Assignments module. Requires AddAccessControl()
-    /// and the Identity module (IIdentityContext) to be registered. The adapters are scoped because
-    /// the identity context may use a scoped database context.
+        /// Registers the authorization adapters for the Assignments module. Requires AddAccessControl()
+    /// and the Identity module (IAccountStatusReader) to be registered. The adapters are scoped because
+    /// the account reader uses a scoped database context.
     /// </summary>
     public static IServiceCollection AddAssignmentsAccess(this IServiceCollection services)
     {
