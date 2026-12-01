@@ -1,5 +1,5 @@
-import { useLocation, useNavigate, Routes, Route } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { Navigate, useLocation, useNavigate, Routes, Route } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { apiRequest } from './api/http'
 import { getMyRevisions, getPendingReviews } from './api/revisions'
@@ -23,24 +23,135 @@ import SessionsPage from './pages/SessionsPage'
 import LoginHistoryPage from './pages/LoginHistoryPage'
 import PrerequisitesPage from './pages/PrerequisitesPage'
 
-function LoginRoute() {
+type LoginRouteProps = {
+  mfaPending: boolean
+  setMfaPending: (pending: boolean) => void
+  mfaEnrollmentRequired: boolean
+  setMfaEnrollmentRequired: (required: boolean) => void
+  verifying: boolean
+  setVerifying: (verifying: boolean) => void
+  signInError: string
+  setSignInError: (error: string) => void
+  mfaError: string
+  setMfaError: (error: string) => void
+  signInCompleting: boolean
+  setSignInCompleting: (completing: boolean) => void
+}
+
+function LoginRoute({
+  mfaPending,
+  setMfaPending,
+  mfaEnrollmentRequired,
+  setMfaEnrollmentRequired,
+  verifying,
+  setVerifying,
+  signInError,
+  setSignInError,
+  mfaError,
+  setMfaError,
+  signInCompleting,
+  setSignInCompleting
+}: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { refreshUser } = useAuth()
-  const [error, setError] = useState('')
+  const { isAuthenticated, isLoading, refreshUser, logout } = useAuth()
+  const [restarting, setRestarting] = useState(false)
+  const restartInFlight = useRef(false)
+  const isMounted = useRef(false)
+  const requestedPath: unknown = location.state?.from
+  const redirectTo = typeof requestedPath === 'string'
+    && requestedPath.startsWith('/')
+    && !requestedPath.startsWith('//')
+    ? requestedPath
+    : '/access-demo'
+
+  useEffect(() => {
+    isMounted.current = true
+    return () => { isMounted.current = false }
+  }, [])
+
+  const completeSignIn = async () => {
+    if (isMounted.current) setSignInError('')
+    setSignInCompleting(true)
+    try {
+      await refreshUser()
+      setMfaPending(false)
+      setMfaEnrollmentRequired(false)
+      setMfaError('')
+      if (!isMounted.current) return
+      navigate(redirectTo)
+    } catch {
+      setMfaPending(false)
+      setMfaEnrollmentRequired(false)
+      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+    } finally {
+      setSignInCompleting(false)
+    }
+  }
+
+  if (isLoading) return <p role="status">Checking session…</p>
+  if (signInCompleting && !mfaPending) return <p role="status">Completing sign-in…</p>
+  if (isAuthenticated && !signInCompleting) return <Navigate to={redirectTo} replace />
 
   return <>
-    <LoginPage onSuccess={() => {
-      setError('')
-      void refreshUser()
-        .then(() => {
-          const from: unknown = location.state?.from
-          navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
-        })
-        .catch(() => setError('Login succeeded, but the session could not be verified. Please try again.'))
-      return true
-    }} />
-    {error && <p className="login-error" role="alert">{error}</p>}
+    <LoginPage
+      mfaPending={mfaPending}
+      mfaEnrollmentRequired={mfaEnrollmentRequired}
+      signInError={signInError}
+      restarting={restarting}
+      verifying={verifying}
+      onVerifyingChange={setVerifying}
+      onLoginAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      onMfaAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      mfaError={mfaError}
+      onMfaErrorChange={setMfaError}
+      onSessionExpired={() => {
+        setMfaPending(false)
+        setMfaEnrollmentRequired(false)
+        setMfaError('')
+        setSignInError('Your sign-in has expired. Please sign in again.')
+      }}
+      onMfaRequired={() => {
+        setSignInError('')
+        setMfaError('')
+        setMfaEnrollmentRequired(false)
+        setMfaPending(true)
+      }}
+      onMfaEnrollmentRequired={() => {
+        setSignInError('')
+        setMfaError('')
+        setMfaPending(false)
+        setMfaEnrollmentRequired(true)
+      }}
+      onRestart={async () => {
+        if (restartInFlight.current) return
+        restartInFlight.current = true
+        setRestarting(true)
+        setSignInError('')
+        setMfaError('')
+        try {
+          await logout()
+        } catch {
+          setSignInError('Could not end the previous sign-in. Please try again.')
+        } finally {
+          setMfaPending(false)
+          setMfaEnrollmentRequired(false)
+          setRestarting(false)
+          restartInFlight.current = false
+        }
+      }}
+      onMfaSuccess={completeSignIn}
+      onSuccess={() => {
+        void completeSignIn()
+        return true
+      }}
+    />
   </>
 }
 
@@ -94,6 +205,13 @@ function RevisionsSection() {
 }
 
 export default function App() {
+  const [mfaPending, setMfaPending] = useState(false)
+  const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const [signInError, setSignInError] = useState('')
+  const [mfaError, setMfaError] = useState('')
+  const [signInCompleting, setSignInCompleting] = useState(false)
+
   return <AuthProvider>
     <Routes>
       <Route element={<AppShell />}>
@@ -110,7 +228,22 @@ export default function App() {
         </>} />
         <Route path="teacher/labs/new" element={<TeacherMetadataPage />} />
         <Route path="teacher/labs/:labId/edit" element={<TeacherMetadataPage />} />
-        <Route path="login" element={<LoginRoute />} />
+        <Route path="login" element={
+          <LoginRoute
+            mfaPending={mfaPending}
+            setMfaPending={setMfaPending}
+            mfaEnrollmentRequired={mfaEnrollmentRequired}
+            setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            verifying={verifying}
+            setVerifying={setVerifying}
+            signInError={signInError}
+            setSignInError={setSignInError}
+            mfaError={mfaError}
+            setMfaError={setMfaError}
+            signInCompleting={signInCompleting}
+            setSignInCompleting={setSignInCompleting}
+          />
+        } />
         <Route element={<ProtectedRoute />}>
           <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
           <Route

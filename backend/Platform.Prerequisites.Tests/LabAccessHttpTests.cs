@@ -76,10 +76,16 @@ public class LabAccessHttpTests
         var prerequisiteRepository =
             factory.Services.GetRequiredService<IPrerequisiteRepository>();
 
-        var addResult = await prerequisiteRepository.AddAsync(
-            new LabPrerequisite(laboratoryId, missingPrerequisiteId));
+        var creationResult = LabPrerequisite.Create(
+            laboratoryId, missingPrerequisiteId);
 
-        Assert.That(addResult, Is.EqualTo(AddPrerequisiteResult.Added));
+        Assert.That(creationResult.IsSuccess, Is.True);
+
+        var addResult = await prerequisiteRepository.AddAsync(
+            creationResult.Value!);
+
+        Assert.That(addResult.IsSuccess, Is.True);
+        Assert.That(addResult.Value, Is.EqualTo(AddPrerequisiteResult.Added));
 
         using var client = factory.CreateClient();
 
@@ -248,20 +254,21 @@ public class LabAccessHttpTests
         }
 
         public Task<int> RevokeAllForUser(
-            Guid userId,
-            string reason,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+    Guid userId,
+    string reason,
+    CancellationToken cancellationToken = default) =>
+    Task.FromResult(0);
 
         public Task<bool> RevokeSession(
             Guid ownerUserId,
             Guid sessionHandle,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(false);
 
         public Task<IReadOnlyList<SessionInfo>> ListForUser(
             Guid userId,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult<IReadOnlyList<SessionInfo>>(
+                Array.Empty<SessionInfo>());
     }
 }

@@ -13,6 +13,10 @@ public sealed record RegisterAccountResult(
     public static RegisterAccountResult Taken() =>
         new(RegistrationOutcome.IdentifierTaken, null, []);
 
+    
     public static RegisterAccountResult Invalid(params string[] errors) =>
         new(RegistrationOutcome.InvalidInput, null, errors);
+
+    public static RegisterAccountResult Unavailable() =>
+        new(RegistrationOutcome.Unavailable, null, []);
 }
