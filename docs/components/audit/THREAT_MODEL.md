@@ -65,3 +65,24 @@ Durable AUD-01 coverage is demonstrated only for the transactional producers and
 ## Individual contribution
 
 Vanja Jovanov prepared the original threat assessment, the linked security matrix and the Audit data-flow diagram (S-04, PR #76). Bogdan Pećanac updated the three documents to the state of the commit named above (S-18). The source commit is the inspected baseline; this document does not claim external review acceptance.
+
+## IDN-22 read-path follow-up (#326)
+
+This addition covers the reader merged through #317 and the index/fixture follow-up;
+it does not change the historical baseline or ownership recorded above.
+
+The path is: trusted caller -> IAccountLoginEventReader -> SQL predicates for account,
+auth.login, Account resource and time range -> minimal login-event projection. A future
+HTTP consumer must resolve the account from the validated session and mask the address
+before sending a response. Untrusted account IDs must never select another user's history.
+
+The partial index covers account and descending time/ID order for auth.login Account rows.
+It is a query optimization, not authorization. Existing cross-account, anonymous-failure,
+paging and address-disclosure tests remain mandatory through test-postgres.ps1. Full
+source addresses remain sensitive stored data even though ToString omits them.
+
+PostgresAccountLoginEventReaderTests verifies the reader boundary; AuditLoginIndexTests
+checks migration/data preservation and the real reader's PostgreSQL plan. Access denial
+and LabVisibility PostgreSQL fixtures also become required rather than silently skippable.
+An upper page bound and an explicit unavailable-read result remain Team 09 follow-ups
+from #326. This addition does not claim complete personal-history HTTP security coverage.

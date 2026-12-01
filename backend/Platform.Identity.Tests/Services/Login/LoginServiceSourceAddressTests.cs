@@ -5,9 +5,9 @@ using Platform.Identity.Services.Login;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 

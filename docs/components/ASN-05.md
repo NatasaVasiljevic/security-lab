@@ -174,9 +174,33 @@ The policy receives facts collected by its caller. Those facts must come from se
 | `AssignmentGroupPolicy` | Pure allow/deny decision from scope, enrollment, and membership facts, with a stable reason code. | Đorđe | Implemented and unit-tested |
 | Start-attempt check | Applies the policy before a student starts an attempt. | Igor | Implemented |
 | Assignment list filtering (`VisibleAssignmentsService`) | Applies the policy before returning the assignment list. | Andrija | Implemented |
-| Production membership adapter and DI registration | Supplies real membership data to `IGroupMembership`. | Membership/storage owners | Pending (KT2) |
+| `AssignmentLookupService` | Opens one assignment by ID, only if the student may see it. | Đorđe | Implemented and unit-tested; no API route yet |
+| Production membership adapter | Supplies real membership data to `IGroupMembership`. | Team 21 (ACC-06) | `AssignmentGroupMembershipAdapter` exists on branch `feature/acc06-m2-09-asn-lab-integration`; not on `main` (checked 2026-12-01) |
+| DI registration and API routes | Wires the services and the adapter into the API. | Assignment HTTP integration | Pending |
 
 This part does not persist groups or memberships. The in-memory implementation loses its data when the process stops.
+
+### Contract for membership providers
+
+```csharp
+ValueTask<bool> IsGroupMemberAsync(
+    string studentId, string courseId, string groupId, CancellationToken cancellationToken = default);
+```
+
+- The signature is final for KT2.
+- In an integrated system all three identifiers are GUIDs in the lower-case "D" form (`Guid.ToString("D")`). The module compares them as strings, so stored assignments and providers must use the same form. The module does not enforce the format; unit tests use short readable IDs with in-memory fakes.
+- `true` only for a current, active membership of the student in exactly that group of exactly that course; `false` otherwise, including missing or unknown identifiers.
+- Course enrollment is not part of the answer; the caller checks it separately.
+- If membership cannot be read, the provider throws and the caller denies access. Cancellation is passed on.
+
+### Opening one assignment by ID
+
+`AssignmentLookupService.GetVisibleByIdAsync(assignmentId, studentId)` loads the stored assignment, checks enrollment in its `CourseId`, checks membership only for a group assignment, and applies `AssignmentGroupPolicy`. It returns the assignment or `null`.
+
+- A missing assignment, a hidden one, an invalid identifier and a failed check all give `null`; the reason code of a hidden assignment goes only to `IAssignmentVisibilityLog`.
+- A failed enrollment or membership check denies access (`null`, code `CheckFailed`). A failing visibility log or assignment repository is not swallowed: the call throws and the assignment is never returned.
+- It decides visibility only. Availability and the attempt limit are checked when an attempt is started.
+- Any future route that returns an assignment or its content to a student must go through this service (or the list service), with `studentId` taken from the server session.
 
 ### Decision rules
 
@@ -201,7 +225,7 @@ flowchart LR
   end
 
   subgraph SERVER["Server (trusted) - Platform.Assignments"]
-    CALLER["Caller<br/>list (Andrija) / start attempt (Igor)"]
+    CALLER["Caller<br/>list (Andrija) / start attempt (Igor)<br/>lookup by ID (Đorđe)"]
     A["Assignment<br/>CourseId, Scope, GroupId"]
     E["ICourseEnrollmentCheck"]
     M["IGroupMembership"]
@@ -228,7 +252,8 @@ flowchart LR
 - Enrollment and membership failures deny access. Unsupported scope values also deny access.
 - Removing a membership takes effect at the next check; no membership result is cached. `Remove` affects only the exact tuple, returns `false` when there is nothing to remove, and throws on invalid input so a mistyped removal does not look successful.
 - The reason code is for server-side diagnostics only and the list leaves a hidden assignment out completely. Known gap: `StartAttemptService` still answers a missing assignment ID (`Assignment not found.`) differently from a denied one (`Access denied.`), so a direct start call can reveal that an assignment exists.
-- The same rule is used for listing and for starting an attempt, so a guessed assignment ID cannot bypass list filtering.
+- The same rule is used for listing, for opening by ID and for starting an attempt, so a guessed assignment ID cannot bypass list filtering.
+- Residual risk: a hidden assignment needs more checks than a missing one, so the two answers of `AssignmentLookupService` can differ slightly in response time.
 
 ### Tests and verification
 
@@ -236,20 +261,23 @@ flowchart LR
 | --- | --- |
 | `AssignmentGroupPolicyTests` | Course access, group-member access, non-member denial, non-enrolled denial, unsupported scopes |
 | `InMemoryGroupMembershipTests` | Exact course/group/student matching, missing values, invalid input, removal of a membership (access lost at the next check, other memberships kept) |
+| `AssignmentLookupServiceTests` | Member and course access; other group, no group and not enrolled denied; missing and hidden assignment answered the same; removed membership; invalid identifiers; failed membership check (denied); failed log (throws); cancellation |
 
 ```powershell
-dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentGroupPolicyTests|FullyQualifiedName~InMemoryGroupMembershipTests"
+dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentGroupPolicyTests|FullyQualifiedName~InMemoryGroupMembershipTests|FullyQualifiedName~AssignmentLookupServiceTests"
 ```
 
-All 26 focused test cases pass.
+All 41 focused test cases pass.
 
 ### Files
 
 - `backend/Platform.Assignments/Contracts/IGroupMembership.cs`
 - `backend/Platform.Assignments/Infrastructure/InMemoryGroupMembership.cs`
 - `backend/Platform.Assignments/Application/AssignmentGroupPolicy.cs`
+- `backend/Platform.Assignments/Application/AssignmentLookupService.cs`
 - `backend/Platform.Tests/Assignments/AssignmentGroupPolicyTests.cs`
 - `backend/Platform.Tests/Assignments/InMemoryGroupMembershipTests.cs`
+- `backend/Platform.Tests/Assignments/AssignmentLookupServiceTests.cs`
 
 ## Andrija — list of assignments visible to a student
 
