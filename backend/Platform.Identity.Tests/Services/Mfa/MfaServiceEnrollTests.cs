@@ -4,7 +4,7 @@ using Platform.Identity.Enums.Mfa;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 
@@ -383,7 +383,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     {
         // Arrange
         SetupSession();
-        var password = new string('x', Platform.Identity.Services.CredentialVerifier.MaxPasswordLength + 1);
+        var password = new string('x', Platform.Identity.Services.Credentials.CredentialVerifier.MaxPasswordLength + 1);
 
         // Act
         var result = await _service.EnrollAsync(Token, password, "corr-long-password", CancellationToken.None);

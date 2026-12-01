@@ -160,8 +160,7 @@ public class LabAccessControllerTests
             access,
             new FixedContentReader(content),
             new FixedMembership(role),
-            new LabCaller(identityContext, accountReader),
-            new InMemoryPrerequisiteRepository());
+            new LabCaller(identityContext, accountReader));
 
         controller.ControllerContext = new ControllerContext
         {

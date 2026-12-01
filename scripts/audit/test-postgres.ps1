@@ -22,6 +22,10 @@ function Assert-AuditPostgresResults($resultsDirectory) {
         'Platform.Audit.Tests.AuditHostPostgresTests'
         'Platform.Audit.Tests.PostgresCourseAuditQueryTests'
         'Platform.Audit.Tests.AuditBackupRestoreTests'
+        'Platform.Audit.Tests.PostgresAccountLoginEventReaderTests'
+        'Platform.Audit.Tests.AccessDenialAuditPostgresTests'
+        'Platform.Audit.Tests.LabVisibilityAuditPostgresTests'
+        'Platform.Audit.Tests.AuditLoginIndexTests'
     )
     $required = $remaining
     foreach ($file in Get-ChildItem -LiteralPath $resultsDirectory -Filter '*.trx' -Recurse) {

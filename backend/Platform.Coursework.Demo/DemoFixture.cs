@@ -7,7 +7,7 @@ using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
 
