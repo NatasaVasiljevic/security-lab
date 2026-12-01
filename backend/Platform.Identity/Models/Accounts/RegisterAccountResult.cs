@@ -1,6 +1,6 @@
-using Platform.Identity.Enums;
+using Platform.Identity.Enums.Accounts;
 
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.Accounts;
 
 public sealed record RegisterAccountResult(
     RegistrationOutcome Outcome,

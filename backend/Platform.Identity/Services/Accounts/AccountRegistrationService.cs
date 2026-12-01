@@ -3,10 +3,11 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Identity.Entities;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 
-namespace Platform.Identity.Services;
+
+namespace Platform.Identity.Services.Accounts;
 
 public sealed class AccountRegistrationService(UserManager<AppUser> userManager)
     : IAccountRegistration

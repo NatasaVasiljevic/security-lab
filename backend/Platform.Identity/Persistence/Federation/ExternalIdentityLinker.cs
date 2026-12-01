@@ -5,8 +5,13 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Federation;
+using Platform.Identity.Services;
 
-namespace Platform.Identity.Services;
+
+namespace Platform.Identity.Persistence.Federation;
 
 internal sealed class ExternalIdentityLinker(
     PlatformIdentityDbContext db,
