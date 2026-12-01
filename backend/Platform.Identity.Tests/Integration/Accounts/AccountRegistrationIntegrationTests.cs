@@ -1,3 +1,11 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
+using Npgsql;
+using Platform.Audit.Composition;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Accounts;
@@ -14,11 +22,23 @@ namespace Platform.Identity.Tests.Integration.Accounts;
 /// <summary>
 /// IDN-01 against a real PostgreSQL through the real host. The account must land in identity.accounts, the store that
 /// login (IDN-02) and the OIDC linker (IDN-08) read, so two of the tests prove that a created account can be used.
+/// ADM-01 / AUD-01: every creation and every refusal leaves an account.created record in audit.audit_events,
+/// and a creation whose record cannot be written stores nothing.
 /// </summary>
 [TestFixture, NonParallelizable, Category("IDN-01")]
 public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
 {
     private const string StrongPassword = "Str0ng-Password!2026";
+
+    // The Audit actor of every registration in this class. A fresh id per test keeps the audit rows of tests apart.
+    private Guid _administratorId;
+
+    [OneTimeSetUp]
+    public async Task MigrateAuditSchema() =>
+        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(TestDatabaseFixture.ConnectionString);
+
+    [SetUp]
+    public void NewAdministrator() => _administratorId = Guid.NewGuid();
 
     // ---------- Created account ----------
 
@@ -116,7 +136,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
     }
 
-        [Test]
+    [Test]
     public async Task Register_EmailLongerThan254Characters_ShouldReturnInvalidInput_AndCreateNoAccount()
     {
         // Arrange
@@ -240,13 +260,120 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
     }
 
+    // ---------- Audit (ADM-01, AUD-01, AUD-03) ----------
+
+    [Test]
+    public async Task Register_ValidInput_ShouldWriteOneSuccessAuditRecord_WithAdministratorAndNewAccount()
+    {
+        // Arrange
+        var email = NewEmail();
+
+        // Act
+        var result = await RegisterAsync(email, StrongPassword);
+
+        // Assert
+        var row = (await AuditRowsAsync()).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(row.Outcome, Is.EqualTo("Success"));
+            Assert.That(row.ActorId, Is.EqualTo(_administratorId));
+            Assert.That(row.ResourceId, Is.EqualTo(result.AccountId!.Value.ToString("D")));
+            // AUD-03: neither the e-mail nor the password (nor its hash) is in the record.
+            Assert.That(row.Details, Does.Not.Contain(email));
+            Assert.That(row.Details, Does.Not.Contain(StrongPassword));
+        });
+    }
+
+    [Test]
+    public async Task Register_SameEmailTwice_ShouldWriteFailureAuditRecord_WithIdentifierTaken()
+    {
+        // Arrange
+        var email = NewEmail();
+        await RegisterAsync(email, StrongPassword);
+
+        // Act
+        await RegisterAsync(email, StrongPassword);
+
+        // Assert
+        var failure = (await AuditRowsAsync()).Single(row => row.Outcome == "Failure");
+        Assert.Multiple(() =>
+        {
+            Assert.That(ReasonCode(failure), Is.EqualTo("identifier_taken"));
+            Assert.That(failure.ResourceId, Is.Null);
+            Assert.That(failure.Details, Does.Not.Contain(email));
+        });
+    }
+
+    [TestCase("not-an-email", StrongPassword, "invalid_email")]
+    [TestCase("valid@example.com", "short1!A", "weak_password")]
+    public async Task Register_InvalidInput_ShouldWriteFailureAuditRecord_WithReasonCode(
+        string email, string password, string expectedReason)
+    {
+        // Arrange (nothing to prepare, the input is the case)
+
+        // Act
+        await RegisterAsync(email, password);
+
+        // Assert
+        var row = (await AuditRowsAsync()).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(row.Outcome, Is.EqualTo("Failure"));
+            Assert.That(ReasonCode(row), Is.EqualTo(expectedReason));
+            Assert.That(row.Details, Does.Not.Contain(password));
+        });
+    }
+
+    [Test]
+    public async Task Register_AuditUnavailable_ShouldReturnUnavailable_AndCreateNoAccount()
+    {
+        // Arrange: the transactional Audit writer cannot record anything.
+        var audit = new Mock<ITransactionalAuditWriter>();
+        audit
+            .Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                It.IsAny<System.Data.Common.DbTransaction>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AuditWriteResult.Unavailable());
+        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit.Object);
+        }));
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+        var email = NewEmail();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, _administratorId));
+
+        // Assert: no record, no account (the insert was rolled back).
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task Register_WithoutAdministrator_ShouldReturnUnavailable_AndCreateNoAccount()
+    {
+        // Arrange: an account must never be created without an Audit actor.
+        var email = NewEmail();
+        var service = GetService<IAccountRegistration>();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, Guid.Empty));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
+        Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
+    }
+
     // ---------- Sensitive data ----------
 
     [Test]
     public void RegisterAccountCommand_ToString_ShouldNotContainThePassword()
     {
         // Arrange
-        var command = new RegisterAccountCommand("someone@example.com", StrongPassword);
+        var command = new RegisterAccountCommand("someone@example.com", StrongPassword, Guid.NewGuid());
 
         // Act
         var text = command.ToString();
@@ -260,10 +387,42 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
     private static string NewEmail() => $"user-{Guid.NewGuid():N}@example.com";
 
     // Every call gets its own scope (and DbContext), like a separate HTTP request.
-    private static async Task<RegisterAccountResult> RegisterAsync(string email, string password)
+    private async Task<RegisterAccountResult> RegisterAsync(string email, string password)
     {
         var service = GetService<IAccountRegistration>();
-        return await service.RegisterAsync(new RegisterAccountCommand(email, password));
+        return await service.RegisterAsync(new RegisterAccountCommand(email, password, _administratorId));
+    }
+
+    private sealed record AuditRow(string Outcome, Guid? ActorId, string? ResourceId, string Details);
+
+    private async Task<List<AuditRow>> AuditRowsAsync()
+    {
+        await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT outcome, actor_id, resource_id, details::text FROM audit.audit_events
+            WHERE event_type = 'account.created' AND actor_id = @actor
+            """, connection);
+        command.Parameters.AddWithValue("actor", _administratorId);
+
+        var rows = new List<AuditRow>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(new AuditRow(
+                reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.GetString(3)));
+        }
+
+        return rows;
+    }
+
+    private static string? ReasonCode(AuditRow row)
+    {
+        using var details = JsonDocument.Parse(row.Details);
+        return details.RootElement.TryGetProperty("reasonCode", out var code) ? code.GetString() : null;
     }
 
     private static Task<int> CountByEmailAsync(string email)
