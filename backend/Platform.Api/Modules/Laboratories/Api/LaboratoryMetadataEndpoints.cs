@@ -84,13 +84,18 @@ public static class LaboratoryMetadataEndpoints
                 if (!validation.IsValid)
                     return Results.ValidationProblem(validation.Errors);
 
-                // Kreiranje mora biti atomsko i pri paralelnim POST zahtevima.
-                var metadata = new LaboratoryMetadata(
+                var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request.Objective!,
+                    request!.Objective,
                     request.Difficulty,
                     request.Type,
-                    request.Tags!);
+                    request.Tags);
+
+                if (!creationResult.IsSuccess)
+                    return Results.ValidationProblem(
+                        creationResult.Validation.Errors);
+
+                var metadata = creationResult.Value!;
 
                 if (!await metadataRepository.TryAddAsync(metadata, cancellationToken))
                     return Results.Conflict(new
@@ -141,6 +146,7 @@ public static class LaboratoryMetadataEndpoints
                 var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
                 if (error is not null)
                     return error;
+
                 var validator = new LaboratoryMetadataValidator();
 
                 var validation = validator.Validate(
@@ -153,12 +159,20 @@ public static class LaboratoryMetadataEndpoints
                 if (!validation.IsValid)
                     return Results.ValidationProblem(validation.Errors);
 
-                var updated = new LaboratoryMetadata(
+                var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request.Objective!,
+                    request!.Objective,
                     request.Difficulty,
                     request.Type,
-                    request.Tags!);
+                    request.Tags);
+
+                if (!creationResult.IsSuccess)
+                    return Results.ValidationProblem(
+                        creationResult.Validation.Errors.ToDictionary(
+                            entry => entry.Key,
+                            entry => entry.Value));
+
+                var updated = creationResult.Value!;
 
                 await metadataRepository.SaveAsync(
                     updated,

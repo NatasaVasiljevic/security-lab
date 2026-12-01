@@ -103,8 +103,8 @@ public class LaboratoryPersistenceIntegrationTests
         {
             await using (var db = CreateContext())
                 await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db)).AddAsync(lab);
-            var metadata = new LaboratoryMetadata(lab.Id, "Learn access checks",
-                LaboratoryDifficulty.Medium, LaboratoryType.AccessControl, new[] { "security", "access" });
+            var metadata = LaboratoryMetadata.Create(lab.Id, "Learn access checks",
+                LaboratoryDifficulty.Medium, LaboratoryType.AccessControl, new[] { "security", "access" }).Value!;
             await using (var db = CreateContext())
                 await new PostgresLaboratoryStore(db).SaveAsync(metadata);
             await using (var db = CreateContext())

@@ -274,7 +274,7 @@ public sealed class LaboratorySearchCatalogContractTests
         {
             var lab = new Laboratory(courseId ?? Course, title, Guid.Parse(Teacher));
             await repository.AddAsync(lab);
-            await metadata.SaveAsync(new(lab.Id, "Shared LAB-02 objective", difficulty, type, tags));
+            await metadata.SaveAsync(LaboratoryMetadata.Create(lab.Id, "Shared LAB-02 objective", difficulty, type, tags).Value!);
             content.Save(LabPublicContent.Create(lab.Id, lab.CourseId, Guid.Parse(Teacher),
                 LabVisibilityState.Draft, title, "Shared LAB-02 objective", []));
             return lab.Id;

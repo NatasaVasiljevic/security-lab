@@ -62,13 +62,33 @@ public sealed class PostgresLaboratoryStore(LaboratoryDbContext context)
             .ToListAsync(ct);
     }
 
-    public async Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default)
+    public async Task<LaboratoryMetadata?> GetAsync(
+    Guid laboratoryId,
+    CancellationToken ct = default)
     {
-        var r = await context.Laboratories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
-        if (r?.Goal is null || r.Difficulty is null || r.Type is null) return null;
-        return new LaboratoryMetadata(r.Id, r.Goal,
-            Enum.Parse<LaboratoryDifficulty>(r.Difficulty),
-            Enum.Parse<LaboratoryType>(r.Type), r.Tags);
+        var r = await context.Laboratories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
+
+        if (r?.Goal is null || r.Difficulty is null || r.Type is null)
+            return null;
+
+        if (!Enum.TryParse<LaboratoryDifficulty>(
+            r.Difficulty, out var difficulty))
+            return null;
+
+        if (!Enum.TryParse<LaboratoryType>(
+            r.Type, out var type))
+            return null;
+
+        var result = LaboratoryMetadata.Create(
+            r.Id,
+            r.Goal,
+            difficulty,
+            type,
+            r.Tags);
+
+        return result.IsSuccess ? result.Value : null;
     }
 
     public async Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default)

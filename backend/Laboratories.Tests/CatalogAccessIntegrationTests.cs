@@ -141,8 +141,8 @@ public sealed class CatalogAccessIntegrationTests
         {
             var lab = new Laboratory(Course, title, Author);
             await laboratories.AddAsync(lab);
-            await metadata.SaveAsync(new(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
-                LaboratoryType.AccessControl, ["test"]));
+            await metadata.SaveAsync(LaboratoryMetadata.Create(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
+                LaboratoryType.AccessControl, ["test"]).Value!);
             content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []));
             return lab.Id;
         }

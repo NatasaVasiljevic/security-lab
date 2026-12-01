@@ -204,8 +204,8 @@ public sealed class LaboratorySearchAuthorizationTests
         public Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default)
         {
             ReadCalls++;
-            return Task.FromResult<LaboratoryMetadata?>(new(laboratoryId, "Existing metadata",
-                LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]));
+            return Task.FromResult<LaboratoryMetadata?>(LaboratoryMetadata.Create(laboratoryId, "Existing metadata",
+                LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]).Value!);
         }
 
         public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) => throw new NotSupportedException();

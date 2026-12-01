@@ -84,12 +84,12 @@ public sealed class CatalogMetadataContractTests
         await factory.Services
             .GetRequiredService<ILaboratoryMetadataStore>()
             .SaveAsync(
-                new LaboratoryMetadata(
+                LaboratoryMetadata.Create(
                     lab.Id,
                     "Provera API ugovora",
                     LaboratoryDifficulty.Hard,
                     LaboratoryType.MfaAndSessions,
-                    new[] { "contract-test" }));
+                    new[] { "contract-test" }).Value!);
 
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()

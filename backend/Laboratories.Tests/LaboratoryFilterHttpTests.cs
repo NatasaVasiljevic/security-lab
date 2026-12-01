@@ -30,8 +30,8 @@ public sealed class LaboratoryFilterHttpTests
         LaboratoryResponse first = await CreateLabAsync(client, "Lab A");
         LaboratoryResponse second = await CreateLabAsync(client, "Lab B");
         LaboratoryResponse noMetadata = await CreateLabAsync(client, "Lab no metadata");
-        factory.Metadata.Items[first.Id] = new(first.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["access", "security"]);
-        factory.Metadata.Items[second.Id] = new(second.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["security"]);
+        factory.Metadata.Items[first.Id] = LaboratoryMetadata.Create(first.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["access", "security"]).Value!;
+        factory.Metadata.Items[second.Id] = LaboratoryMetadata.Create(second.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["security"]).Value!;
 
         var combined = await SearchAsync(client, route + "/search?difficulty=easy&type=loganalysis&tag=SECURITY&tag=access");
         var removed = await SearchAsync(client, route + "/search?difficulty=Easy&type=LogAnalysis&tag=security");
@@ -88,8 +88,8 @@ public sealed class LaboratoryFilterHttpTests
         using var client = factory.CreateClient();
         LaboratoryResponse own = await CreateLabAsync(client, "Own lab");
         LaboratoryResponse hidden = await CreateLabAsync(client, "Hidden lab", "jelena:Teacher");
-        factory.Metadata.Items[own.Id] = new(own.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["visible"]);
-        factory.Metadata.Items[hidden.Id] = new(hidden.Id, "Objective", LaboratoryDifficulty.Hard, LaboratoryType.AccessControl, ["secret"]);
+        factory.Metadata.Items[own.Id] = LaboratoryMetadata.Create(own.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["visible"]).Value!;
+        factory.Metadata.Items[hidden.Id] = LaboratoryMetadata.Create(hidden.Id, "Objective", LaboratoryDifficulty.Hard, LaboratoryType.AccessControl, ["secret"]).Value!;
 
         using var response = await client.SendAsync(Get(route + "/search/filters"));
         var options = await response.Content.ReadFromJsonAsync<LaboratorySearchFiltersResponse>();
@@ -156,8 +156,8 @@ public sealed class LaboratoryFilterHttpTests
         using var factory = new FilterHostFactory();
         using var client = factory.CreateClient();
         LaboratoryResponse lab = await CreateLabAsync(client, "Lab membership restricted");
-        factory.Metadata.Items[lab.Id] = new(lab.Id, "Objective", LaboratoryDifficulty.Easy,
-            LaboratoryType.LogAnalysis, ["membership-secret"]);
+        factory.Metadata.Items[lab.Id] = LaboratoryMetadata.Create(lab.Id, "Objective", LaboratoryDifficulty.Easy,
+            LaboratoryType.LogAnalysis, ["membership-secret"]).Value!;
         Assert.That((await SearchAsync(client, route + "/search?q=membership")).Items.Select(item => item.Id),
             Is.EqualTo(new[] { lab.Id }));
         using (var options = await client.SendAsync(Get(route + "/search/filters")))

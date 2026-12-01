@@ -51,21 +51,22 @@ public class LaboratoryMetadataValidatorTests
     }
 
     [Test]
-    public void Constructor_OverlongObjective_Throws()
+    public void Create_OverlongObjective_ReturnsFailure()
     {
         var objective = new string(
             'a',
             LaboratoryMetadataValidator.MaxObjectiveLength + 1
         );
 
-        Assert.Throws<ArgumentException>(() =>
-            new LaboratoryMetadata(
-                Guid.NewGuid(),
-                objective,
-                LaboratoryDifficulty.Easy,
-                LaboratoryType.AccessControl,
-                new[] { "security" }
-            ));
+        var result = LaboratoryMetadata.Create(
+            Guid.NewGuid(),
+            objective,
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            new[] { "security" }
+        );
+
+        Assert.That(result.IsSuccess, Is.False);
     }
 
     [Test]

@@ -251,8 +251,8 @@ public sealed class LaboratoryFilterServiceTests
             CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow);
         var service = new LaboratorySearchService(new LegacyRepository(legacy), _membership,
             new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _metadata);
-        _metadata.Items[legacy.Id] = new(legacy.Id, "Legacy objective", LaboratoryDifficulty.Easy,
-            LaboratoryType.LogAnalysis, ["legacy-secret"]);
+        _metadata.Items[legacy.Id] = LaboratoryMetadata.Create(legacy.Id, "Legacy objective", LaboratoryDifficulty.Easy,
+            LaboratoryType.LogAnalysis, ["legacy-secret"]).Value!;
 
         Assert.That((await service.SearchAsync("lab", Teacher, CancellationToken.None, new(LaboratoryDifficulty.Easy))).Items, Is.Empty);
         Assert.That((await service.GetFilterOptionsAsync(Teacher, CancellationToken.None)).Tags, Is.Empty);
@@ -299,7 +299,7 @@ public sealed class LaboratoryFilterServiceTests
         var lab = new Laboratory(LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value);
         await _repository.AddAsync(lab);
         if (difficulty is not null)
-            _metadata.Items[lab.Id] = new(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []);
+            _metadata.Items[lab.Id] = LaboratoryMetadata.Create(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []).Value!;
         return lab;
     }
 
