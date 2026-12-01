@@ -41,6 +41,20 @@ public sealed class AccountCreatedAuditContractTests
     }
 
     [Test]
+    public void Validate_SuccessWithoutResource_ShouldAccept()
+    {
+        // Arrange: the current schema makes the resource optional.
+        // The Identity producer always supplies the created account.
+        var draft = AccountCreated() with { Resource = null };
+
+        // Act
+        var result = _validator.Validate(draft, UserContext);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(AuditRejectionCode.None));
+    }
+
+    [Test]
     public void Validate_FailureWithUnknownReason_ShouldRejectValue()
     {
         // Arrange
