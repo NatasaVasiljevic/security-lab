@@ -7,6 +7,7 @@ using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -72,8 +73,9 @@ public partial class CoursePostgreSqlTests
         await using var firstDb = new CoursesDbContext(concurrentOptions);
         await using var secondDb = new CoursesDbContext(concurrentOptions);
         var creator = new CourseCreator(Guid.NewGuid());
-        var first = new CourseService(firstDb, creator, creator, creator);
-        var second = new CourseService(secondDb, creator, creator, creator);
+        var audit = new TestCourseAudit(creator);
+        var first = new CourseService(firstDb, creator, creator, creator, audit);
+        var second = new CourseService(secondDb, creator, creator, creator, audit);
         var code = ("RACE-" + Guid.NewGuid().ToString("N"))[..Course.MaxCodeLength].ToUpperInvariant();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 

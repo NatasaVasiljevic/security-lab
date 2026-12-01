@@ -25,6 +25,10 @@ $profiles = [ordered]@{
             'AuthorizationDeniesWhenPostgreSqlSourcesAreUnavailable'
             'AuthoritativeMembershipAdapterReadsCurrentAcc02Membership'
             'AuthoritativeMembershipAdapterDeniesWhenAcc02DatabaseIsUnavailable'
+            'CourseChangesAndAuditCommitExactlyOnce'
+            'CourseChangesRollBackWhenAuditDoesNotConfirmWrite'
+            'CourseCommitFailureBeforeCommitReturnsUnavailable'
+            'CourseCommitFailureAfterCommitReturnsUnavailableWithoutRetrying'
         )
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_course'

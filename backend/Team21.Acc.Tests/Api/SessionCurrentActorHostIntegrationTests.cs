@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -30,7 +31,9 @@ using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Infrastructure.Courses.Services;
 using Team21.Acc.Infrastructure.Groups.Data;
+using Team21.Acc.Tests.Support;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
 
@@ -62,6 +65,7 @@ public class SessionCurrentActorHostIntegrationTests
     {
         _client?.Dispose();
         _factory?.Dispose();
+        _world?.Dispose();
     }
 
     [Test]
@@ -579,6 +583,8 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => new GroupsDbContext(world.GroupOptions)));
                 services.Replace(ServiceDescriptor.Scoped<ICoursesDbContext>(
                     _ => new CoursesDbContext(world.CourseOptions)));
+                services.Replace(ServiceDescriptor.Scoped<ICourseAudit>(
+                    provider => new TestCourseAudit(provider.GetRequiredService<IAuditTrail>())));
                 services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(world));
                 services.Replace(ServiceDescriptor.Singleton<IAccountStatusReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
@@ -587,10 +593,12 @@ public class SessionCurrentActorHostIntegrationTests
         }
     }
 
-    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader, IMembershipStore
+    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader, IMembershipStore,
+        IDisposable
     {
         // Controlled Team 21 status input only; this is not an authoritative IDN repository.
         private readonly Dictionary<Guid, AccountStatus> _accountStatuses = new();
+        private readonly SqliteConnection _coursesConnection = new("Data Source=:memory:");
 
         public const string TeacherToken = "synthetic-teacher-session";
         public const string OtherTeacherToken = "synthetic-other-teacher-session";
@@ -619,8 +627,12 @@ public class SessionCurrentActorHostIntegrationTests
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         public DbContextOptions<GroupsDbContext> GroupOptions { get; } =
             new DbContextOptionsBuilder<GroupsDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
-        public DbContextOptions<CoursesDbContext> CourseOptions { get; } =
-            new DbContextOptionsBuilder<CoursesDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        public DbContextOptions<CoursesDbContext> CourseOptions { get; }
+
+        public SessionWorld() =>
+            CourseOptions = new DbContextOptionsBuilder<CoursesDbContext>().UseSqlite(_coursesConnection).Options;
+
+        public void Dispose() => _coursesConnection.Dispose();
 
         public async Task SeedCoursesAsync()
         {
@@ -633,6 +645,10 @@ public class SessionCurrentActorHostIntegrationTests
 
         public async Task SeedAsync()
         {
+            await _coursesConnection.OpenAsync();
+            await using (var courses = new CoursesDbContext(CourseOptions))
+                await courses.Database.EnsureCreatedAsync();
+
             var now = DateTimeOffset.UtcNow;
             await using (var db = new PlatformIdentityDbContext(IdentityOptions))
             {

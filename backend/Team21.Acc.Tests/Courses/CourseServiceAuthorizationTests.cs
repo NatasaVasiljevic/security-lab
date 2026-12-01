@@ -1,10 +1,13 @@
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -160,7 +163,8 @@ public class CourseServiceAuthorizationTests
         var service = CreateService(_manager, serviceDb);
         await using var missingDb = NewDb();
         var allowedEverywhere = new CourseService(
-            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true }, _audit);
+            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true }, _audit,
+            new TestCourseAudit(_audit));
 
         var result = await service.ArchiveAsync(courseB.Id);
         var missing = await allowedEverywhere.ArchiveAsync(Guid.NewGuid());
@@ -194,6 +198,56 @@ public class CourseServiceAuthorizationTests
         Assert.That(await StoredCoursesAsync(), Is.Empty);
     }
 
+    [Test]
+    public async Task MissingCourseAuditRejectsMutationsWithoutSavingOrLoggingSuccess()
+    {
+        var existing = await SeedCourseAsync("EXISTING");
+        _authorization.CanCreate = true;
+        _authorization.ArchivableCourses.Add(existing.Id);
+        await using var db = NewDb();
+        var service = new CourseService(db, new TestActor(_manager), _authorization, _audit);
+
+        var create = await service.CreateAsync(new CreateCourseRequest("NEW", "New course", null));
+        var archive = await service.ArchiveAsync(existing.Id);
+
+        Assert.That(create.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+        Assert.That(archive.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+        Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty);
+        AssertStillActiveAndUnchanged((await StoredCoursesAsync()).Single(), existing);
+    }
+
+    [Test]
+    public async Task CancellationAtCommitPropagatesAndDiscardsPendingCourse()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var interceptor = new CancelAtCommit(cancellation);
+        var options = new DbContextOptionsBuilder<CoursesDbContext>(_options).AddInterceptors(interceptor).Options;
+        await using var db = new CoursesDbContext(options);
+        _authorization.CanCreate = true;
+        var service = CreateService(_manager, db);
+
+        var cancelled = Assert.CatchAsync<OperationCanceledException>(async () =>
+            await service.CreateAsync(new CreateCourseRequest("CANCEL", "Cancelled course", null), cancellation.Token));
+
+        Assert.That(cancelled?.CancellationToken, Is.EqualTo(cancellation.Token));
+        Assert.That(cancellation.IsCancellationRequested, Is.True);
+        Assert.That(_audit.Records, Has.Count.EqualTo(1), "Commit is attempted only after Audit confirms the write.");
+        Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(await StoredCoursesAsync(), Is.Empty);
+    }
+
+    private sealed class CancelAtCommit(CancellationTokenSource cancellation) : DbTransactionInterceptor
+    {
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            return ValueTask.FromCanceled<InterceptionResult>(cancellationToken);
+        }
+    }
+
     private static IEnumerable<TestCaseData> InvalidRequests()
     {
         yield return new TestCaseData(new CreateCourseRequest("", "OIB", null))
@@ -211,7 +265,7 @@ public class CourseServiceAuthorizationTests
     private CoursesDbContext NewDb() => new(_options);
 
     private CourseService CreateService(Guid? userId, CoursesDbContext db) =>
-        new(db, new TestActor(userId), _authorization, _audit);
+        new(db, new TestActor(userId), _authorization, _audit, new TestCourseAudit(_audit));
 
     private async Task<Course> SeedCourseAsync(string code)
     {
