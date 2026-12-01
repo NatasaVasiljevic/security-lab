@@ -218,7 +218,9 @@ samo `AddMfaKeyRing` (`Composition/MfaKeyRing.cs`, opcije u `Options/Mfa/MfaKeyR
 `IdentityModule.AddIdentityModule`, koji registruje i Data Protection sa application name-om `SecurityLab` i
 `ITotpSecretProtector`. Okruženje uzima iz registrovanog `IHostEnvironment`, koji host dodaje pre svih modula.
 Kontejner bez hosta (`Platform.Coursework.AdminTool`) ga nema i ne koristi MFA, pa ne dobija key ring ni proveru
-(`MfaKeyRingTests.AddIdentityModule_WithoutHostEnvironment_RegistersNoKeyRing`).
+(`MfaKeyRingTests.AddIdentityModule_WithoutHostEnvironment_RegistersNoKeyRing`). Ako je `IHostEnvironment`
+registrovan, ali ne kao instanca, start pada, da se key ring ne bi tiho preskočio
+(`AddIdentityModule_HostEnvironmentThatIsNotAnInstance_Throws`).
 
 | Podešavanje | Značenje |
 |-|-|
