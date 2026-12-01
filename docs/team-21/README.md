@@ -277,7 +277,7 @@ group.MapGet("/{id:guid}", GetCourse)
 
 The policies in `Team21.Acc.Api/Access` only check for an active account. Who may do what in a course or a group is still decided in our services.
 
-In Development, `/api/courses` and `/api/materials` skip the session check in `SessionCheckMiddleware` so `X-Test-User` keeps working.
+In Development, `SessionCheckMiddleware` lets `/api/courses` and `/api/materials` requests without a session cookie through, because ACC-02 enrollment (`/api/courses/{id}/members`) relies on it. That does not open our routes: without a valid session our actor is anonymous and ACC-05 returns 401. `X-Test-User` no longer identifies anyone in Platform.Api.
 
 ## What is faked
 

@@ -92,7 +92,8 @@ public class GroupService : IGroupService
             return Error.Conflict("A group with this name already exists in the course.");
         }
 
-        await _audit.RecordAsync("group.create", group.Id, AuditOutcome.Success, ct);
+        // The change is already saved, so a cancelled request must not lose its audit record
+        await _audit.RecordAsync("group.create", group.Id, AuditOutcome.Success, CancellationToken.None);
 
         return Result<GroupDto>.Success(ToDto(group.Id, group.CourseId, group.Name, group.Status));
     }
@@ -235,7 +236,8 @@ public class GroupService : IGroupService
             return Error.Conflict("Student is already a member of this group.");
         }
 
-        await _audit.RecordAsync("group.member.add", groupId, AuditOutcome.Success, ct);
+        // The change is already saved, so a cancelled request must not lose its audit record
+        await _audit.RecordAsync("group.member.add", groupId, AuditOutcome.Success, CancellationToken.None);
 
         return Result<GroupMemberDto>.Success(
             new GroupMemberDto(member.Id, member.GroupId, member.UserId, member.CreatedAt));
@@ -285,7 +287,8 @@ public class GroupService : IGroupService
 
         await _context.SaveChangesAsync(ct);
 
-        await _audit.RecordAsync("group.member.remove", groupId, AuditOutcome.Success, ct);
+        // The change is already saved, so a cancelled request must not lose its audit record
+        await _audit.RecordAsync("group.member.remove", groupId, AuditOutcome.Success, CancellationToken.None);
 
         return Result.Success();
     }
