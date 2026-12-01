@@ -30,6 +30,11 @@ public static class OidcFederationExtensions
 
         services.AddScoped<OidcLoginEvents>();
 
+        // Outside Development the correlation and nonce cookies are always Secure (HTTPS is required by Validate).
+        var protocolCookieSecurity = environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+
         services.AddAuthentication()
             // Required by the remote handler as its sign-in scheme. The login is always completed in
             // OidcLoginEvents.TicketReceived (HandleResponse), so nothing is ever signed in with this cookie.
@@ -51,6 +56,16 @@ public static class OidcFederationExtensions
                 oidc.ResponseType = OpenIdConnectResponseType.Code;
                 oidc.UsePkce = true;
                 oidc.CallbackPath = CallbackPath;
+
+                // The provider returns with a top-level GET redirect, so the Lax correlation and nonce cookies are
+                // sent back. The default form_post needs SameSite=None, which browsers drop without Secure (plain
+                // HTTP in local development) and the login then fails with "Correlation failed". Only the one-time
+                // code is in the URL, and it is useless without the PKCE verifier.
+                oidc.ResponseMode = OpenIdConnectResponseMode.Query;
+                oidc.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                oidc.CorrelationCookie.SecurePolicy = protocolCookieSecurity;
+                oidc.NonceCookie.SameSite = SameSiteMode.Lax;
+                oidc.NonceCookie.SecurePolicy = protocolCookieSecurity;
 
                 oidc.Scope.Clear();
                 oidc.Scope.Add("openid");
