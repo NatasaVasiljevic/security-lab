@@ -45,10 +45,6 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   const codeComplete = digits.every(digit => /^\d$/.test(digit))
 
   useEffect(() => {
-    if (error === INVALID_CODE_ERROR) inputRefs.current[0]?.focus()
-  }, [error])
-
-  useEffect(() => {
     if (!loading && focusFirstAfterRequest.current) {
       focusFirstAfterRequest.current = false
       inputRefs.current[0]?.focus()
@@ -133,6 +129,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
           body: JSON.stringify({ code })
         })
       } catch {
+        setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
         setError(REQUEST_ERROR)
         return
@@ -152,12 +149,15 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
         focusFirstAfterRequest.current = true
         setError(INVALID_CODE_ERROR)
       } else if (response.status === 403) {
+        setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
         setError(CSRF_ERROR)
       } else if (response.status >= 500) {
+        setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
         setError(UNAVAILABLE_ERROR)
       } else {
+        setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
         setError(REQUEST_ERROR)
       }

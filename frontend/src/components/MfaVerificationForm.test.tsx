@@ -34,6 +34,33 @@ afterEach(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard })
 })
 
+it('clears the first digit on Backspace without moving focus', async () => {
+  setup(() => new Response(null, { status: 200 }))
+  await act(async () => {})
+  const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement
+  fireEvent.change(firstDigit, { target: { value: '1' } })
+  firstDigit.focus()
+  fireEvent.keyDown(firstDigit, { key: 'Backspace' })
+
+  expect(firstDigit.value).toBe('')
+  expect(document.activeElement).toBe(firstDigit)
+})
+
+it.each([
+  ['Control', { ctrlKey: true }],
+  ['Meta', { metaKey: true }],
+  ['Alt', { altKey: true }]
+])('does not handle digit input with %s held', async (_modifier, modifiers) => {
+  setup(() => new Response(null, { status: 200 }))
+  await act(async () => {})
+  const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement
+  firstDigit.focus()
+  fireEvent.keyDown(firstDigit, { key: '1', ...modifiers })
+
+  expect(firstDigit.value).toBe('')
+  expect(document.activeElement).toBe(firstDigit)
+})
+
 describe('MfaVerificationForm', () => {
   it('submits a six-digit code to the MFA endpoint and completes login on success', async () => {
     const { fetchMock, onSuccess } = setup(() => new Response(null, { status: 200 }))
@@ -54,6 +81,25 @@ describe('MfaVerificationForm', () => {
     const verifyCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/auth/mfa/verify')
     expect(verifyCall?.[1]?.method).toBe('POST')
     expect(JSON.parse(String(verifyCall?.[1]?.body))).toEqual({ code: '123456' })
+  })
+
+  it('uses the latest result when clipboard reads overlap', async () => {
+    const resolvers: Array<(value: string) => void> = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => new Promise<string>(resolve => { resolvers.push(resolve) }) }
+    })
+    setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+
+    const pasteButton = screen.getByRole('button', { name: 'Paste code from clipboard' })
+    fireEvent.click(pasteButton)
+    fireEvent.click(pasteButton)
+    await act(async () => resolvers[1]('654321'))
+    await act(async () => resolvers[0]('123456'))
+
+    expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+      .map(element => (element as HTMLInputElement).value).join('')).toBe('654321')
   })
 
   it('distributes a keyboard paste across the six fields', async () => {
@@ -211,7 +257,7 @@ describe('MfaVerificationForm', () => {
 
   it('clears the rejected code and focuses the first field after an invalid-code 401', async () => {
     let attempts = 0
-    const { fetchMock, onSuccess } = setup(() => {
+    const { fetchMock, onSuccess, onVerifyingChange } = setup(() => {
       attempts += 1
       return attempts === 1
         ? new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 })
@@ -228,6 +274,7 @@ describe('MfaVerificationForm', () => {
     expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
       .map(element => (element as HTMLInputElement).value).join('')).toBe('')
     expect(document.activeElement).toBe(firstDigit)
+    await waitFor(() => expect(onVerifyingChange).toHaveBeenLastCalledWith(false))
 
     fireEvent.change(firstDigit, { target: { value: '987654' } })
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
@@ -271,6 +318,7 @@ describe('MfaVerificationForm', () => {
     fireEvent.paste(inputs[0], { clipboardData: { getData: () => '123456' } })
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
     expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
+    expect(inputs.map(input => input.value).join('')).toBe('')
     expect(document.activeElement).toBe(inputs[0])
 
     for (const [index, digit] of Array.from('187654').entries()) {

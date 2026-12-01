@@ -28,27 +28,44 @@ type LoginRouteProps = {
   setMfaPending: (pending: boolean) => void
   mfaEnrollmentRequired: boolean
   setMfaEnrollmentRequired: (required: boolean) => void
+  verifying: boolean
+  setVerifying: (verifying: boolean) => void
 }
 
-function LoginRoute({ mfaPending, setMfaPending, mfaEnrollmentRequired, setMfaEnrollmentRequired }: LoginRouteProps) {
+function LoginRoute({
+  mfaPending,
+  setMfaPending,
+  mfaEnrollmentRequired,
+  setMfaEnrollmentRequired,
+  verifying,
+  setVerifying
+}: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const { refreshUser, logout } = useAuth()
   const [signInError, setSignInError] = useState('')
   const [restarting, setRestarting] = useState(false)
-  const [verifying, setVerifying] = useState(false)
   const restartInFlight = useRef(false)
+  const isMounted = useRef(false)
+
+  useEffect(() => {
+    isMounted.current = true
+    return () => { isMounted.current = false }
+  }, [])
+
   const completeSignIn = async () => {
-    setSignInError('')
+    if (isMounted.current) setSignInError('')
     try {
       await refreshUser()
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      if (!isMounted.current) return
       const from: unknown = location.state?.from
       navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
     } catch {
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      if (!isMounted.current) return
       setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     }
   }
@@ -155,6 +172,7 @@ function RevisionsSection() {
 export default function App() {
   const [mfaPending, setMfaPending] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [verifying, setVerifying] = useState(false)
 
   return <AuthProvider>
     <Routes>
@@ -178,6 +196,8 @@ export default function App() {
             setMfaPending={setMfaPending}
             mfaEnrollmentRequired={mfaEnrollmentRequired}
             setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            verifying={verifying}
+            setVerifying={setVerifying}
           />
         } />
         <Route element={<ProtectedRoute />}>

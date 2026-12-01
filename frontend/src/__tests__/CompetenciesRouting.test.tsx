@@ -72,8 +72,16 @@ function ProtectedNavigation() {
   return <button type="button" onClick={() => navigate(path)}>Open protected page</button>
 }
 
+function LoginNavigation() {
+  const navigate = useNavigate()
+  return <>
+    <button type="button" onClick={() => navigate('/')}>Go home</button>
+    <button type="button" onClick={() => navigate('/login')}>Go to login</button>
+  </>
+}
+
 function openPage(initialPath = path) {
-  render(<MemoryRouter initialEntries={[initialPath]}><App /><LocationProbe /><ProtectedNavigation /></MemoryRouter>)
+  render(<MemoryRouter initialEntries={[initialPath]}><App /><LocationProbe /><ProtectedNavigation /><LoginNavigation /></MemoryRouter>)
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -244,6 +252,36 @@ it('does not allow restarting sign-in while MFA verification is in flight', asyn
 
   await act(async () => resolveVerification(new Response(null, { status: 200 })))
   await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
+})
+
+it('keeps restart disabled and does not redirect after navigating away during MFA verification', async () => {
+  let resolveVerification: (response: Response) => void = () => {}
+  const verification = new Promise<Response>(resolve => { resolveVerification = resolve })
+  server(false, {
+    mfaRequired: true,
+    verificationResponse: () => verification
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+  await waitFor(() => {
+    expect((screen.getByRole('button', { name: 'Start sign-in again' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go home' }))
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/')
+  fireEvent.click(screen.getByRole('button', { name: 'Go to login' }))
+  expect((screen.getByRole('button', { name: 'Start sign-in again' }) as HTMLButtonElement).disabled).toBe(true)
+
+  await act(async () => resolveVerification(new Response(null, { status: 200 })))
+  await waitFor(() => expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/login'))
+  expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+  expect(screen.getByLabelText('Password:')).not.toBeNull()
 })
 
 it('returns to password sign-in when verification reports an expired session', async () => {
