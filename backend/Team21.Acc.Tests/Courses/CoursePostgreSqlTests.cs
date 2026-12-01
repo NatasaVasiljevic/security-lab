@@ -10,7 +10,7 @@ using Team21.Acc.Infrastructure.Courses.Services;
 
 namespace Team21.Acc.Tests.Courses;
 
-public class CoursePostgreSqlTests
+public partial class CoursePostgreSqlTests
 {
     [Test]
     [Category("PostgreSql")]

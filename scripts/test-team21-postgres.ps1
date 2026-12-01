@@ -21,6 +21,8 @@ $profiles = [ordered]@{
         Cases = @(
             'MigrationArchiveAndConstraintsWorkOnPostgreSql'
             'ConcurrentCreationWithSameNormalizedCodeReturnsConflict'
+            'AuthoritativeAuthorizationUsesCurrentIdentityAndMembership'
+            'AuthorizationDeniesWhenPostgreSqlSourcesAreUnavailable'
         )
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_course'
