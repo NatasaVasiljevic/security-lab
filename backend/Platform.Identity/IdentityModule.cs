@@ -76,6 +76,7 @@ public static class IdentityModule
         services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
+        services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
 
         // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
