@@ -12,7 +12,7 @@ actor, event, time and outcome. AUD-06 (extension): teacher view of only those s
 teacher is authorized for. Respected: AUD-03 (no secrets in the log), AUD-04 (correlation ID),
 ADM-07 (records stay verifiable), SEC-01, SEC-02, SEC-05, OPS-08, OPS-09.
 
-This document describes `main` at commit `a0dd6d0c` (2026-12-01). Every item below is marked
+This document describes `main` at commit `698f6440` (2026-12-01). Every item below is marked
 **implemented**, **partial** (code exists but is not connected end to end) or **planned**. Open pull
 requests are named as open and are not counted as implemented. Nothing here claims a finished
 production deployment. **AUD-06 is not reachable over HTTP on `main`.**
@@ -53,7 +53,7 @@ Detailed documents: [contract](audit/CONTRACTS.md), [decisions and KT1 scope](au
 | Access policy for `audit.events.read` | Audit → Access | **implemented**: registered through `AddAccessPolicy` | Access decision |
 | `IAccessAuditWriter` | Access → host → Audit | **implemented** by Team 3 (PR #197): the host registers `CentralAccessAuditWriter`, which writes Deny decisions as `access.denied`. A subject ID that is not a GUID gets no record, only an alarm (D15). It replaces the planned S-13 forwarder. `RevisionAuditForwarder` is still in the code, but the host does not register it | Access engine and middleware |
 | `ICourseAuditQueryService` | API → Audit | **partial**: implemented and tested, not registered in DI and not exposed | S-14 endpoint (PR #182, open) |
-| `IAccountLoginEventReader` | SessionSecurity → Audit | **partial**: reads the `auth.login` events of one account (IDN-22, PR #317); registered, no caller yet | planned IDN-22 login history |
+| `IAccountLoginEventReader` | SessionSecurity → Audit | **partial**: reads the `auth.login` events of one account (IDN-22, PR #317) and has a partial index (PR #374); registered, no caller yet. There is no upper page limit, and database errors are not turned into a result; both belong to Team 09 (#326). The caller must take the account from the validated session and mask the address | planned IDN-22 login history |
 
 Dependency rules: `Platform.Audit` references `Platform.Access` only for its policy hook. Access does
 not reference Audit. Producers use `Platform.Audit.Contracts`. Outside `Contracts`, these members are
@@ -104,9 +104,10 @@ the integration works, but they are not evidence of who was denied.
 | Writer on the contract with trusted context | S-06 | implemented (PR #72) |
 | Course query, filter normalization, page reader | S-07 | partial (PR #98): tested, not registered or exposed |
 | Course read policy | S-08 | implemented (PR #57) |
-| PostgreSQL integration tests in CI | S-09 | implemented (PR #82) |
+| PostgreSQL integration tests in CI | S-09 | implemented (PR #82); nine required classes since PR #374 |
+| Login history index | #326 | implemented (PR #374) |
 | Request correlation context | S-10 | implemented (PR #88) |
-| Agreements with other teams | S-11 | partial: only S11-12 is accepted with a link (PR #301); the other proposals have no linked confirmation |
+| Agreements with other teams | S-11 | partial: S11-12 is accepted (PR #301), and in S11-13 the reader placement is agreed (#326), both with links; S11-01 to S11-10 have no linked confirmation |
 | Identity producers through the Audit contract | S-12 | implemented (PR #113); extended by the IDN-05 and IDN-06 teams |
 | Access denials in the audit record | S-13 | implemented by Team 3 (PR #197); our PR #151 was closed without merging, so denials are not stored twice |
 | Course endpoint | S-14 | planned: PR #182 open, conflicts with `main` |
@@ -284,6 +285,8 @@ describe commit `6f489a68` (2026-11-30). Differences on the commit used here:
 - `AuditEvent.Create` (PR #341) and the PostgreSQL store and row mapping (PR #347) return results for
   expected errors. The store passes cancellation on to the caller.
 - The backup and restore test exists (PR #269).
+- The login history reader has a partial index, and four more PostgreSQL classes are required in CI
+  (PR #374). The threat model already has a separate section for this (#326).
 
 In both versions, the `session.rotated` adapter is registered, but nothing in the running system calls
 session rotation. The detailed diagram still shows this path as active.
@@ -341,20 +344,20 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 | Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06 has no endpoint (S-14, S-15) |
 | Functional flow and integrations demonstrated | partial | Producers are connected and tested; the demo script (S-19) and the AUD-06 flow are missing |
 | Positive and negative tests | partial | Tests and CI results are listed below; AUD-06 API tests and the S-17 evidence (PR #221) are missing |
-| Architecture diagrams, DFD and run instructions | done for `a0dd6d0c` | This document; the detailed S-18 DFD has the differences listed above |
+| Architecture diagrams, DFD and run instructions | done for `698f6440` | This document; the detailed S-18 DFD has the differences listed above |
 | Explanation of code, design, tests and individual contribution | prepared | The table below; each member explains their own part |
 | No passwords, tokens, private keys or real student answers in logs or Git history | partial | The contract, tests and test data rules cover Audit; the release check of the repository (S-21) is not done |
 
 ### Individual contribution
 
 Facts from Git history and GitHub pull requests, checked on 2026-12-01. Pull requests without a
-status are merged and on `main` at `a0dd6d0c`; open and closed ones are marked. The main files and
+status are merged and on `main` at `698f6440`; open and closed ones are marked. The main files and
 tests describe only merged work.
 
 | # | Student | GitHub | Story | Pull request | Main files | Tests | What it demonstrates |
 |-|-|-|-|-|-|-|-|
 | 1 | Bogdan Pećanac | `Bogdan00004` | S-01, S-18 | #35, #247; #354 open | `Platform.Audit` skeleton, `SecurityLab.slnx`, CI test discovery, `DI-GUIDELINES.md`; S-18 update of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` and `audit-dfd.svg` | `CompositionScopeTests`, `HostStartupScopeTests` | Strict DI validation; CI fails when zero tests run; security documents match the inspected code |
-| 2 | Aleksandar Petrović | `AcoProgramer` | S-05, S-16, T13, #336 | #73, #203, #269, #347; #374 open | `PostgresAuditEventStore`, `AuditEventRow`, migrations `InitialAudit` and `ProtectAuditHistory`, `IAuditEventStore`, `AuditEventReadResult`, `PERSISTENCE.md`, `S16-RUNTIME-TRANSACTIONS.md`, `T13-BACKUP-RESTORE.md`, `STORAGE-RESULTS.md` | `AuditPersistenceMappingTests`, `AuditRuntimePermissionsTests`, `PostgresAuditEventStoreTests`, `AuditBackupRestoreTests`, `AuditStoreFailureTests`; extended `AccountStatusChangeIntegrationTests` | Append-only storage protected by rights and a trigger; business change and record roll back together; a restore that is checked; storage errors returned as results |
+| 2 | Aleksandar Petrović | `AcoProgramer` | S-05, S-16, T13, #326, #336 | #73, #203, #269, #347, #374 | `PostgresAuditEventStore`, `AuditEventRow`, migrations `InitialAudit`, `ProtectAuditHistory` and `IndexAccountLoginEvents`, `IAuditEventStore`, `AuditEventReadResult`, `PERSISTENCE.md`, `S16-RUNTIME-TRANSACTIONS.md`, `T13-BACKUP-RESTORE.md`, `STORAGE-RESULTS.md` | `AuditPersistenceMappingTests`, `AuditRuntimePermissionsTests`, `PostgresAuditEventStoreTests`, `AuditBackupRestoreTests`, `AuditStoreFailureTests`, `AuditLoginIndexTests`; extended `AccountStatusChangeIntegrationTests` | Append-only storage protected by rights and a trigger; business change and record roll back together; a restore that is checked; storage errors returned as results; an index that keeps history and is used by the real query in the test |
 | 3 | Mladen Kovačević | `mladenkovacevic901` | S-06, S-12 | #72, #113; #361 open | `Application/AuditWriter.cs`, `ServerAuditContextProvider`, first version of `IdentityAuditProducer` (login, logout) | `AuditWriterTests`, `IdentityAuditProducerTests`, `ServerAuditContextProviderTests` | Trusted context, validation before storage, `Unavailable` without leaking errors; login is refused when its record is not stored |
 | 4 | Konstantin Ristivojević | `cvetko1e` (commits as `kiksaros`) | S-07, S-11 | #53, #98, #206, #211, #301 | `Contracts/CourseAuditQuery.cs`, `CourseAuditQueryNormalizer`, `CourseAuditQueryService`, `PostgresCourseAuditEventReader`, `INTEGRATION.md`, D2 and D5 | `CourseAuditQueryNormalizerTests`, `CourseAuditQueryServiceTests`, `PostgresCourseAuditQueryTests`, `AccessDenialAuditPostgresTests`, `AccessDenialAuditFailureTests` | One course per query, bounded filters, stable sorting; every denial in a burst is stored and stays a 403 when the audit store is down |
 | 5 | Bojan Kostić | `Bojan763` | S-08 | #57 | `Application/Authorization/CourseAuditReadPolicy.cs`, registration in `AddAudit`, `S08-COURSE-AUTHORIZATION.md` | `CourseAuditReadPolicyTests`, `CourseAuditAccessDecisionTests`, `CourseAuditHostRegistrationTests` | Default deny, membership and delegation rules |
@@ -400,8 +403,11 @@ pwsh ./scripts/audit/test-postgres.ps1
 The script starts a disposable PostgreSQL container, applies the Audit migrations, creates the
 restricted role and runs the solution tests. It fails if a test fails, or if any of these test
 classes did not run and pass without skipped tests: `PostgresAuditEventStoreTests`,
-`AuditRuntimePermissionsTests`, `AuditHostPostgresTests`, `PostgresCourseAuditQueryTests` and
-`AuditBackupRestoreTests`. It does not check other test classes for skipped tests.
+`AuditRuntimePermissionsTests`, `AuditHostPostgresTests`, `PostgresCourseAuditQueryTests`,
+`AuditBackupRestoreTests`, `PostgresAccountLoginEventReaderTests`, `AccessDenialAuditPostgresTests`,
+`LabVisibilityAuditPostgresTests` and `AuditLoginIndexTests`. The last four are required since PR
+#374. The script does not check other test classes for skipped tests; some other modules have their
+own database scripts.
 
 To run the API locally, first follow "Local Audit database required by Identity login" in
 [docs/DEVELOPMENT.md](../DEVELOPMENT.md). Without the Audit schema, the restricted role and
@@ -409,25 +415,34 @@ To run the API locally, first follow "Local Audit database required by Identity 
 
 ### Tests and results
 
-Local run on 2026-12-01, commit `a0dd6d0c`, Windows, .NET SDK 10.0.200, without Docker and without a
-PostgreSQL test database:
+Local run of `scripts/audit/test-postgres.ps1` on 2026-12-01, on an exported copy of commit
+`698f6440`: Windows, .NET SDK 10.0.200, PowerShell 7.7.0, Docker Desktop 4.101.0 with Linux
+containers, PostgreSQL 17. The script finished with exit code 0:
 
 | Scope | Passed | Failed | Skipped |
 |-|-|-|-|
-| `Platform.Audit.Tests` | 445 | 0 | 70 |
-| Whole solution | 3001 | 420 | 201 |
+| `Platform.Audit.Tests` | 516 | 0 | 0 |
+| `Platform.Identity.Tests` | 896 | 0 | 0 |
+| Whole solution | 3492 | 0 | 131 |
 
-- All 70 skipped Audit tests need the test database or container that `test-postgres.ps1` provides.
-- All 420 failures report that Docker is unavailable; none is in `Platform.Audit.Tests`. They are in
-  `Platform.Identity.Tests` (332), `Platform.Laboratories.IntegrationTests` (84),
-  `Platform.Membership.Tests` (3) and `Platform.Prerequisites.Tests` (1). This includes tests of
-  transactions with Audit in `Platform.Identity.Tests`, so this local run does not verify them.
+- All 71 cases in the nine required PostgreSQL classes passed: `PostgresAccountLoginEventReaderTests`
+  (25), `PostgresAuditEventStoreTests` (15), `AuditRuntimePermissionsTests` (11),
+  `PostgresCourseAuditQueryTests` (11), `AuditHostPostgresTests` (2), `AuditBackupRestoreTests` (2),
+  `AccessDenialAuditPostgresTests` (2), `LabVisibilityAuditPostgresTests` (2) and
+  `AuditLoginIndexTests` (1).
+- The `Platform.Identity.Tests` run includes the tests in which Identity changes and their Audit
+  records share a transaction.
+- The 131 skipped tests belong to other modules and need their own database configuration or script:
+  `Platform.Coursework.Tests` (89), `Platform.Tests`, LabVisibility (16),
+  `Platform.LaboratoryPersistence.Tests` (9), `Platform.Competencies.Tests` (8),
+  `Platform.Prerequisites.Tests` (5), `Laboratories.Tests` (3) and `Team21.Acc.Tests` (1). This run
+  does not verify them.
+- These results do not cover AUD-06 over HTTP, because its endpoint does not exist.
 
 CI on the same commit: `backend`
-([run](https://github.com/owlCoder/security-lab/actions/runs/46711084686)), `frontend` and
-`REV-05 domain and persistence` passed. The `backend` job runs the solution tests through
-`scripts/audit/test-postgres.ps1`, with Docker and the Audit PostgreSQL database. The CI log and the
-test counts of each class were not reviewed for this document.
+([run](https://github.com/owlCoder/security-lab/actions/runs/46719293952)), `frontend` and
+`REV-05 domain and persistence` passed. The `backend` job uses the same script. The CI log and its
+test counts were not reviewed for this document.
 
 ### Next steps
 
@@ -440,8 +455,8 @@ member 1 and S-21 from member 1 to member 7.
 | Authorization in the query path and `audit.events.viewed` (S-15) | 5 | S-14, D5 |
 | Result pattern (#336), target for pull requests 2026-12-05 and for the refactor 2026-12-07: merge PR #354 and PR #361 | 1, 3 | review |
 | Result pattern (#336): course query; correlation and `UseCorrelationContext` | 4; 10 | — |
-| Regression tests and evidence for T01–T13 (S-17): resolve conflicts in PR #221 and adapt it to PR #341 and PR #347 | 6 | S-14, S-15 |
-| Index for the login history and required PostgreSQL fixtures (#326, PR #374) | 2 | review |
+| Regression tests and evidence for T01–T13 (S-17): resolve conflicts in PR #221 and adapt it to PR #341, PR #347 and PR #374 | 6 | S-14, S-15 |
+| Login history reader (#326): upper page limit and an `Unavailable` result for database errors | Team 09 | — |
 | Seed, demo script and README commands (S-19) | 10 | S-14 |
 | Release check from a clean clone (S-21) | 7 | all above |
 | Confirm D2 and D6 (PR #197) and agree a volume limit for denials | 1, 9 with Team 3 | measured volume |
@@ -456,4 +471,4 @@ member 1 and S-21 from member 1 to member 7.
 |-|-|
 | 2026-11-09 | Initial component document and individual evidence (S-20) |
 | 2026-11-09 | Review: REV-05 Access audit path, 13 event types, database rights per write path, public API of the module, S-16 |
-| 2026-12-01 | KT2 update to `a0dd6d0c`: 25 event types and those without an active producer, current producers, host context provider, central Access audit (PR #197), database rights and append-only trigger, diagrams, Result pattern state (#336), KT2 checklist, individual contributions, test results and next steps. S-18 moved to member 1 and S-21 to member 7 |
+| 2026-12-01 | KT2 update to `698f6440`: 25 event types and those without an active producer, current producers, host context provider, central Access audit (PR #197), database rights and append-only trigger, diagrams, Result pattern state (#336), KT2 checklist, individual contributions, test results and next steps. S-18 moved to member 1 and S-21 to member 7 |
