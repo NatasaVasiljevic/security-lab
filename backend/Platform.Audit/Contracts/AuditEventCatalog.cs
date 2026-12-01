@@ -51,6 +51,8 @@ public static class AuditEventCatalog
             (AuditOutcome.Denied, Codes("attempt_limit"))));
     private static readonly IReadOnlySet<string> RevocationCauses =
         Codes("user_request", "mfa_attempts_exceeded");
+    private static readonly IReadOnlySet<string> SuccessfulRevocationCauses =
+        Codes("user_request", "mfa_attempts_exceeded", "mfa_policy");
 
     // Privileged changes: denied for an anonymous caller too, failed only for an authenticated one.
     private static readonly IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> PrivilegedChange =
@@ -156,7 +158,8 @@ public static class AuditEventCatalog
 
         new AuditEventSchema(
             AuditEventTypes.AuthSessionRevoked,
-            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
+            Outcomes((AuditOutcome.Success, Kinds(AuditActorKind.User, AuditActorKind.Service)),
+                (AuditOutcome.Failure, User)),
             AuditPresence.Forbidden,
             AuditPresence.Required,
             AuditResourceTypes.Account,
@@ -164,7 +167,7 @@ public static class AuditEventCatalog
                 ("revocationCause", new AuditDetailField(
                     AuditDetailFormat.Code,
                     AllowedValuesByOutcome: ValuesByOutcome(
-                        (AuditOutcome.Success, RevocationCauses),
+                        (AuditOutcome.Success, SuccessfulRevocationCauses),
                         (AuditOutcome.Failure, RevocationCauses)))),
                 ("revokedHandle", new AuditDetailField(AuditDetailFormat.Uuid)),
                 ("reasonCode", FailureReasonCode))),

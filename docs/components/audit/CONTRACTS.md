@@ -181,6 +181,7 @@ with `EventIdConflict` and never replaces the stored record.
 | `MfaVerifyFailedAsync` | `auth.mfa.verified` | Failure | required: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive` |
 | `MfaVerifyDeniedByAttemptLimitAsync` | `auth.mfa.verified` | Denied | required: `attempt_limit` |
 | `SessionRevokedAsync` | `auth.session.revoked` | Success | none; uses `revocationCause=user_request` and `revokedHandle` |
+| `SessionRevokedByMfaPolicyAsync` | `auth.session.revoked` | Success | `revocationCause=mfa_policy`; service actor; no session identifier |
 | `SessionRevokeFailedAsync` | `auth.session.revoked` | Failure | `not_found` and other stable codes |
 
 The Identity producer never accepts an MFA code, secret, TOTP secret, `otpauth://` URI, password,
@@ -205,7 +206,7 @@ rejected backup code or an attempt-limit denial.
 | `auth.mfa.enrollment.started` | Identity (IDN-06) | Success, Failure | `User` | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_password`, `account_locked` |
 | `auth.mfa.enabled` | Identity (IDN-06) | Success, Failure | `User` | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive` |
 | `auth.mfa.verified` | Identity (IDN-06) | Success, Failure, Denied | `User` (recognized after password verification, MFA-pending session) | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; on Denied: `attempt_limit` |
-| `auth.session.revoked` | Identity (IDN-07) | Success, Failure | `User` | forbidden | `Account` (required) | `revocationCause` (`user_request`, `mfa_attempts_exceeded`), `revokedHandle` (optional), `reasonCode` (Failure only, free Code) |
+| `auth.session.revoked` | Identity (IDN-07, US-32) | Success, Failure | Success: `User` or `Service`; Failure: `User` | forbidden | `Account` (required) | `revocationCause` (`user_request`, `mfa_attempts_exceeded`, `mfa_policy`), optional `revokedHandle` (omitted for `mfa_policy`), `reasonCode` (Failure only, free Code) |
 | `account.status.changed` | Identity (IDN-03), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `oldStatus`, `newStatus`, `reasonCode` |
 | `account.unlocked` | Identity (IDN-05, administrator unlock) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `lockoutEnd`, optional `lockoutKind` = `password`, `mfa`, `both` (both fields Success only), `reasonCode` |
 | `session.rotated` | Session security, Team 09 (IDN-11) | Success, Denied, Failure | `User` | forbidden | `Account` (required) | `trigger`, `reasonCode` |
@@ -234,7 +235,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | Key | Format |
 |-|-|
 | `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. Other events (including `auth.session.revoked`) retain free Code values. |
-| `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded` (Code format). |
+| `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded`, `mfa_policy` (Code format; `mfa_policy` is a successful service-actor event and must omit `revokedHandle`). |
 | `revokedHandle` | UUID |
 | `oldStatus`, `newStatus` | one of `active`, `blocked`, `archived` |
 | `oldRole`, `newRole` | one of `none`, `student`, `teacher`, `assistant` |
