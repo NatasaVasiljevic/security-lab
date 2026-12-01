@@ -198,7 +198,7 @@ ValueTask<bool> IsGroupMemberAsync(
 `AssignmentLookupService.GetVisibleByIdAsync(assignmentId, studentId)` loads the stored assignment, checks enrollment in its `CourseId`, checks membership only for a group assignment, and applies `AssignmentGroupPolicy`. It returns the assignment or `null`.
 
 - A missing assignment, a hidden one, an invalid identifier and a failed check all give `null`; the reason code of a hidden assignment goes only to `IAssignmentVisibilityLog`.
-- A failing visibility log does not change the answer. A failing assignment repository is not swallowed.
+- A failed enrollment or membership check denies access (`null`, code `CheckFailed`). A failing visibility log or assignment repository is not swallowed: the call throws and the assignment is never returned.
 - It decides visibility only. Availability and the attempt limit are checked when an attempt is started.
 - Any future route that returns an assignment or its content to a student must go through this service (or the list service), with `studentId` taken from the server session.
 
@@ -261,7 +261,7 @@ flowchart LR
 | --- | --- |
 | `AssignmentGroupPolicyTests` | Course access, group-member access, non-member denial, non-enrolled denial, unsupported scopes |
 | `InMemoryGroupMembershipTests` | Exact course/group/student matching, missing values, invalid input, removal of a membership (access lost at the next check, other memberships kept) |
-| `AssignmentLookupServiceTests` | Member and course access; other group, no group and not enrolled denied; missing and hidden assignment answered the same; removed membership; invalid identifiers; failed membership check or log; cancellation |
+| `AssignmentLookupServiceTests` | Member and course access; other group, no group and not enrolled denied; missing and hidden assignment answered the same; removed membership; invalid identifiers; failed membership check (denied); failed log (throws); cancellation |
 
 ```powershell
 dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentGroupPolicyTests|FullyQualifiedName~InMemoryGroupMembershipTests|FullyQualifiedName~AssignmentLookupServiceTests"

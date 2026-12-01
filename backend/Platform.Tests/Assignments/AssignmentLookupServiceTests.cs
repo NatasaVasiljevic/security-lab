@@ -133,15 +133,14 @@ public sealed class AssignmentLookupServiceTests
     }
 
     [Test]
-    public async Task GetVisibleById_WhenLogFails_StillAnswersLikeAMissingAssignment()
+    public void GetVisibleById_WhenLogFails_ThrowsAndNeverReturnsTheAssignment()
     {
         var assignment = GroupAssignment(GroupA);
         var fixture = new Fixture(assignment);
         fixture.Log.Fails = true;
 
-        var result = await fixture.Service.GetVisibleByIdAsync(assignment.Id, StudentB);
-
-        Assert.That(result, Is.Null);
+        Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await fixture.Service.GetVisibleByIdAsync(assignment.Id, StudentB));
     }
 
     [Test]

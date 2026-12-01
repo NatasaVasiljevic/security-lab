@@ -54,7 +54,7 @@ public sealed class AssignmentLookupService
             return assignment;
         }
 
-        await RecordHiddenAsync(studentId, assignment.Id, decision.Code, cancellationToken);
+        await _visibilityLog.RecordHiddenAsync(studentId, assignment.Id, decision.Code, cancellationToken);
         return null;
     }
 
@@ -88,22 +88,6 @@ public sealed class AssignmentLookupService
         {
             // Fail closed, as in VisibleAssignmentsService.
             return new AssignmentGroupDecision(false, VisibleAssignmentsService.CheckFailedCode);
-        }
-    }
-
-    private async ValueTask RecordHiddenAsync(
-        string studentId,
-        Guid assignmentId,
-        string reasonCode,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _visibilityLog.RecordHiddenAsync(studentId, assignmentId, reasonCode, cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A failing log must not make a hidden assignment answer differently from a missing one.
         }
     }
 }
