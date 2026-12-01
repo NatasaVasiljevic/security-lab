@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -9,8 +10,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Moq;
-using Platform.Identity.Composition;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Tests.Helpers;
 
@@ -368,7 +369,7 @@ public sealed class MfaKeyRingTests
         Assert.That(Directory.GetFileSystemEntries(_keys), Is.Empty);
     }
 
-    // The real host: Program.cs registers the key ring, so a Production start without settings fails.
+    // The real host: IdentityModule registers the key ring, so a Production start without settings fails.
     [Test]
     public void ApiHost_InProductionWithoutKeyRing_DoesNotStart()
     {
@@ -407,6 +408,51 @@ public sealed class MfaKeyRingTests
         // Assert
         Assert.That(protector.Unprotect(ciphertext), Is.EqualTo("JBSWY3DPEHPK3PXP"));
         Assert.That(Directory.GetFiles(_keys, "key-*.xml"), Is.Not.Empty, "the host uses the configured KeysPath");
+    }
+
+    // Platform.Coursework.AdminTool registers the module without a host and does not use MFA: neither missing nor
+    // broken key ring settings may stop it, and nothing is written to KeysPath.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AddIdentityModule_WithoutHostEnvironment_RegistersNoKeyRing(bool brokenSettings)
+    {
+        // Arrange
+        var settings = brokenSettings ? Settings() : new Dictionary<string, string?>();
+        if (brokenSettings)
+            settings["Identity:DataProtection:CertificatePath"] = Path.Combine(_root, "missing.pfx");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+
+        // Act
+        using var provider = new ServiceCollection().AddLogging().AddIdentityModule(configuration).BuildServiceProvider();
+
+        // Assert
+        var keyManagement = provider.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
+        Assert.That(keyManagement.XmlRepository, Is.Null);
+        Assert.That(keyManagement.XmlEncryptor, Is.Null);
+        Assert.That(Directory.Exists(_keys), Is.False);
+    }
+
+    // The module cannot read an environment registered by a factory or a type. It must not skip the key ring then: the
+    // host would start with unprotected keys, without any error.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AddIdentityModule_HostEnvironmentThatIsNotAnInstance_Throws(bool afterAnInstance)
+    {
+        // Arrange
+        var environment = Mock.Of<IHostEnvironment>(host => host.EnvironmentName == Environments.Production);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(Settings()).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        // The last registration is the one the container resolves, so an earlier instance does not count.
+        if (afterAnInstance)
+            services.AddSingleton(environment);
+        services.AddSingleton<IHostEnvironment>(_ => environment);
+
+        // Act
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddIdentityModule(configuration));
+
+        // Assert
+        Assert.That(error!.Message, Does.Contain(nameof(IHostEnvironment)));
     }
 
     // backend/Directory.Build.props + MfaTestKeyRing: every test process has a usable key ring before any host starts.
@@ -549,9 +595,9 @@ public sealed class MfaKeyRingTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        // As in a host: the environment is in the services before the module. AddMfaKeyRing reads only its name.
+        services.AddSingleton(Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));
         services.AddIdentityModule(configuration);
-        // AddMfaKeyRing reads only the environment name (IsDevelopment).
-        services.AddMfaKeyRing(configuration, Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));
         configure?.Invoke(services);
         return services.BuildServiceProvider();
     }

@@ -42,9 +42,10 @@ public static class IdentityModule
 
         services.AddDbContext<PlatformIdentityDbContext>(options => options.UseIdentityNpgsql(connectionString));
 
-        // US-22: where the keys are kept and how they are encrypted at rest is set only by AddMfaKeyRing
-        // (Program.cs), which needs the environment to refuse a start without a protected key ring.
         services.AddDataProtection().SetApplicationName(MfaKeyRingRegistration.ApplicationName);
+        // US-22: where the keys are kept and how they are encrypted at rest is set only here; outside Development the
+        // host does not start without a protected key ring.
+        services.AddMfaKeyRing(configuration);
         // IDN-06: no plain IDataProtector is registered; only MFA gets the MFA purpose.
         services.AddSingleton<ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 
