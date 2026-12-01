@@ -247,21 +247,21 @@ builder.Services.AddPrg04CompetencyOperations();
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.add",
+        PrerequisiteActions.Add,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.remove",
+        PrerequisiteActions.Remove,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.read",
+        PrerequisiteActions.Read,
         ActionScope.Course,
         "laboratory",
         true));
