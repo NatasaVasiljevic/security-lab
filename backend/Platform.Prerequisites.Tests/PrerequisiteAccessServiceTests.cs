@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using NUnit.Framework;
 using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
@@ -13,7 +11,6 @@ public class PrerequisiteAccessServiceTests
     [Test]
     public async Task CheckAccessAsync_AllPrerequisitesCompleted_ReturnsUnlocked()
     {
-        // Arrange
         Guid studentId = Guid.NewGuid();
         Guid laboratoryId = Guid.NewGuid();
         Guid prerequisiteId = Guid.NewGuid();
@@ -21,8 +18,11 @@ public class PrerequisiteAccessServiceTests
         var prerequisiteRepository = new InMemoryPrerequisiteRepository();
         var completedLaboratories = new StubCompletedLaboratories();
 
-        await prerequisiteRepository.AddAsync(
-            new LabPrerequisite(laboratoryId, prerequisiteId));
+        var added = await prerequisiteRepository.AddAsync(
+            LabPrerequisite.Create(laboratoryId, prerequisiteId).Value!);
+
+        Assert.That(added.IsSuccess, Is.True);
+        Assert.That(added.Value, Is.EqualTo(AddPrerequisiteResult.Added));
 
         completedLaboratories.MarkCompleted(studentId, prerequisiteId);
 
@@ -30,19 +30,21 @@ public class PrerequisiteAccessServiceTests
             prerequisiteRepository,
             completedLaboratories);
 
-        // Act
-        PrerequisiteAccessResult result =
-            await service.CheckAccessAsync(studentId, laboratoryId);
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
 
-        // Assert
-        Assert.That(result.IsUnlocked, Is.True);
-        Assert.That(result.MissingPrerequisites, Is.Empty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.IsUnlocked, Is.True);
+            Assert.That(result.MissingPrerequisites, Is.Empty);
+            Assert.That(result.Error, Is.Null);
+        });
     }
 
     [Test]
     public async Task CheckAccessAsync_PrerequisiteNotCompleted_ReturnsLocked()
     {
-        // Arrange
         Guid studentId = Guid.NewGuid();
         Guid laboratoryId = Guid.NewGuid();
         Guid prerequisiteId = Guid.NewGuid();
@@ -50,26 +52,32 @@ public class PrerequisiteAccessServiceTests
         var prerequisiteRepository = new InMemoryPrerequisiteRepository();
         var completedLaboratories = new StubCompletedLaboratories();
 
-        await prerequisiteRepository.AddAsync(
-            new LabPrerequisite(laboratoryId, prerequisiteId));
+        var added = await prerequisiteRepository.AddAsync(
+            LabPrerequisite.Create(laboratoryId, prerequisiteId).Value!);
+
+        Assert.That(added.IsSuccess, Is.True);
+        Assert.That(added.Value, Is.EqualTo(AddPrerequisiteResult.Added));
 
         var service = new PrerequisiteAccessService(
             prerequisiteRepository,
             completedLaboratories);
 
-        // Act
-        PrerequisiteAccessResult result =
-            await service.CheckAccessAsync(studentId, laboratoryId);
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
 
-        // Assert
-        Assert.That(result.IsUnlocked, Is.False);
-        Assert.That(result.MissingPrerequisites, Contains.Item(prerequisiteId));
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.MissingPrerequisites,
+                Contains.Item(prerequisiteId));
+            Assert.That(result.Error, Is.Null);
+        });
     }
 
     [Test]
     public async Task CheckAccessAsync_NoPrerequisites_ReturnsUnlocked()
     {
-        // Arrange
         Guid studentId = Guid.NewGuid();
         Guid laboratoryId = Guid.NewGuid();
 
@@ -77,19 +85,21 @@ public class PrerequisiteAccessServiceTests
             new InMemoryPrerequisiteRepository(),
             new StubCompletedLaboratories());
 
-        // Act
-        PrerequisiteAccessResult result =
-            await service.CheckAccessAsync(studentId, laboratoryId);
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
 
-        // Assert
-        Assert.That(result.IsUnlocked, Is.True);
-        Assert.That(result.MissingPrerequisites, Is.Empty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.IsUnlocked, Is.True);
+            Assert.That(result.MissingPrerequisites, Is.Empty);
+            Assert.That(result.Error, Is.Null);
+        });
     }
 
     [Test]
     public async Task CheckAccessAsync_MultiplePrerequisites_ReturnsOnlyMissingOnes()
     {
-        // Arrange
         Guid studentId = Guid.NewGuid();
         Guid laboratoryId = Guid.NewGuid();
 
@@ -99,51 +109,97 @@ public class PrerequisiteAccessServiceTests
         var prerequisiteRepository = new InMemoryPrerequisiteRepository();
         var completedLaboratories = new StubCompletedLaboratories();
 
-        await prerequisiteRepository.AddAsync(
-            new LabPrerequisite(laboratoryId, firstPrerequisiteId));
+        var first = await prerequisiteRepository.AddAsync(
+            LabPrerequisite.Create(
+                laboratoryId, firstPrerequisiteId).Value!);
 
-        await prerequisiteRepository.AddAsync(
-            new LabPrerequisite(laboratoryId, secondPrerequisiteId));
+        var second = await prerequisiteRepository.AddAsync(
+            LabPrerequisite.Create(
+                laboratoryId, secondPrerequisiteId).Value!);
 
-        completedLaboratories.MarkCompleted(studentId, firstPrerequisiteId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.IsSuccess, Is.True);
+            Assert.That(first.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+            Assert.That(second.IsSuccess, Is.True);
+            Assert.That(second.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+        });
+
+        completedLaboratories.MarkCompleted(
+            studentId, firstPrerequisiteId);
 
         var service = new PrerequisiteAccessService(
             prerequisiteRepository,
             completedLaboratories);
 
-        // Act
-        PrerequisiteAccessResult result =
-            await service.CheckAccessAsync(studentId, laboratoryId);
+        var result = await service.CheckAccessAsync(
+            studentId, laboratoryId);
 
-        // Assert
-        Assert.That(result.IsUnlocked, Is.False);
-        Assert.That(result.MissingPrerequisites, Has.Count.EqualTo(1));
-        Assert.That(result.MissingPrerequisites, Contains.Item(secondPrerequisiteId));
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.MissingPrerequisites, Has.Count.EqualTo(1));
+            Assert.That(result.MissingPrerequisites,
+                Contains.Item(secondPrerequisiteId));
+            Assert.That(result.Error, Is.Null);
+        });
     }
 
     [Test]
-    public void CheckAccessAsync_EmptyStudentId_ThrowsArgumentException()
+    public async Task CheckAccessAsync_EmptyStudentId_ReturnsFailure()
     {
         var service = new PrerequisiteAccessService(
             new InMemoryPrerequisiteRepository(),
             new StubCompletedLaboratories());
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await service.CheckAccessAsync(
-                Guid.Empty,
-                Guid.NewGuid()));
+        var result = await service.CheckAccessAsync(
+            Guid.Empty, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteAccessError.InvalidStudentId));
+        });
     }
 
     [Test]
-    public void CheckAccessAsync_EmptyLaboratoryId_ThrowsArgumentException()
+    public async Task CheckAccessAsync_EmptyLaboratoryId_ReturnsFailure()
     {
         var service = new PrerequisiteAccessService(
             new InMemoryPrerequisiteRepository(),
             new StubCompletedLaboratories());
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await service.CheckAccessAsync(
-                Guid.NewGuid(),
-                Guid.Empty));
+        var result = await service.CheckAccessAsync(
+            Guid.NewGuid(), Guid.Empty);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteAccessError.InvalidLaboratoryId));
+        });
+    }
+
+    [Test]
+    public async Task CheckAccessAsync_StorageUnavailable_ReturnsFailureAndLocked()
+    {
+        var service = new PrerequisiteAccessService(
+            new UnavailablePrerequisiteRepository(),
+            new StubCompletedLaboratories());
+
+        var result = await service.CheckAccessAsync(
+            Guid.NewGuid(), Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.IsUnlocked, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteAccessError.StorageUnavailable));
+        });
     }
 }

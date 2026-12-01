@@ -45,6 +45,7 @@ public class LabPrerequisiteStoreAdapterTests
 
             return Task.FromResult(result);
         }
+
         public Task<T> RunInPrerequisiteLockAsync<T>(
             Func<CancellationToken, Task<T>> action,
             CancellationToken ct = default)
@@ -57,50 +58,137 @@ public class LabPrerequisiteStoreAdapterTests
     public async Task AddAsync_TwoLaboratoryCycle_IsRejected()
     {
         var adapter = new LabPrerequisiteStoreAdapter(new FakeStore());
-        await adapter.AddAsync(new LabPrerequisite(_labA, _labB));
 
-        AddPrerequisiteResult result =
-            await adapter.AddAsync(new LabPrerequisite(_labB, _labA));
+        var initial = await adapter.AddAsync(
+            LabPrerequisite.Create(_labA, _labB).Value!);
 
-        Assert.That(result, Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
+        Assert.That(initial.IsSuccess, Is.True);
+        Assert.That(initial.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+
+        var result = await adapter.AddAsync(
+            LabPrerequisite.Create(_labB, _labA).Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value,
+                Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
+        });
     }
 
     [Test]
     public async Task AddAsync_ThreeLaboratoryCycle_IsRejected()
     {
         var adapter = new LabPrerequisiteStoreAdapter(new FakeStore());
-        await adapter.AddAsync(new LabPrerequisite(_labA, _labB));
-        await adapter.AddAsync(new LabPrerequisite(_labB, _labC));
 
-        AddPrerequisiteResult result =
-            await adapter.AddAsync(new LabPrerequisite(_labC, _labA));
+        var first = await adapter.AddAsync(
+            LabPrerequisite.Create(_labA, _labB).Value!);
 
-        Assert.That(result, Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
+        var second = await adapter.AddAsync(
+            LabPrerequisite.Create(_labB, _labC).Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.IsSuccess, Is.True);
+            Assert.That(first.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+            Assert.That(second.IsSuccess, Is.True);
+            Assert.That(second.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+        });
+
+        var result = await adapter.AddAsync(
+            LabPrerequisite.Create(_labC, _labA).Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value,
+                Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
+        });
     }
 
     [Test]
     public async Task AddAsync_NormalChain_IsAdded()
     {
         var adapter = new LabPrerequisiteStoreAdapter(new FakeStore());
-        await adapter.AddAsync(new LabPrerequisite(_labA, _labB));
 
-        AddPrerequisiteResult result =
-            await adapter.AddAsync(new LabPrerequisite(_labB, _labC));
+        var initial = await adapter.AddAsync(
+            LabPrerequisite.Create(_labA, _labB).Value!);
 
-        Assert.That(result, Is.EqualTo(AddPrerequisiteResult.Added));
+        Assert.That(initial.IsSuccess, Is.True);
+        Assert.That(initial.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+
+        var result = await adapter.AddAsync(
+            LabPrerequisite.Create(_labB, _labC).Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value,
+                Is.EqualTo(AddPrerequisiteResult.Added));
+        });
     }
 
-
     [Test]
-    public void GetForLaboratoryAsync_StorageFails_DoesNotReturnEmptyList()
+    public async Task GetForLaboratoryAsync_StorageFails_ReturnsFailure()
     {
         var adapter = new LabPrerequisiteStoreAdapter(
             new FailingPrerequisiteStore());
 
-        Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await adapter.GetForLaboratoryAsync(
-                Guid.NewGuid(),
-                CancellationToken.None));
+        var result = await adapter.GetForLaboratoryAsync(
+            Guid.NewGuid(),
+            CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+
+            Assert.That(result.Value, Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task AddAsync_StorageFails_ReturnsFailure()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore());
+
+        var prerequisite = LabPrerequisite.Create(_labA, _labB);
+
+        Assert.That(prerequisite.IsSuccess, Is.True);
+
+        var result = await adapter.AddAsync(prerequisite.Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
+    }
+
+    [Test]
+    public async Task RemoveAsync_StorageFails_ReturnsFailure()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(
+            new FailingPrerequisiteStore());
+
+        var prerequisite = LabPrerequisite.Create(_labA, _labB);
+
+        Assert.That(prerequisite.IsSuccess, Is.True);
+
+        var result = await adapter.RemoveAsync(prerequisite.Value!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
     }
 
     private sealed class FailingPrerequisiteStore : ILabPrerequisiteStore
@@ -109,7 +197,8 @@ public class LabPrerequisiteStoreAdapterTests
             Guid laboratoryId,
             CancellationToken ct = default)
         {
-            throw new InvalidOperationException("Simulated storage failure");
+            return Task.FromException<IReadOnlyList<Guid>>(
+                new TimeoutException("Simulated storage failure"));
         }
 
         public Task AddAsync(
@@ -117,7 +206,8 @@ public class LabPrerequisiteStoreAdapterTests
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
-            throw new InvalidOperationException("Simulated storage failure");
+            return Task.FromException(
+                new TimeoutException("Simulated storage failure"));
         }
 
         public Task RemoveAsync(
@@ -125,7 +215,8 @@ public class LabPrerequisiteStoreAdapterTests
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
-            throw new InvalidOperationException("Simulated storage failure");
+            return Task.FromException(
+                new TimeoutException("Simulated storage failure"));
         }
 
         public Task<T> RunInPrerequisiteLockAsync<T>(
@@ -135,5 +226,4 @@ public class LabPrerequisiteStoreAdapterTests
             return action(ct);
         }
     }
-
 }

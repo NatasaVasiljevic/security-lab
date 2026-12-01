@@ -26,22 +26,36 @@ public sealed class PrerequisiteAccessService : IPrerequisiteAccessService
     {
         if (studentId == Guid.Empty)
         {
-            throw new ArgumentException(
-                "Student ID cannot be empty.",
-                nameof(studentId));
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.InvalidStudentId);
         }
 
         if (laboratoryId == Guid.Empty)
         {
-            throw new ArgumentException(
-                "Laboratory ID cannot be empty.",
-                nameof(laboratoryId));
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.InvalidLaboratoryId);
         }
 
-        IReadOnlyList<LabPrerequisite> prerequisites =
+        var prerequisitesResult =
             await _prerequisiteRepository.GetForLaboratoryAsync(
                 laboratoryId,
                 cancellationToken);
+
+        if (!prerequisitesResult.IsSuccess)
+        {
+            var error = prerequisitesResult.Error switch
+            {
+                PrerequisiteRepositoryError.InvalidPrerequisite =>
+                    PrerequisiteAccessError.InvalidPrerequisite,
+
+                _ => PrerequisiteAccessError.StorageUnavailable
+            };
+
+            return PrerequisiteAccessResult.Failure(error);
+        }
+
+        IReadOnlyList<LabPrerequisite> prerequisites =
+            prerequisitesResult.Value!;
 
         IReadOnlySet<Guid> completedLaboratories =
             await _completedLaboratories.GetCompletedAsync(

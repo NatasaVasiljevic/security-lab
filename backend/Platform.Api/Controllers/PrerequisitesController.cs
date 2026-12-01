@@ -61,7 +61,15 @@ public sealed class PrerequisitesController(
         var prerequisites = await repository.GetForLaboratoryAsync(
             laboratoryId, cancellationToken);
 
-        return Ok(prerequisites.Select(p => p.RequiredLaboratoryId));
+        if (!prerequisites.IsSuccess)
+        {
+            return StatusCode(503, new
+            {
+                code = "prerequisite_storage_unavailable"
+            });
+        }
+
+        return Ok(prerequisites.Value!.Select(p => p.RequiredLaboratoryId));
 
     }
 
@@ -96,9 +104,16 @@ public sealed class PrerequisitesController(
             return BadRequest(new { code = "invalid_prerequisite" });
         }
 
-        var prerequisite = new LabPrerequisite(
+        var creationResult = LabPrerequisite.Create(
             laboratoryId,
             request.RequiredLaboratoryId);
+
+        if (!creationResult.IsSuccess)
+        {
+            return BadRequest(new { code = "invalid_prerequisite" });
+        }
+
+        var prerequisite = creationResult.Value!;
 
         var requiredLaboratory = await laboratories.GetByIdAsync(
             prerequisite.RequiredLaboratoryId,
@@ -123,8 +138,15 @@ public sealed class PrerequisitesController(
         var result = await repository.AddAsync(
             prerequisite, cancellationToken);
 
+        if (!result.IsSuccess)
+        {
+            return StatusCode(503, new
+            {
+                code = "prerequisite_storage_unavailable"
+            });
+        }
 
-        return result switch
+        return result.Value switch
         {
             AddPrerequisiteResult.Added =>
                 StatusCode(201, new
@@ -180,9 +202,16 @@ public sealed class PrerequisitesController(
             });
         }
 
-        var prerequisite = new LabPrerequisite(
+        var creationResult = LabPrerequisite.Create(
             laboratoryId,
             requiredLaboratoryId);
+
+        if (!creationResult.IsSuccess)
+        {
+            return BadRequest(new { code = "invalid_prerequisite" });
+        }
+
+        var prerequisite = creationResult.Value!;
 
         if (repository is UnavailablePrerequisiteRepository)
         {
@@ -192,9 +221,17 @@ public sealed class PrerequisitesController(
             });
         }
 
-        await repository.RemoveAsync(
+        var result = await repository.RemoveAsync(
             prerequisite,
             cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return StatusCode(503, new
+            {
+                code = "prerequisite_storage_unavailable"
+            });
+        }
 
         return NoContent();
 
