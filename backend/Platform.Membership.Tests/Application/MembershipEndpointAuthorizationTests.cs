@@ -7,6 +7,11 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Api.Contracts.Identity;
+using Platform.Api.Interfaces.Identity;
+using Platform.Api.Models.Identity;
+using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
 using Platform.Membership.Tests.Testing;
@@ -28,6 +33,35 @@ public sealed class MembershipEndpointAuthorizationTests
     private static readonly Guid OtherStudentId =
         Guid.Parse("33333333-3333-3333-3333-333333333333");
 
+    private sealed class FixtureCourseReader : ICourseReader
+    {
+        public ValueTask<CourseInfo?> FindAsync(Guid courseId, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return ValueTask.FromCanceled<CourseInfo?>(cancellationToken);
+
+            return ValueTask.FromResult<CourseInfo?>(
+                courseId == CourseId ? new CourseInfo(CourseId, IsArchived: false) : null);
+        }
+    }
+
+    private sealed class FixtureSessions(string token, ValidateSession session) : ISessionManager
+    {
+        public Task<ValidateSession?> ValidateAsync(string candidate, CancellationToken ct = default) =>
+            ct.IsCancellationRequested
+                ? Task.FromCanceled<ValidateSession?>(ct)
+                : Task.FromResult<ValidateSession?>(candidate == token ? session : null);
+
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromResult(0);
+
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromResult(false);
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SessionInfo>>([]);
+    }
+
     private sealed class ApiFactory(
         string environment,
         Guid? callerId,
@@ -35,6 +69,32 @@ public sealed class MembershipEndpointAuthorizationTests
         Guid? adminId = null)
         : WebApplicationFactory<Program>
     {
+        private readonly string _sessionToken = Guid.NewGuid().ToString("N");
+
+        public async Task<HttpResponseMessage> EnrollWithSessionAsync(Guid accountId)
+        {
+            using var client = CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"),
+                HandleCookies = false
+            });
+            var sessionCookie = $"{SessionCookie.Name}={_sessionToken}";
+
+            using var csrfRequest = new HttpRequestMessage(HttpMethod.Get, "/api/auth/csrf");
+            csrfRequest.Headers.Add("Cookie", sessionCookie);
+            using var csrfResponse = await client.SendAsync(csrfRequest);
+            Assert.That(csrfResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+            Assert.That(csrf?.Token, Is.Not.Null.And.Not.Empty);
+            var csrfCookie = csrfResponse.Headers.GetValues("Set-Cookie")
+                .Single(cookie => cookie.StartsWith(CsrfToken.CookieName + "=", StringComparison.Ordinal))
+                .Split(';')[0];
+
+            client.DefaultRequestHeaders.Add("Cookie", $"{sessionCookie}; {csrfCookie}");
+            client.DefaultRequestHeaders.Add(CsrfToken.HeaderName, csrf!.Token);
+            return await client.PostAsJsonAsync($"/api/courses/{CourseId}/members", new { accountId });
+        }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment(environment);
@@ -54,6 +114,13 @@ public sealed class MembershipEndpointAuthorizationTests
         {
                 services.RemoveAll<IMembershipStore>();
                 services.AddSingleton<IMembershipStore>(store);
+                services.Replace(ServiceDescriptor.Scoped<ICourseReader, FixtureCourseReader>());
+                if (callerId is { } userId)
+                {
+                    var session = new ValidateSession(Guid.NewGuid(), userId, AuthLevel.Active);
+                    services.Replace(ServiceDescriptor.Singleton<ISessionManager>(
+                        new FixtureSessions(_sessionToken, session)));
+                }
 
 
             // Isti pozivalac za Access middleware (RequireAccess) i za servis.
@@ -144,11 +211,7 @@ public sealed class MembershipEndpointAuthorizationTests
         store.Seed(CourseId, teacherId, MemberRole.Teacher);
 
         using var factory = new ApiFactory("Development", teacherId, store);
-        using var client = factory.CreateClient();
-
-        var response = await client.PostAsJsonAsync(
-            $"/api/courses/{CourseId}/members",
-            new { accountId = StudentId });
+        using var response = await factory.EnrollWithSessionAsync(StudentId);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         var header = response.Headers.GetValues("X-Correlation-ID").Single();
@@ -169,11 +232,7 @@ public async Task Teacher_of_own_course_can_enroll_student()
     using var factory = new ApiFactory(
         "Development", teacherId, store);
 
-    using var client = factory.CreateClient();
-
-    var response = await client.PostAsJsonAsync(
-        $"/api/courses/{CourseId}/members",
-        new { accountId = StudentId });
+    using var response = await factory.EnrollWithSessionAsync(StudentId);
 
     Assert.That(response.StatusCode,
         Is.EqualTo(HttpStatusCode.Created));
@@ -231,11 +290,7 @@ public async Task Administrator_can_enroll_student()
     using var factory = new ApiFactory(
         "Development", adminId, store, adminId);
 
-    using var client = factory.CreateClient();
-
-    var response = await client.PostAsJsonAsync(
-        $"/api/courses/{CourseId}/members",
-        new { accountId = StudentId });
+    using var response = await factory.EnrollWithSessionAsync(StudentId);
 
     Assert.That(response.StatusCode,
         Is.EqualTo(HttpStatusCode.Created));
