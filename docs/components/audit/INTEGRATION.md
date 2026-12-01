@@ -300,7 +300,7 @@ acceptance.
 | S11-10 | Owners, retention, course view | AUD/ADM owners, assistant | D4, D8 | Proposed | | Course view only; no delete or export. |
 | S11-11 | Team 12 row in `PROJECT_COMPONENTS.md` | Repository maintainer | | In this pull request | | |
 | S11-12 | `auth.mfa.throttled` and `account.unlocked.lockoutKind` (#278) | IDN-05 owners | | Accepted | Team 12: PR #301; IDN-05: [comment on #301](https://github.com/owlCoder/security-lab/pull/301#issuecomment-7260703828) | HTTP callback and MFA unlock still pending in #270. |
-| S11-13 | Account login history reader, index and required fixtures (IDN-22) | Team 09 / Team 12 | #326 | Reader placement agreed; index/runner change awaiting PR and CI | [Team 12 confirmation](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066) | Caller derives account from validated session and masks address; Team 09 owns upper page bound and Unavailable handling. |
+| S11-13 | Account login history reader, index and required fixtures (IDN-22) | Team 09 / Team 12 | #326 | Reader placement agreed; index and runner changes in [#374](https://github.com/owlCoder/security-lab/pull/374) | [Team 12 confirmation](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066) | Caller derives account from validated session and masks address; Team 09 owns upper page bound and Unavailable handling. |
 
 ## Requests to send
 

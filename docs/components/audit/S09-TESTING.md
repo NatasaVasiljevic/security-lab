@@ -30,6 +30,10 @@ LabVisibility writes and the login-index migration test. See
 | `PostgresAuditEventStoreTests` | S-05 migrations, persistence, retries and Audit-only rollback in a separate temporary database. |
 | `AuditRuntimePermissionsTests` | Actual restricted login can append/read but cannot modify existing rows, truncate the table, perform Audit DDL or read migration history. |
 | `AuditHostPostgresTests` | HTTP through `WebApplicationFactory<Program>`, the real Audit writer and restricted PostgreSQL store. Stored actor/time/correlation are server-supplied. Forbidden details are rejected without echo or persistence. |
+| `PostgresAccountLoginEventReaderTests` | Reads account-scoped login history from PostgreSQL. |
+| `AccessDenialAuditPostgresTests` | Verifies persisted access-denial events. |
+| `LabVisibilityAuditPostgresTests` | Verifies persisted laboratory visibility events. |
+| `AuditLoginIndexTests` | Checks model and migration alignment, index use and history preservation across downgrade. |
 | `AuditProductionIsolationTests` | The test probe and Access demo are absent in Production; an `X-Stub-User` header on a protected route receives 401. |
 
 Only the test factory registers the probe and synthetic Audit context. The probe

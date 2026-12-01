@@ -68,6 +68,7 @@ public sealed class AuditLoginIndexTests
             Assert.That(before.Events, Has.Count.EqualTo(20));
 
             await db.Database.MigrateAsync();
+            Assert.That(db.Database.HasPendingModelChanges(), Is.False);
             Assert.That(await IndexCountAsync(connectionString), Is.EqualTo(1));
             Assert.That(await db.Events.CountAsync(), Is.EqualTo(10002));
             var definition = (string)(await ScalarAsync(connectionString, $"""
