@@ -22,6 +22,9 @@ payload returns `Conflict`. Server-assigned time is excluded from retry comparis
 matching the existing domain rule. `ON CONFLICT DO NOTHING` avoids aborting an enclosing
 transaction on a duplicate key.
 
+See [Storage results](STORAGE-RESULTS.md) for explicit invalid/unavailable outcomes,
+structural mapping of historical rows and the distinction between missing and damaged history.
+
 Without an explicit transaction, an append is committed by PostgreSQL before it returns.
 Inside an existing `AuditDbContext` transaction, it participates in that transaction;
 the caller must commit before reporting business success. It does not call `SaveChanges`
