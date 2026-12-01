@@ -10,17 +10,14 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 using Platform.Identity.Testing;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
@@ -29,6 +26,9 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Laboratories.Tests;
 
@@ -183,7 +183,7 @@ public sealed class LaboratoryMetadataCatalogTests
         var routes = factory.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
             .Where(route => route.RoutePattern.RawText?.EndsWith("/metadata") == true).ToList();
-        Assert.That(routes, Has.Count.EqualTo(2));
+        Assert.That(routes, Has.Count.EqualTo(3));
     }
 
     private sealed class TeacherAccount : IAccountStatusReader
@@ -196,7 +196,7 @@ public sealed class LaboratoryMetadataCatalogTests
     {
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
             Task.FromResult<ValidateSession?>(token == "metadata-catalog-test"
-                ? new(Guid.NewGuid(), MetadataTestData.TeacherId, AuthenticationLevel.Active) : null);
+                ? new(Guid.NewGuid(), MetadataTestData.TeacherId, AuthLevel.Active) : null);
         public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();

@@ -8,12 +8,11 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Team21.Integration;
@@ -23,6 +22,10 @@ using Team21.Acc.Api.Access;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
+using AuthLevel = Platform.Identity.Enums.AuthLevel;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -190,9 +193,9 @@ public class Team21SessionAccessPipelineTests
             order.Add("session");
             return Task.FromResult<ValidateSession?>(token switch
             {
-                "valid" => new ValidateSession(Guid.NewGuid(), UserId, AuthenticationLevel.Active),
-                "mfa" => new ValidateSession(Guid.NewGuid(), UserId, AuthenticationLevel.MfaPending),
-                "empty-id" => new ValidateSession(Guid.NewGuid(), Guid.Empty, AuthenticationLevel.Active),
+                "valid" => new ValidateSession(Guid.NewGuid(), UserId, AuthLevel.Active),
+                "mfa" => new ValidateSession(Guid.NewGuid(), UserId, AuthLevel.MfaPending),
+                "empty-id" => new ValidateSession(Guid.NewGuid(), Guid.Empty, AuthLevel.Active),
                 _ => null
             });
         }

@@ -1,6 +1,8 @@
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Team21.Acc.Core.Interfaces;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Modules.Team21.Integration;
 
@@ -23,7 +25,7 @@ public sealed class SessionCurrentActor : ICurrentActor
         get
         {
             var current = _identity.Current;
-            return current is { IsAuthenticated: true, Level: AuthenticationLevel.Active, UserId: { } userId }
+            return current is { IsAuthenticated: true, Level: AuthLevel.Active, UserId: { } userId }
                 && userId != Guid.Empty
                     ? userId
                     : null;

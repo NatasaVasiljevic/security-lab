@@ -1,4 +1,4 @@
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Team21.Acc.Api;
@@ -27,7 +27,7 @@ public sealed class Team21AccessSubjectProvider(
         if (!actor.IsAuthenticated || actor.UserId is not { } userId || userId == Guid.Empty)
             return null;
 
-        // AuthenticationLevel.Active is not evidence of an active account.
+        // AuthLevel.Active is not evidence of an active account.
         var status = await accountsFactory().GetStatusAsync(userId, cancellationToken);
         var state = status switch
         {

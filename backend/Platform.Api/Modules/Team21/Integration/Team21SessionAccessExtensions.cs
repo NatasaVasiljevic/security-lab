@@ -1,4 +1,4 @@
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Middleware;
 using Team21.Acc.Api;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;

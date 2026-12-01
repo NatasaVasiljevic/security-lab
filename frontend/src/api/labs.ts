@@ -12,12 +12,11 @@ import { fakeLabContentResponse } from './fakeLabContent'
 export const LABS_BASE_PATH = '/api/laboratories'
 
 /**
- * URAĐENO: kreiranje ide na pravi server.
- * PLANIRANO: čitanje po jeziku ide na fake dok LAB-07 backend nema HTTP endpoint u Platform.Api.
- * Fake radi samo u razvojnom režimu (npm run dev) i ne ulazi u produkcioni build,
- * isto kao fake identitet na serveru. Kad endpoint postoji, ovde se stavi false.
+ * LAB-07 čitanje po jeziku ide na pravi endpoint (Platform.Api/Modules/LabLocalization).
+ * Fake sadržaj se uključuje samo izričito, za rad bez servera: VITE_LAB07_FAKE_CONTENT=true npm run dev.
+ * Ne zavisi od razvojnog režima, da `npm run dev` uvek gađa pravi server.
  */
-export const USE_FAKE_LAB_CONTENT = import.meta.env.DEV
+export const USE_FAKE_LAB_CONTENT = import.meta.env.VITE_LAB07_FAKE_CONTENT === 'true'
 
 export const MAX_TITLE_LENGTH = 200
 
@@ -70,6 +69,8 @@ const KNOWN_ERRORS: Record<string, string> = {
   INVALID_DESCRIPTION: 'Opis nije ispravan.',
   INVALID_INSTRUCTIONS: 'Uputstvo nije ispravno.',
   INVALID_QUERY: `Proverite naziv i izabrane filtere. Naziv je opcion i može imati najviše ${MAX_TITLE_LENGTH} znakova, bez kontrolnih znakova.`,
+  INVALID_COURSE: 'Izaberite kurs za laboratoriju.',
+  INVALID_BODY: 'Zahtev nije ispravan. Osvežite stranicu i pokušajte ponovo.',
   title: `Naslov je obavezan i može imati najviše ${MAX_TITLE_LENGTH} znakova.`,
   lang: 'Jezik nije podržan. Dozvoljeni su srpski (sr) i engleski (en).',
   language: 'Jezik nije podržan. Dozvoljeni su srpski (sr) i engleski (en).',
@@ -131,17 +132,17 @@ export async function toFailure(res: Response): Promise<ApiFailure> {
 }
 
 /**
- * LAB-01 kreiranje laboratorije. Šalje se samo naslov: ID dodeljuje server,
- * pa ga klijent nikad ne šalje.
+ * LAB-01 kreiranje laboratorije. Naslov i izabrani kurs idu serveru; ID dodeljuje
+ * server, pa ga klijent nikad ne šalje.
  */
-export async function createLab(title: string, user: TestUser): Promise<CreateLabOutcome> {
+export async function createLab(title: string, courseId: string, user: TestUser): Promise<CreateLabOutcome> {
   let res: Response
   try {
     res = await csrfFetch(`${LABS_BASE_PATH}/`, {
       method: 'POST',
       headers: headersFor(user, true),
       credentials: 'same-origin',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, courseId }),
     })
   } catch {
     return { kind: 'error' }
@@ -193,8 +194,9 @@ export async function getLabContent(labId: string, language: string, user: TestU
   try {
     res = USE_FAKE_LAB_CONTENT
       ? await fakeLabContentResponse(labId, language, user)
-      : await fetch(`${LABS_BASE_PATH}/${encodeURIComponent(labId)}?lang=${encodeURIComponent(language)}`, {
-          headers: headersFor(user, false),
+      // LAB-07 rute primaju samo pravu sesiju (kolačić), pa se X-Test-User ovde ne šalje.
+      : await fetch(`${LABS_BASE_PATH}/${encodeURIComponent(labId)}/content?lang=${encodeURIComponent(language)}`, {
+          headers: { Accept: 'application/json' },
           credentials: 'same-origin',
           cache: 'no-store',
         })
@@ -293,4 +295,31 @@ export async function searchLabs(query: string, user: TestUser, filters: LabSear
   if (!body || !Array.isArray(body.items)) return { kind: 'error' }
   const items = body.items.map(parseSummary).filter((item): item is LabSummary => item !== null)
   return { kind: 'ok', items, truncated: body.truncated === true }
+}
+
+export type RenameLabOutcome = { kind: 'renamed'; id: string; title: string } | ApiFailure
+
+/**
+ * LAB-01 promena naslova (PATCH /api/laboratories/{id}/title). Šalje se samo novi naslov:
+ * ID, autora i kurs server ne menja, a tuđa ili nepostojeća laboratorija daje isti 404.
+ */
+export async function renameLab(labId: string, title: string, user: TestUser): Promise<RenameLabOutcome> {
+  let res: Response
+  try {
+    res = await csrfFetch(`${LABS_BASE_PATH}/${encodeURIComponent(labId)}/title`, {
+      method: 'PATCH',
+      headers: headersFor(user, true),
+      credentials: 'same-origin',
+      body: JSON.stringify({ title }),
+    })
+  } catch {
+    return { kind: 'error' }
+  }
+
+  if (res.status !== 200) return toFailure(res)
+
+  const body = await readJson(res)
+  return typeof body?.id === 'string' && typeof body.title === 'string'
+    ? { kind: 'renamed', id: body.id, title: body.title }
+    : { kind: 'error' }
 }

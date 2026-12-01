@@ -5,6 +5,9 @@ using Platform.Identity.Enums;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Models.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -76,6 +79,39 @@ public class ExternalIdentityLinkerPostgresTests
 
         var link = (await LinksAsync()).Single();
         Assert.That(link.LastLoginAt, Is.EqualTo(_clock.GetUtcNow()));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task ResolveAsync_FirstLoginOfTeacher_ReturnsTeacherRole()
+    {
+        // Arrange
+        var identity = Verified(email: TeacherEmail);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+    }
+
+    [Test]
+    [Category("US-19")]
+    public async Task ResolveAsync_RepeatedLoginOfTeacher_ReturnsTeacherRole()
+    {
+        // Arrange
+        var identity = Verified(email: TeacherEmail);
+        await ResolveAsync(identity);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
     }
 
     [Test]

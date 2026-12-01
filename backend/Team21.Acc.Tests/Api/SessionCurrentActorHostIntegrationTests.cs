@@ -12,7 +12,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Team21.Integration;
@@ -28,6 +27,9 @@ using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Groups.Data;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -271,7 +273,7 @@ public class SessionCurrentActorHostIntegrationTests
         var session = await scope.ServiceProvider.GetRequiredService<ISessionManager>().ValidateAsync(token);
         Assert.That(session, Is.Not.Null);
         Assert.That(session!.UserId, Is.EqualTo(userId));
-        Assert.That(session.Level, Is.EqualTo(AuthenticationLevel.Active));
+        Assert.That(session.Level, Is.EqualTo(AuthLevel.Active));
     }
 
     private async Task AssertNoProtectedResourceData(HttpResponseMessage response)
@@ -413,7 +415,9 @@ public class SessionCurrentActorHostIntegrationTests
                     var session = new Session(Guid.NewGuid(), user,
                         SHA256.HashData(Encoding.UTF8.GetBytes(token)), Guid.NewGuid(),
                         token == MfaToken ? AuthLevel.MfaPending : AuthLevel.Active,
-                        now.AddHours(-2), token == ExpiredToken ? now.AddHours(-1) : now.AddHours(1));
+                        // Main's US-14 inactivity timeout refuses idle sessions, so live sessions start a minute ago.
+                        token == ExpiredToken ? now.AddHours(-2) : now.AddMinutes(-1),
+                        token == ExpiredToken ? now.AddHours(-1) : now.AddHours(1));
                     if (token == RevokedToken)
                         session.Revoke(now.AddMinutes(-1));
                     db.Sessions.Add(session);

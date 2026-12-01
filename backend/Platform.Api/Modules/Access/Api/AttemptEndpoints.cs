@@ -1,6 +1,6 @@
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -8,6 +8,7 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Access.Api;
 
@@ -17,17 +18,18 @@ public sealed record RuntimeAttemptService(AttemptService Value);
 public static class AttemptEndpoints
 {
     public const string EnabledSetting = "CourseworkAttempts:Enabled";
-    public static bool AddRuntimeAttempts(this IServiceCollection services, IConfiguration configuration)
+    public static CourseworkRegistration AddRuntimeAttempts(this IServiceCollection services, IConfiguration configuration)
     {
-        if (!configuration.GetValue<bool>(EnabledSetting)) return false;
+        var flag = CourseworkRegistration.ReadFlag(configuration, EnabledSetting);
+        if (!flag.Enabled) return flag;
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("Identity")))
-            throw new InvalidOperationException("ACC-04 requires an Identity connection.");
+            return new(false, "ACC-04 requires an Identity connection.");
         var rawUrl = configuration["CourseworkAttempts:ProviderBaseUrl"];
         var token = configuration["CourseworkAttempts:ProviderToken"];
         if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !string.IsNullOrEmpty(uri.UserInfo) ||
             !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) || !uri.AbsolutePath.EndsWith('/') ||
             string.IsNullOrWhiteSpace(token) || token.Length is < 32 or > 512 || token.Any(char.IsControl))
-            throw new InvalidOperationException("ACC-04 requires a fixed HTTPS provider base URL ending in / and an external service token.");
+            return new(false, "ACC-04 requires a fixed HTTPS provider base URL ending in / and an external service token.");
         services.TryAddSingleton<IdentityAdministrationAccounts>();
         services.TryAddSingleton<AdministrationSessions>();
         services.AddHttpClient<HttpAttemptStore>(client =>
@@ -48,19 +50,19 @@ public static class AttemptEndpoints
                 new AttemptRequestAudit(sp.GetRequiredService<ILogger<AttemptRequestAudit>>()), sp.GetRequiredService<TimeProvider>(),
                 new AttemptPolicy(accounts, sp.GetRequiredService<SharedMembershipAdapter>(), store)));
         });
-        return true;
+        return flag;
     }
-    public static void AddAttemptResourceResolution(this IServiceCollection services)
+    public static bool AddAttemptResourceResolution(this IServiceCollection services)
     {
-        var descriptor = services.Last(d => d.ServiceType == typeof(IResourceDescriptorResolver));
-        if (descriptor.Lifetime != ServiceLifetime.Singleton)
-            throw new InvalidOperationException("The shared resource resolver must be singleton-safe.");
+        var descriptor = services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(IResourceDescriptorResolver));
+        if (descriptor is null || descriptor.Lifetime != ServiceLifetime.Singleton) return false;
         services.Remove(descriptor);
         services.AddSingleton(sp => new AttemptResourceResolver.Original(
             (IResourceDescriptorResolver)(descriptor.ImplementationInstance ?? descriptor.ImplementationFactory?.Invoke(sp) ??
                 ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!)), descriptor.ImplementationInstance is null));
         services.AddSingleton<IResourceDescriptorResolver>(sp => new AttemptResourceResolver(
             sp.GetRequiredService<AttemptResourceResolver.Original>().Value, sp.GetRequiredService<IServiceScopeFactory>()));
+        return true;
     }
     public static void MapRuntimeAttempts(this WebApplication app)
     {
@@ -106,5 +108,9 @@ public sealed class RuntimeDraftPolicy(IServiceScopeFactory scopes) : IAccessPol
 public sealed class AttemptRequestAudit(ILogger<AttemptRequestAudit> logger) : ISecurityAudit
 {
     // Local diagnostic only. ATT v1 writes its mutation audit atomically and returns a receipt.
-    public void Write(SecurityEvent entry) => logger.LogInformation("ACC04_REQUEST_AUDIT:{Audit}",System.Text.Json.JsonSerializer.Serialize(entry));
+    public ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default)
+    {
+        logger.LogInformation("ACC04_REQUEST_AUDIT:{Audit}", System.Text.Json.JsonSerializer.Serialize(entry));
+        return ValueTask.FromResult(AuditWriteStatus.Recorded);
+    }
 }

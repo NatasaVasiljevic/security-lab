@@ -1,6 +1,8 @@
 # KT2 — Luka: autorizacija, audit i preostale integracije
 
-Pregledano 23.11.2026. Osnova: main `e2c97fe`, nakon PR-ova #197, #204, #212 i #214.
+Aktuelni pregled: 29.11.2026, main `4698b77f`. Historijski paket od 23.11.2026.
+ima osnovu `e2c97fe`, nakon PR-ova #197, #204, #212 i #214; njegovi rezultati ispod
+ostaju vezani za tu osnovu i ne predstavljaju broj testova danasnjeg main-a.
 Ovaj dokument prati Lukin individualni dio, a ne cijeli timski REV-05 / IDN-05.
 Ponovljivo pokretanje i granice dokaza: [KT2-DEMO](KT2-DEMO.md).
 
@@ -14,12 +16,14 @@ Ponovljivo pokretanje i granice dokaza: [KT2-DEMO](KT2-DEMO.md).
 | Odbijeni pristup | Program registruje CentralAccessAuditWriter; jedan access.denied sa serverskim identitetom/korelacijom i alarm pri izgubljenom upisu | Tim 3/12 centralni tok; Luka koristi javni ugovor |
 | Audit 429 za login | auth.login.throttled/Denied, Anonymous akter, bez naloga i detalja zahtjeva; PR #204 | Luka; IP limiter Nemanja |
 | Audit prijave zakljucanog naloga | auth.login/Failure, reasonCode=account_locked; nalog je cilj, akter Anonymous; HTTP/PostgreSQL dokaz PR #212 | Milanov lockout + Lukina audit provjera |
+| Administratorsko otkljucavanje blokade lozinke | POST /api/admin/accounts/{id}/unlock, account.unlock politika i dodatna servisna provjera; promjena i account.unlocked u istoj transakciji | Milanova operacija #219; Lukin factory i lockoutKind=password iz #278 |
+| MFA Audit ugovor | auth.mfa.throttled/Denied, Anonymous, bez detalja; account.unlocked.lockoutKind=password/mfa/both, Success-only; katalog i producent iz #278 | Luka pripremio ugovor; Tim 12 razmatra formalizaciju u otvorenom #301 |
 | Pouzdani kurs laboratorije | StoredLaboratory.CourseId, AddLaboratoryCourse i provjera prije kreiranja; PR #214 | Marko uz LAB/persistence vlasnike; sigurnosni pregled Luka |
 
 PR #192 je bio namijenjen strogoj ACC-05 grani; #197 je tu integraciju spojio u main.
 Za zavrsene stavke ne ceka se ponovno spajanje drugih grana.
 
-## Dorada ovog paketa
+## Historijska dorada paketa od 23.11.2026.
 
 - README i DATA-FLOW prate centralni Access audit umjesto stare produkcione
   registracije RevisionAuditForwarder-a. Stari adapter nije ponovo ukljucen.
@@ -43,14 +47,22 @@ test proslo je bez preskakanja. Ciljana grupa je dio punog zbira. Detalji su u K
 | --- | --- | --- |
 | Nastanak blokade naspram ponovljenog pokusaja | IsLockedOut i auth.login/account_locked opisuju odbijenu prijavu | Milan/Identity potvrdjuje atomski nastanak prelaza; Luka i Tim 12 dogovaraju mapiranje |
 | Audit svakog prelaza pri padu writera ili prekidu zahtjeva | Blokada ostaje na snazi, zapis moze izostati; bez outbox-a | Identity + Tim 12 usaglasavaju transakciju ili ponovljivu isporuku i idempotentnost |
-| Administratorsko otkljucavanje | account.unlock provjerava aktivnog administratora; nema operacije koja uklanja blokadu | Milan implementira Identity operaciju i ciljni nalog; Luka veze prava i audit prema potvrdjenom ugovoru |
+| MFA blokada pri administratorskom otkljucavanju (#270) | Blokada lozinke se uklanja transakciono i zapisuje account.unlocked/Success sa lockoutKind=password; MFA brojac i rok jos ostaju | Milan prosiruje store i servis na MFA-only/both, uz rollback i HTTP test poslije otkljucavanja |
+| MFA HTTP ogranicenje (#270) | auth.mfa.throttled i MfaThrottledAsync postoje; posebna HTTP politika i poziv iz OnRejected jos ne postoje | Nemanja povezuje limiter, konfiguraciju i Retry-After; testira obje rute i nepromijenjen MFA brojac pri 429 |
+| Formalizacija Audit dogovora (#301) | Tim 12 u otvorenom PR-u prihvata anonimni throttle i najkasniji lockoutEnd za both bez zasebnog MFA roka | Audit tim dovrsava pregled dokumenta; zatim IDN-05 uskladjuje svoja uputstva sa prihvacenim dogovorom |
+| Raspored status reader-a (#261) | IAccountStatusReader i EfAccountStatusReader rade u produkcionom toku, ali su jos u starim folderima main-a | Luka premjesta svoje fajlove kroz cisti git mv commit i odvojenu izmjenu namespace-a, uz provjeru potrosaca |
 | Stare laboratorije bez kursa | Podaci i NULL pripadnost su sacuvani, kreiranje revizije je odbijeno | Marko + Tim 13/LAB-03 + Tim 20 potvrde pouzdan izvor i kontrolisano dopunjavanje |
 
-Audit katalog na ovoj osnovi nema poseban tip zakljucavanja/otkljucavanja.
-account.status.changed opisuje Active/Blocked/Archived, a ne privremeni lockout;
-ne koristi se kao zamjena. Allow za account.unlock nije izvrseno otkljucavanje
-niti audit uspjeha. Trenutni IAdminDirectory koristi serversku konfiguraciju
-Stub:AdminIds; to nije zaseban produkcioni registar administratora.
+Audit katalog sada ima `account.unlocked`. Uspjesan password-only tok koristi
+`CreateAccountUnlockedDraft` i `ITransactionalAuditWriter`; servis commit radi
+samo kada je upis Recorded. Odbijanje ne mijenja nalog. Bez sesije zahtjev odbija
+SessionCheckMiddleware, a ne-administratora centralni Access tok, prije handlera.
+`account.status.changed` i dalje opisuje Active/Blocked/Archived, a ne privremeni
+lockout. `auth.mfa.verified/Denied` sa `attempt_limit` nije zamjena za MFA HTTP
+throttle niti garantovan zapis jednog nastanka blokade: upis je best effort,
+bez roka isteka i izvan transakcije blokade. Allow politike sam po sebi nije dokaz
+izvrsene operacije. IAdminDirectory koristi serversku konfiguraciju Stub:AdminIds,
+a ne zaseban produkcioni registar administratora.
 
 Prije Identity/audit dorade potrebno je dogovoriti:
 
@@ -71,7 +83,7 @@ Lokalno 19.11.2026. na osnovi b43cdd0: 18 Identity audit, 87 REV autorizacionih 
 48 REV HTTP/PostgreSQL testova: ukupno 153 prosla, 0 pala, 0 preskocenih. To je
 istorijski rezultat, ne broj testova danasnjeg main-a.
 
-AccountLockoutHttpFlow_PersistsAuditAtThreshold_AndForLaterRejectedLogin provjerava
+Login_LockoutThresholdAndLaterAttempt_ShouldPersistAnonymousFailureEvents provjerava
 stvarni prag i kasnije odbijanje: Anonymous akter, nalog kao cilj, serverska
 korelacija, isti genericki 401 i bez nove sesije.
 AccountLockout_WhenAuditInsertFails_StaysLockedAndIssuesNoSession stvarno ukida

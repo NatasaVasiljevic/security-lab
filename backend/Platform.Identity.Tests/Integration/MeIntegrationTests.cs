@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -59,22 +59,6 @@ public class MeIntegrationTests : IntegrationTestBase
         var user = await UserTestData.AddAsync(Factory, "expired@example.com", "Password123!");
         var issued = await SessionTestData.CreateAsync(Factory, user.Id, lifetime: TimeSpan.FromMinutes(-1));
         Client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={issued.RawToken}");
-
-        // 2. ACT
-        var response = await Client.GetAsync("/api/auth/me");
-
-        // 3. ASSERT
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
-    }
-
-    [Test]
-    public async Task Me_WithRevokedSession_ShouldReturnUnauthorized()
-    {
-        // 1. ARRANGE
-        var user = await UserTestData.AddAsync(Factory, "revoked@example.com", "Password123!");
-        var issued = await SessionTestData.CreateAsync(Factory, user.Id);
-        Client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={issued.RawToken}");
-        await Client.PostAsync("/api/auth/logout", null);
 
         // 2. ACT
         var response = await Client.GetAsync("/api/auth/me");

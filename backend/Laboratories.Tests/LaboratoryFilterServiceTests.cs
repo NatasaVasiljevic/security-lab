@@ -209,7 +209,8 @@ public sealed class LaboratoryFilterServiceTests
         var result = await SearchAsync("lab", new(LaboratoryDifficulty.Easy));
         var options = await _service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
         var reader = new LaboratoryService(_repository, _membership, TimeProvider.System,
-            NullLogger<LaboratoryService>.Instance);
+            NullLogger<LaboratoryService>.Instance,
+            new Platform.LabVisibility.Infrastructure.Persistence.InMemoryLabPublicContentReader());
         var opened = await reader.GetAsync(lab.Id, Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>
@@ -262,11 +263,11 @@ public sealed class LaboratoryFilterServiceTests
     {
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Laboratory>>([legacy]);
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Test]

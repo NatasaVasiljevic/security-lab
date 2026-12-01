@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Http;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Team21.Integration;
 using Platform.Api.Services.Identity;
 using Team21.Acc.Core.Interfaces;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -16,7 +19,7 @@ public class SessionCurrentActorTests
     {
         var userId = Guid.NewGuid();
         ICurrentActor actor = new SessionCurrentActor(new IdentityContext(new CallerIdentity(
-            true, userId, AuthenticationLevel.Active, hasSessionHandle ? Guid.NewGuid() : null)));
+            true, userId, AuthLevel.Active, hasSessionHandle ? Guid.NewGuid() : null)));
 
         Assert.Multiple(() =>
         {
@@ -31,10 +34,10 @@ public class SessionCurrentActorTests
         AssertAnonymous(new SessionCurrentActor(new IdentityContext(null)));
     }
 
-    [TestCase(false, AuthenticationLevel.Active)]
-    [TestCase(true, AuthenticationLevel.MfaPending)]
-    [TestCase(true, (AuthenticationLevel)999)]
-    public void InactiveOrInconsistentAuthenticationStateIsAnonymous(bool authenticated, AuthenticationLevel level)
+    [TestCase(false, AuthLevel.Active)]
+    [TestCase(true, AuthLevel.MfaPending)]
+    [TestCase(true, (AuthLevel)999)]
+    public void InactiveOrInconsistentAuthenticationStateIsAnonymous(bool authenticated, AuthLevel level)
     {
         var identity = new CallerIdentity(authenticated, Guid.NewGuid(), level, Guid.NewGuid());
 
@@ -46,7 +49,7 @@ public class SessionCurrentActorTests
     public void ActiveIdentityWithoutValidUserIdIsAnonymous(string? userId)
     {
         var identity = new CallerIdentity(
-            true, userId is null ? null : Guid.Parse(userId), AuthenticationLevel.Active, Guid.NewGuid());
+            true, userId is null ? null : Guid.Parse(userId), AuthLevel.Active, Guid.NewGuid());
 
         AssertAnonymous(new SessionCurrentActor(new IdentityContext(identity)));
     }
@@ -57,7 +60,7 @@ public class SessionCurrentActorTests
         var context = new IdentityContext(null);
         var actor = new SessionCurrentActor(context);
         var userId = Guid.NewGuid();
-        context.Current = new CallerIdentity(true, userId, AuthenticationLevel.Active, Guid.NewGuid());
+        context.Current = new CallerIdentity(true, userId, AuthLevel.Active, Guid.NewGuid());
 
         Assert.That(actor.UserId, Is.EqualTo(userId));
         Assert.That(actor.IsAuthenticated, Is.True);
@@ -67,7 +70,7 @@ public class SessionCurrentActorTests
     public void ClearedIdentityDoesNotLeaveStaleAuthenticatedActor()
     {
         var context = new IdentityContext(new CallerIdentity(
-            true, Guid.NewGuid(), AuthenticationLevel.Active, Guid.NewGuid()));
+            true, Guid.NewGuid(), AuthLevel.Active, Guid.NewGuid()));
         var actor = new SessionCurrentActor(context);
         Assert.That(actor.IsAuthenticated, Is.True);
 
@@ -104,7 +107,7 @@ public class SessionCurrentActorTests
 
         // Supply the server-owned result of validation, not a cookie or token validator.
         http.Items[SessionCheckMiddleware.SessionItemKey] = new ValidateSession(
-            Guid.NewGuid(), userId, AuthenticationLevel.Active);
+            Guid.NewGuid(), userId, AuthLevel.Active);
 
         var actor = FromPlatformContext(http);
 

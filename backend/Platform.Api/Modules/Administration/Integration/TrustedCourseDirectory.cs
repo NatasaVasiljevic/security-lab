@@ -26,7 +26,6 @@ public sealed class CatalogCourseDirectory(IServiceScopeFactory scopes) : ITrust
             return course is null ? PortResult<TrustedCourse>.Missing()
                 : PortResult<TrustedCourse>.Found(new(course.Id, course.Name, course.Status == CourseStatus.Active));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException or InvalidOperationException)
         { return PortResult<TrustedCourse>.Offline(); }
     }

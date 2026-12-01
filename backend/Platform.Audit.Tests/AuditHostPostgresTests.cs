@@ -49,7 +49,7 @@ public sealed class AuditHostPostgresTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
 
         await using var context = OpenContext();
-        var stored = await new PostgresAuditEventStore(context).FindAsync(draft.EventId.Value);
+        var stored = await new PostgresAuditEventStore(context).FindEventAsync(draft.EventId.Value);
         Assert.That(stored, Is.Not.Null);
         using (Assert.EnterMultipleScope())
         {
@@ -74,7 +74,7 @@ public sealed class AuditHostPostgresTests
         Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain(marker));
 
         await using var context = OpenContext();
-        Assert.That(await new PostgresAuditEventStore(context).FindAsync(draft.EventId.Value), Is.Null);
+        Assert.That(await new PostgresAuditEventStore(context).FindEventAsync(draft.EventId.Value), Is.Null);
     }
 
     private AuditDbContext OpenContext() =>

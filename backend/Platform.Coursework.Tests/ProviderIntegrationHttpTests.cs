@@ -31,8 +31,9 @@ public sealed partial class AdministrationHttpTests
         await RemoveFirstRoot();
         var first = await Provisioner().BootstrapAsync(DemoStore.Course,DemoStore.Admin);
         var again = await Provisioner().BootstrapAsync(DemoStore.Course,DemoStore.Admin);
-        Assert.That(first.Created,Is.True);
-        Assert.That(again.Created,Is.False);
+        Assert.That(first.Status, Is.EqualTo(RootProvisionStatus.Created));
+        Assert.That(again.Status, Is.EqualTo(RootProvisionStatus.Existing));
+        Assert.That(first.GrantId, Is.Not.Null);
         Assert.That(again.GrantId,Is.EqualTo(first.GrantId));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE action='course.root.bootstrap'"),Is.EqualTo(1L));
         Assert.That(await Sql("SELECT administrative_label FROM coursework_admin.course_settings WHERE course_id=@id",("id",DemoStore.Course)),Is.EqualTo("Catalog name A"));
@@ -49,14 +50,20 @@ public sealed partial class AdministrationHttpTests
         await RemoveFirstRoot();
         if(mode=="archived-course") { await using var c=CoursesDb(); var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); }
         if(mode=="blocked-account") { await using var db=IdentityDb(); await db.Accounts.Where(a=>a.Id==DemoStore.Admin).ExecuteUpdateAsync(s=>s.SetProperty(a=>a.Status,AccountStatus.Blocked)); }
-        Assert.ThrowsAsync<InvalidOperationException>(async()=>await Provisioner().BootstrapAsync(
-            mode=="missing-course"?Guid.NewGuid():DemoStore.Course,mode=="missing-account"?Guid.NewGuid():DemoStore.Admin));
+        var result = await Provisioner().BootstrapAsync(
+            mode == "missing-course" ? Guid.NewGuid() : DemoStore.Course,
+            mode == "missing-account" ? Guid.NewGuid() : DemoStore.Admin);
+        Assert.That(result.Status, Is.EqualTo(RootProvisionStatus.InactiveCourseOrAccount));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.course_settings WHERE course_id=@id",("id",DemoStore.Course)),Is.Zero);
     }
 
     [Test]
-    public void BootstrapCannotReplaceAnExistingRoot()
-        => Assert.ThrowsAsync<InvalidOperationException>(async()=>await Provisioner().BootstrapAsync(DemoStore.Course,DemoStore.DelegateUser));
+    public async Task BootstrapCannotReplaceAnExistingRoot()
+    {
+        var result = await Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.DelegateUser);
+        Assert.That(result.Status, Is.EqualTo(RootProvisionStatus.RootConflict));
+        Assert.That(result.GrantId, Is.Null);
+    }
 
     [Test]
     public async Task BootstrapAuditFailureRollsBackBothRootAndSettings()
@@ -67,7 +74,8 @@ public sealed partial class AdministrationHttpTests
               $$ BEGIN RAISE EXCEPTION 'injected producer audit failure'; END $$;
             CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
             """);
-        Assert.CatchAsync<Exception>(async()=>await Provisioner().BootstrapAsync(DemoStore.Course,DemoStore.Admin));
+        var result = await Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.Admin);
+        Assert.That(result.Status, Is.EqualTo(RootProvisionStatus.Unavailable));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.course_settings WHERE course_id=@id",("id",DemoStore.Course)),Is.Zero);
     }
 
@@ -75,9 +83,10 @@ public sealed partial class AdministrationHttpTests
     public async Task ConcurrentBootstrapCreatesOneRootAndOneEvent()
     {
         await RemoveFirstRoot();
-        async Task<bool> Start(Guid account) { try { await Provisioner().BootstrapAsync(DemoStore.Course,account); return true; } catch(InvalidOperationException) { return false; } }
-        var results=await Task.WhenAll(Start(DemoStore.Admin),Start(DemoStore.DelegateUser));
-        Assert.That(results.Count(x=>x),Is.EqualTo(1));
+        var results = await Task.WhenAll(
+            Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.Admin).AsTask(),
+            Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.DelegateUser).AsTask());
+        Assert.That(results.Select(x => x.Status), Is.EquivalentTo(new[] { RootProvisionStatus.Created, RootProvisionStatus.RootConflict }));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.grants WHERE course_id=@id AND is_root",("id",DemoStore.Course)),Is.EqualTo(1L));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE action='course.root.bootstrap'"),Is.EqualTo(1L));
     }
@@ -202,9 +211,9 @@ public sealed partial class AdministrationHttpTests
         var endpoints=factory.Services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(s=>s.Endpoints)
             .Where(e=>e.Metadata.GetMetadata<Platform.Api.Modules.Access.Api.AttemptEndpointMetadata>() is not null).ToArray();
         Assert.That(endpoints.Length,Is.EqualTo(3));
-        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.AspNet.IAccessRequirementMetadata>().Count==1),Is.True);
-        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.AspNet.AllowPublicAttribute>() is null &&
-            e.Metadata.GetMetadata<Platform.Access.AspNet.DelegatedAuthorizationAttribute>() is null),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetOrderedMetadata<Platform.Access.Middleware.IAccessRequirementMetadata>().Count==1),Is.True);
+        Assert.That(endpoints.All(e=>e.Metadata.GetMetadata<Platform.Access.Middleware.AllowPublicAttribute>() is null &&
+            e.Metadata.GetMetadata<Platform.Access.Middleware.DelegatedAuthorizationAttribute>() is null),Is.True);
         await factory.DisposeAsync(); factory=new(connection);
         Assert.That((await Client().GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
     }
@@ -267,7 +276,7 @@ public sealed partial class AdministrationHttpTests
         Assert.That(read!.Answer,Is.EqualTo("stored by ATT contract double")); Assert.That(read.Version,Is.EqualTo(2));
         Assert.That((await owner.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("stale",1))).StatusCode,Is.EqualTo(HttpStatusCode.Conflict));
         Assert.That(factory.Attempts.Writes,Is.EqualTo(1)); Assert.That(factory.Attempts.Receipts.Count,Is.EqualTo(1));
-        TestContext.Out.WriteLine("ACC04_CONTRACT_FLOW: real Identity login -> shared membership contract double -> ATT HTTP contract double -> snapshot-bound read -> CAS write -> stale 409. Actual ATT/ACC-02 providers are not on main.");
+        TestContext.Out.WriteLine("ACC04_CONTRACT_FLOW: real Identity login -> shared membership contract double -> ATT HTTP contract double -> snapshot-bound read -> CAS write -> stale 409.");
     }
     [TestCase(false),TestCase(true)]
     public async Task Acc04AnonymousAndForgedHeadersCannotReadOrWrite(bool forged)
@@ -364,6 +373,7 @@ internal sealed class AttemptProviderDouble
 {
     public const string TestToken="fictional-service-token-for-isolated-tests-only";
     public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
+    public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
     private readonly object gate=new();
     private readonly Dictionary<Guid,(AttemptSnapshot Snapshot,string Answer)> data=new()
@@ -386,6 +396,7 @@ internal sealed class AttemptProviderDouble
         object value;
         lock(gate)
         {
+            if(parts[3]=="authorized-draft")DraftWriteRequests++;
             if(!data.TryGetValue(id,out var d))return new(HttpStatusCode.NotFound);
             if(parts[3]=="metadata")value=d.Snapshot;
             else if(read is not null && read.Snapshot==d.Snapshot){Reads++;value=new AttemptView(id,d.Answer,d.Snapshot.Version);}

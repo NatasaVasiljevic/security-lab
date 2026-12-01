@@ -97,7 +97,7 @@ Dokazi za matricu:
 
 - `backend/Team21.Acc.Api/Team21AccModule.cs`, `Groups/GroupsModule.cs`, `Services/*.cs`.
 - `backend/Team21.Acc.Infrastructure/Groups/Fakes/FakeDirectory.cs`, `Fake*Reader.cs`, `Defaults/*.cs`, `Services/*.cs`.
-- `backend/Platform.Api/Program.cs`, `Services/Identity/SessionIdentityContext.cs`, `InMemoryAccountRepository.cs`, `Interfaces/Identity/IAccountRepository.cs`.
+- `backend/Platform.Api/Program.cs`, `backend/Platform.Identity/Services/Sessions/SessionIdentityContext.cs`, `backend/Platform.Identity/IdentityModule.cs`.
 - `backend/Platform.Access/Contracts/IMembershipReader.cs`, `Domain/Models/CourseMembership.cs`, `Composition/AccessServiceCollectionExtensions.cs`.
 - ACC-02 referenca: `backend/Platform.Membership/Contracts/ICourseReader.cs`, `Application/IMembershipStore.cs`, `MembershipService.cs`, `Composition/MembershipServiceCollectionExtensions.cs`.
 - `backend/Platform.Audit/Contracts/*.cs`, `Composition/AuditServiceCollectionExtensions.cs` i [AUD ugovor](../../components/audit/CONTRACTS.md).
@@ -106,7 +106,7 @@ Dokazi za matricu:
 
 ### 4.1. Identitet i nalog
 
-`SessionCurrentActor` daje neprazan `UserId` samo za potvrđenog, autentifikovanog pozivaoca. `CallerIdentity.IsAuthenticated` i nivo `AuthenticationLevel.Active` moraju biti konzistentni; `None`, `MfaPending`, odsutna sesija ili prazan ID ne daju Team 21 identitet. Adapter ne validira lozinku, cookie ili token samostalno i ne kopira session handle u audit.
+`SessionCurrentActor` daje neprazan `UserId` samo za potvrđenog, autentifikovanog pozivaoca. `CallerIdentity.IsAuthenticated` i nivo `AuthLevel.Active` moraju biti konzistentni; `MfaPending`, odsutna sesija ili prazan ID ne daju Team 21 identitet. Adapter ne validira lozinku, cookie ili token samostalno i ne kopira session handle u audit.
 
 `SessionIdentityContext` čita rezultat `SessionCheckMiddleware`, a `SessionCurrentActor` prihvata samo autentifikovan Active identitet sa nepraznim UserId. Development bypass-i za `/api/courses` i `/api/materials` uklonjeni su u odobrenoj aktivaciji; ostali izuzeci nisu menjani. `X-Test-User` i IDN `X-Stub-User` nisu izvori identiteta u integrisanom hostu. `StubIdentityContext` postoji, ali host i dalje registruje `SessionIdentityContext`. Istek i opoziv proverava postojeći IDN validator, ne Team 21 adapter.
 
@@ -119,7 +119,7 @@ Dokazi za matricu:
 
 Ne kastovati enum brojeve: IDN i Team 21 vrednosti nisu isti ugovor. Tehnički kvar izvora nije isto što i odsutan nalog; videti odeljak 6.
 
-Izvori: `backend/Platform.Api/Models/Identity/CallerIdentity.cs`, `Enums/Identity/AuthenticationLevel.cs`, `Middleware/SessionCheckMiddleware.cs`, `backend/Platform.Identity/Enums/AccountStatus.cs`, Team 21 `Groups/Visibility/AccountStatus.cs`.
+Izvori: `backend/Platform.Identity/Models/Sessions/CallerIdentity.cs`, `backend/Platform.Identity/Enums/AuthLevel.cs`, `backend/Platform.Api/Middleware/SessionCheckMiddleware.cs`, `backend/Platform.Identity/Enums/AccountStatus.cs`, Team 21 `Groups/Visibility/AccountStatus.cs`.
 
 ### 4.2. Članstvo i delegacije
 
@@ -216,7 +216,7 @@ Izvori: `backend/Team21.Acc.Infrastructure/Common/LoggingAuditTrail.cs`, `Groups
 - `TimeProvider` i server-generated korelaciju zadržati. `HttpCorrelationContext` čita `TraceIdentifier` koji AUD middleware postavlja i vraća kao `X-Correlation-ID`.
 - Proveriti konfiguracioni redosled: `AddTeam21Acc()` trenutno čita konekciju pre kasnijeg host `AddLocalEnvFile()`. Dokument ne proverava niti objavljuje tajne.
 
-Izvori: Team 21 `.csproj` fajlovi, `Api/Team21AccModule.cs`, `Api/Services/HttpCorrelationContext.cs`, `backend/Platform.Api/Program.cs`, `backend/Platform.Access/Composition/AccessServiceCollectionExtensions.cs`, `AspNet/LegacyAuthorizationIntegrationExtensions.cs`, `backend/Platform.Audit/Correlation/CorrelationMiddleware.cs`.
+Izvori: Team 21 `.csproj` fajlovi, `Api/Team21AccModule.cs`, `Api/Services/HttpCorrelationContext.cs`, `backend/Platform.Api/Program.cs`, `backend/Platform.Access/Composition/AccessServiceCollectionExtensions.cs`, `Middleware/Endpoints/LegacyAuthorizationIntegrationExtensions.cs`, `backend/Platform.Audit/Correlation/CorrelationMiddleware.cs`.
 
 ## 9. Potrebni pozitivni i negativni testovi
 

@@ -65,7 +65,7 @@ public class PasswordAndCredentialTests
     public async Task Verifier_AcceptsCorrectCredentials_WithEmailNormalization(string password)
     {
         var id = Guid.NewGuid();
-        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(password)), out var store);
+        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(password), AccountRole.Student), out var store);
 
         var result = await verifier.VerifyAsync("  Student@Example.COM ", password);
 
@@ -78,7 +78,7 @@ public class PasswordAndCredentialTests
     [TestCaseSource(nameof(Passwords))]
     public async Task Verifier_ReturnsStatus_ForBlockedAccount_SoTheCallerCanRefuse(string password)
     {
-        var verifier = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Blocked, _hasher.Hash(password)));
+        var verifier = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Blocked, _hasher.Hash(password), AccountRole.Student));
 
         var result = await verifier.VerifyAsync("student@example.com", password);
 
@@ -87,10 +87,24 @@ public class PasswordAndCredentialTests
     }
 
     [Test]
+    public async Task VerifyAsync_ValidPassword_ReturnsTheRoleOfTheAccount()
+    {
+        // Arrange
+        var verifier = VerifierWith(new CredentialRecord(
+            Guid.NewGuid(), AccountStatus.Active, _hasher.Hash(Password), Role: AccountRole.Teacher));
+
+        // Act
+        var result = await verifier.VerifyAsync("student@example.com", Password);
+
+        // Assert
+        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+    }
+
+    [Test]
     public async Task Verifier_RejectsWrongPassword_UnknownEmail_AndAccountWithoutHash()
     {
-        var withHash = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Active, _hasher.Hash(Password)));
-        var withoutHash = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Active, null));
+        var withHash = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Active, _hasher.Hash(Password), AccountRole.Student));
+        var withoutHash = VerifierWith(new CredentialRecord(Guid.NewGuid(), AccountStatus.Active, null, AccountRole.Student));
         var empty = VerifierWith(null);
 
         Assert.That((await withHash.VerifyAsync("student@example.com", "wrong")).IsValid, Is.False);
@@ -115,7 +129,7 @@ public class PasswordAndCredentialTests
         var id = Guid.NewGuid();
         var lockoutEnd = DateTimeOffset.UtcNow.AddMinutes(5);
         var verifier = VerifierWith(
-            new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password), LockoutEnd: lockoutEnd), out var store);
+            new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password), AccountRole.Student, LockoutEnd: lockoutEnd), out var store);
 
         var result = await verifier.VerifyAsync("student@example.com", Password);
 
@@ -129,7 +143,7 @@ public class PasswordAndCredentialTests
     public async Task Verifier_RefusesACorrectPassword_WhenTheAccountLockedDuringTheCheck()
     {
         var id = Guid.NewGuid();
-        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password)), out var store);
+        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password), AccountRole.Student), out var store);
         store.Setup(s => s.TryClearFailuresAsync(id, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         store.Setup(s => s.LockIfLimitReachedAsync(
@@ -149,7 +163,7 @@ public class PasswordAndCredentialTests
         // charged either way), and an administrator unlock committed before the account was read. The password
         // result must not be used.
         var id = Guid.NewGuid();
-        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password)), out var store);
+        var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password), AccountRole.Student), out var store);
         store.Setup(s => s.ReserveAttemptAsync(
                 "student@example.com", It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -185,6 +199,6 @@ public class PasswordAndCredentialTests
                 record is not null && !(record.LockoutEnd > now) && record.FailedLoginCount < maxAttempts);
         store.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-        return new CredentialVerifier(store.Object, _hasher, Options.Create(new IdentityLockoutOptions()), TimeProvider.System);
+        return new CredentialVerifier(store.Object, _hasher, Microsoft.Extensions.Options.Options.Create(new IdentityLockoutOptions()), TimeProvider.System);
     }
 }

@@ -1,11 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Access;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Api.Modules.Administration.Api;
 
@@ -24,7 +23,6 @@ public sealed class IdentityAdministrationAccounts(IServiceScopeFactory scopes,
                 ? PortResult<AccountSnapshot>.Found(new(id, account.Status == AccountStatus.Active))
                 : PortResult<AccountSnapshot>.Missing();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException)
         {
             logger.LogWarning("ADM-08 account provider unavailable.");
@@ -40,6 +38,6 @@ public sealed class AdministrationSessions(IServiceScopeFactory scopes)
         if (string.IsNullOrWhiteSpace(token) || token.Length > 512) return null;
         await using var scope = scopes.CreateAsyncScope();
         var session = await scope.ServiceProvider.GetRequiredService<ISessionManager>().ValidateAsync(token, ct);
-        return session is { Level: AuthenticationLevel.Active } && session.UserId != Guid.Empty ? session : null;
+        return session is { Level: AuthLevel.Active } && session.UserId != Guid.Empty ? session : null;
     }
 }
