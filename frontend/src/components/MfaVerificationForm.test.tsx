@@ -365,7 +365,7 @@ describe('MfaVerificationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
     expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
     expect(inputs.map(input => input.value).join('')).toBe('')
-    expect(document.activeElement).toBe(inputs[0])
+    await waitFor(() => expect(document.activeElement).toBe(inputs[0]))
 
     for (const [index, digit] of Array.from('187654').entries()) {
       fireEvent.keyDown(inputs[index], { key: digit })
