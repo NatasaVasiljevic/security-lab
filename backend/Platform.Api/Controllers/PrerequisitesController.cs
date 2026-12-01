@@ -2,7 +2,7 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.Prerequisites.Application;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Prerequisites.Contracts;
