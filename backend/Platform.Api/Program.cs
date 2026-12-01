@@ -40,7 +40,6 @@ using Platform.Identity.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
 using Platform.Identity;
-using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
@@ -183,7 +182,6 @@ builder.Services.AddScoped<ILoginService, LoginService>();
 builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<ILogoutService, LogoutService>();
-builder.Services.AddScoped<IMfaService, MfaService>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
@@ -249,21 +247,21 @@ builder.Services.AddPrg04CompetencyOperations();
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.add",
+        PrerequisiteActions.Add,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.remove",
+        PrerequisiteActions.Remove,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.read",
+        PrerequisiteActions.Read,
         ActionScope.Course,
         "laboratory",
         true));

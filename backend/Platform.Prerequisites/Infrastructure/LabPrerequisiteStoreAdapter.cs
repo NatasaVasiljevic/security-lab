@@ -1,4 +1,6 @@
-﻿using Platform.LaboratoryPersistence.Application;
+﻿using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Platform.LaboratoryPersistence.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 
@@ -6,99 +8,170 @@ namespace Platform.Prerequisites.Infrastructure;
 
 public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
 {
-    private readonly ILabPrerequisiteStore _store;
+    private readonly ILabPrerequisiteStore? _store;
 
-    public LabPrerequisiteStoreAdapter(ILabPrerequisiteStore store)
+    public LabPrerequisiteStoreAdapter(ILabPrerequisiteStore? store)
     {
-        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _store = store;
     }
 
-    public Task<AddPrerequisiteResult> AddAsync(
-    LabPrerequisite prerequisite,
-    CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(prerequisite);
-
-        return _store.RunInPrerequisiteLockAsync(
-            ct => AddInsideLockAsync(prerequisite, ct),
-            cancellationToken);
-    }
-
-    private async Task<AddPrerequisiteResult> AddInsideLockAsync(
+    public async Task<PrerequisiteRepositoryResult<AddPrerequisiteResult>> AddAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(prerequisite);
+        if (_store is not { } store)
+        {
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
 
+        if (prerequisite is null)
+        {
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+        }
+
+        return await ExecuteStorageOperationAsync(
+            () => store.RunInPrerequisiteLockAsync(
+                ct => AddInsideLockAsync(store, prerequisite, ct),
+                cancellationToken));
+    }
+
+    private static async Task<PrerequisiteRepositoryResult<AddPrerequisiteResult>>
+        AddInsideLockAsync(
+            ILabPrerequisiteStore store,
+            LabPrerequisite prerequisite,
+            CancellationToken cancellationToken)
+    {
         IReadOnlyList<Guid> existingIds =
-            await _store.GetIdsAsync(
+            await store.GetIdsAsync(
                 prerequisite.LaboratoryId,
                 cancellationToken);
 
         if (existingIds.Contains(prerequisite.RequiredLaboratoryId))
         {
-            return AddPrerequisiteResult.Duplicate;
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Success(AddPrerequisiteResult.Duplicate);
         }
 
-        List<LabPrerequisite> chain = await LoadChainAsync(
+        var chainResult = await LoadChainAsync(
+            store,
             prerequisite.RequiredLaboratoryId,
             cancellationToken);
 
-        if (PrerequisiteRules.WouldCreateCycle(chain, prerequisite))
+        if (!chainResult.IsSuccess)
         {
-            return AddPrerequisiteResult.WouldCreateCycle;
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Failure(chainResult.Error!.Value);
         }
 
-        await _store.AddAsync(
+        if (PrerequisiteRules.WouldCreateCycle(
+            chainResult.Value!, prerequisite))
+        {
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Success(AddPrerequisiteResult.WouldCreateCycle);
+        }
+
+        await store.AddAsync(
             prerequisite.LaboratoryId,
             prerequisite.RequiredLaboratoryId,
             cancellationToken);
 
-        return AddPrerequisiteResult.Added;
+        return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+            .Success(AddPrerequisiteResult.Added);
     }
 
-    public async Task<bool> RemoveAsync(
+    public async Task<PrerequisiteRepositoryResult<bool>> RemoveAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(prerequisite);
-
-        IReadOnlyList<Guid> existing =
-            await _store.GetIdsAsync(
-                prerequisite.LaboratoryId,
-                cancellationToken);
-
-        if (!existing.Contains(prerequisite.RequiredLaboratoryId))
+        if (_store is not { } store)
         {
-            return false;
+            return PrerequisiteRepositoryResult<bool>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
         }
 
-        await _store.RemoveAsync(
-            prerequisite.LaboratoryId,
-            prerequisite.RequiredLaboratoryId,
-            cancellationToken);
+        if (prerequisite is null)
+        {
+            return PrerequisiteRepositoryResult<bool>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+        }
 
-        return true;
+        return await ExecuteStorageOperationAsync(async () =>
+        {
+            IReadOnlyList<Guid> existing =
+                await store.GetIdsAsync(
+                    prerequisite.LaboratoryId,
+                    cancellationToken);
+
+            if (!existing.Contains(prerequisite.RequiredLaboratoryId))
+            {
+                return PrerequisiteRepositoryResult<bool>.Success(false);
+            }
+
+            await store.RemoveAsync(
+                prerequisite.LaboratoryId,
+                prerequisite.RequiredLaboratoryId,
+                cancellationToken);
+
+            return PrerequisiteRepositoryResult<bool>.Success(true);
+        });
     }
 
-    public async Task<IReadOnlyList<LabPrerequisite>> GetForLaboratoryAsync(
-        Guid laboratoryId,
-        CancellationToken cancellationToken = default)
+    public async Task<PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>>
+        GetForLaboratoryAsync(
+            Guid laboratoryId,
+            CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<Guid> ids =
-            await _store.GetIdsAsync(laboratoryId, cancellationToken);
+        if (_store is not { } store)
+        {
+            return PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
 
-        return ids.Select(id =>
-            new LabPrerequisite(laboratoryId, id)).ToList();
+        if (laboratoryId == Guid.Empty)
+        {
+            return PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+        }
+
+        return await ExecuteStorageOperationAsync(async () =>
+        {
+            IReadOnlyList<Guid> ids =
+                await store.GetIdsAsync(
+                    laboratoryId,
+                    cancellationToken);
+
+            var prerequisites = new List<LabPrerequisite>();
+
+            foreach (var id in ids)
+            {
+                var result = LabPrerequisite.Create(laboratoryId, id);
+
+                if (!result.IsSuccess)
+                {
+                    return PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>
+                        .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+                }
+
+                prerequisites.Add(result.Value!);
+            }
+
+            return PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>
+                .Success(prerequisites);
+        });
     }
 
-    private async Task<List<LabPrerequisite>> LoadChainAsync(
-        Guid startLaboratoryId,
-        CancellationToken cancellationToken)
+    private static async Task<PrerequisiteRepositoryResult<List<LabPrerequisite>>>
+        LoadChainAsync(
+            ILabPrerequisiteStore store,
+            Guid startLaboratoryId,
+            CancellationToken cancellationToken)
     {
         var chain = new List<LabPrerequisite>();
         var visited = new HashSet<Guid>();
         var toVisit = new Stack<Guid>();
+
         toVisit.Push(startLaboratoryId);
 
         while (toVisit.Count > 0)
@@ -111,15 +184,57 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
             }
 
             IReadOnlyList<Guid> requiredIds =
-                await _store.GetIdsAsync(current, cancellationToken);
+                await store.GetIdsAsync(
+                    current,
+                    cancellationToken);
 
             foreach (Guid requiredId in requiredIds)
             {
-                chain.Add(new LabPrerequisite(current, requiredId));
+                var result = LabPrerequisite.Create(current, requiredId);
+
+                if (!result.IsSuccess)
+                {
+                    return PrerequisiteRepositoryResult<List<LabPrerequisite>>
+                        .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+                }
+
+                chain.Add(result.Value!);
                 toVisit.Push(requiredId);
             }
         }
 
-        return chain;
+        return PrerequisiteRepositoryResult<List<LabPrerequisite>>
+            .Success(chain);
+    }
+
+    private static async Task<PrerequisiteRepositoryResult<T>>
+    ExecuteStorageOperationAsync<T>(
+        Func<Task<PrerequisiteRepositoryResult<T>>> operation)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch (DbException)
+        {
+            return PrerequisiteRepositoryResult<T>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
+        catch (DbUpdateException)
+        {
+            return PrerequisiteRepositoryResult<T>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
+        catch (TimeoutException)
+        {
+            return PrerequisiteRepositoryResult<T>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
+        catch (InvalidOperationException ex)
+            when (ex.InnerException is DbException or TimeoutException)
+        {
+            return PrerequisiteRepositoryResult<T>
+                .Failure(PrerequisiteRepositoryError.StorageUnavailable);
+        }
     }
 }
