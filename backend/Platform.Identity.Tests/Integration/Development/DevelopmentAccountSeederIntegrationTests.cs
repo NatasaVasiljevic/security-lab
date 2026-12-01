@@ -4,7 +4,7 @@ using Platform.Api.Development;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 

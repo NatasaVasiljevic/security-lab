@@ -1,4 +1,4 @@
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Credentials;
 
 /// <summary>Password hashing for the Identity module. Single place that knows the algorithm (BCrypt).</summary>
 public interface IPasswordHasher

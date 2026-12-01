@@ -1,6 +1,6 @@
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Credentials;
 
 /// <summary>Finds the data needed for a login check. The e-mail passed in is already normalized.</summary>
 public interface ICredentialStore

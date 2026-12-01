@@ -111,8 +111,8 @@ the middleware pipeline.
 
 ## 5. Transition: files are being moved (#261)
 
-The project is in the middle of a reorganisation. Many files are still flat (`Services/CredentialVerifier.cs`,
-`Interfaces/ICredentialStore.cs`, `Models/CredentialRecord.cs`) or still in `Platform.Api`
+The project is in the middle of a reorganisation. Many files are still flat (`Services/PasswordChangeService.cs`,
+`Interfaces/IPasswordChangeService.cs`, `Models/PasswordChangeResult.cs`) or still in `Platform.Api`
 (`Platform.Api/Services/Identity/`, `Platform.Api/Interfaces/Identity/`, `Platform.Api/Models/Identity/`,
 `Platform.Api/Enums/Identity/`). Issue #261 moves them, and each team member moves their own files.
 

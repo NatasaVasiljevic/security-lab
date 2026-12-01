@@ -13,6 +13,7 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Persistence.Credentials;
 using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;

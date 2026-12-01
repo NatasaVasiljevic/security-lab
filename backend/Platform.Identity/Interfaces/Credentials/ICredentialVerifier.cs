@@ -1,6 +1,6 @@
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Credentials;
 
 public interface ICredentialVerifier
 {

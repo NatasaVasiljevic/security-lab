@@ -5,7 +5,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Models.Federation;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 
 namespace Platform.Identity.Persistence.Federation;
 

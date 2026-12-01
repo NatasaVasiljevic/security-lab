@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Options;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Models.Credentials;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Credentials;
 
 public sealed class CredentialVerifier(
     ICredentialStore store,
