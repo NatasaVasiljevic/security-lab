@@ -60,6 +60,7 @@ using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
+using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 using Team21AccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
 using Team21MembershipReader = Team21.Acc.Core.Groups.Visibility.Interfaces.ICourseMembershipReader;
@@ -81,6 +82,7 @@ if (builder.Environment.IsDevelopment())
 // Access module
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
+builder.Services.Replace(ServiceDescriptor.Scoped<MembershipCourseReader, Team21CourseReader>());
 
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Team21:SeedTeacherDemo"))
 {
