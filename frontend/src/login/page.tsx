@@ -17,6 +17,8 @@ type Props = {
   onSessionExpired: () => void
   verifying: boolean
   onVerifyingChange: (verifying: boolean) => void
+  mfaError: string
+  onMfaErrorChange: (error: string) => void
 }
 
 export default function LoginPage({
@@ -33,7 +35,9 @@ export default function LoginPage({
   onMfaAttempt,
   onSessionExpired,
   verifying,
-  onVerifyingChange
+  onVerifyingChange,
+  mfaError,
+  onMfaErrorChange
 }: Props) {
   return <section className="login-page">
     <h2>Log in</h2>
@@ -59,6 +63,9 @@ export default function LoginPage({
             onAttempt={onMfaAttempt}
             onSessionExpired={onSessionExpired}
             onVerifyingChange={onVerifyingChange}
+            error={mfaError}
+            onErrorChange={onMfaErrorChange}
+            verifying={verifying}
           />
           {signInError && <p className="login-error" role="alert">{signInError}</p>}
           <button type="button" className="secondary" disabled={restarting || verifying} onClick={onRestart}>

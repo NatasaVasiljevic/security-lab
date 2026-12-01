@@ -1,4 +1,4 @@
-import { useLocation, useNavigate, Routes, Route } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, Routes, Route } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { apiRequest } from './api/http'
@@ -30,6 +30,12 @@ type LoginRouteProps = {
   setMfaEnrollmentRequired: (required: boolean) => void
   verifying: boolean
   setVerifying: (verifying: boolean) => void
+  signInError: string
+  setSignInError: (error: string) => void
+  mfaError: string
+  setMfaError: (error: string) => void
+  signInCompleting: boolean
+  setSignInCompleting: (completing: boolean) => void
 }
 
 function LoginRoute({
@@ -38,15 +44,26 @@ function LoginRoute({
   mfaEnrollmentRequired,
   setMfaEnrollmentRequired,
   verifying,
-  setVerifying
+  setVerifying,
+  signInError,
+  setSignInError,
+  mfaError,
+  setMfaError,
+  signInCompleting,
+  setSignInCompleting
 }: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { refreshUser, logout } = useAuth()
-  const [signInError, setSignInError] = useState('')
+  const { isAuthenticated, isLoading, refreshUser, logout } = useAuth()
   const [restarting, setRestarting] = useState(false)
   const restartInFlight = useRef(false)
   const isMounted = useRef(false)
+  const requestedPath: unknown = location.state?.from
+  const redirectTo = typeof requestedPath === 'string'
+    && requestedPath.startsWith('/')
+    && !requestedPath.startsWith('//')
+    ? requestedPath
+    : '/access-demo'
 
   useEffect(() => {
     isMounted.current = true
@@ -55,20 +72,27 @@ function LoginRoute({
 
   const completeSignIn = async () => {
     if (isMounted.current) setSignInError('')
+    setSignInCompleting(true)
     try {
       await refreshUser()
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      setMfaError('')
       if (!isMounted.current) return
-      const from: unknown = location.state?.from
-      navigate(typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo')
+      navigate(redirectTo)
     } catch {
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
       if (!isMounted.current) return
       setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+    } finally {
+      setSignInCompleting(false)
     }
   }
+
+  if (isLoading) return <p role="status">Checking session…</p>
+  if (signInCompleting && !mfaPending) return <p role="status">Completing sign-in…</p>
+  if (isAuthenticated && !signInCompleting) return <Navigate to={redirectTo} replace />
 
   return <>
     <LoginPage
@@ -78,20 +102,31 @@ function LoginRoute({
       restarting={restarting}
       verifying={verifying}
       onVerifyingChange={setVerifying}
-      onLoginAttempt={() => setSignInError('')}
-      onMfaAttempt={() => setSignInError('')}
+      onLoginAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      onMfaAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      mfaError={mfaError}
+      onMfaErrorChange={setMfaError}
       onSessionExpired={() => {
         setMfaPending(false)
         setMfaEnrollmentRequired(false)
+        setMfaError('')
         setSignInError('Your sign-in has expired. Please sign in again.')
       }}
       onMfaRequired={() => {
         setSignInError('')
+        setMfaError('')
         setMfaEnrollmentRequired(false)
         setMfaPending(true)
       }}
       onMfaEnrollmentRequired={() => {
         setSignInError('')
+        setMfaError('')
         setMfaPending(false)
         setMfaEnrollmentRequired(true)
       }}
@@ -100,6 +135,7 @@ function LoginRoute({
         restartInFlight.current = true
         setRestarting(true)
         setSignInError('')
+        setMfaError('')
         try {
           await logout()
         } catch {
@@ -173,6 +209,9 @@ export default function App() {
   const [mfaPending, setMfaPending] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
   const [verifying, setVerifying] = useState(false)
+  const [signInError, setSignInError] = useState('')
+  const [mfaError, setMfaError] = useState('')
+  const [signInCompleting, setSignInCompleting] = useState(false)
 
   return <AuthProvider>
     <Routes>
@@ -198,6 +237,12 @@ export default function App() {
             setMfaEnrollmentRequired={setMfaEnrollmentRequired}
             verifying={verifying}
             setVerifying={setVerifying}
+            signInError={signInError}
+            setSignInError={setSignInError}
+            mfaError={mfaError}
+            setMfaError={setMfaError}
+            signInCompleting={signInCompleting}
+            setSignInCompleting={setSignInCompleting}
           />
         } />
         <Route element={<ProtectedRoute />}>

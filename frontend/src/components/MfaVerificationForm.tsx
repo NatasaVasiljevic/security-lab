@@ -6,6 +6,9 @@ type Props = {
   onAttempt: () => void
   onSessionExpired: () => void
   onVerifyingChange: (verifying: boolean) => void
+  error: string
+  onErrorChange: (error: string) => void
+  verifying: boolean
 }
 
 const INVALID_CODE_ERROR = 'The code was not accepted. Enter a new code. If you have reached the attempt limit, wait for the lockout to expire, then start sign-in again.'
@@ -30,10 +33,17 @@ async function getResponseCode(response: Response): Promise<string | null> {
   }
 }
 
-export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExpired, onVerifyingChange }: Props) {
+export default function MfaVerificationForm({
+  onSuccess,
+  onAttempt,
+  onSessionExpired,
+  onVerifyingChange,
+  error,
+  onErrorChange,
+  verifying
+}: Props) {
   const { request } = useAuth()
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
-  const [error, setError] = useState('')
   const [clipboardInvalid, setClipboardInvalid] = useState(false)
   const [loading, setLoading] = useState(false)
   const inFlight = useRef(false)
@@ -43,6 +53,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
   const inputRefs = useRef<Array<HTMLInputElement | null>>([])
   const code = digits.join('')
   const codeComplete = digits.every(digit => /^\d$/.test(digit))
+  const disabled = loading || verifying
 
   useEffect(() => {
     if (!loading && focusFirstAfterRequest.current) {
@@ -56,7 +67,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
     if (pastedDigits.length !== 6) return false
 
     setDigits(pastedDigits.split(''))
-    setError('')
+    onErrorChange('')
     inputRefs.current[5]?.focus()
     return true
   }
@@ -75,7 +86,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
       next[index] = entered
       return next
     })
-    setError('')
+    onErrorChange('')
     setClipboardInvalid(false)
     if (entered && index < 5) inputRefs.current[index + 1]?.focus()
     else if (!entered && wasFilled && index > 0) inputRefs.current[index - 1]?.focus()
@@ -85,7 +96,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
     inputRevision.current += 1
     const pasted = event.clipboardData.getData('text')
     event.preventDefault()
-    setError('')
+    onErrorChange('')
     if (fillCode(pasted)) setClipboardInvalid(false)
     else setClipboardInvalid(true)
   }
@@ -94,29 +105,29 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
     const requestSequence = ++clipboardReadSequence.current
     const revisionAtRequest = inputRevision.current
     if (!navigator.clipboard?.readText) {
-      setError('Clipboard access is unavailable. Paste the code into a digit field instead.')
+      onErrorChange('Clipboard access is unavailable. Paste the code into a digit field instead.')
       return
     }
 
     try {
       const clipboardText = await navigator.clipboard.readText()
       if (requestSequence !== clipboardReadSequence.current || revisionAtRequest !== inputRevision.current) return
-      setError('')
+      onErrorChange('')
       setClipboardInvalid(!fillCode(clipboardText))
     } catch {
       if (requestSequence !== clipboardReadSequence.current || revisionAtRequest !== inputRevision.current) return
-      setError('Clipboard access was denied. Paste the code into a digit field instead.')
+      onErrorChange('Clipboard access was denied. Paste the code into a digit field instead.')
     }
   }
 
   const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (inFlight.current || !codeComplete) return
+    if (inFlight.current || verifying || !codeComplete) return
 
     inFlight.current = true
     setLoading(true)
     onVerifyingChange(true)
-    setError('')
+    onErrorChange('')
     setClipboardInvalid(false)
     onAttempt()
 
@@ -131,7 +142,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
       } catch {
         setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
-        setError(REQUEST_ERROR)
+        onErrorChange(REQUEST_ERROR)
         return
       }
 
@@ -142,24 +153,24 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
         const code = await getResponseCode(response)
         setDigits(Array(6).fill(''))
         if (code === 'session_invalid') {
-          setError('')
+          onErrorChange('')
           onSessionExpired()
           return
         }
         focusFirstAfterRequest.current = true
-        setError(INVALID_CODE_ERROR)
+        onErrorChange(INVALID_CODE_ERROR)
       } else if (response.status === 403) {
         setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
-        setError(CSRF_ERROR)
+        onErrorChange(CSRF_ERROR)
       } else if (response.status >= 500) {
         setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
-        setError(UNAVAILABLE_ERROR)
+        onErrorChange(UNAVAILABLE_ERROR)
       } else {
         setDigits(Array(6).fill(''))
         focusFirstAfterRequest.current = true
-        setError(REQUEST_ERROR)
+        onErrorChange(REQUEST_ERROR)
       }
     } finally {
       inFlight.current = false
@@ -183,7 +194,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
             maxLength={index === 0 ? 6 : 1}
             required
             autoFocus={index === 0}
-            disabled={loading}
+            disabled={disabled}
             aria-label={`Authenticator code digit ${index + 1} of 6`}
             aria-invalid={error !== '' || undefined}
             value={digits[index]}
@@ -199,7 +210,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
                   next[index] = event.key
                   return next
                 })
-                setError('')
+                onErrorChange('')
                 setClipboardInvalid(false)
                 if (index < 5) inputRefs.current[index + 1]?.focus()
               } else if (event.key === 'Backspace' && index > 0) {
@@ -211,7 +222,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
                     next[index] = ''
                     return next
                   })
-                  setError('')
+                  onErrorChange('')
                 }
                 inputRefs.current[index - 1]?.focus()
               } else if (event.key === 'Backspace' && index === 0 && digits[index]) {
@@ -222,7 +233,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
                   next[index] = ''
                   return next
                 })
-                setError('')
+                onErrorChange('')
               } else if (event.key === 'ArrowLeft' && index > 0) {
                 inputRefs.current[index - 1]?.focus()
               } else if (event.key === 'ArrowRight' && index < 5) {
@@ -236,7 +247,7 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
         type="button"
         className={`mfa-clipboard-button secondary${clipboardInvalid ? ' clipboard-invalid' : ''}`}
         aria-label={clipboardInvalid ? 'Clipboard does not contain a six-digit code. Click to check again.' : undefined}
-        disabled={loading}
+        disabled={disabled}
         onClick={() => void handleClipboardPaste()}
       >
         Paste code from clipboard
@@ -248,8 +259,8 @@ export default function MfaVerificationForm({ onSuccess, onAttempt, onSessionExp
 
     {error && <p id="mfa-code-error" className="login-error" role="alert">{error}</p>}
 
-    <button type="submit" disabled={loading || !codeComplete}>
-      {loading ? 'Verifying…' : 'Verify code'}
+    <button type="submit" disabled={disabled || !codeComplete}>
+      {disabled ? 'Verifying…' : 'Verify code'}
     </button>
   </form>
 }

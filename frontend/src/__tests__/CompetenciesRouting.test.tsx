@@ -279,9 +279,42 @@ it('keeps restart disabled and does not redirect after navigating away during MF
   expect((screen.getByRole('button', { name: 'Start sign-in again' }) as HTMLButtonElement).disabled).toBe(true)
 
   await act(async () => resolveVerification(new Response(null, { status: 200 })))
-  await waitFor(() => expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/login'))
+  await waitFor(() => expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/access-demo'))
   expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
-  expect(screen.getByLabelText('Password:')).not.toBeNull()
+  expect(screen.queryByLabelText('Password:')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Security Lab' })).not.toBeNull()
+})
+
+it('keeps MFA inputs disabled across navigation and shows a delayed invalid-code response', async () => {
+  let resolveVerification: (response: Response) => void = () => {}
+  const verification = new Promise<Response>(resolve => { resolveVerification = resolve })
+  const fetchMock = server(false, {
+    mfaRequired: true,
+    verificationResponse: () => verification
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go home' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Go to login' }))
+  const firstDigit = await screen.findByLabelText('Authenticator code digit 1 of 6') as HTMLInputElement
+  const verifyButton = screen.getByRole('button', { name: 'Verifying…' }) as HTMLButtonElement
+  expect(firstDigit.disabled).toBe(true)
+  expect(verifyButton.disabled).toBe(true)
+  fireEvent.click(verifyButton)
+  expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')).toHaveLength(1)
+
+  await act(async () => resolveVerification(new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 })))
+  expect((await screen.findByRole('alert')).textContent).toContain('code was not accepted')
+  expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
+    .map(element => (element as HTMLInputElement).value).join('')).toBe('')
+  expect((screen.getByRole('button', { name: 'Verify code' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('returns to password sign-in when verification reports an expired session', async () => {

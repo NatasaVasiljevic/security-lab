@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthContext'
 import MfaVerificationForm from './MfaVerificationForm'
@@ -17,14 +18,23 @@ function setup(response: () => Response | Promise<Response>) {
   const onAttempt = vi.fn()
   const onSessionExpired = vi.fn()
   const onVerifyingChange = vi.fn()
-  render(<AuthProvider>
-    <MfaVerificationForm
+  function MfaFormHarness() {
+    const [error, setError] = useState('')
+    const [verifying, setVerifying] = useState(false)
+    return <MfaVerificationForm
       onSuccess={onSuccess}
       onAttempt={onAttempt}
       onSessionExpired={onSessionExpired}
-      onVerifyingChange={onVerifyingChange}
+      onVerifyingChange={value => {
+        onVerifyingChange(value)
+        setVerifying(value)
+      }}
+      error={error}
+      onErrorChange={setError}
+      verifying={verifying}
     />
-  </AuthProvider>)
+  }
+  render(<AuthProvider><MfaFormHarness /></AuthProvider>)
   return { fetchMock, onSuccess, onAttempt, onSessionExpired, onVerifyingChange }
 }
 

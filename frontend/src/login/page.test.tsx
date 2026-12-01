@@ -24,6 +24,8 @@ describe('LoginPage MFA transition', () => {
         onSessionExpired={vi.fn()}
         verifying={false}
         onVerifyingChange={vi.fn()}
+        mfaError=""
+        onMfaErrorChange={vi.fn()}
         onMfaSuccess={async () => {}}
         onMfaRequired={vi.fn()}
         onMfaEnrollmentRequired={vi.fn()}
@@ -40,6 +42,7 @@ describe('LoginPage MFA transition', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ code: 'mfa_unavailable' }), { status: 503 })))
     function LoginPageWithError() {
       const [signInError, setSignInError] = useState('Stale sign-in error')
+      const [mfaError, setMfaError] = useState('')
       return <LoginPage
         mfaPending
         mfaEnrollmentRequired={false}
@@ -51,6 +54,8 @@ describe('LoginPage MFA transition', () => {
         onSessionExpired={vi.fn()}
         verifying={false}
         onVerifyingChange={vi.fn()}
+        mfaError={mfaError}
+        onMfaErrorChange={setMfaError}
         onMfaSuccess={async () => {}}
         onMfaRequired={vi.fn()}
         onMfaEnrollmentRequired={vi.fn()}
@@ -80,6 +85,8 @@ describe('LoginPage MFA transition', () => {
         onSessionExpired={vi.fn()}
         verifying={false}
         onVerifyingChange={vi.fn()}
+        mfaError=""
+        onMfaErrorChange={vi.fn()}
         onMfaSuccess={async () => {}}
         onMfaRequired={vi.fn()}
         onMfaEnrollmentRequired={vi.fn()}
