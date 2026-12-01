@@ -1,4 +1,4 @@
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Login;
 
 public interface ILogoutService
 {

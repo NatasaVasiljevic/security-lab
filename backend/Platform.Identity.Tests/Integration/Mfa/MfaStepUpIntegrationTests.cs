@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Platform.Api.Contracts.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 

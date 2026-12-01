@@ -1,7 +1,7 @@
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Login;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Audit;
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Login;
 
 /// <summary>
 /// US-05: revokes the session of the presented cookie (DFD process P4). It works for Active and MfaPending
