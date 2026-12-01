@@ -152,11 +152,28 @@ public sealed class LaboratoryService(
         }
 
         Laboratory? laboratory = await repository.GetByIdAsync(id, cancellationToken);
-        if (!LaboratoryVisibility.IsVisibleTo(laboratory, callerId.Value))
+        if (laboratory is null)
         {
             return LabResult.NotFound;
         }
 
+        // LAB-03 (KT2): kurs se uzima iz sacuvane laboratorije; za laboratoriju bez kursa clanstvo se ne pita.
+        CourseRole role = laboratory.CourseId == Guid.Empty
+            ? CourseRole.None
+            : await courseMembership.GetRoleAsync(laboratory.CourseId, callerId.Value, cancellationToken);
+
+        LabRenameDecision decision = LabRenamePolicy.DecideRename(
+            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value);
+        if (!decision.Allowed)
+        {
+            // Isti NotFound kao za nepostojecu laboratoriju; razlog ide samo u serverski log.
+            logger.LogWarning(
+                "Laboratory rename denied: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} by={CallerId} reason={Reason}",
+                LabActions.Rename, laboratory.Id, laboratory.CourseId, callerId.Value, decision.Code);
+            return LabResult.NotFound;
+        }
+
+        // Validacija naslova tek posle provere pristupa: ko nema pravo, ne dobija ni gresku validacije.
         if (!IsAcceptableTitle(title))
         {
             return LabResult.InvalidTitle;
@@ -165,7 +182,7 @@ public sealed class LaboratoryService(
         try
         {
             // Rename menja samo naslov; Id, autor, status i vreme kreiranja ostaju isti.
-            laboratory!.Rename(title!);
+            laboratory.Rename(title!);
         }
         catch (ArgumentException)
         {
