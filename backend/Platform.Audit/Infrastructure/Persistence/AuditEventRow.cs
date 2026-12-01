@@ -22,7 +22,6 @@ internal sealed class AuditEventRow
 
     public static AuditEventRow FromDomain(AuditEvent record)
     {
-        ArgumentNullException.ThrowIfNull(record);
         return new AuditEventRow
         {
             Id = record.Id,
@@ -40,20 +39,29 @@ internal sealed class AuditEventRow
         };
     }
 
-    public AuditEvent ToDomain()
+    public AuditEventResult ToDomain()
     {
-        var details = JsonSerializer.Deserialize<Dictionary<string, string>>(DetailsJson)
-            ?? throw new InvalidOperationException("Stored audit details must be a JSON object.");
-        var resource = ResourceType is null && ResourceId is null
-            ? null
-            : new AuditResourceRef(
-                ResourceType ?? throw new InvalidOperationException("Stored audit resource is incomplete."),
-                ResourceId ?? throw new InvalidOperationException("Stored audit resource is incomplete."));
+        Dictionary<string, string>? details;
+        try
+        {
+            if (DetailsJson is null)
+                return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+            details = JsonSerializer.Deserialize<Dictionary<string, string>>(DetailsJson);
+        }
+        catch (JsonException)
+        {
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+        }
 
-        return AuditEvent.Create(
-            Id, OccurredAt,
-            new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id),
-            new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId),
-            SchemaVersion);
+        if (details is null || details.Values.Any(value => value is null))
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidDetailValue);
+        if ((ResourceType is null) != (ResourceId is null))
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidResource);
+
+        var resource = ResourceType is null ? null : new AuditResourceRef(ResourceType, ResourceId!);
+        var draft = new AuditEventDraft(EventType, Outcome, CourseId, resource, details, Id);
+        var context = new AuditContext(new AuditActor(ActorKind, ActorId), CorrelationId);
+        // Rehydrate history structurally; current catalog rules apply only to new appends.
+        return AuditEvent.Create(Id, OccurredAt, draft, context, SchemaVersion);
     }
 }

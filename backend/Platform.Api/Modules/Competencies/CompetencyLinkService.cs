@@ -91,8 +91,9 @@ public sealed class CompetencyLinkService(
         if (!edit)
         {
             var role = await memberships.GetRoleAsync(laboratory.CourseId, userId, ct);
+            // LAB-03: objavljenost za studenta proverava se odmah ispod.
             if (!LabOpenPolicy.DecideOpen(laboratory.CourseId, role,
-                laboratory.CreatedBy == userId).Allowed)
+                laboratory.CreatedBy == userId, isPublished: true).Allowed)
                 return new(CompetencyOperationStatus.LaboratoryNotFound);
 
             // Course membership alone must not expose links belonging to a draft

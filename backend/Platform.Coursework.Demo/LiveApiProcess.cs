@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace Platform.Coursework.Demo;
 
+internal enum ApiStartResult { Started, Closed, AlreadyRunning, MissingExecutable, ProcessUnavailable, ListenerUnavailable }
+
 /// <summary>Own child process only; ephemeral loopback TLS is pinned, never globally trusted.</summary>
 internal sealed class LiveApiProcess : IAsyncDisposable
 {
@@ -17,6 +19,9 @@ internal sealed class LiveApiProcess : IAsyncDisposable
     private readonly string certificateFile;
     private readonly string certificatePassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private readonly X509Certificate2 certificate;
+    private readonly string keyRingFolder;
+    private readonly string keyRingCertificateFile;
+    private readonly string keyRingPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private Process? process;
     private Task? stdout;
     private Task? stderr;
@@ -36,15 +41,26 @@ internal sealed class LiveApiProcess : IAsyncDisposable
         certificateFile = Path.Combine(directory, "loopback-only.pfx");
         File.WriteAllBytes(certificateFile, certificate.Export(X509ContentType.Pfx, certificatePassword));
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(certificateFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        // US-22: a Production API does not start without a certificate-protected Data Protection key ring. Its own
+        // PFX and key folder live in the same private directory, survive the API restart and are deleted with it.
+        keyRingFolder = Path.Combine(directory, "dataprotection-keys");
+        keyRingCertificateFile = Path.Combine(directory, "keyring-only.pfx");
+        using var keyRingKey = RSA.Create(2048);
+        using var keyRingCertificate = new CertificateRequest("CN=SecurityLab live demo key ring", keyRingKey,
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        File.WriteAllBytes(keyRingCertificateFile, keyRingCertificate.Export(X509ContentType.Pfx, keyRingPassword));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyRingCertificateFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
-    public async Task StartAsync(CancellationToken ct)
+    public async Task<ApiStartResult> StartAsync(CancellationToken ct)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        if (process is not null) throw new InvalidOperationException("Stop this API child before restarting it.");
+        if (disposed) return ApiStartResult.Closed;
+        if (process is not null) return ApiStartResult.AlreadyRunning;
         var dll = Path.Combine(root, "backend", "Platform.Api", "bin", "Release", "net10.0", "Platform.Api.dll");
         if (stub is not null) dll = typeof(LiveAttemptApi).Assembly.Location;
-        if (!File.Exists(dll)) throw new FileNotFoundException("Build the API first.");
+        if (!File.Exists(dll)) return ApiStartResult.MissingExecutable;
         var start = ChildProcess.StartInfo(dll, directory);
         foreach (var name in new[] { "Identity", "Audit", "Team21", "CourseworkAdministration" })
             start.Environment["ConnectionStrings__" + name] = connection;
@@ -52,6 +68,9 @@ internal sealed class LiveApiProcess : IAsyncDisposable
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Path"] = certificateFile;
         start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Password"] = certificatePassword;
+        start.Environment["Identity__DataProtection__KeysPath"] = keyRingFolder;
+        start.Environment["Identity__DataProtection__CertificatePath"] = keyRingCertificateFile;
+        start.Environment["Identity__DataProtection__CertificatePassword"] = keyRingPassword;
         start.Environment["CourseworkAdministration__Enabled"] = stub is null ? "true" : "false";
         start.Environment["CourseworkAttempts__Enabled"] = stub is null ? "false" : "true";
         start.Environment["Kt1Demo__Enabled"] = "false";
@@ -79,16 +98,20 @@ internal sealed class LiveApiProcess : IAsyncDisposable
             start.Environment["COURSEWORK_DEMO_OWNER"] = fixture.RootA.ToString("D");
             start.Environment["COURSEWORK_DEMO_OTHER_STUDENT"] = fixture.Delegate.ToString("D");
         }
-        process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the API child.");
+        process = Process.Start(start);
+        if (process is null) return ApiStartResult.ProcessUnavailable;
         var listening = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
         stdout = ObserveAsync(process.StandardOutput, listening);
         stderr = ObserveAsync(process.StandardError, null);
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         startup.CancelAfter(TimeSpan.FromSeconds(40));
         var exited = process.WaitForExitAsync(startup.Token);
-        var ready = await Task.WhenAny(listening.Task, exited).WaitAsync(startup.Token);
-        if (ready != listening.Task) throw new InvalidOperationException("The API exited before its HTTPS listener was ready.");
+        Task ready;
+        try { ready = await Task.WhenAny(listening.Task, exited).WaitAsync(startup.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ApiStartResult.ListenerUnavailable; }
+        if (ready != listening.Task) return ApiStartResult.ListenerUnavailable;
         BaseAddress = await listening.Task;
+        return ApiStartResult.Started;
     }
 
     private async Task ObserveAsync(StreamReader stream, TaskCompletionSource<Uri>? listening)
@@ -113,7 +136,7 @@ internal sealed class LiveApiProcess : IAsyncDisposable
     public HttpClient CreateClient(bool wrongPin = false, Action<bool>? observeCertificateCheck = null)
     {
         var expected = wrongPin ? RandomNumberGenerator.GetBytes(32) : certificate.GetCertHash(HashAlgorithmName.SHA256);
-        return new HttpClient(LoopbackTls.CreateHandler(BaseAddress, expected, observeCertificateCheck))
+        return new HttpClient(LoopbackTls.CreateHandler(BaseAddress.Port, expected, observeCertificateCheck))
         { BaseAddress = BaseAddress, Timeout = TimeSpan.FromSeconds(15) };
     }
 

@@ -1,5 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Extensions.Options;
+using Platform.Identity.Enums;
+using Platform.Identity.Helpers.Mfa;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Integration.Mfa;
@@ -51,5 +55,28 @@ public sealed class MfaFlowIntegrationTests : MfaIntegrationTestBase
         var response = await Client.PostAsJsonAsync("/api/auth/mfa/verify", new { Code = "000000" });
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    [Category("US-14")]
+    public async Task Login_AccountWithMfaEnabled_CreatesMfaPendingSession_ThatExpiresAfterMfaPendingTimeout()
+    {
+        // Arrange
+        // The timeout the host really runs with, not the default in code.
+        var mfaPendingTimeout = TimeSpan.FromMinutes(
+            GetService<IOptions<SessionOptions>>().Value.MfaPendingTimeoutMinutes);
+        const string email = "mfa-pending-lifetime@platform.com";
+        var user = await UserTestData.AddAsync(Factory, email, Password);
+        await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
+
+        // Act
+        var login = await LoginAsync(email);
+
+        // Assert
+        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        SetSessionCookie(login);
+        var session = await GetCurrentSessionAsync();
+        Assert.That(session!.AuthLevel, Is.EqualTo(AuthLevel.MfaPending));
+        Assert.That(session.ExpiresAt - session.CreatedAt, Is.EqualTo(mfaPendingTimeout));
     }
 }

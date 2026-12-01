@@ -14,11 +14,9 @@ using Microsoft.Extensions.Configuration;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
 
-using ISessionManager = Platform.Api.Interfaces.Identity.ISessionManager;
+using ISessionManager = Platform.Identity.Interfaces.Sessions.ISessionManager;
 using Platform.Identity.Entities;
 using System.Text.Json.Nodes;
 
@@ -28,6 +26,8 @@ using Microsoft.EntityFrameworkCore;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Testing;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Authoring.Tests.Api;
 
@@ -425,7 +425,7 @@ public sealed class AuthoringHttpRequests
 
             if(token == AuthoringHostFactory.SessionToken && Guid.TryParse(sessionUserId, out var userId))
             {
-                return Task.FromResult<ValidateSession?>(new ValidateSession(Guid.NewGuid(), userId, AuthenticationLevel.Active));
+                return Task.FromResult<ValidateSession?>(new ValidateSession(Guid.NewGuid(), userId, AuthLevel.Active));
             }
 
             return Task.FromResult<ValidateSession?>(null);

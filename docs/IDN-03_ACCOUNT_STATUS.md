@@ -22,7 +22,7 @@ so the next login and the next request of an existing session see it.
 |Contract|Implementation|
 |-|-|
 |`IIdentityContext`|`SessionIdentityContext` (server-side session, IDN-02)|
-|`IAccessDecision`|`AdminOnlyAccessDecision`, administrator only, deny by default. `CanChangeAccountStatus` is the check of this component; `CanUnlockAccount` is the second-line check of the [IDN-05 administrator unlock](components/identity/IDN-05-admin-unlock.md), with the same administrator source|
+|`IAccountAdministrationDecision`|`AdminOnlyAccountAdministrationDecision`, administrator only, deny by default. `CanChangeAccountStatus` is the check of this component; `CanUnlockAccount` is the second-line check of the [IDN-05 administrator unlock](components/identity/IDN-05-admin-unlock.md), with the same administrator source|
 |`IAccountStatusStore`|`EfAccountStatusStore` over `PlatformIdentityDbContext` (`identity.accounts`, `identity.sessions`)|
 |`IAccountStatusUnitOfWork`|One transaction opened by `IAccountStatusStore.BeginAsync`; disposing without `CommitAsync` rolls it back. `FindForUpdateAsync` reads and locks the account row, `ApplyAsync` stores the status and, for `BLOCKED` and `ARCHIVED`, revokes the sessions. `ClearLockoutAsync` is used only by the IDN-05 administrator unlock: it sets `failed_login_count` to 0 and `lockout_end` to null and returns the lockout end it cleared, or changes nothing and returns null when the account is not locked. It never touches the status or the sessions|
 |`ISessionManager`|`SessionManager` (single registration; revocation runs inside the status transaction)|
@@ -35,7 +35,7 @@ flowchart LR
   Client[Admin client] -->|PUT status| Ctrl[AdminAccountsController]
   Ctrl --> UC[ChangeAccountStatus]
   UC --> Ctx[IIdentityContext]
-  UC --> Acc[IAccessDecision]
+  UC --> Acc[IAccountAdministrationDecision]
   UC --> Store[IAccountStatusStore]
   UC --> Aud[ITransactionalAuditWriter]
   Store --> DB[(PostgreSQL: identity.accounts, identity.sessions)]
@@ -88,8 +88,8 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 
 ## Security requirements
 
-* Server-side access checks: `IAccessDecision` runs inside the use-case, not only in the controller (ACC-05, SEC-01).
-* Session check on every request (SEC-03): `SessionManager.ValidateAsync` refuses a revoked or expired session and also a session whose account is not `ACTIVE`. This is defense in depth only: it is not enough alone, because a session stored behind the revocation would work again after reactivation.
+* Server-side access checks: `IAccountAdministrationDecision` runs inside the use-case, not only in the controller (ACC-05, SEC-01).
+* Session check on every request (SEC-03): `SessionManager.ValidateAsync` refuses a revoked, expired, or inactive session and also a session whose account is not `ACTIVE`. Inactivity uses the configured activity timeout (45 minutes by default) or MFA-pending timeout (5 minutes by default). A concurrent revocation is treated as invalidation, so the request still receives `401 session_invalid` rather than a concurrency exception becoming `500`. This is defense in depth only: it is not enough alone, because a session stored behind the revocation would work again after reactivation.
 * Session issuing (SEC-03): `ISessionStore.CreateForActiveAccountAsync` locks the account row with `SELECT ... FOR SHARE` in the same transaction that stores the session. A login that passed its status check before a block either waits for the block and stores nothing (`AccountNotActiveException`, login answers like any refused login), or commits first and is then revoked by the block. No token can outlive a block, so reactivation never revives one.
 * The status is accepted only by name (`ACTIVE`, `BLOCKED`, `ARCHIVED`, any letter case). Numbers such as `1` or `99` are rejected.
 * Audit record (AUD-01, AUD-03): actor, event type, resource, time, outcome and correlation ID, details only `oldStatus`/`newStatus` or a `reasonCode`. No free text, tokens, cookies or session ids. The `reason` field of the request body is accepted for compatibility but **not stored**, because the Audit contract allows no free text.
@@ -100,26 +100,27 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 |-|-|-|
 |Forged request (no valid CSRF token) with an administrator's session|`403 csrf_invalid` before every other check, nothing changes, the session is not extended|`AdminStatusChange_WithoutToken_IsRefused_AndChangesNoStatusOrSession`, `RefusedRequest_DoesNotExtendTheSession` (`CsrfProtectionIntegrationTests`)|
 |Forged request with a non-administrator's session|`403 csrf_invalid`, the same answer for an existing and an unknown account|`NonAdminStatusChange_WithoutToken_GetsTheSameAnswerForAnExistingAndAnUnknownAccount`|
-|Student or non-admin blocks an account|403, nothing changes, denial audited|`Student_IsForbidden_NothingChanges_DenialIsAudited`, `Student_CannotChangeStatus_NothingChanges_DenialIsAudited` (integration)|
+|Student or non-admin blocks an account|403, nothing changes, denial audited|`Student_IsForbidden_NothingChanges_DenialIsAudited`, `ChangeStatus_CallerIsStudent_ShouldReturn403_AndChangeNothing_AndAuditTheDenial` (integration)|
 |Request without a caller|401, nothing changes|`Anonymous_IsUnauthenticated_NothingChanges_DenialIsAuditedWithoutActor`|
 |Invalid or numeric status|strict parsing, 400|`InvalidStatusValue_IsRejected_NothingChanges` (7 cases)|
-|Unknown account|404, failure audited|`UnknownAccount_ReturnsNotFound_AndIsAudited`, `UnknownAccount_ReturnsNotFound_AndLeavesNoOtherRows`|
+|Unknown account|404, failure audited|`UnknownAccount_ReturnsNotFound_AndIsAudited`, `ChangeStatus_UnknownAccount_ShouldReturn404_AndRecordOnlyTheFailure`|
 |Administrator blocks themselves|409, audited|`Admin_CannotChangeOwnStatus`|
 |Same status again|409, sessions stay|`SameStatus_IsInvalidTransition_SessionsStay`|
-|Blocked account keeps a session|sessions revoked in the same transaction|`Block_RevokesActiveSession_RefusesNextRequestAndLogin_AndRecordsAudit`, `Archive_RevokesAllSessionsOfTheAccount`|
+|Blocked account keeps a session|sessions revoked in the same transaction|`ChangeStatus_BlockActiveStudent_ShouldRevokeSessionAndRefuseLogin_AndRecordAudit`, `ChangeStatus_ArchiveStudentWithTwoSessions_ShouldRevokeBothSessions`|
+| Inactive session races with account blocking|concurrent revocation is treated as invalid; next request returns `401 session_invalid`|`ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid`|
 |Blocked account signs in|login reads `identity.accounts`|same integration test (login returns 401)|
-|Session created behind the revocation|refused at issue (row lock), and status checked on every request|`LoginThatStartedBeforeTheBlock_IsRefusedAtIssue_SoReactivationCannotRevive_ItsToken`, `LoginsRacingWithABlock_NeverLeaveATokenThatWorksAfterReactivation`, `SessionOfAccountBlockedBehindTheRevocation_IsStillRefused`, `AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited`|
-|Audit unavailable|whole change rolled back, 503|`AuditNotRecorded_RollsBackStatusAndSessions`, `AuditFailure_RollsBackStatusSessionRevocationAndAuditRow`|
+|Session created behind the revocation|refused at issue (row lock), and status checked on every request|`CreateSession_LoginStartedBeforeTheBlock_ShouldThrow_AndStoreNothingReactivationCouldRevive`, `ChangeStatus_BlockRacesWithLogins_ShouldLeaveNoTokenThatWorksAfterReactivation`, `Me_SessionOfBlockedAccountWithoutRevocation_ShouldReturn401`, `AccountBlockedAfterTheStatusCheck_IsRefused_LikeAnyBlockedLogin_AndNoSuccessIsAudited`|
+|Audit unavailable|whole change rolled back, 503|`AuditNotRecorded_RollsBackStatusAndSessions`, `ChangeStatus_AuditWriterFails_ShouldReturn503_AndRollBackStatusSessionsAndAuditRow`|
 |Database failure|nothing stored, 503|`DatabaseFailure_ReturnsUnavailable_AndStoresNothing`|
-|Excessive requests (SEC-04)|controlled 429 with `Retry-After`, nothing changes|`ExcessiveStatusChanges_AreRefusedWith429_AndChangeNothing`|
+|Excessive requests (SEC-04)|controlled 429 with `Retry-After`, nothing changes|`ChangeStatus_LimitExceeded_ShouldReturn429_AndChangeNothing`|
 |Secrets or session ids in the Audit record|details limited to status names|`AuditRecord_HasNoFreeTextOrIdentifiersOfSessions`|
 |Reactivation wrongly revokes sessions|revoke only for Blocked and Archived|`Admin_ActivatesBlockedAccount_DoesNotTouchSessions`|
 
 ## Evidence of work
 
 * Branch: `fix/idn-03-persistent-status-change`.
-* Changed: `Services/Identity/ChangeAccountStatus.cs`, `EfAccountStatusStore.cs`, `SessionManager.cs`; `Interfaces/Identity/IAccountStatusStore.cs`; `Controllers/Identity/AdminAccountsController.cs`; `Program.cs`. Removed: `IAccountRepository`, `InMemoryAccountRepository`, the duplicate `ISessionManager` registration.
-* Tests: `Platform.Identity.Tests/Services/ChangeAccountStatusTests.cs` (unit, 25 cases) and `Platform.Identity.Tests/Integration/AccountStatusChangeIntegrationTests.cs` (real PostgreSQL, 12 cases).
+* Changed: `Platform.Identity/Services/Accounts/ChangeAccountStatus.cs`, `Platform.Identity/Persistence/Accounts/EfAccountStatusStore.cs`, `Platform.Identity/Services/Sessions/SessionManager.cs`, `Platform.Identity/Interfaces/Accounts/IAccountStatusStore.cs` (all moved from `Platform.Api`, #261); `Controllers/Identity/AdminAccountsController.cs`; `Program.cs`. Removed: `IAccountRepository`, `InMemoryAccountRepository`, the duplicate `ISessionManager` registration.
+* Tests: `Platform.Identity.Tests/Services/Accounts/ChangeAccountStatusTests.cs` (unit, 25 cases) and `Platform.Identity.Tests/Integration/Accounts/AccountStatusChangeIntegrationTests.cs` (real PostgreSQL, 12 cases).
 * Run (PowerShell, repository root): `dotnet test backend\Platform.Identity.Tests --filter "Category=IDN-03"`.
 * Full run on 2026-11-24, after merging `main` (`dotnet test backend/SecurityLab.slnx -c Release`, .NET SDK 10.0.404, Docker available): 0 failed in every project; `Platform.Identity.Tests` 485 passed, 0 skipped. Skips elsewhere in that run are PostgreSQL fixtures that need an environment variable and are not part of IDN-03: `Platform.Audit.Tests` 36 and `Platform.Competencies.Tests` 8 (`AUDIT_TEST_*` / `PRG04_TEST_ADMIN_CONNECTION_STRING`, set by `scripts/audit/test-postgres.ps1` and `scripts/test-competencies-postgres.ps1`); with those scripts the same fixtures run and pass (Audit 328/328, Competencies 83/83). Frontend: `tsc --noEmit` clean, `vitest run` 195 passed (Node 22).
 
@@ -138,6 +139,7 @@ The CSRF check comes first of all, before the session check and Access (see [`ID
 
 * Deployment must create the `audit` schema in the identity database (`AuditPersistenceExtensions.MigrateAuditDatabaseAsync`); the web host migrates it only in Development. If the database user used by the identity module cannot write to `audit`, every status change returns `503`.
 * `identity` and `audit` must stay in one database. Moving Audit to a separate database requires an outbox or a different integration.
+* Atomic status-and-session rollback depends on `EfAccountStatusStore` and `SessionManager` being resolved in the same DI scope and sharing the same scoped `PlatformIdentityDbContext`; the production registrations are both scoped.
 * The `reason` text is not stored (see above). If a reason is required, ask Team 12 for an allowed structured field.
 * Any status can change to any other different status, including `ARCHIVED` back to `ACTIVE`. This is a conscious simplification.
 * Rate limiting (SEC-04) is per client IP: `identity-account-status-change`, default 20 requests per 60 s (`RateLimiting__AccountStatusChange__*`, see `Modules/Identity/RateLimiting/README.md`). It runs after the Access middleware, so only requests of an authorized administrator are counted; a refused request gets `429` with `Retry-After` and reaches neither the handler nor Audit.

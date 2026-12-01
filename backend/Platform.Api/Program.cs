@@ -7,7 +7,6 @@ using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
-
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
@@ -19,7 +18,7 @@ using Platform.Api.Modules.Laboratories;
 using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -32,14 +31,12 @@ using Platform.Api.Endpoints.Identity;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
-using Platform.Api.Modules.Laboratories.Application;
-using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Services.Identity;
 using Platform.Api.Services.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
+using Platform.Identity.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
 using Platform.Identity;
@@ -47,16 +44,21 @@ using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.Api.Modules.Membership;
 using Platform.LabVisibility.Infrastructure.Policies;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
+using Platform.Identity.Interfaces.Accounts;
 
-// Oba modula imaju IAccessDecision, zato koristimo alias.
-using IdentityAccessDecision = Platform.Api.Interfaces.Identity.IAccessDecision;
+using Platform.Api.Security.AuthoringAccess;
+
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 
@@ -75,9 +77,13 @@ if (builder.Environment.IsDevelopment())
 }
 
 // Access module
+// ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
+builder.Services.AddMembership(builder.Environment);
 
-var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
-builder.Services.AddCentralAccessAudit();
+var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
+if (attempts.Error is { } attemptError) return RejectCourseworkStartup(attemptError);
+var attemptsEnabled = attempts.Enabled;
+var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
@@ -96,6 +102,8 @@ builder.Services.AddIdentityModule();
 
 // IDN-02: prijava, odjava i sesije
 builder.Services.AddIdentityModule(builder.Configuration);
+// IDN-06: trajan i sertifikatom šifrovan key ring za TOTP tajne; van Development-a start pada bez njega.
+builder.Services.AddMfaKeyRing(builder.Configuration, builder.Environment);
 
 if (builder.Environment.IsDevelopment())
 {
@@ -166,12 +174,8 @@ builder.Services
 // AUT-04 / AUT-07 / #185: LabVisibility radnje i politike, pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddLabVisibilityAccess();
 
-// IDN-03: status naloga se pise u identity.accounts (isti izvor koji cita prijava), u jednoj transakciji sa opozivom sesija i Audit zapisom.
-builder.Services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
-builder.Services.AddScoped<ISessionManager, SessionManager>();
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
-builder.Services.AddSingleton<IdentityAccessDecision, AdminOnlyAccessDecision>();
-builder.Services.AddScoped<ChangeAccountStatus>();
+builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
 // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
 builder.Services.AddScoped<UnlockAccount>();
 builder.Services.AddScoped<ILoginService, LoginService>();
@@ -179,16 +183,13 @@ builder.Services.AddScoped<ILoginService, LoginService>();
 builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<ILogoutService, LogoutService>();
-builder.Services.AddScoped<ISessionCreator, StoreSessionCreator>();
 builder.Services.AddScoped<IMfaService, MfaService>();
-builder.Services.AddScoped<IdentityAuditProducer>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
 builder.Services.AddIdentitySessionAccess();
 builder.Services.AddSessionSecurity();
 
-builder.Services.AddScoped<Platform.Api.Interfaces.Identity.IIdentityContext, SessionIdentityContext>();
 
 
 builder.Services.AddScoped<LabCaller>();
@@ -215,11 +216,23 @@ else
     builder.Services.AddSingleton<IPrerequisiteRepository, UnavailablePrerequisiteRepository>();
 }
 
+// LAB-06: prerequisite access service
+builder.Services.AddScoped<
+    IPrerequisiteAccessService,
+    PrerequisiteAccessService>();
+
+// LAB-06: fail-closed provider until real completion data is integrated
+builder.Services.AddSingleton<
+    ICompletedLaboratories,
+    NoCompletedLaboratories>();
+
 // LAB-07: lokalizacija laboratorija
 builder.Services.AddLabLocalizationModule();
 
 // Kreiranje aplikacije
-var administrationEnabled = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+var administration = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+if (administration.Error is { } administrationError) return RejectCourseworkStartup(administrationError);
+var administrationEnabled = administration.Enabled;
 builder.Services.AddSingleton(new AccessConfigurationOptions
 {
     RequirePolicyCoverage = true,
@@ -257,16 +270,24 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-if (kt1Enabled) builder.Services.AddKt1RequestIdentity();
-if (attemptsEnabled) builder.Services.AddAttemptResourceResolution();
+if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before KT1.");
+if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
+    return RejectCourseworkStartup("ACC-04 requires a shared singleton resource resolver.");
 
 //AUT-06: register the resolver that identifies the caller from the validated session
 builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubjectResolver>("AuthoringSession");
 AuthoringAccessSubjectProvider.Register(builder.Services);
-if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministrationRequestIdentity();
+if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
+if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
+{
+    return await RejectAccessStartupAsync(app, configurationError);
+}
+
 app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
@@ -306,6 +327,9 @@ if (kt1Enabled)
 // IDN-01: politike i endpoint za kreiranje naloga
 app.MapAccountEndpoints();
 
+
+// ACC-02: upis studenta u kurs
+await app.MapMembershipAsync();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
 app.MapAuthoringEndpoints();
 
@@ -397,6 +421,25 @@ if (app.Environment.IsDevelopment())
     .RequireAccess(AccessActions.PublicInfoRead.Id);
 }
 
-app.Run();
+if (app.ValidateAccessEndpoints().Error is { } endpointError)
+{
+    return await RejectAccessStartupAsync(app, endpointError);
+}
+
+await app.RunAsync();
+return 0;
+
+static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError error)
+{
+    app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
+    await app.DisposeAsync();
+    return 1;
+}
+
+static int RejectCourseworkStartup(string error)
+{
+    Console.Error.WriteLine(error);
+    return 1;
+}
 
 public partial class Program { }

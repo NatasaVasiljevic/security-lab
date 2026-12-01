@@ -7,25 +7,32 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services;
-
+using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Services.Identity;
 
 /// <summary>
 /// US-04: e-mail + password login (DFD process P1). Unknown e-mail, wrong password, missing hash and
 /// blocked/archived accounts all return the same InvalidCredentials; only the audit event tells them apart.
+/// IDN-22: every auth.login event also carries the client address the caller passes in.
 /// </summary>
 internal sealed class LoginService(
     ICredentialVerifier credentials,
     ISessionCreator sessions,
     ISessionManager sessionManager,
     IMfaCredentialsStore mfaCredentials,
-    IdentityAuditProducer audit) : ILoginService
+    IdentityAuditProducer audit,
+    IMfaPolicy mfa) : ILoginService
 {
     public async Task<LoginResult> ExecuteAsync(
-        string? email, string? password, string correlationId, CancellationToken ct = default)
+        string? email, string? password, string correlationId, string? sourceAddress = null,
+        CancellationToken ct = default)
     {
         if (!IsAcceptable(email, password))
-            return await FailAsync(LoginOutcome.InvalidRequest, "invalid_request", correlationId, null, ct);
+            return await FailAsync(
+                LoginOutcome.InvalidRequest, "invalid_request", correlationId, null, sourceAddress, ct);
 
         var check = await credentials.VerifyAsync(email!, password!, ct);
 
@@ -37,10 +44,12 @@ internal sealed class LoginService(
                 "account_locked",
                 correlationId,
                 check.AccountId,
+                sourceAddress,
                 ct);
 
         if (!check.IsValid)
-            return await FailAsync(LoginOutcome.InvalidCredentials, "invalid_credentials", correlationId, null, ct);
+            return await FailAsync(
+                LoginOutcome.InvalidCredentials, "invalid_credentials", correlationId, null, sourceAddress, ct);
 
         if (check.Status != AccountStatus.Active)
             return await FailAsync(
@@ -48,6 +57,7 @@ internal sealed class LoginService(
                 check.Status == AccountStatus.Blocked ? "account_blocked" : "account_archived",
                 correlationId,
                 check.AccountId,
+                sourceAddress,
                 ct,
                 actorConfirmed: true);
 
@@ -64,16 +74,22 @@ internal sealed class LoginService(
                 "mfa_unavailable",
                 correlationId,
                 check.AccountId,
+                sourceAddress,
                 ct,
                 actorConfirmed: true);
         }
 
-        var authenticationLevel = mfaEnabled ? AuthenticationLevel.MfaPending : AuthenticationLevel.Active;
+        // US-19: the role requires MFA, but the account has none yet, so it must enroll before anything else.
+        var enrollmentRequired = !mfaEnabled && mfa.IsRequiredFor(check.Role);
+
+        var authLevel = mfaEnabled || enrollmentRequired
+            ? AuthLevel.MfaPending
+            : AuthLevel.Active;
 
         IssuedSession? session;
         try
         {
-            session = await sessions.CreateAsync(check.AccountId, authenticationLevel, ct);
+            session = await sessions.CreateAsync(check.AccountId, authLevel, ct);
         }
         catch (AccountNotActiveException)
         {
@@ -84,6 +100,7 @@ internal sealed class LoginService(
                 "account_inactive",
                 correlationId,
                 check.AccountId,
+                sourceAddress,
                 ct,
                 actorConfirmed: true);
         }
@@ -94,13 +111,14 @@ internal sealed class LoginService(
                 "session_unavailable",
                 correlationId,
                 check.AccountId,
+                sourceAddress,
                 ct,
                 actorConfirmed: true);
 
         // The session has already been persisted. A disconnected client must not cancel
         // the evidence write for an action that has taken effect.
         var auditResult = await audit.LoginSucceededAsync(
-            check.AccountId, correlationId, CancellationToken.None);
+            check.AccountId, correlationId, sourceAddress, CancellationToken.None);
         if (!auditResult.IsRecorded)
         {
             // The client must never receive a session for a login that could not be
@@ -112,7 +130,8 @@ internal sealed class LoginService(
         }
 
         return new LoginResult(
-            LoginOutcome.Success, check.AccountId, session, authenticationLevel == AuthenticationLevel.MfaPending);
+            LoginOutcome.Success, check.AccountId, session, authLevel == AuthLevel.MfaPending,
+            enrollmentRequired);
     }
 
     private static bool IsAcceptable(string? email, string? password) =>
@@ -124,6 +143,7 @@ internal sealed class LoginService(
         string reasonCode,
         string correlationId,
         Guid? confirmedUserId,
+        string? sourceAddress,
         CancellationToken cancellationToken,
         bool actorConfirmed = false)
     {
@@ -131,6 +151,7 @@ internal sealed class LoginService(
             reasonCode,
             correlationId,
             confirmedUserId,
+            sourceAddress,
             cancellationToken,
             actorConfirmed);
         return new LoginResult(outcome);

@@ -1,7 +1,15 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -12,7 +20,12 @@ public abstract class IntegrationTestBase
     protected static CustomWebApplicationFactory<Program> Factory { get; private set; } = null!;
     protected static HttpClient Client { get; private set; } = null!;
     #endregion
-    
+
+    // Scopes opened by GetService during the current test. The base [TearDown] disposes them, so every scoped
+    // service (PlatformIdentityDbContext above all) is disposed when its test ends, as it is after a request.
+    private static readonly List<AsyncServiceScope> TestScopes = [];
+    private static readonly Lock TestScopesLock = new();
+
     [OneTimeSetUp]
     public void BaseClassSetup()
     {
@@ -36,6 +49,20 @@ public abstract class IntegrationTestBase
         Client.DefaultRequestHeaders.Remove("Cookie");
     }
 
+    [TearDown]
+    public async Task BaseTearDown()
+    {
+        AsyncServiceScope[] scopes;
+        lock (TestScopesLock)
+        {
+            scopes = [.. TestScopes];
+            TestScopes.Clear();
+        }
+
+        foreach (var scope in scopes)
+            await scope.DisposeAsync();
+    }
+
     #region Helper methods
     // Insert u bazu
     protected static async Task InsertAsync<TEntity>(TEntity entity) where TEntity : class
@@ -53,11 +80,51 @@ public abstract class IntegrationTestBase
         var entity = await db.Set<TEntity>().FindAsync(id);
         return entity;
     }
-    // Izvlacenje servisa iz applikacije
+    /// <summary>
+    /// A service from the running app, resolved in a scope that the base [TearDown] disposes at the end of the
+    /// current test. A singleton (options, TimeProvider, IPasswordHasher) is not disposed with the scope, so it may
+    /// be taken in [OneTimeSetUp] and kept for the class. A scoped service (PlatformIdentityDbContext, a store) is
+    /// valid only until the end of the test that resolved it.
+    /// </summary>
     protected static TService GetService<TService>() where TService : notnull
     {
-        var scope = Factory.Services.CreateScope();
+        var scope = Factory.Services.CreateAsyncScope();
+        lock (TestScopesLock)
+            TestScopes.Add(scope);
         return scope.ServiceProvider.GetRequiredService<TService>();
     }
+
+    /// <summary>
+    /// A variant of <see cref="Factory"/> whose requests come from <paramref name="clientAddress"/>. TestServer
+    /// leaves <c>Connection.RemoteIpAddress</c> empty, so a startup filter sets it before the app's pipeline runs.
+    /// </summary>
+    protected static WebApplicationFactory<Program> HostWithClientAddress(IPAddress clientAddress) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IStartupFilter>(new ClientAddressStartupFilter(clientAddress))));
+
+    /// <summary>
+    /// A variant of <see cref="Factory"/> whose PlatformIdentityDbContext runs <paramref name="interceptor"/>, for tests
+    /// that inject a concurrent change at an exact point of a save. <see cref="Factory"/> itself stays without it.
+    /// </summary>
+    protected static WebApplicationFactory<Program> HostWithIdentityInterceptor(IInterceptor interceptor) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
+            services.AddDbContext<PlatformIdentityDbContext>(options =>
+                options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor));
+        }));
     #endregion
+
+    private sealed class ClientAddressStartupFilter(IPAddress clientAddress) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = clientAddress;
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
 }

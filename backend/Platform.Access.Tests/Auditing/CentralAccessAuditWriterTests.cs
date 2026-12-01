@@ -55,9 +55,11 @@ public sealed class CentralAccessAuditWriterTests
 
     private sealed class FixedMapper : IAccessDeniedAuditMapper
     {
-        public AuditEventDraft CreateDraft(AccessRequest request, AccessDecision decision) => Draft;
+        public AccessResult<AuditEventDraft> CreateDraft(AccessRequest request, AccessDecision decision) =>
+            AccessResult<AuditEventDraft>.Success(Draft);
 
-        public AuditContext CreateContext(AccessRequest request, AccessDecision decision) => Context;
+        public AccessResult<AuditContext> CreateContext(AccessRequest request, AccessDecision decision) =>
+            AccessResult<AuditContext>.Success(Context);
     }
 
     private static (CentralAccessAuditWriter Writer, RecordingTrustedWriter Central) Create(AuditWriteResult? result = null)
@@ -120,11 +122,11 @@ public sealed class CentralAccessAuditWriterTests
     }
 
     [Test]
-    public void RejectedWrite_DoesNotThrow()
+    public async Task RejectedWrite_ReturnsTypedOutcome()
     {
         var (writer, central) = Create(AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext));
 
-        Assert.DoesNotThrowAsync(async () => await writer.WriteAsync(Request(), Denied()));
+        Assert.That(await writer.WriteResultAsync(Request(), Denied()), Is.EqualTo(AccessAuditWriteOutcome.Rejected));
         Assert.That(central.Writes, Has.Count.EqualTo(1));
     }
 
@@ -134,9 +136,9 @@ public sealed class CentralAccessAuditWriterTests
         var central = new RecordingTrustedWriter(AuditWriteResult.Recorded(Guid.NewGuid()));
         var services = new ServiceCollection()
             .AddLogging()
-            .AddScoped<ITrustedAuditWriter>(_ => central)
-            .AddCentralAccessAudit()
-            .AddAccessControl();
+            .AddScoped<ITrustedAuditWriter>(_ => central);
+        Assert.That(services.AddCentralAccessAudit().Error, Is.Null);
+        services.AddAccessControl();
         await using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
@@ -148,10 +150,10 @@ public sealed class CentralAccessAuditWriterTests
     }
 
     [Test]
-    public void AddCentralAccessAudit_AfterAccessControl_Throws()
+    public void AddCentralAccessAudit_AfterAccessControl_ReturnsError()
     {
         var services = new ServiceCollection().AddAccessControl();
 
-        Assert.Throws<InvalidOperationException>(() => services.AddCentralAccessAudit());
+        Assert.That(services.AddCentralAccessAudit().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 }

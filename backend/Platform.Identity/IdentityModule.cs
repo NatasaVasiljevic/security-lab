@@ -4,11 +4,24 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Options.Mfa;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Accounts;
+using Platform.Identity.Services.Mfa;
+using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity;
 
@@ -17,21 +30,15 @@ public static class IdentityModule
 {
     public const string ConnectionStringName = "Identity";
 
-    /// <summary>IDN-06: folder of the Data Protection keys that encrypt the TOTP secrets.</summary>
-    public const string DataProtectionKeysPathKey = "Identity:DataProtection:KeysPath";
-
     public static IServiceCollection AddIdentityModule(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString(ConnectionStringName);
 
         services.AddDbContext<PlatformIdentityDbContext>(options => options.UseIdentityNpgsql(connectionString));
 
-        // IDN-06: with KeysPath the keys survive a restart and can be backed up with the database. Without it the
-        // framework default location is used. The keys are not encrypted at rest (IDN-02_TOTP_MFA.md, key storage).
-        var dataProtection = services.AddDataProtection().SetApplicationName("SecurityLab");
-        var keysPath = configuration[DataProtectionKeysPathKey];
-        if (!string.IsNullOrWhiteSpace(keysPath))
-            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+        // US-22: where the keys are kept and how they are encrypted at rest is set only by AddMfaKeyRing
+        // (Program.cs), which needs the environment to refuse a start without a protected key ring.
+        services.AddDataProtection().SetApplicationName(MfaKeyRingRegistration.ApplicationName);
         // IDN-06: no plain IDataProtector is registered; only MFA gets the MFA purpose.
         services.AddSingleton<ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 
@@ -47,15 +54,39 @@ public static class IdentityModule
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<MfaLockoutOptions>, MfaLockoutOptionsValidator>();
 
+        // US-14: session lifetime and inactivity timeouts; an invalid combination stops the start.
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionOptions>, SessionOptionsValidator>();
+
+        // US-19: roles that must use MFA; an unknown role name stops the start.
+        services.AddOptions<MfaPolicyOptions>()
+            .Bind(configuration.GetSection(MfaPolicyOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
+        services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         services.TryAddSingleton<IResetTokenGenerator, ResetTokenGenerator>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<ICredentialVerifier, CredentialVerifier>();
+        services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+
+        // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
+        // with the session revocation and the Audit record.
+        services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
+        services.AddScoped<ChangeAccountStatus>();
+
+        // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
+        services.AddScoped<ISessionManager, SessionManager>();
+        services.AddScoped<ISessionCreator, StoreSessionCreator>();
+        services.AddScoped<IIdentityContext, SessionIdentityContext>();
 
         return services;
     }

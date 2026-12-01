@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Platform.Api.Services.Identity;
 using Platform.LabVisibility.Application.StudentView;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.LabVisibility.Contracts;
 
 namespace Platform.Api.Controllers.LabVisibility;

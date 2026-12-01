@@ -67,17 +67,36 @@ public static class AuditTestData
     }
 
     /// <summary>The rows of one event type for one account; <see cref="Row.Raw"/> is the whole row as JSON.</summary>
-    public static async Task<List<Row>> RowsAsync(Guid accountId, string eventType)
+    public static Task<List<Row>> RowsAsync(Guid accountId, string eventType) =>
+        RowsWhereAsync("resource_id", accountId.ToString(), eventType);
+
+    /// <summary>
+    /// The rows of one event type for one request; for events without a resource, such as a login attempt for an
+    /// unknown account. <see cref="Row.Raw"/> is the whole row as JSON.
+    /// </summary>
+    public static Task<List<Row>> RowsAsync(string correlationId, string eventType) =>
+        RowsWhereAsync("correlation_id", correlationId, eventType);
+
+    /// <summary>
+    /// The rows of one event type written for one actor, such as the <c>access.denied</c> rows of a caller the
+    /// Access middleware refused. <see cref="Row.Raw"/> is the whole row as JSON.
+    /// </summary>
+    public static Task<List<Row>> ActorRowsAsync(Guid actorId, string eventType) =>
+        RowsWhereAsync("actor_id", actorId, eventType);
+
+    // The column name is one of the fixed identifiers above, never test input; the value is typed for the column
+    // (text for resource_id and correlation_id, Guid for actor_id).
+    private static async Task<List<Row>> RowsWhereAsync(string column, object value, string eventType)
     {
         await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("""
+        await using var command = new NpgsqlCommand($"""
             SELECT outcome, actor_kind, actor_id, correlation_id, row_to_json(e)::text
             FROM audit.audit_events e
-            WHERE event_type = @type AND resource_id = @id
+            WHERE event_type = @type AND {column} = @value
             """, connection);
         command.Parameters.AddWithValue("type", eventType);
-        command.Parameters.AddWithValue("id", accountId.ToString());
+        command.Parameters.AddWithValue("value", value);
         var rows = new List<Row>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())

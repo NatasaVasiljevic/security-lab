@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -27,10 +27,11 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Testing;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
 
@@ -65,7 +66,7 @@ public sealed partial class AdministrationHttpTests
             catalog.Courses.Add(new Course("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin) { Id=DemoStore.OtherCourse });
             await catalog.SaveChangesAsync();
         }
-        await AdministrationSchema.MigrateAsync(connection);
+        Assert.That(await AdministrationSchema.MigrateAsync(connection), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         password = Guid.NewGuid().ToString("N"); // disposable test credentials, never project configuration
         var hash = new BCryptPasswordHasher().Hash(password);
         await using (var db = IdentityDb())
@@ -429,7 +430,7 @@ public sealed partial class AdministrationHttpTests
     }
 
     private sealed class AdministrationFactory(string connection, bool enabled = true, string environment = "Production", bool kt1 = false,
-        bool attempts = false, bool membershipProvider = true)
+        bool attempts = false, bool membershipProvider = true, bool persistentMembership = false)
         : WebApplicationFactory<Program>
     {
         public Func<AccessRequest, Task>? AfterAllow { get; set; }
@@ -449,6 +450,7 @@ public sealed partial class AdministrationHttpTests
             builder.UseSetting("ConnectionStrings:Identity", connection);
             builder.UseSetting("ConnectionStrings:Team21", connection);
             builder.UseSetting("ConnectionStrings:Audit", connection);
+            if (persistentMembership) builder.UseSetting("ConnectionStrings:Membership", connection);
             builder.UseSetting("RateLimiting:Login:PermitLimit", "100");
             builder.UseSetting("Kt1Demo:Enabled", kt1.ToString());
             builder.ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));

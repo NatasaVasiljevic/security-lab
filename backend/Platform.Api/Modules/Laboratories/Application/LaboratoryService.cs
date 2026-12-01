@@ -1,5 +1,6 @@
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
@@ -10,7 +11,8 @@ public enum LabResultStatus
     InvalidCourse,
     Forbidden,
     NotFound,
-    Unauthenticated
+    Unauthenticated,
+    StorageFailed
 }
 
 public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = null)
@@ -21,6 +23,7 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
     public static readonly LabResult Forbidden = new(LabResultStatus.Forbidden);
     public static readonly LabResult NotFound = new(LabResultStatus.NotFound);
     public static readonly LabResult Unauthenticated = new(LabResultStatus.Unauthenticated);
+    public static readonly LabResult StorageFailed = new(LabResultStatus.StorageFailed);
 }
 
 // LAB-01 slucajevi upotrebe: kreiranje, citanje i preimenovanje laboratorije.
@@ -31,11 +34,13 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
 // da postoji. Siri pristup (kurs, saradnici) dolazi sa LAB-03 / ACC integracijom.
 //
 // LAB-03: laboratorija se pravi samo na kursu na kome je pozivalac nastavnik (ICourseMembership).
+// LAB-03 (KT2): objavljenost za studenta dolazi iz ILabPublicContentReader (isti izvor kao katalog).
 public sealed class LaboratoryService(
     ILaboratoryRepository repository,
     ICourseMembership courseMembership,
     TimeProvider timeProvider,
-    ILogger<LaboratoryService> logger)
+    ILogger<LaboratoryService> logger,
+    ILabPublicContentReader publicContent)
 {
     public async Task<LabResult> CreateAsync(
         Guid? courseId, string? title, IIdentityContext caller, CancellationToken cancellationToken)
@@ -82,7 +87,15 @@ public sealed class LaboratoryService(
             return LabResult.InvalidTitle;
         }
 
-        await repository.AddAsync(laboratory, cancellationToken);
+        RepositoryResult added = await repository.AddAsync(laboratory, cancellationToken);
+        if (!added.IsSuccess)
+        {
+            // Skladiste nije sacuvalo laboratoriju (npr. isti Id vec postoji); klijent ne dobija detalje.
+            logger.LogWarning(
+                "Laboratory create not stored: laboratoryId={LaboratoryId} status={Status}",
+                laboratory.Id, added.Status);
+            return LabResult.StorageFailed;
+        }
 
         logger.LogInformation(
             "Laboratory created: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} createdBy={CreatedBy} reason={Reason}",
@@ -111,8 +124,12 @@ public sealed class LaboratoryService(
             ? CourseRole.None
             : await courseMembership.GetRoleAsync(laboratory.CourseId, callerId.Value, cancellationToken);
 
+        // Objavljenost se pita samo za studenta kursa; nastavniku i ostalima nije potrebna.
+        bool isPublished = role == CourseRole.Student
+            && await IsPublishedAsync(laboratory, cancellationToken);
+
         LabOpenDecision decision = LabOpenPolicy.DecideOpen(
-            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value);
+            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value, isPublished);
         if (!decision.Allowed)
         {
             // Isti NotFound kao za nepostojecu laboratoriju; razlog ide samo u serverski log.
@@ -155,11 +172,8 @@ public sealed class LaboratoryService(
             return LabResult.InvalidTitle;
         }
 
-        try
-        {
-            await repository.UpdateAsync(laboratory, cancellationToken);
-        }
-        catch (LaboratoryNotFoundException)
+        RepositoryResult updated = await repository.UpdateAsync(laboratory, cancellationToken);
+        if (!updated.IsSuccess)
         {
             // Obrisana izmedju citanja i upisa.
             return LabResult.NotFound;
@@ -175,4 +189,21 @@ public sealed class LaboratoryService(
     // Brza provera pre domena; konacno pravilo (obavezan, najvise 200 znakova) je u Laboratory.
     private static bool IsAcceptableTitle(string? title) =>
         !string.IsNullOrWhiteSpace(title) && title.Trim().Length <= Laboratory.MaxTitleLength;
+
+    // Objavljena = laboratorija nije arhivirana, a javni sadrzaj postoji, odnosi se na ISTU laboratoriju,
+    // stanje je Published i pripada ISTOM kursu (isto kao provera u CompetencyLinkService, PRG-04).
+    private async Task<bool> IsPublishedAsync(Laboratory laboratory, CancellationToken cancellationToken)
+    {
+        if (laboratory.Status == LabStatus.Archived)
+        {
+            return false;
+        }
+
+        LabPublicContent? content = await publicContent.GetAsync(laboratory.Id, cancellationToken);
+
+        return content is not null
+            && content.LabId == laboratory.Id
+            && content.State == LabVisibilityState.Published
+            && content.CourseId == laboratory.CourseId;
+    }
 }
