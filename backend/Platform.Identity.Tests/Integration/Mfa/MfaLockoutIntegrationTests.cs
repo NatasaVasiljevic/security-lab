@@ -20,16 +20,20 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
     [Test]
     public async Task Verification_AfterFailedAttemptThreshold_RevokesPendingSession()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-verify-lockout@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
         await LoginExistingAsync("mfa-verify-lockout@platform.com");
         var pendingSession = await GetCurrentSessionAsync();
 
-        for (var attempt = 0; attempt < 5; attempt++)
+        // Act & Assert
+        // Every wrong code up to the threshold is refused with 401; the last one revokes the pending session.
+        for (var attempt = 0; attempt < MaxFailedAttempts; attempt++)
             Assert.That(
                 (await Client.PostAsJsonAsync("/api/auth/mfa/verify", new { Code = "000000" })).StatusCode,
                 Is.EqualTo(HttpStatusCode.Unauthorized));
 
+        // Assert
         var revokedSession = await SessionTestData.GetAsync(Factory, pendingSession!.Id);
         Assert.That(revokedSession!.RevokedAt, Is.Not.Null);
     }
@@ -39,6 +43,7 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
     [Category("US-18")]
     public async Task Verification_AfterThreshold_NewPasswordLoginWithCorrectCode_IsRefused()
     {
+        // Arrange
         var secret = TotpHelpers.GenerateSecret();
         var user = await UserTestData.AddAsync(Factory, "mfa-lockout-relogin@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, secret);
@@ -50,8 +55,11 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         // The password is right, so login gives a new MfaPending session; the second factor stays locked.
         await LoginExistingAsync("mfa-lockout-relogin@platform.com");
         var pending = await GetCurrentSessionAsync();
+
+        // Act
         var response = await Client.PostAsJsonAsync("/api/auth/mfa/verify", new { Code = MfaTestData.CurrentCode(secret) });
 
+        // Assert
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("invalid_mfa"),
             "a locked account answers like a wrong code");
@@ -72,20 +80,20 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
         var offset = TimeSpan.Zero;
         var clock = new Mock<TimeProvider> { CallBase = true };
         clock.Setup(provider => provider.GetUtcNow()).Returns(() => DateTimeOffset.UtcNow + offset);
-        using var shifted = HostWithClock(clock.Object);
+        using var shifted = HostWithClockAndLongPendingTimeout(clock.Object);
         using var client = shifted.CreateCsrfClient();
         var secret = TotpHelpers.GenerateSecret();
         var user = await UserTestData.AddAsync(Factory, "mfa-lockout-expiry@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, secret);
         var locking = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
-
-        // Act
         for (var attempt = 0; attempt < MaxFailedAttempts; attempt++)
             await PostWithSessionAsync("/api/auth/mfa/verify", locking.RawToken, new { Code = "000000" }, client);
         Assert.That((await GetCredentialsAsync(user.Id))!.MfaLockedUntil, Is.Not.Null);
 
         offset = TimeSpan.FromMinutes(LockoutMinutes) + TimeSpan.FromSeconds(1);
         var fresh = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+
+        // Act
         var response = await PostWithSessionAsync(
             "/api/auth/mfa/verify", fresh.RawToken, new { Code = MfaTestData.CurrentCode(secret) }, client);
 
@@ -103,29 +111,38 @@ public sealed class MfaLockoutIntegrationTests : MfaIntegrationTestBase
     [Category("US-18")]
     public async Task Verification_ParallelWrongCodes_CountEveryAttempt_AndLockAtTheThreshold()
     {
+        // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-lockout-parallel@platform.com", Password);
         await MfaTestData.AddEnabledAsync(Factory, user.Id, TotpHelpers.GenerateSecret());
 
+        // Act
         // One short of the threshold, all at once: no attempt may be lost.
         await Task.WhenAll(await WrongCodesInParallelAsync(user.Id, MaxFailedAttempts - 1));
         var belowThreshold = await GetCredentialsAsync(user.Id);
         Assert.That(belowThreshold!.MfaFailedAttempts, Is.EqualTo(MaxFailedAttempts - 1));
         Assert.That(belowThreshold.MfaLockedUntil, Is.Null);
 
+        // Act (second phase)
         // Past the threshold: the first one that reaches it locks, the rest are refused without being counted.
         await Task.WhenAll(await WrongCodesInParallelAsync(user.Id, 3));
         var locked = await GetCredentialsAsync(user.Id);
+
+        // Assert (second phase)
         Assert.That(locked!.MfaFailedAttempts, Is.EqualTo(MaxFailedAttempts));
         Assert.That(locked.MfaLockedUntil, Is.GreaterThan(DateTimeOffset.UtcNow));
     }
 
-    private static WebApplicationFactory<Program> HostWithClock(TimeProvider clock) =>
-        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<TimeProvider>();
-            services.AddSingleton(clock);
-            services.Configure<SessionOptions>(options => options.MfaPendingTimeoutMinutes = LockoutMinutes + 1);
-        }));
+    // The pending session is created on the real clock, so it must outlive the lockout on the shifted one.
+    private static WebApplicationFactory<Program> HostWithClockAndLongPendingTimeout(TimeProvider clock) =>
+        Factory.WithWebHostBuilder(builder => builder
+            .UseSetting(
+                $"{SessionOptions.Section}:{nameof(SessionOptions.MfaPendingTimeoutMinutes)}",
+                (LockoutMinutes + 1).ToString())
+            .ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(clock);
+            }));
 
     private static async Task<IEnumerable<Task<HttpResponseMessage>>> WrongCodesInParallelAsync(Guid userId, int count)
     {
