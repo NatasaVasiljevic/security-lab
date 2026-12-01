@@ -958,3 +958,28 @@ Pull Request.
 
 Nisu uvedeni mehanizmi za zaobilaženje
 postojećih bezbjednosnih kontrola.
+
+## 17. Dopuna pri integraciji (Član 2, 2026-12-01)
+
+Ovaj odeljak je dodao Team 21 Član 2 pri konsolidaciji M2 isporuke. Tekst odeljaka 1–16 je autorov i nije menjan. Ovde su samo podaci koji u njima nedostaju.
+
+### 17.1. Naknadne izmene između PR #158 i PR #367
+
+Na osnovu PR #86 i #158, Član 2 je u KT2 izmenio ACC-01 frontend:
+
+| Commit | Izmena |
+| --- | --- |
+| `c25a5959` (M2-07) | `services/courseService.ts` zamenjen sa `api/courses.ts` preko zajedničkog `api/team21Http.ts` i `AuthContext.request` (sesija, CSRF, bez `X-Test-User`); detalji kursa; ponovno čitanje liste posle izmene |
+| `649d7671` (T1) | `applyCourses`, `dropProtected`, `isAccessLoss`: detalji i dijalog prate listu sa servera; 401/403 brišu zaštićene podatke |
+| `51996c97` (RP-03) | `Team21Result<T>`, `useTeam21Action`, statička provera bez `throw` |
+
+PR #367 (`925c2261`) nadograđuje to stanje: odeljci 3–16 opisuju autorov završni doprinos.
+
+### 17.2. Playwright testovi i PR #267
+
+- 18 Playwright testova (T01–T18) prijavljeno je u PR #267 (2026-11-27). Ti testovi nisu u repozitorijumu, a Playwright nije zavisnost projekta. Automatski dokaz za ACC-01 su Vitest testovi iz odeljka 10.
+- PR #267 je i dalje otvoren, a njegov sadržaj je zamenjen ovim PR-om (#367). Zatvaranje je odluka autora.
+
+### 17.3. Napomena uz odeljak 13.6
+
+Pretraga ključnih reči (`throw`, `catch`, `exception`, `Promise.reject`) pokazuje samo da ih u navedenim fajlovima nema. To **nije** provera kriterijuma eliminacije: zvanična pravila ispita nisu u repozitorijumu, pa je ta provera i dalje na čekanju (`docs/team-21/TEAM21-INTEGRATION-HANDOFF.md`, §12). Result Pattern dokazuju testovi ugovora u `frontend/src/api/team21Http.test.ts`.
