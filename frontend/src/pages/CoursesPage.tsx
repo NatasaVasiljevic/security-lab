@@ -1,5 +1,6 @@
+
 import './CoursesPage.css'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { archiveCourse, createCourse, getCourse, listCourses } from '../api/courses'
@@ -7,14 +8,19 @@ import { ok } from '../api/team21Http'
 import type { Send, Team21ApiError } from '../api/team21Http'
 import CourseForm from '../components/courses/CourseForm'
 import CourseList from '../components/courses/CourseList'
+import ArchiveCourseDialog from '../components/courses/ArchiveCourseDialog'
 import { useTeam21Action } from '../hooks/useTeam21Action'
 import type { Course, CourseFilter, CreateCourseRequest } from '../types/course'
 
 type Notice = { text: string; kind: 'success' | 'error' }
 
 // The user may no longer see this data
-const isAccessLoss = (error: Team21ApiError) => error.kind === 'forbidden' || error.kind === 'unauthorized'
-type Refresh = { courses: Course[]; error: null } | { courses: null; error: Team21ApiError }
+const isAccessLoss = (error: Team21ApiError) =>
+  error.kind === 'forbidden' || error.kind === 'unauthorized'
+
+type Refresh =
+  | { courses: Course[]; error: null }
+  | { courses: null; error: Team21ApiError }
 
 /**
  * ACC-01 courses for the signed-in user, loaded from the server. The server decides which courses
@@ -29,7 +35,9 @@ export default function CoursesPage() {
       <header className="courses-header">
         <p className="eyebrow">SCUTUM / SECURITY LAB / ACC-01</p>
         <h1>Upravljanje kursevima</h1>
-        <p className="courses-description">Kreiranje, pregled i arhiviranje kurseva.</p>
+        <p className="courses-description">
+          Kreiranje, pregled i arhiviranje kurseva.
+        </p>
       </header>
 
       {isLoading
@@ -58,12 +66,47 @@ function CoursesWorkspace({ send }: { send: Send }) {
   const { busy, run } = useTeam21Action()
 
   const list = courses ?? []
-  const selected = list.find(course => course.id === archiveId && course.status === 'Active') ?? null
+
+  const selected =
+    list.find(course =>
+      course.id === archiveId && course.status === 'Active'
+    ) ?? null
+
+  const archiveTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const wasArchiveOpenRef = useRef(false)
+
+  const archiveOpen = selected !== null
+
+  // Restore focus when the archive dialog closes.
+  // If the original button is no longer available, focus the section heading.
+  useEffect(() => {
+    if (!archiveOpen && wasArchiveOpenRef.current) {
+      const trigger = archiveTriggerRef.current
+
+      if (trigger?.isConnected && !trigger.disabled) {
+        trigger.focus()
+      } else {
+        headingRef.current?.focus()
+      }
+
+      archiveTriggerRef.current = null
+    }
+
+    wasArchiveOpenRef.current = archiveOpen
+  }, [archiveOpen])
 
   const visible = useMemo(() => list.filter(course => {
-    const matchesStatus = filter === 'all' || course.status === filter
-    const text = `${course.code} ${course.name} ${course.description ?? ''}`.toLocaleLowerCase()
-    return matchesStatus && text.includes(search.trim().toLocaleLowerCase())
+    const matchesStatus =
+      filter === 'all' || course.status === filter
+
+    const text =
+      `${course.code} ${course.name} ${course.description ?? ''}`
+        .toLocaleLowerCase()
+
+    return matchesStatus &&
+      text.includes(search.trim().toLocaleLowerCase())
   }), [list, filter, search])
 
   // Nothing protected stays on screen: list, details and a pending archive go together
@@ -77,14 +120,28 @@ function CoursesWorkspace({ send }: { send: Send }) {
   // in the list is dropped, one that is still there shows the server's current version.
   const applyCourses = useCallback((next: Course[]) => {
     setCourses(next)
-    setDetails(current => current ? next.find(course => course.id === current.id) ?? null : null)
-    setArchiveId(current => current !== null && next.some(course => course.id === current) ? current : null)
+
+    setDetails(current =>
+      current
+        ? next.find(course => course.id === current.id) ?? null
+        : null
+    )
+
+    setArchiveId(current =>
+      current !== null && next.some(course => course.id === current)
+        ? current
+        : null
+    )
   }, [])
 
   // 403 means the user may not see this data any more; 404 and a concurrent change mean the shown
   // list is out of date. Either way nothing stale stays on screen.
   const fail = useCallback((error: Team21ApiError) => {
-    setNotice({ text: error.message, kind: 'error' })
+    setNotice({
+      text: error.message,
+      kind: 'error',
+    })
+
     if (isAccessLoss(error)) {
       dropProtected()
     } else {
@@ -97,27 +154,40 @@ function CoursesWorkspace({ send }: { send: Send }) {
   // Returns the error of a failed reload, or null.
   const reload = useCallback(async (): Promise<Team21ApiError | null> => {
     const outcome = await run(signal => listCourses(send, signal))
+
     if (!outcome) return null
+
     if (outcome.ok) {
       applyCourses(outcome.data)
       return null
     }
+
     fail(outcome.error)
+
     return outcome.error
   }, [run, send, applyCourses, fail])
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    void reload()
+  }, [reload])
 
   // After a denied or outdated change the list is read again: the server returns only what is allowed.
   // If that reread fails too, the old list may still show the resource the server just refused, so it
   // is dropped instead of being shown as current.
   async function afterFailedChange(error: Team21ApiError) {
     fail(error)
-    if (error.kind !== 'forbidden' && error.kind !== 'notFound' && error.reason !== 'courseChanged') return
+
+    if (
+      error.kind !== 'forbidden' &&
+      error.kind !== 'notFound' &&
+      error.reason !== 'courseChanged'
+    ) return
 
     const rereadError = await reload()
+
     if (rereadError) {
       dropProtected()
+
       setNotice({
         text: `${error.message} Lista nije osvežena: ${rereadError.message} Klikni „Osveži listu".`,
         kind: 'error',
@@ -127,24 +197,40 @@ function CoursesWorkspace({ send }: { send: Send }) {
 
   // After a change the server's list is read again in the same request. A failed reread does not undo
   // the change, so it is reported apart from it: a "failed" create would invite a duplicate.
-  async function refreshAfterChange(signal: AbortSignal): Promise<Refresh> {
+  async function refreshAfterChange(
+    signal: AbortSignal
+  ): Promise<Refresh> {
     const list = await listCourses(send, signal)
-    return list.ok ? { courses: list.data, error: null } : { courses: null, error: list.error }
+
+    return list.ok
+      ? { courses: list.data, error: null }
+      : { courses: null, error: list.error }
   }
 
   // `done` names the course; `doneWithoutName` still confirms the change (so it is not sent again)
   // when the user may no longer see the course, without showing its data.
-  function showChanged(done: string, doneWithoutName: string, refresh: Refresh) {
+  function showChanged(
+    done: string,
+    doneWithoutName: string,
+    refresh: Refresh
+  ) {
     if (refresh.courses) {
       applyCourses(refresh.courses)
-      setNotice({ text: done, kind: 'success' })
+
+      setNotice({
+        text: done,
+        kind: 'success',
+      })
+
       return
     }
 
     // The change stays done; only the list could not be shown again
     const { error } = refresh
     const accessLost = isAccessLoss(error)
+
     if (accessLost) dropProtected()
+
     setNotice({
       text: `${accessLost ? doneWithoutName : done} Lista nije osvežena: ${error.message} Klikni „Osveži listu".`,
       kind: 'error',
@@ -153,51 +239,94 @@ function CoursesWorkspace({ send }: { send: Send }) {
 
   async function create(input: CreateCourseRequest) {
     setNotice(null)
+
     const outcome = await run(async signal => {
       const created = await createCourse(send, input, signal)
+
       if (!created.ok) return created
-      return ok({ created: created.data, refresh: await refreshAfterChange(signal) })
+
+      return ok({
+        created: created.data,
+        refresh: await refreshAfterChange(signal),
+      })
     })
+
     if (!outcome) return
-    if (!outcome.ok) return afterFailedChange(outcome.error)
+
+    if (!outcome.ok) {
+      return afterFailedChange(outcome.error)
+    }
 
     setFormOpen(false)
-    showChanged(`Kurs "${outcome.data.created.name}" je kreiran.`, 'Kurs je kreiran.', outcome.data.refresh)
+
+    showChanged(
+      `Kurs "${outcome.data.created.name}" je kreiran.`,
+      'Kurs je kreiran.',
+      outcome.data.refresh
+    )
   }
 
   async function confirmArchive() {
     if (!selected) return
 
     const target = selected
+
     setNotice(null)
+
     const outcome = await run(async signal => {
       const archived = await archiveCourse(send, target.id, signal)
+
       if (!archived.ok) return archived
+
       return ok(await refreshAfterChange(signal))
     })
+
     if (!outcome) return
-    if (!outcome.ok) return afterFailedChange(outcome.error)
+
+    if (!outcome.ok) {
+      return afterFailedChange(outcome.error)
+    }
 
     setArchiveId(null)
-    setDetails(current => current?.id === target.id ? null : current)
-    showChanged(`Kurs "${target.name}" je arhiviran.`, 'Kurs je arhiviran.', outcome.data)
+
+    setDetails(current =>
+      current?.id === target.id ? null : current
+    )
+
+    showChanged(
+      `Kurs "${target.name}" je arhiviran.`,
+      'Kurs je arhiviran.',
+      outcome.data
+    )
   }
 
   async function showDetails(courseId: string) {
     setNotice(null)
-    const outcome = await run(signal => getCourse(send, courseId, signal))
+
+    const outcome = await run(signal =>
+      getCourse(send, courseId, signal)
+    )
+
     if (!outcome) return
-    if (!outcome.ok) return afterFailedChange(outcome.error)
+
+    if (!outcome.ok) {
+      return afterFailedChange(outcome.error)
+    }
 
     setDetails(outcome.data)
   }
 
   return (
-    <section className="courses-section">
+    <section className="courses-section" ref={workspaceRef}>
       <div className="courses-section-header">
         <div>
-          <h2>Kursevi</h2>
-          <p>Kursevi koje server dozvoljava prijavljenom korisniku.</p>
+          <h2 ref={headingRef} tabIndex={-1}>
+            Kursevi
+          </h2>
+
+          <p>
+            Kursevi koje server dozvoljava prijavljenom korisniku.
+          </p>
         </div>
 
         <button
@@ -228,23 +357,36 @@ function CoursesWorkspace({ send }: { send: Send }) {
       {notice && (
         <p
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={notice.kind === 'error' ? 'form-error' : 'success-message'}
+          className={
+            notice.kind === 'error'
+              ? 'form-error'
+              : 'success-message'
+          }
         >
           {notice.text}
         </p>
       )}
 
       {formOpen && (
-        <CourseForm busy={busy} onCancel={() => setFormOpen(false)} onSave={create} />
+        <CourseForm
+          busy={busy}
+          onCancel={() => setFormOpen(false)}
+          onSave={create}
+        />
       )}
 
-      {courses === null && !notice && <p className="count" role="status">Učitavanje kurseva…</p>}
+      {courses === null && !notice && (
+        <p className="count" role="status">
+          Učitavanje kurseva…
+        </p>
+      )}
 
       {courses !== null && (
         <>
           <div className="toolbar">
             <label htmlFor="course-search">
               Pretraga
+
               <input
                 id="course-search"
                 type="search"
@@ -256,10 +398,13 @@ function CoursesWorkspace({ send }: { send: Send }) {
 
             <label htmlFor="course-filter">
               Status
+
               <select
                 id="course-filter"
                 value={filter}
-                onChange={event => setFilter(event.target.value as CourseFilter)}
+                onChange={event =>
+                  setFilter(event.target.value as CourseFilter)
+                }
               >
                 <option value="all">Svi</option>
                 <option value="Active">Aktivni</option>
@@ -268,12 +413,24 @@ function CoursesWorkspace({ send }: { send: Send }) {
             </label>
           </div>
 
-          <p className="count">Prikazano: {visible.length} / {list.length}</p>
+          <p className="count">
+            Prikazano: {visible.length} / {list.length}
+          </p>
 
           <CourseList
             courses={visible}
             busy={busy}
             onArchive={id => {
+              const course = list.find(item => item.id === id)
+
+              archiveTriggerRef.current = Array.from(
+                workspaceRef.current
+                  ?.querySelectorAll<HTMLButtonElement>('button') ?? [],
+              ).find(button =>
+                button.getAttribute('aria-label') ===
+                `Arhiviraj kurs ${course?.code}`,
+              ) ?? null
+
               setArchiveId(id)
               setNotice(null)
             }}
@@ -283,20 +440,50 @@ function CoursesWorkspace({ send }: { send: Send }) {
       )}
 
       {details && (
-        <section className="course-form" aria-labelledby="course-details-title">
+        <section
+          className="course-form"
+          aria-labelledby="course-details-title"
+        >
           <h3 id="course-details-title">Detalji kursa</h3>
+
           <dl>
-            <dt>Šifra</dt><dd>{details.code}</dd>
-            <dt>Naziv</dt><dd>{details.name}</dd>
-            <dt>Opis</dt><dd>{details.description || 'Opis nije unet.'}</dd>
-            <dt>Status</dt><dd>{details.status === 'Archived' ? 'Arhiviran' : 'Aktivan'}</dd>
-            <dt>Kreiran</dt><dd>{new Date(details.createdAt).toLocaleDateString('sr-RS')}</dd>
+            <dt>Šifra</dt>
+            <dd>{details.code}</dd>
+
+            <dt>Naziv</dt>
+            <dd>{details.name}</dd>
+
+            <dt>Opis</dt>
+            <dd>{details.description || 'Opis nije unet.'}</dd>
+
+            <dt>Status</dt>
+            <dd>
+              {details.status === 'Archived'
+                ? 'Arhiviran'
+                : 'Aktivan'}
+            </dd>
+
+            <dt>Kreiran</dt>
+            <dd>
+              {new Date(details.createdAt).toLocaleDateString('sr-RS')}
+            </dd>
+
             {details.archivedAt && (
-              <><dt>Arhiviran</dt><dd>{new Date(details.archivedAt).toLocaleDateString('sr-RS')}</dd></>
+              <>
+                <dt>Arhiviran</dt>
+                <dd>
+                  {new Date(details.archivedAt).toLocaleDateString('sr-RS')}
+                </dd>
+              </>
             )}
           </dl>
+
           <div className="form-actions">
-            <button type="button" className="secondary-button" onClick={() => setDetails(null)}>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setDetails(null)}
+            >
               Zatvori
             </button>
           </div>
@@ -304,35 +491,12 @@ function CoursesWorkspace({ send }: { send: Send }) {
       )}
 
       {selected && (
-        <div className="modal-overlay">
-          <div className="archive-modal" role="dialog" aria-modal="true" aria-labelledby="archive-title">
-            <h2 id="archive-title">Arhiviranje kursa</h2>
-            <p>
-              Da li želite da arhivirate kurs <strong>{selected.name}</strong>?
-            </p>
-            <p className="archive-warning">
-              Kurs ostaje sačuvan u bazi. Novi upisi neće biti dozvoljeni.
-            </p>
-            <div className="form-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={busy}
-                onClick={() => setArchiveId(null)}
-              >
-                Otkaži
-              </button>
-              <button
-                type="button"
-                className="confirm-archive-button"
-                disabled={busy}
-                onClick={() => void confirmArchive()}
-              >
-                {busy ? 'Arhiviranje…' : 'Potvrdi arhiviranje'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ArchiveCourseDialog
+          courseName={selected.name}
+          busy={busy}
+          onCancel={() => setArchiveId(null)}
+          onConfirm={() => void confirmArchive()}
+        />
       )}
     </section>
   )

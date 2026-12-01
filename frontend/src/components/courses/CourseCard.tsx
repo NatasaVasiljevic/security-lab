@@ -17,11 +17,16 @@ export default function CourseCard({
   const isArchived = course.status === 'Archived'
 
   return (
-    <article className="course-card">
+    <article
+      className={`course-card${isArchived ? ' is-archived' : ''}`}
+    >
       <div className="course-card-top">
         <div>
           <h3>{course.name}</h3>
-          <span className="course-id">{course.code}</span>
+
+          <span className="course-code">
+            {course.code}
+          </span>
         </div>
 
         <span
@@ -37,33 +42,57 @@ export default function CourseCard({
         {course.description || 'Opis nije unet.'}
       </p>
 
+      {isArchived && (
+        <p className="course-archive-note">
+          Istorija kursa je sačuvana.
+          Novi upisi nisu dozvoljeni.
+        </p>
+      )}
+
       <div className="course-card-footer">
-        <span className="course-id">
-          Kreiran:{' '}
-          {new Date(course.createdAt).toLocaleDateString('sr-RS')}
-        </span>
+        <div className="course-card-dates">
+          <span className="course-id">
+            Kreiran:{' '}
+            <time dateTime={course.createdAt}>
+              {new Date(course.createdAt)
+                .toLocaleDateString('sr-RS')}
+            </time>
+          </span>
 
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={busy}
-          aria-label={`Detalji kursa ${course.code}`}
-          onClick={() => onDetails(course.id)}
-        >
-          Detalji
-        </button>
+          {isArchived && course.archivedAt && (
+            <span className="course-id">
+              Datum arhiviranja:{' '}
+              <time dateTime={course.archivedAt}>
+                {new Date(course.archivedAt)
+                  .toLocaleDateString('sr-RS')}
+              </time>
+            </span>
+          )}
+        </div>
 
-        {!isArchived && (
+        <div className="course-card-actions">
           <button
             type="button"
-            className="archive-button"
+            className="secondary-button"
             disabled={busy}
-            aria-label={`Arhiviraj kurs ${course.code}`}
-            onClick={() => onArchive(course.id)}
+            aria-label={`Detalji kursa ${course.code}`}
+            onClick={() => onDetails(course.id)}
           >
-            Arhiviraj
+            Detalji
           </button>
-        )}
+
+          {!isArchived && (
+            <button
+              type="button"
+              className="archive-button"
+              disabled={busy}
+              aria-label={`Arhiviraj kurs ${course.code}`}
+              onClick={() => onArchive(course.id)}
+            >
+              Arhiviraj
+            </button>
+          )}
+        </div>
       </div>
     </article>
   )
