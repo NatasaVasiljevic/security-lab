@@ -7,7 +7,8 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using System.Globalization;
+using System.Text;
 
 namespace Platform.Identity.Services.Accounts;
 
@@ -16,7 +17,7 @@ public sealed class AccountRegistrationService(PlatformIdentityDbContext db, IPa
 {
     private const int MinPasswordLength = 12;
     private const int MaxEmailLength = 254;
-    private const int MaxPasswordLength = 128;
+    private const int MaxPasswordLength = CredentialVerifier.MaxPasswordLength;
 
     public async ValueTask<RegisterAccountResult> RegisterAsync(
         RegisterAccountCommand command, CancellationToken cancellationToken = default)
@@ -68,7 +69,23 @@ public sealed class AccountRegistrationService(PlatformIdentityDbContext db, IPa
     }
 
     private static bool IsValidEmail(string email) =>
-        email.Length is > 0 and <= MaxEmailLength
-        && MailAddress.TryCreate(email, out var parsed)
-        && parsed.Address == email;
+    email.Length is > 0 and <= MaxEmailLength
+    && !ContainsDisallowedCharacters(email)
+    && MailAddress.TryCreate(email, out var parsed)
+    && parsed.Address == email;
+
+private static bool ContainsDisallowedCharacters(string email)
+{
+    foreach (var rune in email.EnumerateRunes())
+    {
+        var category = Rune.GetUnicodeCategory(rune);
+
+        if (category is UnicodeCategory.Format or UnicodeCategory.Control
+            || Rune.IsWhiteSpace(rune))
+        {
+            return true;
+        }
+    }
+
+    return false;}
 }

@@ -30,7 +30,7 @@
 | Prijava i endpointi | Antonija | admin endpoint i `CreateAccountPolicy` (zajedno sa timom) | `FederatedLoginService`, OIDC handler, `GET /api/auth/oidc/start`, callback |
 | Baza | Nina | migracija `InitialAccounts` nad `AccountDbContext` (prvobitno skladište IDN-01, sada ga koristi samo IDN-04); unique indeks `ux_accounts_email` u `identity.accounts` potiče iz IDN-02 migracije `InitialIdentity` | tabela `identity.external_logins`, migracija `AddExternalLogins`, Keycloak realm i Docker profil |
 | Servis | Milica | `AccountRegistrationService`, prebacivanje na `identity.accounts` | `ExternalIdentityLinker`, `Oidc:PublicOrigin`, usklađivanje sa ACC-05 |
-| Testovi | Anđela | `AccountRegistrationIntegrationTests` (23, nad `identity.accounts`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
+| Testovi | Anđela | `AccountRegistrationIntegrationTests` (26, nad `identity.accounts`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
 | Frontend i dokumentacija | Jovana | `CreateAccountForm` | dugme „Sign in with external account (OIDC)“, poruka za `?oidc=failed`, ovaj dokument |
 
 ## 1. Realizovana funkcionalnost i tok upotrebe
@@ -204,7 +204,7 @@ Identitet i uloga iz zaglavlja, tela i query stringa se ignorišu.
 Demonstracija veza je u odeljku 4: posle OIDC prijave `/api/auth/me` (IDN-02) vraća isti nalog, `blocked` se odbija (IDN-03), a audit tabela sadrži `auth.login` zapise (AUD-01).
 
 ### Preostala ograničenja
-
+- **Postojeći nalozi iz starog skladišta:** redovi iz `identity.AspNetUsers` ne prenose se automatski u `identity.accounts`. Nalozi koji postoje samo u starom skladištu ne mogu da se prijave i potrebno ih je ponovo kreirati preko administratorske forme.
 - **Uloga novog naloga:** admin forma šalje samo email i lozinku, pa nov nalog uvek dobija ulogu `Student`. Izbor uloge pri kreiranju nije implementiran.
 - **IDN-04 (drugi tim):** `PasswordChangeService` i dalje menja lozinku preko ASP.NET Identity-ja u `identity.AspNetUsers`, dok prijava čita `identity.accounts`. Ispravka je u nadležnosti tima za IDN-04; `AccountDbContext` je zbog njih zadržan.
 - **Administratori za IDN-01** se zadaju u konfiguraciji (`Identity:AdminAccountIds`), ne preko uloge naloga.
@@ -217,8 +217,8 @@ Demonstracija veza je u odeljku 4: posle OIDC prijave `/api/auth/me` (IDN-02) vr
 ### Testovi i rezultati
 
 ```powershell
-dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-01"                             # IDN-01: 23/23
-dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-08"                             # IDN-08: 31/31
+dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-01"                             # IDN-01: 26/26
+dotnet test backend/Platform.Identity.Tests --filter "Category=IDN-08"                             # IDN-08: 37/37
 dotnet test backend/Platform.Access.Tests --filter "FullyQualifiedName~ApiEndpointCoverageTests|FullyQualifiedName~AccountEndpointAccessTests"
 cd frontend; npm test -- OidcLogin                                                                 # IDN-08 UI: 6/6
 ```
@@ -324,8 +324,8 @@ Keycloak uvozi realm samo pri prvom pokretanju kontejnera. Posle izmene `infra/k
 
 | Implementirano | Planirano |
 |---|---|
-| IDN-01: servis nad `identity.accounts` (isto skladište kao prijava i OIDC), validacija, BCrypt heš, unique indeks, admin endpoint preko ACC-05, React forma, 23 testa | Izbor uloge pri kreiranju naloga |
+| IDN-01: servis nad `identity.accounts` (isto skladište kao prijava i OIDC), validacija, BCrypt heš, unique indeks, admin endpoint preko ACC-05, React forma, 26 testa | Izbor uloge pri kreiranju naloga |
 | IDN-08: OIDC prijava (code + PKCE), mapiranje bez dupliranja, ista sesija i audit kao IDN-02 | MFA politika za federativnu prijavu kada IDN-06 postane obavezan |
 | Keycloak test IdP, konfiguracija `Oidc:*` sa proverom pri startu | Ručno povezivanje i raskidanje spoljnog identiteta iz UI-ja |
 | Dugme i generička poruka na login stranici | Podrška za više IdP-ova |
-| 31 backend + 6 frontend testova za IDN-08 | Skrivanje admin forme od korisnika koji nisu administratori (server ih već odbija sa 403) |
+| 37 backend + 6 frontend testova za IDN-08 | Skrivanje admin forme od korisnika koji nisu administratori (server ih već odbija sa 403) |

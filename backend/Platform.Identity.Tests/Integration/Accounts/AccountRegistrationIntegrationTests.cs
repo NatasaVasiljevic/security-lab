@@ -1,15 +1,15 @@
-using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Tests.Helpers;
-namespace Platform.Identity.Tests.Integration.Accounts;
 using Platform.Identity.Enums.Accounts;
-using Platform.Identity.Interfaces.Accounts;
-using Platform.Identity.Models.Accounts;
 using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Accounts;
 using Platform.Identity.Models.Federation;
+using Platform.Identity.Tests.Helpers;
+
+namespace Platform.Identity.Tests.Integration.Accounts;
 
 /// <summary>
 /// IDN-01 against a real PostgreSQL through the real host. The account must land in identity.accounts, the store that
@@ -101,9 +101,35 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
     [TestCase("a@")]
     [TestCase("@example.com")]
     [TestCase("two@@example.com")]
+    [TestCase("Name <named@example.com>")]
+    [TestCase("named\u200B@example.com")]
     public async Task Register_InvalidEmail_ShouldReturnInvalidInput_AndCreateNoAccount(string email)
     {
         // Arrange (nothing to prepare, the e-mail is the case)
+
+        // Act
+        var result = await RegisterAsync(email, StrongPassword);
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
+    }
+
+        [Test]
+    public async Task Register_EmailLongerThan254Characters_ShouldReturnInvalidInput_AndCreateNoAccount()
+    {
+        // Arrange
+        var email = new string('a', 64)
+            + "@"
+            + new string('b', 63)
+            + "."
+            + new string('c', 63)
+            + "."
+            + new string('d', 58)
+            + ".com";
+
+        Assert.That(email.Length, Is.EqualTo(255));
 
         // Act
         var result = await RegisterAsync(email, StrongPassword);
@@ -236,13 +262,12 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
     // Every call gets its own scope (and DbContext), like a separate HTTP request.
     private static async Task<RegisterAccountResult> RegisterAsync(string email, string password)
     {
-        using var scope = Factory.Services.CreateScope();
-        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+        var service = GetService<IAccountRegistration>();
         return await service.RegisterAsync(new RegisterAccountCommand(email, password));
     }
 
     private static Task<int> CountByEmailAsync(string email)
-{
-    return UserTestData.CountByEmailAsync(Factory, email);
-}
+    {
+        return UserTestData.CountByEmailAsync(Factory, email);
+    }
 }

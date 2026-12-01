@@ -216,10 +216,7 @@ The phone (E2) is outside all boundaries. The TOTP secret leaves the server once
 
 ## Known deviations
 
-The following deviations are retained from the existing documentation:
-
-- **Administrator check is a stub.** `ConfigAdminDirectory` reads `Stub:AdminIds` from configuration. The `role` column in D1 is not used for authorization yet.
-- **`POST /api/admin/accounts` resolves the caller from `Identity:DevSubjectId`** (`DevelopmentSubjectResolver`), not from the session. Outside Development the caller is always unauthenticated.
+- **Administrator checks are configuration-based.** `ConfigAdminDirectory` reads `Stub:AdminIds` for account administration checks. For IDN-01 account creation, `CreateAccountPolicy` uses `Identity:AdminAccountIds`. The caller of `POST /api/admin/accounts` is resolved from the server-side session because `identity.account.create` belongs to `IdentityAccessActions.SessionBound`. The account role alone does not grant permission to create accounts.
 
 ## Implementation status
 
