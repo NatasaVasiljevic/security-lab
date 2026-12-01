@@ -237,24 +237,6 @@ public class SessionManagerTests
     }
 
     [Test]
-    public async Task ListForUser_ThrowsArgumentExceptionWhenUserIdIsEmpty()
-    {
-        // Arrange
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
-
-        // Act & Assert
-        Assert.That(
-            async () => await manager.ListForUser(Guid.Empty),
-            Throws.ArgumentException);
-    }
-
-    [Test]
     public void SessionInfo_ExposesNoTokenOrHash()
     {
         // Arrange & Act

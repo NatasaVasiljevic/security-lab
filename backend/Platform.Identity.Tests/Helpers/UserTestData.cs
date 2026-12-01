@@ -30,6 +30,22 @@ public static class UserTestData
         return user;
     }
 
+    public static async Task<int> CountByEmailAsync(
+        CustomWebApplicationFactory<Program> factory,
+        string email)
+    {
+        using var scope = factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider
+            .GetRequiredService<PlatformIdentityDbContext>();
+
+        var normalized = Platform.Identity.Services
+            .CredentialVerifier.NormalizeEmail(email);
+
+        return await db.Accounts.CountAsync(
+            a => a.Email == normalized);
+    }
+
     /// <summary>
     /// An administrator with a fixed id. The id has to be one of <c>Stub:AdminIds</c> of the host's configuration,
     /// so the administration endpoints accept the session created for it.
