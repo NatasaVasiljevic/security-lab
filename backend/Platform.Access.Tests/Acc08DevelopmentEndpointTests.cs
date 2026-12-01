@@ -149,7 +149,7 @@ public sealed class Acc08DevelopmentEndpointTests
     }
 
     [TestCase(true, typeof(InMemoryMembershipReader), typeof(InMemoryResourceDescriptorResolver))]
-    [TestCase(false, typeof(DevelopmentLaboratoryMembershipReader), typeof(DevelopmentLaboratoryResourceDescriptorResolver))]
+    [TestCase(false, typeof(DevelopmentLaboratoryMembershipReader), typeof(LaboratoryResourceAccessResolver))]
     public void ACC08_DemoHost_SelectsSourcesAndRoutesForFlag(
         bool enabled,
         Type membershipReaderType,
@@ -176,6 +176,12 @@ public sealed class Acc08DevelopmentEndpointTests
                 Is.EqualTo(flag));
             Assert.That(services.GetRequiredService<IMembershipReader>(), Is.InstanceOf(membershipReaderType));
             Assert.That(services.GetRequiredService<IResourceDescriptorResolver>(), Is.InstanceOf(descriptorResolverType));
+            if (!enabled)
+            {
+                Assert.That(
+                    services.GetServices<IResourceAttributeResolver>(),
+                    Has.Some.InstanceOf<LaboratoryResourceAccessResolver>());
+            }
             Assert.That(demoRoutes.Length > 0, Is.EqualTo(enabled));
         });
     }
