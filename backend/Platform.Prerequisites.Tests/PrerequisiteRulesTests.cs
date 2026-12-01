@@ -11,11 +11,15 @@ public class PrerequisiteRulesTests
     {
         Guid labA = Guid.NewGuid();
         Guid labB = Guid.NewGuid();
-        var existing = new[] { new LabPrerequisite(labA, labB) };
+
+        var existing = new[]
+        {
+            LabPrerequisite.Create(labA, labB).Value!
+        };
 
         bool result = PrerequisiteRules.IsDuplicate(
             existing,
-            new LabPrerequisite(labA, labB));
+            LabPrerequisite.Create(labA, labB).Value!);
 
         Assert.That(result, Is.True);
     }
@@ -26,11 +30,15 @@ public class PrerequisiteRulesTests
         Guid labA = Guid.NewGuid();
         Guid labB = Guid.NewGuid();
         Guid labC = Guid.NewGuid();
-        var existing = new[] { new LabPrerequisite(labA, labB) };
+
+        var existing = new[]
+        {
+            LabPrerequisite.Create(labA, labB).Value!
+        };
 
         bool result = PrerequisiteRules.IsDuplicate(
             existing,
-            new LabPrerequisite(labA, labC));
+            LabPrerequisite.Create(labA, labC).Value!);
 
         Assert.That(result, Is.False);
     }
@@ -40,11 +48,15 @@ public class PrerequisiteRulesTests
     {
         Guid labA = Guid.NewGuid();
         Guid labB = Guid.NewGuid();
-        var existing = new[] { new LabPrerequisite(labA, labB) };
+
+        var existing = new[]
+        {
+            LabPrerequisite.Create(labA, labB).Value!
+        };
 
         bool result = PrerequisiteRules.WouldCreateCycle(
             existing,
-            new LabPrerequisite(labB, labA));
+            LabPrerequisite.Create(labB, labA).Value!);
 
         Assert.That(result, Is.True);
     }
@@ -55,15 +67,16 @@ public class PrerequisiteRulesTests
         Guid labA = Guid.NewGuid();
         Guid labB = Guid.NewGuid();
         Guid labC = Guid.NewGuid();
+
         var existing = new[]
         {
-            new LabPrerequisite(labA, labB),
-            new LabPrerequisite(labB, labC)
+            LabPrerequisite.Create(labA, labB).Value!,
+            LabPrerequisite.Create(labB, labC).Value!
         };
 
         bool result = PrerequisiteRules.WouldCreateCycle(
             existing,
-            new LabPrerequisite(labC, labA));
+            LabPrerequisite.Create(labC, labA).Value!);
 
         Assert.That(result, Is.True);
     }
@@ -74,11 +87,15 @@ public class PrerequisiteRulesTests
         Guid labA = Guid.NewGuid();
         Guid labB = Guid.NewGuid();
         Guid labC = Guid.NewGuid();
-        var existing = new[] { new LabPrerequisite(labA, labB) };
+
+        var existing = new[]
+        {
+            LabPrerequisite.Create(labA, labB).Value!
+        };
 
         bool result = PrerequisiteRules.WouldCreateCycle(
             existing,
-            new LabPrerequisite(labB, labC));
+            LabPrerequisite.Create(labB, labC).Value!);
 
         Assert.That(result, Is.False);
     }
@@ -90,16 +107,17 @@ public class PrerequisiteRulesTests
         Guid labB = Guid.NewGuid();
         Guid labC = Guid.NewGuid();
         Guid labD = Guid.NewGuid();
+
         var existing = new[]
         {
-            new LabPrerequisite(labA, labB),
-            new LabPrerequisite(labA, labC),
-            new LabPrerequisite(labB, labD)
+            LabPrerequisite.Create(labA, labB).Value!,
+            LabPrerequisite.Create(labA, labC).Value!,
+            LabPrerequisite.Create(labB, labD).Value!
         };
 
         bool result = PrerequisiteRules.WouldCreateCycle(
             existing,
-            new LabPrerequisite(labC, labD));
+            LabPrerequisite.Create(labC, labD).Value!);
 
         Assert.That(result, Is.False);
     }
