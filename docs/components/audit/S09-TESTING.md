@@ -15,10 +15,15 @@ separate runtime login SELECT/INSERT. Passwords are randomly generated per run; 
 The container and its anonymous data volume are removed in the script's cleanup.
 
 The solution run writes TRX under `TestResults/audit-s09-*`. CI uploads the results
-even if a test fails. The script fails if any of the three PostgreSQL fixtures has
+even if a test fails. The script fails if any required PostgreSQL fixture has
 no passing tests in the current run or if a reported PostgreSQL case was skipped.
 Plain `dotnet test` without the test connections still runs the unit and production
 isolation tests and explicitly skips database-dependent cases.
+
+The required list in `Assert-AuditPostgresResults` also covers course queries and
+backup/restore. The #326 follow-up adds account login reads, Access denials,
+LabVisibility writes and the login-index migration test. See
+[the index and fixture checks](PERSISTENCE.md#account-login-index-326) for details.
 
 | Fixture | Evidence |
 | --- | --- |

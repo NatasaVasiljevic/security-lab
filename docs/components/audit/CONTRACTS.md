@@ -368,3 +368,22 @@ Retries are idempotent. Comments, snapshots, expected answers and secrets are no
 accepted detail keys. Existing event schemas and historical schema-version-1 records
 remain valid. This is a concrete local integration change for review, not a claim of
 prior acceptance of the other proposals in this document.
+
+## Account login history reader (IDN-22, #326)
+
+`IAccountLoginEventReader` is the public read-only port introduced by Team 09 in #317.
+It reads `auth.login` events for one account, filtering by account, Account resource,
+inclusive time bounds and optional outcome in SQL before descending time/ID paging.
+`AccountLoginEvent` exposes only time, outcome and source address; its `ToString()`
+omits the address. It is not the course-bound AUD-06 reader.
+
+The caller must derive account ID from a validated server session and mask the address
+before returning an HTTP response. A request account ID or client identity header is
+not authority. The reader itself is not an authorization boundary. The new partial
+index changes neither these filters nor the returned fields.
+
+Team 12 accepted this placement and owns the index and required PostgreSQL fixtures:
+[agreement #326](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066).
+At the inspected main `d4ce18cb`, the reader has no upper `take` bound and database errors
+propagate. The requested bounded page size and explicit Unavailable result belong to
+Team 09's follow-up; this index change does not claim they are implemented.
