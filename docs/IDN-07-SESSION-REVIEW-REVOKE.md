@@ -141,7 +141,8 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
 
 - Input validation and sensitive data:
 
-  - `SessionManager.ListForUser` rejects `Guid.Empty` with an `ArgumentException`.
+  - Empty identifiers return safe empty outcomes: `ListForUser` returns an empty list,
+    `RevokeSession` returns `false`, and `RevokeAllForUser` returns `0`.
   - `SessionInfo` exposes only the session handle and timestamps.
   - Raw session tokens and token hashes are not included in the response.
   - Successful responses use `Cache-Control: no-store`.

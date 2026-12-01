@@ -679,10 +679,10 @@ public sealed class CompetencyEndpointsTests
     {
         private readonly Dictionary<Guid, Laboratory> _laboratories = [];
         public int ReadCalls { get; private set; }
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
         {
             _laboratories.Add(laboratory.Id, laboratory);
-            return Task.CompletedTask;
+            return Task.FromResult(RepositoryResult.Ok);
         }
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
         {
@@ -691,13 +691,13 @@ public sealed class CompetencyEndpointsTests
         }
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Laboratory>>(_laboratories.Values.ToArray());
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
         {
             _laboratories[laboratory.Id] = laboratory;
-            return Task.CompletedTask;
+            return Task.FromResult(RepositoryResult.Ok);
         }
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class TestAccounts : IAccountStatusReader

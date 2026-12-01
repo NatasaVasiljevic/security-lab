@@ -75,66 +75,58 @@ flowchart LR
 
 ## Dijagram toka podataka (DFD)
 
+DFD je ažuriran za KT2, Osoba 5, prema kodu posle usklađivanja sa `origin/main` (`4211d167`). Prethodni dijagram arhitekture iznad ostaje zaseban, stariji pregled; njegove oznake statusa ne određuju status ovog DFD-a. Prikazani su postojeći tokovi; konkretno skladište bira konfiguracija, a ne korisnik. Pretraga, vidljivost i preduslovi pripadaju drugim delovima sistema i ovde se samo koriste.
+
 ```mermaid
 flowchart LR
-  TEACHER[Nastavnik] -->|kurs, naziv, cilj, težina, tip, oznake| FORM
-  STUDENT[Student] -->|tekst pretrage i izabrani filteri| CATALOG_UI
+  USER["Student ili nastavnik"]
+  UI["Pregledač / klijent kataloga<br/>nepouzdana zona"]
+  USER -->|"zahtev za spisak ili ID laboratorije"| UI
 
-  subgraph BROWSER["Granica 1 — pregledač (nepouzdan unos)"]
-    FORM[TeacherMetadataForm<br/>klijentska pomoćna provera]
-    FORM_CLIENT[API klijent forme]
-    CATALOG_UI[Katalog: pretraga, filteri, kartice]
-    CATALOG_CLIENT[API klijent kataloga]
-    FORM --> FORM_CLIENT
-    CATALOG_UI --> CATALOG_CLIENT
-    FORM_CLIENT --> FORM
-    CATALOG_CLIENT --> CATALOG_UI
+  subgraph SERVER["Granica poverenja: Platform.Api"]
+    AUTH["Centralna autorizacija: CatalogReadPolicy<br/>validna aktivna sesija i aktivan nalog"]
+    LIST["GET /api/catalog/<br/>spisak laboratorija"]
+    DETAIL["GET /api/catalog/{id}<br/>detalji laboratorije"]
+    SERVICE["CatalogService<br/>povezivanje po istom LaboratoryId"]
+    LABS["ILaboratoryRepository<br/>ID, naziv i status"]
+    META["ILaboratoryMetadataStore<br/>cilj, težina, tip i oznake"]
+    VIS["ILabPublicContentReader + ICourseMembership<br/>postojeći CatalogVisibilityPolicy"]
+    RESULT["Samo dozvoljeni metapodaci<br/>title, objective, difficulty, type, tags"]
+    EDIT["API metapodataka osobe 4<br/>autorizacija i validacija"]
+    REPO["ILaboratoryMetadataRepository"]
+    AUTH --> LIST
+    AUTH --> DETAIL
+    LIST --> SERVICE
+    SERVICE --> LABS
+    SERVICE --> META
+    LIST -->|"provera svake laboratorije pre odgovora"| VIS
+    DETAIL -->|"provera vidljivosti pre čitanja metapodataka"| VIS
+    VIS -->|"dozvoljeni detalji"| SERVICE
+    SERVICE -->|"kandidati za spisak / dozvoljeni detalji"| RESULT
+    VIS -->|"iz spiska se izostavlja nedozvoljeni ID"| RESULT
+    EDIT --> REPO
   end
 
-  subgraph SERVER["Granica 2 — Platform.Api"]
-    AUTH[Identitet i pravo pristupa]
-    P1[LAB-01: kreiranje laboratorije uz courseId<br/>ili promena naziva]
-    P2[LAB-02: validacija, čuvanje i učitavanje nacrta<br/>POST/GET/PATCH]
-    P3[LAB-05: pretraga i kombinovanje filtera<br/>grana search-filter]
-    P4[LAB-05: detalji kataloga<br/>CatalogVisibilityPolicy — PR #139]
-    CHECK[Serverska provera vidljivosti<br/>pre vraćanja rezultata]
-    VALIDATOR[LaboratoryMetadataValidator]
-    REPO[ILaboratoryMetadataRepository<br/>API skladišni ugovor]
-    AUTH --> P1
-    AUTH -.-> P2
-    AUTH -.-> P3
-    AUTH -.-> P4
-    P2 -.-> VALIDATOR --> REPO
-    P3 -.-> CHECK
-    P4 -.-> CHECK
+  subgraph STORAGE["Granica skladišta"]
+    DB[("PostgreSQL authoring.laboratories<br/>ConnectionStrings:Authoring je podešen")]
+    MEMORY[("Razvojna memorijska skladišta<br/>Development bez Authoring konekcije")]
   end
 
-  subgraph DATA["Granica 3 — skladišta"]
-    D0[(InMemoryLaboratoryRepository<br/>LAB-01: podrazumevano u main)]
-    D1[(PostgreSQL authoring.laboratories<br/>LAB-02 store postoji u main)]
-    D2[(InMemoryLaboratoryMetadataRepository<br/>Development)]
-  end
-
-  FORM_CLIENT -->|GET kursevi / POST title + courseId / PATCH title| AUTH
-  P1 -->|ID i naziv: main podrazumevano| D0
-  P1 -.->|Postgres adapter postoji; nije podrazumevani| D1
-  FORM_CLIENT -->|POST/GET/PATCH cilj, težina, tip, oznake| AUTH
-  REPO -.->|upis/čitanje po LaboratoryId u Development| D2
-  REPO -.->|PersistentMetadataRepository| D1
-  VALIDATOR -.->|400 greške polja| FORM_CLIENT
-  P2 -.->|uspeh ili 403| FORM_CLIENT
-
-  CATALOG_CLIENT -.->|GET pretraga i filteri| AUTH
-  P3 -.->|dostupni ID-jevi i kriterijumi| CHECK
-  D1 -.->|title + metapodaci| CHECK
-  CHECK -.->|samo laboratorije koje korisnik sme da vidi| CATALOG_CLIENT
-  CATALOG_CLIENT -.->|GET javni detalji| AUTH
-  P4 -.->|vidljivi metapodaci ili 404| CATALOG_CLIENT
-  CATALOG_CLIENT --> STUDENT
-  FORM_CLIENT --> TEACHER
+  UI -->|"HTTP zahtev + session cookie; kriterijumi samo za spisak"| AUTH
+  AUTH -->|"401/403: odbijen pristup"| UI
+  LABS -->|"PostgresLaboratoryRepository → ILaboratoryStore"| DB
+  META -->|"PostgresLaboratoryStore.GetAsync"| DB
+  REPO -->|"PersistentMetadataRepository → isti store"| DB
+  LABS -->|"InMemoryLaboratoryRepository"| MEMORY
+  REPO -->|"InMemoryLaboratoryMetadataRepository"| MEMORY
+  META -->|"MetadataCatalogStore → isti metadata repozitorijum"| MEMORY
+  RESULT -->|"200: spisak ili detalji, bez nedozvoljenih zapisa"| UI
+  DETAIL -->|"404: nepostojeća ili nedozvoljena laboratorija / bez metapodataka"| UI
 ```
 
-Puna linija prikazuje tokove potvrđene u implementaciji. LAB-01 čuva laboratoriju, a LAB-02 zapisuje metapodatke. Nastavnički edit čita nacrt kroz zaštićeni `GET /api/laboratories/{id}/metadata`, jer javni katalog može vratiti 404 za nacrt bez javnog sadržaja. Server proverava prava i validaciju; pregledač šalje `courseId` i metapodatke i prikazuje odgovor.
+**Pravila toka:** naziv dolazi iz LAB-01 laboratorije, a ostala četiri polja iz metapodataka vezanih za isti ID. Podaci javnog sadržaja služe za proveru vidljivosti, ne kao zamena za sačuvane metapodatke. Nastavnik kursa može videti i nacrt; student kursa vidi samo objavljene laboratorije. Postojeće politike se ne menjaju. Pri spisku `CatalogService` prvo čita kandidate, a endpoint ih proverava pre slanja klijentu; kod detalja vidljivost se proverava pre čitanja kataloških metapodataka. Nepostojeći i nedozvoljeni detalji daju 404. Katalog ne vraća evaluatorski ključ niti studentske odgovore.
+
+U PostgreSQL režimu API za izmenu i katalog koriste isti `PostgresLaboratoryStore`. U razvojnom memorijskom režimu `MetadataCatalogStore` čita isti repozitorijum u koji nastavnički API upisuje. Bez registrovanog metadata skladišta rute kataloga se ne uključuju. DFD ne tvrdi da je baza proverena samo zato što postoji njen kod; izvršavanje integracionih testova je poseban dokaz.
 
 ## Stanje i preostalo usaglašavanje
 

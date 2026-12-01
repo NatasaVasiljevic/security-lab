@@ -7,9 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Integration;
 
 namespace Platform.Identity.Tests.Helpers;

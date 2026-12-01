@@ -3,7 +3,6 @@ using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using System.Security.Cryptography;
 using System.Text;
-using Platform.Api.Enums.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
@@ -234,24 +233,6 @@ public class SessionManagerTests
 
         // Assert
         Assert.That(result, Is.Empty);
-    }
-
-    [Test]
-    public async Task ListForUser_ThrowsArgumentExceptionWhenUserIdIsEmpty()
-    {
-        // Arrange
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
-
-        // Act & Assert
-        Assert.That(
-            async () => await manager.ListForUser(Guid.Empty),
-            Throws.ArgumentException);
     }
 
     [Test]
