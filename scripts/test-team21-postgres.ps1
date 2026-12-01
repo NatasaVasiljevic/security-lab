@@ -23,6 +23,8 @@ $profiles = [ordered]@{
             'ConcurrentCreationWithSameNormalizedCodeReturnsConflict'
             'AuthoritativeAuthorizationUsesCurrentIdentityAndMembership'
             'AuthorizationDeniesWhenPostgreSqlSourcesAreUnavailable'
+            'AuthoritativeMembershipAdapterReadsCurrentAcc02Membership'
+            'AuthoritativeMembershipAdapterDeniesWhenAcc02DatabaseIsUnavailable'
         )
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_course'
