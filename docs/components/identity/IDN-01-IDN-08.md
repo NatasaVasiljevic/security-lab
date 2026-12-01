@@ -19,7 +19,7 @@
 | Jedno skladište naloga | Nalozi se pišu u `identity.accounts`, istu tabelu koju koriste prijava (IDN-02), statusi (IDN-03) i OIDC (IDN-08) | Nalog koji admin napravi odmah može da se prijavi i da se poveže preko OIDC-a |
 | Ključ spoljnog identiteta | Par `(issuer, sub)` iz validiranog `id_token`-a, nikad email | `sub` je stabilan; email kod IdP-a može da se promeni |
 | Prvo povezivanje (IDN-08) | Samo sa postojećim nalogom i samo preko emaila koji je IdP potvrdio (`email_verified = true`); nalog se nikad ne pravi automatski | Smanjuje rizik od preuzimanja naloga, uz poverenje u konfigurisanog IdP-a |
-| OIDC tok | Authorization code + PKCE, public klijent (bez client secret-a) | Nema tajne u Git-u |
+| OIDC tok | Authorization code + PKCE, `response_mode=query`, public klijent (bez client secret-a) | GET callback i jednokratni authorization code; nema client secret-a u Git-u |
 | Test IdP | Keycloak u Docker-u, samo za lokalni razvoj (profil `oidc`) | Specifikacija ne traži integraciju sa stvarnim institucionalnim nalozima |
 | Obrada poslovnih grešaka | Result pattern | Očekivani poslovni ishodi predstavljaju se rezultatima, a ne novim izuzecima |
 | Obrada infrastrukturnih grešaka | Kontrolisana obrada očekivanih izuzetaka biblioteka | Predvidivo ponašanje i sprečavanje izdavanja sesije pri neuspehu |
@@ -68,11 +68,11 @@ ValueTask<RegisterAccountResult> RegisterAsync(
 
 1. Korisnik na `/login` klikne **Sign in with external account (OIDC)**. Dugme je običan link na `GET /api/auth/oidc/start`.
 2. API preusmerava na IdP (Keycloak) sa `state`, `nonce` i PKCE izazovom.
-3. Posle prijave IdP vraća pregledač na `/api/auth/oidc/callback?code=...`. Adresa za povratak dolazi iz `Oidc:PublicOrigin`, ne iz `Host` zaglavlja.
+3. Posle prijave IdP vraća pregledač GET zahtevom (`response_mode=query`) na `/api/auth/oidc/callback?code=...`. Adresa za povratak dolazi iz `Oidc:PublicOrigin`, ne iz `Host` zaglavlja.
 4. OIDC handler razmenjuje `code` + `code_verifier` za `id_token` i obavlja validaciju potpisa, `iss`, `aud`, isteka, `nonce` i `state`.
 5. `FederatedLoginService` čita `(iss, sub, email, email_verified)` iz validiranog tokena i poziva `ExternalIdentityLinker`:
    - poznat `(issuer, sub)` → isti nalog kao ranije, uz ažuriranje `last_login_at` u redovnom toku ponovljene prijave;
-   - nepoznat identitet → povezuje se sa postojećim nalogom istog, potvrđenog emaila;
+   - nepoznat identitet → povezuje se sa postojećim aktivnim nalogom istog, potvrđenog emaila; provera statusa i upis veze zaštićeni su transakcijom i zaključavanjem reda `FOR SHARE`;
    - nevalidan identitet ili nedozvoljeno povezivanje → odbijanje;
    - očekivana infrastrukturna greška pri povezivanju → `Unavailable`.
 6. Proverava se rezultat povezivanja. Uspešan rezultat mora sadržati validan identifikator unutrašnjeg naloga.
@@ -94,7 +94,8 @@ ValueTask<RegisterAccountResult> RegisterAsync(
 | `NoMatchingAccount` | `/login?oidc=failed` | `oidc_no_account` |
 | `AccountAlreadyLinked` | `/login?oidc=failed` | `oidc_account_already_linked` |
 | `InvalidIdentity` | `/login?oidc=failed` | `oidc_invalid_identity` |
-| Blokiran ili arhiviran nalog | `/login?oidc=failed` | `account_inactive` |
+| Blokiran ili arhiviran nalog pri prvom povezivanju | `/login?oidc=failed` | `oidc_account_inactive` |
+| Blokiran ili arhiviran nalog sa postojećom vezom (odbijanje u Sessions modulu) | `/login?oidc=failed` | `account_inactive` |
 | Greška u protokolu | `/login?oidc=failed` | `oidc_remote_failure` |
 | Korisnik odbio autorizaciju kod IdP-a | `/login?oidc=failed` | `oidc_access_denied` |
 | Nedostupna baza pri povezivanju identiteta | `/login?oidc=failed` | `oidc_link_unavailable` |
@@ -103,6 +104,8 @@ ValueTask<RegisterAccountResult> RegisterAsync(
 | Nedostupno skladište sesija | `/login?oidc=failed` | `session_unavailable` |
 | Neuspešno evidentiranje uspešne prijave | `/login?oidc=failed`, bez izdavanja tokena | Pokušaj opoziva sesije |
 | Neuspešan opoziv sesije | `/login?oidc=failed`, bez izdavanja tokena | Strukturisani log infrastrukturnog problema |
+| Očekivana DB greška na granici callback-a | `/login?oidc=failed` | `oidc_callback_unavailable` |
+| Uspešan rezultat bez sesije | `/login?oidc=failed` | `oidc_invalid_session_result` |
 
 Audit reason code predstavlja razlog koji se prosleđuje Audit modulu. Trajno evidentiranje zavisi od dostupnosti audit infrastrukture.
 
@@ -126,16 +129,18 @@ flowchart LR
   EP --> SUBJ[IAccessSubjectProvider subjekat iz sesije]
   EP --> REG[IAccountRegistration AccountRegistrationService]
   REG --> HASH[IPasswordHasher BCrypt]
-  REG --> DB2[(PostgreSQL identity.accounts, identity.external_logins)]
+  REG --> DB2[(PostgreSQL identity.accounts)]
+  LNK --> DB5[(PostgreSQL identity.external_logins)]
 
   USER[Login stranica OidcLoginButton] -->|GET /api/auth/oidc/start| OC[OidcController]
   OC --> ACCD2[IAccessDecision identity.login]
   ACCD2 --> POL2[PublicAuthenticationPolicy]
   OC -->|Challenge| H[OpenIdConnectHandler]
   H <-->|code + PKCE / id_token| KC[Keycloak IdP]
-  H -->|OnTicketReceived validiran principal| FLS[IFederatedLoginService FederatedLoginService]
+  H -->|OnTicketReceived| EV[OidcLoginEvents]
+  EV -->|validiran principal| FLS[IFederatedLoginService FederatedLoginService]
   FLS --> LNK[IExternalIdentityLinker ExternalIdentityLinker]
-  LNK --> DB2[(PostgreSQL identity.external_logins, identity.accounts)]
+  LNK -->|prvo povezivanje: transakcija i FOR SHARE| DB2
   FLS --> MFA[IMfaCredentialsStore]
   FLS --> MFAP[IMfaPolicy]
   FLS --> SC[ISessionCreator]
@@ -146,7 +151,8 @@ flowchart LR
   AW --> DB4[(PostgreSQL audit.audit_events)]
   FLS -.->|pokusaj opoziva ako audit ne uspe| SM[ISessionManager]
   SM --> DB3
-  FLS -.->|neuspeh opoziva| LOG[ILogger]
+  FLS -.->|infrastrukturne greske| LOG[ILogger]
+  EV -.->|greske callback-a| LOG
 ```
 
 | Interfejs | Implementacija | Modul / vlasnik | Uloga |
@@ -161,7 +167,8 @@ flowchart LR
 | `IMfaPolicy` | MFA politika | IDN-06 / US-19 | Provera obaveznog MFA prema ulozi |
 | `ISessionCreator`, `ISessionStore`, `ISessionManager` | `StoreSessionCreator`, `SessionStore`, `SessionManager` | IDN-02, IDN-03 | Sesija, provera statusa naloga, opoziv |
 | `ITrustedAuditWriter` | Audit modul | AUD-01 | Trajni audit zapis `auth.login` |
-| `ILogger<FederatedLoginService>` | ASP.NET Core logging infrastruktura | Platform.Api | Strukturisano logovanje neuspešnog opoziva sesije |
+| `ILogger<FederatedLoginService>`, `ILogger<OidcLoginEvents>` | ASP.NET Core logging infrastruktura | Platform.Api | Strukturisano logovanje infrastrukturnih grešaka i neuspešnog opoziva sesije |
+| `OpenIdConnectEvents` | `OidcLoginEvents` | Platform.Api (IDN-08) | Obrada callback-a, audit odbijanja, izdavanje platformskog kolačića i preusmerenje |
 
 Ostali moduli identitet naloga treba da dobijaju kroz odgovarajuće ugovore, bez direktnog pristupa internim tabelama drugog modula.
 
@@ -210,7 +217,7 @@ flowchart LR
   P3 -->|iss, sub, email, email_verified| P4
   P4 --> P5
   P5 <-->|veza po issuer + sub| D3
-  P5 <-->|nalog po potvrđenom emailu| D2
+  P5 <-->|nalog po potvrđenom emailu, FOR SHARE u transakciji| D2
   P5 -->|accountId ili odbijanje| P4
 
   P4 -->|provera MFA stanja i politike| P8
@@ -235,7 +242,7 @@ flowchart LR
 2. **`IAccountRegistration`:** normalizacija i validacija, heš preko `IPasswordHasher` (BCrypt), upis u `identity.accounts` uz unique indeks `ux_accounts_email`.
 3. **`OpenIdConnectHandler`:** biblioteka obavlja validaciju OIDC tokena i protokolskih parametara.
 4. **`IFederatedLoginService`:** čita claim-ove iz validiranog tokena, proverava rezultat povezivanja, koordinira MFA, sesiju i audit. Očekivane infrastrukturne greške obrađuju se kontrolisano.
-5. **`IExternalIdentityLinker`:** `(issuer, sub)` mapira se na jedan nalog; prvo povezivanje samo preko potvrđenog emaila; nikad ne pravi nalog automatski.
+5. **`IExternalIdentityLinker`:** `(issuer, sub)` mapira se na jedan nalog; prvo povezivanje samo preko potvrđenog emaila i uz aktivan nalog. Transakcija sa `FOR SHARE` štiti proveru statusa i upis veze; nikad ne pravi nalog automatski.
 6. **`ISessionCreator`:** kreira sesiju kao kod prijave lozinkom, uz odgovarajući nivo autentikacije. Blokiran ili arhiviran nalog ne dobija sesiju.
 7. **`ITrustedAuditWriter`:** evidentira uspešne i neuspešne prijave. Ako audit uspešne prijave ne može biti trajno evidentiran, korisniku se ne izdaje token sesije i pokušava se opoziv novokreirane sesije.
 8. **MFA provera:** određuje da li sesija može biti `Active` ili mora ostati `MfaPending`. Nedostupno MFA stanje sprečava kreiranje sesije.
@@ -258,6 +265,7 @@ Identitet i uloga iz zaglavlja, tela i query stringa se ne koriste kao dokaz ide
 Demonstracija veza je u odeljku 4: posle uspešne OIDC prijave `/api/auth/me` vraća isti nalog kada je sesija na odgovarajućem nivou autentikacije, blokiran nalog se odbija, a dostupna audit infrastruktura evidentira `auth.login` događaje.
 
 ### Preostala ograničenja
+- **SSO odjava:** odjava opoziva lokalnu platformsku sesiju, ali ne završava nužno sesiju kod IdP-a. Sledeća OIDC prijava može koristiti postojeću SSO sesiju. Federativna odjava kod IdP-a nije implementirana.
 - **Postojeći nalozi iz starog skladišta:** redovi iz `identity.AspNetUsers` ne prenose se automatski u `identity.accounts`. Nalozi koji postoje samo u starom skladištu ne mogu da se prijave i potrebno ih je ponovo kreirati preko administratorske forme.
 - **Uloga novog naloga:** admin forma šalje samo email i lozinku, pa nov nalog uvek dobija ulogu `Student`. Izbor uloge pri kreiranju nije implementiran.
 - **IDN-04 (drugi tim):** `PasswordChangeService` i dalje menja lozinku preko ASP.NET Identity-ja u `identity.AspNetUsers`, dok prijava čita `identity.accounts`. Ispravka je u nadležnosti tima za IDN-04; `AccountDbContext` je zbog njih zadržan.
@@ -287,6 +295,9 @@ dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedN
 # Validacija OIDC konfiguracije
 dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~OidcFederationOptionsTests"
 
+# Obrada OIDC događaja i registrovana middleware podešavanja
+dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~OidcLoginEventsTests|FullyQualifiedName~OidcFederationRegistrationTests"
+
 # Kompletan Identity testni projekat
 dotnet test backend/Platform.Identity.Tests -c Release
 
@@ -300,7 +311,9 @@ npm test -- OidcLogin
 
 Testovi nad PostgreSQL-om koriste Testcontainers, pa mora da radi Docker Desktop.
 
-Lokalne rezultate testiranja i rezultate CI provera potrebno je evidentirati u odgovarajućem pull requestu, uključujući broj uspešnih, neuspešnih i preskočenih testova.
+Lokalna provera IDN-08 za PR #370 (1. decembar 2026, Release): **148/148 uspešnih, 0 neuspešnih, 0 preskočenih**, trajanje 32,7 s. Kompajliranje testnog projekta i njegovih zavisnosti je uspešno, uz jedno upozorenje `CS8602` u `LoginLoggingIntegrationTests.cs`. U logu je potvrđeno izvršavanje parametrizovanog SQL upita sa `FOR SHARE`.
+
+Ovaj rezultat ne predstavlja potvrdu kompletnog solution build-a, svih Identity regresionih testova, frontend testova ili novog CI izvršavanja. Njihove rezultate evidentirati u PR-u nakon izvršavanja.
 
 ### Mapiranje na kriterijume prihvatanja
 
@@ -343,6 +356,12 @@ Lokalne rezultate testiranja i rezultate CI provera potrebno je evidentirati u o
 | Obavezan MFA prema ulozi | `MfaPending` sesija | `Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession` |
 | Uključen MFA nezavisno od politike uloge | `MfaPending` sesija | `Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession` |
 | MFA nije potreban | `Active` sesija | `Login_LinkedIdentityWithRoleNotRequiringMfa_CreatesActiveSession` |
+| Konkurentno blokiranje ili arhiviranje pri prvom povezivanju | Provera statusa pod zaključavanjem; nema nove veze ako promena statusa prethodi povezivanju | `ExternalIdentityLinkerPostgresTests` |
+| Otkazivanje tokom čekanja na zaključavanje | Nema nove veze | `ExternalIdentityLinkerPostgresTests` |
+| Direktni i umotani DB izuzeci | Kontrolisan ishod bez izdavanja tokena | `FederatedLoginServiceTests`, `OidcLoginEventsTests` |
+| Preuzimanje odgovora u sva tri OIDC događaja | `HandleResponse()` sprečava podrazumevanu obradu odgovora | `OidcLoginEventsTests` |
+| Registrovana OIDC middleware podešavanja | Code flow, PKCE, query mode, pravila kolačića i registracija događaja | `OidcFederationRegistrationTests` |
+| Razmaci, kontrolni znakovi i backslash u konfiguraciji adresa | Odbijanje neispravne konfiguracije | `OidcFederationOptionsTests` |
 
 ### Bezbednosni zahtevi
 
@@ -359,6 +378,12 @@ Lokalne rezultate testiranja i rezultate CI provera potrebno je evidentirati u o
 - **Validacija URI šeme:** `Authority` i `PublicOrigin` moraju biti apsolutne HTTP ili HTTPS adrese.
 
 - **HTTPS:** u produkcijskom okruženju zahteva se HTTPS i uključena provera HTTPS metadata. Razvojna HTTP konfiguracija dozvoljena je samo pod odgovarajućim razvojnim podešavanjima.
+
+- **OIDC callback i kolačići:** `ResponseMode = Query` koristi GET callback. Correlation i nonce kolačići imaju `SameSite=Lax`; Secure politika je `Always` van Development okruženja, a `SameAsRequest` u Development-u. OIDC middleware proverava state, correlation i nonce. Callback ostaje dokumentovan izuzetak platformskog CSRF middleware-a; njegova izvršna logika nije menjana.
+
+- **Preuzimanje odgovora:** `OidcLoginEvents` poziva `HandleResponse()` u `TicketReceived`, `AccessDenied` i `RemoteFailure`. Platformski session kolačić izdaje se samo za uspešan rezultat sa sesijom; preusmerenja imaju `Cache-Control: no-store`.
+
+- **Validacija teksta adresa:** `Authority` i `PublicOrigin` ne smeju sadržati razmake, druge whitespace znakove, kontrolne znakove ni backslash.
 
 - **Validacija Authority adrese:** odbijaju se nevalidne adrese, nedozvoljene URI šeme, korisnički podaci, query parametri i fragmenti.
 
@@ -385,7 +410,8 @@ Federativna prijava koristi Result pattern za očekivane poslovne ishode. Očeki
 - `FederatedLoginResult` predstavlja ishod povezivanja.
 - `ExternalIdentityLinker` odgovoran je za povezivanje spoljnog i unutrašnjeg identiteta.
 - `FederatedLoginService` koordinira proces federativne prijave.
-- `OidcFederationExtensions` odgovoran je za integraciju OIDC middleware-a i HTTP tok prijave.
+- `OidcFederationExtensions` odgovoran je za registraciju i konfiguraciju OIDC middleware-a.
+- `OidcLoginEvents` odgovoran je za obradu OIDC događaja i HTTP odgovor.
 - `OidcFederationOptions` predstavlja i validira konfiguraciju OIDC integracije.
 - `IdentityAuditProducer` predstavlja adapter prema Audit modulu.
 
@@ -421,7 +447,9 @@ Postojeći persistence adapter koristi EF Core kontekst, a audit se izvršava pr
 
 - Očekivani poslovni ishodi predstavljaju se kroz `FederatedLoginResult`, `FederatedLoginOutcome` i `LoginResult`.
 - Nevalidan spoljni identitet odbija se kontrolisanim rezultatom.
-- Očekivane DB greške pri povezivanju identiteta, čitanju MFA stanja i kreiranju sesije dovode do rezultata `Unavailable`.
+- Očekivane DB greške pri povezivanju identiteta, čitanju MFA stanja i kreiranju sesije dovode do rezultata `Unavailable`. Filter prepoznaje `DbException`, `DbUpdateException` i `InvalidOperationException` sa neposrednim unutrašnjim DB izuzetkom tih tipova.
+- Isti oblik greške obrađuje se pri opozivu sesije i na granici OIDC callback-a. Greške auditovanja obrađuju se bez izdavanja tokena pri neuspešnom evidentiranju uspeha.
+- Nepovezane programerske greške i otkazivanje nisu neselektivno obuhvaćeni filterom; ne tvrdi se da callback nikada ne može vratiti HTTP 500.
 - Neuspešan opoziv sesije obrađuje se bez vraćanja tokena korisniku.
 - Ne uvode se novi izuzeci za očekivane poslovne ishode.
 - Postojeći `AccountNotActiveException` iz Sessions modula obrađuje se radi kompatibilnosti sa njegovim trenutnim ugovorom.
@@ -442,6 +470,10 @@ Drugi indeks garantuje da jedan unutrašnji nalog može imati samo jedan spoljni
 
 Prilikom konkurentnih zahteva baza ima konačnu odluku o jedinstvenosti.
 
+Pri prvom povezivanju `ExternalIdentityLinker` otvara transakciju i parametrizovanim SQL upitom zaključava red naloga pomoću `FOR SHARE`. Status se proverava dok je zaključavanje aktivno, a nova veza se potvrđuje commit-om. Ako promena statusa prva zaključa nalog, linker čeka i odbija neaktivan nalog. Ako linker prvi zaključa aktivan nalog, promena statusa čeka završetak transakcije. Postojeće veze se ne brišu pri blokiranju; Sessions modul ponovo proverava status pre izdavanja sesije.
+
+Kod prekida konekcije tokom commit-a konačan ishod upisa može biti neizvestan; token se ne izdaje pri obrađenoj infrastrukturnoj grešci.
+
 Obrada `UniqueViolation` grešaka ograničena je na navedene federation indekse.
 
 Neuspešno dodat entitet uklanja se pojedinačno iz EF Core ChangeTracker-a korišćenjem `EntityState.Detached`, umesto čišćenja svih praćenih entiteta.
@@ -455,7 +487,7 @@ Neuspešno dodat entitet uklanja se pojedinačno iz EF Core ChangeTracker-a kori
 - Sistem pokušava opoziv novokreirane sesije.
 - Ako opoziv vrati `false`, problem se evidentira kao greška.
 - Ako opoziv izazove očekivani DB izuzetak, problem se evidentira kao kritična greška.
-- Log sadrži correlation ID i, kada je relevantno, tip infrastrukturne greške, bez sadržaja izuzetka koji bi mogao otkriti osetljive podatke.
+- Novi aplikativni logovi sadrže correlation ID, naziv operacije i, kada je relevantno, tip infrastrukturne greške, bez prosleđivanja kompletnog izuzetka. Direktna automatizovana provera sadržaja tih logova još nije potvrđena.
 - Potpuna atomarnost sesije i audit zapisa ostaje predmet zajedničkog unapređenja odgovarajućih modula.
 
 #### Automatizovani testovi
@@ -476,7 +508,10 @@ Dodatni testovi obuhvataju:
 - nevalidan issuer i subject;
 - nekonzistentne rezultate povezivanja;
 - nebezbednu OIDC konfiguraciju;
-- nevalidne redirect putanje.
+- nevalidne redirect putanje;
+- konkurentnu promenu statusa i čekanje na zaključavanje;
+- umotane DB izuzetke;
+- stvarno registrovane OIDC opcije i preuzimanje HTTP odgovora.
 
 Integracioni testovi koji dele testnu bazu ne izvršavaju se paralelno sa drugim testovima kada bi to moglo dovesti do međusobnog resetovanja podataka.
 
@@ -590,6 +625,8 @@ Svaki scenario izvršiti u novom inkognito prozoru. Koristiti `localhost`, ne `1
 | 13 | Izvršavanje testa nedostupnosti linkera | `Unavailable`, bez kreiranja sesije |
 | 14 | Izvršavanje testa neuspešnog audita i opoziva | `Unavailable`, bez izdavanja tokena |
 | 15 | Izvršavanje konkurentnih integracionih testova | samo jedna dozvoljena veza u bazi |
+| 16 | Integracioni test konkurentnog blokiranja ili arhiviranja | nema nove veze ako promena statusa prethodi povezivanju |
+| 17 | Testovi registrovanih OIDC opcija i callback događaja | očekivana bezbednosna podešavanja i `HandleResponse()` |
 
 Provera baze posle scenarija 5 i 6 (jedan red za posmatrani spoljni identitet, menja se `last_login_at`):
 
@@ -649,5 +686,7 @@ Pre odbrane potrebno je potvrditi da se projekat može pokrenuti iz čistog klon
 | Kontrolisana obrada očekivanih DB grešaka tokom federativne prijave | Dodatna provera ponašanja zajedničke infrastrukture |
 | Kontrolisano odbijanje prijave pri neuspešnom auditu i logovanje neuspešnog opoziva sesije | Koordinacija atomarnog kreiranja sesije i audit zapisa |
 | Validacija HTTPS-a, URI šeme, Authority adrese, PublicOrigin adrese i redirect putanja | Završna integraciona i produkcijska konfiguraciona provera |
-| Automatizovani unit i PostgreSQL integracioni testovi za IDN-08, uključujući negativne scenarije | Završna regresiona provera kompletnog sistema |
+| Automatizovani unit i PostgreSQL integracioni testovi za IDN-08, uključujući negativne scenarije; lokalno 148/148 | Završna regresiona provera kompletnog sistema i CI |
+| Transakcija sa `FOR SHARE` pri prvom povezivanju, obrada umotanih DB izuzetaka, testovi OIDC registracije i `HandleResponse()` | Direktna provera sadržaja novih logova |
+| GET callback (`query`), dokumentovana pravila correlation i nonce kolačića | Federativna odjava kod IdP-a |
 | Dokumentovan postupak pokretanja i demonstracije | Potvrda pokretanja iz čistog klona prema pravilima odbrane |

@@ -12,11 +12,11 @@ using Platform.Identity.Services.Sessions;
 namespace Platform.Api.Modules.Identity.Federation;
 
 /// <summary>
-/// IDN-08: what happens after the OIDC handler has validated (or refused) the provider's answer.
-/// One class with constructor dependencies instead of static handlers that look services up (SRP, DIP), so every
-/// path can be unit tested. Resolved per request through <c>OpenIdConnectOptions.EventsType</c>.
-/// Every path ends with a fixed redirect from configuration and <c>Cache-Control: no-store</c>; the client never
-/// learns why a login was refused (the reason is only in the Audit record).
+/// IDN-08: handles the provider's validated or refused OIDC response.
+/// Constructor dependencies allow independent testing of each event.
+/// Resolved per request through OpenIdConnectOptions.EventsType.
+/// Expected login failures produce a configured redirect without
+/// exposing technical details or sensitive data to the client.
 /// </summary>
 public sealed class OidcLoginEvents(
     IOptions<OidcFederationOptions> options,
@@ -26,77 +26,213 @@ public sealed class OidcLoginEvents(
 {
     private readonly OidcFederationOptions _settings = options.Value;
 
-    /// <summary>Fixed callback address from configuration; the same value is used later for the code exchange.</summary>
-    public override Task RedirectToIdentityProvider(RedirectContext context)
+    /// <summary>
+    /// Uses the fixed callback address from configuration.
+    /// The same address is used later for the code exchange.
+    /// </summary>
+    public override Task RedirectToIdentityProvider(
+        RedirectContext context)
     {
-        context.ProtocolMessage.RedirectUri = _settings.Url(OidcFederationExtensions.CallbackPath);
+        context.ProtocolMessage.RedirectUri =
+            _settings.Url(OidcFederationExtensions.CallbackPath);
+
         return Task.CompletedTask;
     }
 
-    public override async Task TicketReceived(TicketReceivedContext context)
+    public override async Task TicketReceived(
+        TicketReceivedContext context)
     {
-        // The login is always completed here, so the external cookie scheme never signs anybody in.
+        // The login is completed here.
+        // The external cookie scheme must never sign anybody in.
         context.HandleResponse();
+
         var http = context.HttpContext;
 
         if (context.Principal is null)
         {
-            await FailAsync(http, "oidc_invalid_identity");
+            await FailAsync(
+                http,
+                "oidc_invalid_identity");
+
             return;
         }
 
         LoginResult result;
+
         try
         {
-            result = await login.ExecuteAsync(context.Principal, http.TraceIdentifier, http.RequestAborted);
+            result = await login.ExecuteAsync(
+                context.Principal,
+                http.TraceIdentifier,
+                http.RequestAborted);
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex) when (IsDatabaseFailure(ex))
         {
-            // Last line of defence: the services below answer Unavailable themselves, but a database failure
-            // must never turn into an unhandled exception in the middle of the callback.
-            logger.LogError(ex, "OIDC login could not be completed: the database failed.");
-            Redirect(http, _settings.FailureRedirect);
+            // Defence in depth: expected database failures should
+            // not escape from the OIDC callback.
+            LogDatabaseFailure(
+                http,
+                "federated_login",
+                ex);
+
+            await FailAsync(
+                http,
+                "oidc_callback_unavailable");
+
             return;
         }
 
-        if (result.Outcome == LoginOutcome.Success && result.Session is { } session)
+        if (result.Outcome == LoginOutcome.Success &&
+            result.Session is { } session)
         {
-            // Same cookie as password login (IDN-02); the token never appears in a URL or body.
-            http.Response.Cookies.Append(SessionCookie.Name, session.Token, SessionCookie.Options(session.ExpiresAt));
-            Redirect(http, _settings.SuccessRedirect);
+            // Same cookie as password login (IDN-02).
+            // The session token never appears in a URL or body.
+            http.Response.Cookies.Append(
+                SessionCookie.Name,
+                session.Token,
+                SessionCookie.Options(session.ExpiresAt));
+
+            Redirect(
+                http,
+                _settings.SuccessRedirect);
+
             return;
         }
 
-        Redirect(http, _settings.FailureRedirect);
+        if (result.Outcome == LoginOutcome.Success)
+        {
+            // An inconsistent success result must not issue a cookie.
+            logger.LogError(
+                "OIDC login returned success without a session. Correlation: {CorrelationId}",
+                http.TraceIdentifier);
+
+            await FailAsync(
+                http,
+                "oidc_invalid_session_result");
+
+            return;
+        }
+
+        Redirect(
+            http,
+            _settings.FailureRedirect);
     }
 
-    public override async Task AccessDenied(AccessDeniedContext context)
+    public override async Task AccessDenied(
+        AccessDeniedContext context)
     {
-        // The user pressed "cancel" at the provider.
+        // The user denied authorization at the provider.
         context.HandleResponse();
-        logger.LogWarning("OIDC authorization was denied by the identity provider");
-        await FailAsync(context.HttpContext, "oidc_access_denied");
+
+        var http = context.HttpContext;
+
+        logger.LogWarning(
+            "OIDC authorization was denied by the identity provider. Correlation: {CorrelationId}",
+            http.TraceIdentifier);
+
+        await FailAsync(
+            http,
+            "oidc_access_denied");
     }
 
-    public override async Task RemoteFailure(RemoteFailureContext context)
+    public override async Task RemoteFailure(
+        RemoteFailureContext context)
     {
-        // Bad state, nonce, signature, an expired code... Only the exception type is logged, never tokens.
+        // Invalid state, nonce, signature or authorization code.
+        // Only the exception type is logged, never its contents.
         context.HandleResponse();
-        logger.LogWarning("OIDC login failed: {FailureType}", context.Failure?.GetType().Name);
-        await FailAsync(context.HttpContext, "oidc_remote_failure");
+
+        var http = context.HttpContext;
+
+        logger.LogWarning(
+            "OIDC login failed. Failure type: {FailureType}; correlation: {CorrelationId}",
+            context.Failure?.GetType().Name,
+            http.TraceIdentifier);
+
+        await FailAsync(
+            http,
+            "oidc_remote_failure");
     }
 
-    // IdentityAuditProducer never throws for a writer failure (it answers Unavailable), so the redirect always runs.
-    private async Task FailAsync(HttpContext http, string reasonCode)
+    /// <summary>
+    /// Attempts to audit the refused login and returns
+    /// the configured generic failure redirect.
+    /// Expected database failures during auditing are handled
+    /// without exposing sensitive information.
+    /// </summary>
+    private async Task FailAsync(
+        HttpContext http,
+        string reasonCode)
     {
-        await audit.LoginFailedAsync(reasonCode, http.TraceIdentifier, null, cancellationToken: CancellationToken.None);
-        Redirect(http, _settings.FailureRedirect);
+        try
+        {
+            var auditResult = await audit.LoginFailedAsync(
+                reasonCode,
+                http.TraceIdentifier,
+                null,
+                cancellationToken: CancellationToken.None);
+
+            if (!auditResult.IsRecorded)
+            {
+                logger.LogWarning(
+                    "OIDC login failure could not be audited. Reason: {ReasonCode}; correlation: {CorrelationId}",
+                    reasonCode,
+                    http.TraceIdentifier);
+            }
+        }
+        catch (Exception ex) when (IsDatabaseFailure(ex))
+        {
+            LogDatabaseFailure(
+                http,
+                "failure_audit",
+                ex);
+        }
+
+        Redirect(
+            http,
+            _settings.FailureRedirect);
     }
 
-    // Absolute address on the frontend origin from configuration; the path is a validated local path (no open redirect).
-    private void Redirect(HttpContext http, string path)
+    /// <summary>
+    /// Recognizes database failures, including database exceptions
+    /// wrapped by EF Core in InvalidOperationException.
+    /// Unrelated programming errors and cancellation are not suppressed.
+    /// </summary>
+    private static bool IsDatabaseFailure(Exception exception) =>
+        exception is DbException
+            or DbUpdateException
+            or InvalidOperationException
+            {
+                InnerException: DbException or DbUpdateException
+            };
+
+    /// <summary>
+    /// Logs infrastructure failures without exception messages,
+    /// credentials, external identity claims or session tokens.
+    /// </summary>
+    private void LogDatabaseFailure(
+        HttpContext http,
+        string operation,
+        Exception exception)
+    {
+        logger.LogError(
+            "OIDC database operation failed. Operation: {Operation}; failure type: {FailureType}; correlation: {CorrelationId}",
+            operation,
+            exception.GetType().Name,
+            http.TraceIdentifier);
+    }
+
+    /// <summary>
+    /// Redirects to the configured frontend origin using
+    /// a validated local path.
+    /// </summary>
+    private void Redirect(
+        HttpContext http,
+        string path)
     {
         http.Response.Headers.CacheControl = "no-store";
-        http.Response.Redirect(_settings.Url(path));
+
+        http.Response.Redirect(
+            _settings.Url(path));
     }
 }

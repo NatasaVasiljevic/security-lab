@@ -3,6 +3,7 @@ namespace Platform.Api.Modules.Identity.Federation;
 /// <summary>
 /// IDN-08 settings, section "Oidc".
 /// Disabled by default, so other teams need no identity provider.
+/// Invalid or insecure configuration is rejected during startup.
 /// </summary>
 public sealed class OidcFederationOptions
 {
@@ -28,10 +29,13 @@ public sealed class OidcFederationOptions
 
     /// <summary>
     /// Rejects invalid or insecure startup configuration.
+    /// HTTP is permitted only under the appropriate
+    /// Development settings.
     /// </summary>
     internal void Validate(bool isDevelopment)
     {
-        if (!Uri.TryCreate(
+        if (!HasValidAddressText(Authority) ||
+            !Uri.TryCreate(
                 Authority,
                 UriKind.Absolute,
                 out var authority) ||
@@ -58,7 +62,8 @@ public sealed class OidcFederationOptions
                 "Oidc:RequireHttpsMetadata can be false only in Development.");
         }
 
-        if (!Uri.TryCreate(
+        if (!HasValidAddressText(PublicOrigin) ||
+            !Uri.TryCreate(
                 PublicOrigin,
                 UriKind.Absolute,
                 out var origin) ||
@@ -94,10 +99,26 @@ public sealed class OidcFederationOptions
         }
     }
 
+    /// <summary>
+    /// Rejects empty addresses, whitespace, control characters
+    /// and backslashes before URI parsing.
+    /// The original configuration must not rely on implicit
+    /// normalization by the URI parser.
+    /// </summary>
+    private static bool HasValidAddressText(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        !value.Any(char.IsWhiteSpace) &&
+        !value.Any(char.IsControl) &&
+        !value.Contains('\\');
+
     private static bool IsHttpAddress(Uri uri) =>
         uri.Scheme == Uri.UriSchemeHttp ||
         uri.Scheme == Uri.UriSchemeHttps;
 
+    /// <summary>
+    /// Accepts only local redirect paths without control
+    /// characters or backslashes.
+    /// </summary>
     private static bool IsLocalPath(string? path) =>
         !string.IsNullOrEmpty(path) &&
         path[0] == '/' &&

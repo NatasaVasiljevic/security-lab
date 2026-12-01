@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
@@ -8,7 +10,7 @@ using Platform.Identity.Models.Federation;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Federation;
 
-namespace Platform.Identity.Tests.Integration;
+namespace Platform.Identity.Tests.Integration.Persistence.Federation;
 
 /// <summary>
 /// IDN-08 acceptance criterion against a real PostgreSQL:
@@ -18,7 +20,7 @@ namespace Platform.Identity.Tests.Integration;
 [TestFixture]
 [NonParallelizable]
 [Category("IDN-08")]
-public class ExternalIdentityLinkerPostgresTests
+public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
 {
     private const string Issuer =
         "https://idp.example.test/realms/security-lab";
@@ -45,27 +47,21 @@ public class ExternalIdentityLinkerPostgresTests
     [SetUp]
     public async Task SetUp()
     {
-        await TestDatabaseFixture.ResetDatabaseAsync();
-
         _now = new DateTimeOffset(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
         _clock = new Mock<TimeProvider>();
         _clock.Setup(clock => clock.GetUtcNow()).Returns(() => _now);
 
-        await using var db = NewContext();
-
-        db.Accounts.Add(new UserAccount(
+        await InsertAsync(new UserAccount(
             StudentId,
             StudentEmail,
             AccountStatus.Active,
             AccountRole.Student));
 
-        db.Accounts.Add(new UserAccount(
+        await InsertAsync(new UserAccount(
             TeacherId,
             TeacherEmail,
             AccountStatus.Active,
             AccountRole.Teacher));
-
-        await db.SaveChangesAsync();
     }
 
     // ---------- Acceptance criterion ----------
@@ -651,6 +647,206 @@ public class ExternalIdentityLinkerPostgresTests
     {
         // Act & Assert
         Assert.That(ExternalLogin.TryCreate(Guid.Empty, Issuer, Subject, _now), Is.Null);
+    }
+
+    // ---------- Concurrent account status changes (IDN-03 / IDN-08) ----------
+
+    [TestCase(AccountStatus.Blocked)]
+    [TestCase(AccountStatus.Archived)]
+    public async Task ResolveAsync_StatusChangeLocksAccountFirst_ReturnsAccountInactive_AndStoresNoLink(
+        AccountStatus status)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await using var administrator = NewContext();
+        await administrator.Database.OpenConnectionAsync(ct);
+        await using var transaction = await administrator.Database.BeginTransactionAsync(ct);
+        await UpdateStatusAsync(administrator, status, ct);
+
+        await using var linkerDb = NewContext();
+        await linkerDb.Database.OpenConnectionAsync(ct);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var administratorPid = BackendPid(administrator);
+        var linkerPid = BackendPid(linkerDb);
+
+        // Act
+        var linking = linker.ResolveAsync(Verified(), ct);
+        FederatedLoginResult result;
+        try
+        {
+            await WaitForBlockingAsync(linkerPid, administratorPid, ct);
+            await transaction.CommitAsync(ct);
+            result = await linking;
+        }
+        finally
+        {
+            await CancelAndDrainAsync(timeout, linking);
+        }
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.AccountInactive));
+            Assert.That(result.AccountId, Is.Null);
+        });
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_LinkerLocksActiveAccountFirst_StatusChangeWaitsUntilLinkIsCommitted()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var beforeInsert = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueInsert = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor.Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(),
+                It.IsAny<InterceptionResult<int>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken token) =>
+                PauseBeforeInsertAsync(data, result, token));
+
+        async ValueTask<InterceptionResult<int>> PauseBeforeInsertAsync(
+            DbContextEventData data, InterceptionResult<int> result, CancellationToken token)
+        {
+            if (data.Context?.ChangeTracker.Entries<ExternalLogin>()
+                    .Any(entry => entry.State == EntityState.Added) == true)
+            {
+                beforeInsert.TrySetResult();
+                await continueInsert.Task.WaitAsync(token);
+            }
+            return result;
+        }
+
+        using var host = HostWithIdentityInterceptor(interceptor.Object);
+        await using var scope = host.Services.CreateAsyncScope();
+        var linkerDb = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await linkerDb.Database.OpenConnectionAsync(ct);
+        await using var administrator = NewContext();
+        await administrator.Database.OpenConnectionAsync(ct);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var linkerPid = BackendPid(linkerDb);
+        var administratorPid = BackendPid(administrator);
+
+        // Act
+        var linking = linker.ResolveAsync(Verified(), ct);
+        Task<int>? statusChange = null;
+        FederatedLoginResult result;
+        int updated;
+        try
+        {
+            await beforeInsert.Task.WaitAsync(ct);
+            statusChange = UpdateStatusAsync(administrator, AccountStatus.Blocked, ct);
+            await WaitForBlockingAsync(administratorPid, linkerPid, ct);
+            continueInsert.TrySetResult();
+            result = await linking;
+            updated = await statusChange;
+        }
+        finally
+        {
+            continueInsert.TrySetResult();
+            await CancelAndDrainAsync(timeout, linking, statusChange);
+        }
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+            Assert.That(result.AccountId, Is.EqualTo(StudentId));
+            Assert.That(updated, Is.EqualTo(1));
+        });
+        var links = await LinksAsync();
+        Assert.That(links, Has.Count.EqualTo(1));
+        Assert.That(links.Single().AccountId, Is.EqualTo(StudentId));
+        await using var verification = NewContext();
+        var status = await verification.Accounts.AsNoTracking()
+            .Where(account => account.Id == StudentId)
+            .Select(account => account.Status)
+            .SingleAsync(ct);
+        Assert.That(status, Is.EqualTo(AccountStatus.Blocked));
+    }
+
+    [Test]
+    public async Task ResolveAsync_CancelledWhileWaitingForAccountLock_CreatesNoLink()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var ct = timeout.Token;
+        await using var administrator = NewContext();
+        await administrator.Database.OpenConnectionAsync(ct);
+        await using var transaction = await administrator.Database.BeginTransactionAsync(ct);
+        await UpdateStatusAsync(administrator, AccountStatus.Blocked, ct);
+        await using var linkerDb = NewContext();
+        await linkerDb.Database.OpenConnectionAsync(ct);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var administratorPid = BackendPid(administrator);
+        var linkerPid = BackendPid(linkerDb);
+
+        // Act
+        var linking = linker.ResolveAsync(Verified(), request.Token);
+        try
+        {
+            await WaitForBlockingAsync(linkerPid, administratorPid, ct);
+            await request.CancelAsync();
+
+            // Assert
+            Assert.That(async () => await linking,
+                Throws.InstanceOf<OperationCanceledException>());
+            await transaction.RollbackAsync(ct);
+        }
+        finally
+        {
+            await CancelAndDrainAsync(request, linking);
+        }
+
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    private static Task<int> UpdateStatusAsync(
+        PlatformIdentityDbContext db, AccountStatus status, CancellationToken ct) =>
+        db.Accounts.Where(account => account.Id == StudentId)
+            .ExecuteUpdateAsync(update => update.SetProperty(account => account.Status, status), ct);
+
+    private static int BackendPid(PlatformIdentityDbContext db) =>
+        ((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID;
+
+    // Inspect PostgreSQL's actual lock graph instead of assuming that a delay proves blocking.
+    private static async Task WaitForBlockingAsync(int waitingPid, int blockingPid, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(
+            "SELECT @blocker = ANY(pg_blocking_pids(@waiter))", connection);
+        command.Parameters.AddWithValue("blocker", blockingPid);
+        command.Parameters.AddWithValue("waiter", waitingPid);
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await command.ExecuteScalarAsync(ct) is true)
+                return;
+            await Task.Delay(TimeSpan.FromMilliseconds(25), ct);
+        }
+    }
+
+    // Ensure a failed assertion or timeout does not leave a request running against a disposed context.
+    private static async Task CancelAndDrainAsync(CancellationTokenSource cancellation, params Task?[] tasks)
+    {
+        var pending = tasks.OfType<Task>().Where(task => !task.IsCompleted).ToArray();
+        if (pending.Length == 0)
+            return;
+        await cancellation.CancelAsync();
+        try
+        {
+            await Task.WhenAll(pending);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // Cleanup of a cancelled test operation only.
+        }
     }
 
     // ---------- Helpers ----------

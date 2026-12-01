@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Npgsql;
 using Platform.Api.Enums.Identity;
 using Platform.Api.Models.Identity;
 using Platform.Api.Services.Identity;
@@ -25,7 +26,7 @@ namespace Platform.Identity.Tests.Services;
 /// </summary>
 [TestFixture]
 [Category("IDN-08")]
-public class FederatedLoginServiceTests
+public sealed class FederatedLoginServiceTests
 {
     private const string Issuer =
         "http://localhost:8081/realms/security-lab";
@@ -374,7 +375,7 @@ public class FederatedLoginServiceTests
         "oidc_no_account")]
 
     [TestCase(
-                FederatedLoginOutcome.AccountAlreadyLinked,
+        FederatedLoginOutcome.AccountAlreadyLinked,
         "oidc_account_already_linked")]
 
     [TestCase(
@@ -431,8 +432,9 @@ public class FederatedLoginServiceTests
 
     // ---------- Fail closed ----------
 
-    [Test]
-    public async Task Login_LinkerDatabaseUnavailable_ReturnsUnavailable_AndCreatesNoSession()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_LinkerDatabaseUnavailable_ReturnsUnavailable_AndCreatesNoSession(bool wrapped)
     {
         // Arrange
         _linker
@@ -440,7 +442,7 @@ public class FederatedLoginServiceTests
                 It.IsAny<ExternalIdentity>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(
-                new DbUpdateException("Database unavailable"));
+                DatabaseFailure(wrapped));
 
         // Act
         var result = await _login.ExecuteAsync(
@@ -532,8 +534,9 @@ public class FederatedLoginServiceTests
             expectedActor: AccountId);
     }
 
-    [Test]
-    public async Task Login_SessionCreationDatabaseUnavailable_ReturnsUnavailable_AndExposesNoSession()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_SessionCreationDatabaseUnavailable_ReturnsUnavailable_AndExposesNoSession(bool wrapped)
     {
         // Arrange
         _sessions
@@ -542,7 +545,7 @@ public class FederatedLoginServiceTests
                 It.IsAny<AuthLevel>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(
-                new DbUpdateException("Database unavailable"));
+                DatabaseFailure(wrapped));
 
         // Act
         var result = await _login.ExecuteAsync(
@@ -565,9 +568,10 @@ public class FederatedLoginServiceTests
             expectedActor: AccountId);
     }
 
-    [Test]
+    [TestCase(false)]
+    [TestCase(true)]
     [Category("US-19")]
-    public async Task Login_MfaStateUnreadable_ReturnsUnavailable_AndCreatesNoSession()
+    public async Task Login_MfaStateUnreadable_ReturnsUnavailable_AndCreatesNoSession(bool wrapped)
     {
         // Arrange
         GivenLink(
@@ -580,7 +584,7 @@ public class FederatedLoginServiceTests
                 AccountId,
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(
-                new DbUpdateException("Database unavailable"));
+                DatabaseFailure(wrapped));
 
         // Act
         var result = await _login.ExecuteAsync(
@@ -683,8 +687,9 @@ public class FederatedLoginServiceTests
             Times.Once());
     }
 
-    [Test]
-    public async Task Login_RevocationDatabaseUnavailable_ReturnsUnavailable_AndExposesNoSession()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_RevocationDatabaseUnavailable_ReturnsUnavailable_AndExposesNoSession(bool wrapped)
     {
         // Arrange
         var session = new IssuedSession(
@@ -702,7 +707,7 @@ public class FederatedLoginServiceTests
                 session.Handle,
                 CancellationToken.None))
             .ThrowsAsync(
-                new DbUpdateException("Database unavailable"));
+                DatabaseFailure(wrapped));
 
         // Act
         var result = await _login.ExecuteAsync(
@@ -727,6 +732,123 @@ public class FederatedLoginServiceTests
                 CancellationToken.None),
             Times.Once());
     }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_LinkedIdentityWithoutAccountId_ReturnsUnavailable_AndCreatesNoSession(bool emptyId)
+    {
+        // Arrange
+        GivenLink(new FederatedLoginResult(
+            FederatedLoginOutcome.Linked,
+            emptyId ? Guid.Empty : (Guid?)null,
+            AccountRole.Student));
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-oidc-invalid-link");
+
+        // Assert
+        AssertUnavailable(result);
+        VerifyNoSessionCreation();
+        _mfaCredentials.Verify(store => store.GetAsync(
+            It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+        AssertFailureAudit("oidc_invalid_link_result", expectedActor: null);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_SuccessAuditWriterThrows_ReturnsUnavailable_AndAttemptsRevocation(bool wrapped)
+    {
+        // Arrange
+        var session = new IssuedSession(Token, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(8));
+        GivenSession(session);
+        _audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DatabaseFailure(wrapped));
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-audit-down");
+
+        // Assert
+        AssertUnavailable(result);
+        _audit.Verify(writer => writer.WriteAsync(
+            It.Is<AuditEventDraft>(draft => draft.EventType == AuditEventTypes.AuthLogin &&
+                draft.Outcome == AuditOutcome.Success),
+            It.IsAny<AuditContext>(), CancellationToken.None), Times.Once());
+        _sessionManager.Verify(manager => manager.RevokeSession(
+            AccountId, session.Handle, CancellationToken.None), Times.Once());
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Login_FailureAuditWriterThrows_StillRefuses_AndCreatesNoSession(bool wrapped)
+    {
+        // Arrange
+        GivenLink(FederatedLoginResult.Refused(FederatedLoginOutcome.NoMatchingAccount));
+        _audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DatabaseFailure(wrapped));
+
+        // Act
+        var result = await _login.ExecuteAsync(Principal(), "corr-refusal-audit-down");
+
+        // Assert
+        // IdentityAuditProducer converts writer exceptions to an Unavailable audit result.
+        // FederatedLoginService preserves the original refusal for this returned result.
+        AssertGenericRefusal(result);
+        _audit.Verify(writer => writer.WriteAsync(
+            It.Is<AuditEventDraft>(draft => draft.EventType == AuditEventTypes.AuthLogin &&
+                draft.Outcome == AuditOutcome.Failure),
+            It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [Test]
+    public void Login_UnrelatedInvalidOperationException_IsNotSuppressed()
+    {
+        // Arrange
+        _linker.Setup(linker => linker.ResolveAsync(
+                It.IsAny<ExternalIdentity>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Unexpected programming error"));
+
+        // Act & Assert
+        Assert.That(async () => await _login.ExecuteAsync(Principal(), "corr-unexpected"),
+            Throws.TypeOf<InvalidOperationException>());
+        VerifyNoSessionCreation();
+        Assert.That(_events, Is.Empty);
+    }
+
+    [Test]
+    public async Task Login_NullPrincipal_RefusesWithoutCallingLinker()
+    {
+        // Arrange
+        ClaimsPrincipal principal = null!;
+
+        // Act
+        var result = await _login.ExecuteAsync(principal, "corr-null-principal");
+
+        // Assert
+        AssertGenericRefusal(result);
+        _linker.Verify(linker => linker.ResolveAsync(
+            It.IsAny<ExternalIdentity>(), It.IsAny<CancellationToken>()), Times.Never());
+        AssertFailureAudit("oidc_invalid_identity", expectedActor: null);
+    }
+
+    private static Exception DatabaseFailure(bool wrapped) => wrapped
+        ? new InvalidOperationException("Database operation failed", new NpgsqlException("Connection interrupted"))
+        : new DbUpdateException("Database unavailable");
+
+    private static void AssertUnavailable(LoginResult result)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Unavailable));
+            Assert.That(result.UserId, Is.Null);
+            Assert.That(result.Session, Is.Null);
+        });
+    }
+
+    private void VerifyNoSessionCreation() =>
+        _sessions.Verify(store => store.CreateAsync(
+            It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()), Times.Never());
 
     // ---------- Helpers ----------
 
@@ -821,41 +943,6 @@ public class FederatedLoginServiceTests
                 It.IsAny<CancellationToken>()),
             Times.Never());
     }
-    [Test]
-public async Task Login_LinkedIdentityWithoutAccountId_ReturnsUnavailable_AndCreatesNoSession()
-{
-    // Arrange
-    GivenLink(new FederatedLoginResult(
-        FederatedLoginOutcome.Linked,
-        null,
-        AccountRole.Student));
-
-    // Act
-    var result = await _login.ExecuteAsync(
-        Principal(),
-        "corr-oidc-invalid-link");
-
-    // Assert
-    Assert.Multiple(() =>
-    {
-        Assert.That(result.Outcome,
-            Is.EqualTo(LoginOutcome.Unavailable));
-
-        Assert.That(result.UserId, Is.Null);
-        Assert.That(result.Session, Is.Null);
-    });
-
-    _sessions.Verify(
-        store => store.CreateAsync(
-            It.IsAny<Guid>(),
-            It.IsAny<AuthLevel>(),
-            It.IsAny<CancellationToken>()),
-        Times.Never());
-
-    AssertFailureAudit(
-        "oidc_invalid_link_result",
-        expectedActor: null);
-}
     private void AssertFailureAudit(
         string reasonCode,
         Guid? expectedActor)

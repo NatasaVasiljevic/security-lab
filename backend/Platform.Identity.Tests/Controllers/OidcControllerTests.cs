@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Platform.Api.Controllers.Identity;
 using Platform.Api.Modules.Identity.Federation;
 
-namespace Platform.Identity.Tests.Services.Federation;
+namespace Platform.Identity.Tests.Controllers;
 
 /// <summary>IDN-08: GET /api/auth/oidc/start. Disabled OIDC is invisible; enabled OIDC challenges with a fixed target.</summary>
 [TestFixture]

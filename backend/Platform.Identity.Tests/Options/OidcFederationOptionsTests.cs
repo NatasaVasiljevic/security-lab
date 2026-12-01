@@ -1,10 +1,14 @@
 using Platform.Api.Modules.Identity.Federation;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Options;
 
+/// <summary>
+/// IDN-08: verifies startup configuration validation,
+/// secure OIDC addresses and local redirect paths.
+/// </summary>
 [TestFixture]
 [Category("IDN-08")]
-public class OidcFederationOptionsTests
+public sealed class OidcFederationOptionsTests
 {
     [Test]
     public void Validate_ValidProductionConfiguration_AcceptsSettings()
@@ -23,7 +27,9 @@ public class OidcFederationOptionsTests
         // Arrange
         var options = ValidOptions();
 
-        options.Authority = "http://localhost:8081/realms/security-lab";
+        options.Authority =
+            "http://localhost:8081/realms/security-lab";
+
         options.PublicOrigin = "http://localhost:5173";
         options.RequireHttpsMetadata = false;
 
@@ -32,6 +38,8 @@ public class OidcFederationOptionsTests
             () => options.Validate(isDevelopment: true));
     }
 
+    // ---------- Authority validation ----------
+
     [TestCase(null)]
     [TestCase("")]
     [TestCase("invalid-url")]
@@ -39,6 +47,11 @@ public class OidcFederationOptionsTests
     [TestCase("https://idp.example.test#fragment")]
     [TestCase("https://idp.example.test?query=value")]
     [TestCase("https://user:password@idp.example.test")]
+    [TestCase(" https://idp.example.test")]
+    [TestCase("https://idp.example.test ")]
+    [TestCase("https://idp.example.test\t")]
+    [TestCase("https://idp.example.test\r\n")]
+    [TestCase("https://idp.example.test\\")]
     public void Validate_InvalidAuthority_RejectsConfiguration(
         string? authority)
     {
@@ -56,6 +69,7 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.Authority = "http://idp.example.test";
 
         // Act & Assert
@@ -68,12 +82,15 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.RequireHttpsMetadata = false;
 
         // Act & Assert
         Assert.Throws<InvalidOperationException>(
             () => options.Validate(isDevelopment: false));
     }
+
+    // ---------- Public origin validation ----------
 
     [TestCase(null)]
     [TestCase("")]
@@ -83,11 +100,17 @@ public class OidcFederationOptionsTests
     [TestCase("https://lab.example.test?query=value")]
     [TestCase("https://lab.example.test#fragment")]
     [TestCase("https://user:password@lab.example.test")]
+    [TestCase(" https://lab.example.test")]
+    [TestCase("https://lab.example.test ")]
+    [TestCase("https://lab.example.test\t")]
+    [TestCase("https://lab.example.test\r\n")]
+    [TestCase("https://lab.example.test\\")]
     public void Validate_InvalidPublicOrigin_RejectsConfiguration(
         string? origin)
     {
         // Arrange
         var options = ValidOptions();
+
         options.PublicOrigin = origin;
 
         // Act & Assert
@@ -100,12 +123,15 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.PublicOrigin = "http://lab.example.test";
 
         // Act & Assert
         Assert.Throws<InvalidOperationException>(
             () => options.Validate(isDevelopment: false));
     }
+
+    // ---------- Client ID validation ----------
 
     [TestCase(null)]
     [TestCase("")]
@@ -115,12 +141,15 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.ClientId = clientId;
 
         // Act & Assert
         Assert.Throws<InvalidOperationException>(
             () => options.Validate(isDevelopment: false));
     }
+
+    // ---------- Redirect validation ----------
 
     [TestCase("")]
     [TestCase("login")]
@@ -134,6 +163,7 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.SuccessRedirect = redirect;
 
         // Act & Assert
@@ -153,6 +183,7 @@ public class OidcFederationOptionsTests
     {
         // Arrange
         var options = ValidOptions();
+
         options.FailureRedirect = redirect;
 
         // Act & Assert
@@ -178,11 +209,14 @@ public class OidcFederationOptionsTests
             () => options.Validate(isDevelopment: false));
     }
 
+    // ---------- URL construction ----------
+
     [Test]
     public void Url_ValidOriginAndPath_ReturnsAbsoluteUrl()
     {
         // Arrange
         var options = ValidOptions();
+
         options.PublicOrigin = "https://lab.example.test/";
 
         // Act
@@ -195,11 +229,14 @@ public class OidcFederationOptionsTests
                 "https://lab.example.test/api/auth/oidc/callback"));
     }
 
+    // ---------- Helpers ----------
+
     private static OidcFederationOptions ValidOptions() =>
         new()
         {
             Enabled = true,
-            Authority = "https://idp.example.test/realms/security-lab",
+            Authority =
+                "https://idp.example.test/realms/security-lab",
             ClientId = "security-lab",
             RequireHttpsMetadata = true,
             PublicOrigin = "https://lab.example.test",

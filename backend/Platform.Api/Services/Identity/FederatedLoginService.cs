@@ -19,7 +19,8 @@ namespace Platform.Api.Services.Identity;
 
 /// <summary>
 /// IDN-08: validated OIDC principal -> one internal account -> platform session.
-/// Every refusal gives the client the same answer; only the audit reason code tells them apart.
+/// Expected refusals and infrastructure failures are represented by login outcomes.
+/// Technical failure details are not exposed to the client.
 /// </summary>
 internal sealed class FederatedLoginService(
     IExternalIdentityLinker linker,
@@ -38,11 +39,13 @@ internal sealed class FederatedLoginService(
         var identity = ReadIdentity(principal);
 
         if (identity is null)
+        {
             return await FailAsync(
                 "oidc_invalid_identity",
                 correlationId,
                 null,
                 ct);
+        }
 
         FederatedLoginResult link;
 
@@ -50,15 +53,20 @@ internal sealed class FederatedLoginService(
         {
             link = await linker.ResolveAsync(identity, ct);
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex) when (IsDatabaseFailure(ex))
         {
+            LogDatabaseFailure(
+                "identity_linking",
+                ex,
+                correlationId);
+
             return await FailAsync(
                 "oidc_link_unavailable",
                 correlationId,
                 null,
                 ct,
                 outcome: LoginOutcome.Unavailable);
-                }
+        }
 
         if (!link.IsSuccess)
         {
@@ -72,6 +80,10 @@ internal sealed class FederatedLoginService(
         if (link.AccountId is not Guid accountId ||
             accountId == Guid.Empty)
         {
+            logger.LogError(
+                "OIDC linker returned an inconsistent result. Correlation: {CorrelationId}",
+                correlationId);
+
             return await FailAsync(
                 "oidc_invalid_link_result",
                 correlationId,
@@ -80,8 +92,8 @@ internal sealed class FederatedLoginService(
                 outcome: LoginOutcome.Unavailable);
         }
 
-        // IDN-06: without the MFA state the level of the session
-        // is unknown, so no session is created.
+        // IDN-06: without the MFA state the required authentication
+        // level is unknown, so no session is created.
         bool mfaEnabled;
 
         try
@@ -90,8 +102,13 @@ internal sealed class FederatedLoginService(
                 (await mfaCredentials.GetAsync(accountId, ct))
                 ?.MfaEnabled == true;
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex) when (IsDatabaseFailure(ex))
         {
+            LogDatabaseFailure(
+                "mfa_state",
+                ex,
+                correlationId);
+
             return await FailAsync(
                 "mfa_unavailable",
                 correlationId,
@@ -101,8 +118,8 @@ internal sealed class FederatedLoginService(
                 outcome: LoginOutcome.Unavailable);
         }
 
-        // US-19: the same rule as password login:
-        // MfaPending when MFA is enabled or the role requires it.
+        // US-19: the same rule as password login.
+        // MFA is required when already enabled or required by the role.
         var enrollmentRequired =
             !mfaEnabled && mfa.IsRequiredFor(link.Role);
 
@@ -121,9 +138,8 @@ internal sealed class FederatedLoginService(
         }
         catch (AccountNotActiveException)
         {
-            // Blocked or archived account (IDN-03):
-            // the provider proved who the caller is,
-            // but no session is issued.
+            // IDN-03: blocked or archived accounts cannot receive sessions.
+            // This exception belongs to the existing Sessions contract.
             return await FailAsync(
                 "account_inactive",
                 correlationId,
@@ -131,8 +147,13 @@ internal sealed class FederatedLoginService(
                 ct,
                 actorConfirmed: true);
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex) when (IsDatabaseFailure(ex))
         {
+            LogDatabaseFailure(
+                "session_creation",
+                ex,
+                correlationId);
+
             return await FailAsync(
                 "session_unavailable",
                 correlationId,
@@ -143,6 +164,7 @@ internal sealed class FederatedLoginService(
         }
 
         if (session is null)
+        {
             return await FailAsync(
                 "session_unavailable",
                 correlationId,
@@ -150,17 +172,34 @@ internal sealed class FederatedLoginService(
                 ct,
                 actorConfirmed: true,
                 outcome: LoginOutcome.Unavailable);
+        }
 
-        // Same rule as password login:
-        // no session is issued to the caller for a login
-        // that could not be durably audited.
-        var auditResult = await audit.LoginSucceededAsync(
-            accountId,
-            correlationId,
-            cancellationToken: CancellationToken.None);
-
-        if (!auditResult.IsRecorded)
+        // No session token is returned to the caller unless the
+        // successful login has been durably audited.
+        try
         {
+            var auditResult = await audit.LoginSucceededAsync(
+                accountId,
+                correlationId,
+                cancellationToken: CancellationToken.None);
+
+            if (!auditResult.IsRecorded)
+            {
+                await RevokeUnauditedSessionAsync(
+                    accountId,
+                    session.Handle,
+                    correlationId);
+
+                return new LoginResult(LoginOutcome.Unavailable);
+            }
+        }
+        catch (Exception ex) when (IsDatabaseFailure(ex))
+        {
+            LogDatabaseFailure(
+                "success_audit",
+                ex,
+                correlationId);
+
             await RevokeUnauditedSessionAsync(
                 accountId,
                 session.Handle,
@@ -180,7 +219,7 @@ internal sealed class FederatedLoginService(
     /// <summary>
     /// Attempts to revoke a newly created session when
     /// the successful login could not be durably audited.
-    /// No session token or sensitive data is written to the log.
+    /// The session token is never returned to the caller in this case.
     /// </summary>
     private async Task RevokeUnauditedSessionAsync(
         Guid accountId,
@@ -201,7 +240,7 @@ internal sealed class FederatedLoginService(
                     correlationId);
             }
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex) when (IsDatabaseFailure(ex))
         {
             logger.LogCritical(
                 "OIDC session revocation failed. Failure type: {FailureType}; correlation: {CorrelationId}",
@@ -211,15 +250,19 @@ internal sealed class FederatedLoginService(
     }
 
     /// <summary>
-    /// Reads the claims of the validated id_token.
-    /// Needs MapInboundClaims = false, so "sub" keeps its name.
-    /// The issuer comes from the claim itself
-    /// (set by the token handler from the validated "iss"),
-    /// never from the request.
+    /// Reads claims from the validated id_token.
+    /// MapInboundClaims must be disabled so that "sub"
+    /// retains its original claim name.
+    /// The issuer comes from the validated claim, never from the request.
     /// </summary>
     internal static ExternalIdentity? ReadIdentity(
         ClaimsPrincipal principal)
     {
+        if (principal is null)
+        {
+            return null;
+        }
+
         var subject = principal.FindFirst("sub");
 
         if (subject is null ||
@@ -257,7 +300,7 @@ internal sealed class FederatedLoginService(
         FederatedLoginOutcome.NoMatchingAccount =>
             "oidc_no_account",
 
-               FederatedLoginOutcome.AccountAlreadyLinked =>
+        FederatedLoginOutcome.AccountAlreadyLinked =>
             "oidc_account_already_linked",
 
         FederatedLoginOutcome.AccountInactive =>
@@ -274,13 +317,54 @@ internal sealed class FederatedLoginService(
         bool actorConfirmed = false,
         LoginOutcome outcome = LoginOutcome.InvalidCredentials)
     {
-        await audit.LoginFailedAsync(
-            reasonCode,
-            correlationId,
-            confirmedUserId,
-            cancellationToken: ct,
-            actorConfirmed: actorConfirmed);
+        try
+        {
+            await audit.LoginFailedAsync(
+                reasonCode,
+                correlationId,
+                confirmedUserId,
+                cancellationToken: ct,
+                actorConfirmed: actorConfirmed);
+        }
+        catch (Exception ex) when (IsDatabaseFailure(ex))
+        {
+            LogDatabaseFailure(
+                "failure_audit",
+                ex,
+                correlationId);
+
+            return new LoginResult(LoginOutcome.Unavailable);
+        }
 
         return new LoginResult(outcome);
+    }
+
+    /// <summary>
+    /// Recognizes database exceptions, including database failures
+    /// wrapped by EF Core in InvalidOperationException.
+    /// Unrelated programming errors and cancellation are not suppressed.
+    /// </summary>
+    private static bool IsDatabaseFailure(Exception exception) =>
+        exception is DbException
+            or DbUpdateException
+            or InvalidOperationException
+            {
+                InnerException: DbException or DbUpdateException
+            };
+
+    /// <summary>
+    /// Logs infrastructure failures without exposing exception messages,
+    /// credentials, external claims or session tokens.
+    /// </summary>
+    private void LogDatabaseFailure(
+        string operation,
+        Exception exception,
+        string correlationId)
+    {
+        logger.LogError(
+            "OIDC database operation failed. Operation: {Operation}; failure type: {FailureType}; correlation: {CorrelationId}",
+            operation,
+            exception.GetType().Name,
+            correlationId);
     }
 }
