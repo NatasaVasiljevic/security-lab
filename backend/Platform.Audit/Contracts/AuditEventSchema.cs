@@ -11,7 +11,8 @@ public sealed record AuditEventSchema(
     AuditPresence Course,
     AuditPresence Resource,
     string? ResourceType,
-    IReadOnlyDictionary<string, AuditDetailField> Details);
+    IReadOnlyDictionary<string, AuditDetailField> Details,
+    IReadOnlySet<string>? RequiredDetails = null);
 
 public enum AuditPresence
 {
@@ -23,7 +24,9 @@ public enum AuditPresence
 /// <param name="OnlyForOutcomes">Outcomes with which the field may appear, or null for all.</param>
 public sealed record AuditDetailField(
     AuditDetailFormat Format,
-    IReadOnlySet<AuditOutcome>? OnlyForOutcomes = null);
+    IReadOnlySet<AuditOutcome>? OnlyForOutcomes = null,
+    IReadOnlySet<AuditOutcome>? RequiredForOutcomes = null,
+    IReadOnlyDictionary<AuditOutcome, IReadOnlySet<string>>? AllowedValuesByOutcome = null);
 
 public enum AuditDetailFormat
 {
@@ -58,5 +61,10 @@ public enum AuditDetailFormat
     UtcTimestamp,
 
     /// <summary>Integer from 0 to 100000.</summary>
-    Count
+    Count,
+    Sha256,
+    RevisionNumber,
+
+    /// <summary>Plain IPv4 (dotted decimal) or IPv6 address, at most 45 characters, without a zone id.</summary>
+    IpAddress
 }

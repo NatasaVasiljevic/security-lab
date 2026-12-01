@@ -1,11 +1,14 @@
 export type ResultTone = 'ok' | 'info' | 'error'
 
-interface Props {
+/** Stanje poruke koje forme čuvaju i prosleđuju ovoj komponenti. */
+export interface ResultState {
   tone: ResultTone
   lines: string[]
   status?: number
   requestId?: string
 }
+
+type Props = ResultState
 
 const TITLES: Record<ResultTone, string> = {
   ok: 'Uspeh',

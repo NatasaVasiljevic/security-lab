@@ -16,18 +16,30 @@ public sealed record AttemptSnapshot(Guid Id, Guid OwnerId, Guid CourseId, Attem
 public sealed record AttemptView(Guid Id, string Answer, int Version);
 public sealed record UpdateDraftRequest(string? Answer, int ExpectedVersion);
 public sealed record OperationResult(int Status, object? Value = null);
-public sealed record WriteResult(WriteStatus Status, AttemptView? Value = null);
+public sealed record WriteResult(WriteStatus Status, AttemptView? Value = null, Guid? AuditEventId = null);
 public sealed record SecurityEvent(DateTimeOffset Timestamp, string CorrelationId, Guid? ActorId,
     string Action, Guid TargetId, Guid? CourseId, string Outcome, string Reason,
     string PolicyVersion, int? VersionBefore = null, int? VersionAfter = null);
 
-// The account, membership and attempt modules own these records; consume snapshots, not their tables.
-public interface IAccountReader { PortResult<AccountSnapshot> FindAccount(Guid id); }
-public interface IMembershipReader { PortResult<MembershipSnapshot> FindMembership(Guid actorId, Guid courseId); }
+// The account, membership and attempt modules own these records. I/O ports
+// expose explicit failure results and have one asynchronous contract.
+public interface IAccountReader
+{
+    ValueTask<PortResult<AccountSnapshot>> FindAccountAsync(Guid id, CancellationToken ct = default);
+}
+public interface IMembershipReader
+{
+    ValueTask<PortResult<MembershipSnapshot>> FindMembershipAsync(Guid actorId, Guid courseId, CancellationToken ct = default);
+}
 public interface IAttemptStore
 {
-    PortResult<AttemptSnapshot> FindAttempt(Guid id);
-    PortResult<AttemptView> ReadAnswer(AttemptSnapshot authorizedSnapshot);
-    WriteResult UpdateDraft(AttemptSnapshot authorizedSnapshot, int expectedVersion, string answer);
+    ValueTask<PortResult<AttemptSnapshot>> FindAttemptAsync(Guid id, CancellationToken ct = default);
+    ValueTask<PortResult<AttemptView>> ReadAnswerAsync(AttemptSnapshot snapshot, CancellationToken ct = default);
+    ValueTask<WriteResult> UpdateDraftAuthorizedAsync(AttemptSnapshot snapshot, int expectedVersion, string answer,
+        Guid actor, string correlation, CancellationToken ct = default);
 }
-public interface ISecurityAudit { void Write(SecurityEvent entry); }
+public enum AuditWriteStatus { Unavailable, Recorded, DoesNotMatchMutation }
+public interface ISecurityAudit
+{
+    ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default);
+}

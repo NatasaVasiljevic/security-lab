@@ -1,5 +1,4 @@
-using System.Collections.Concurrent;
-using Platform.Access.Application.Services;
+using Platform.Access.Domain.Enums;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.ValueObjects;
 
@@ -7,42 +6,71 @@ namespace Platform.Access.Infrastructure.Policies;
 
 public sealed class InMemoryAccessPolicyRegistry : IAccessPolicyRegistry
 {
-    private readonly ConcurrentDictionary<string, IAccessPolicy> policies =
+    private readonly Dictionary<string, IAccessPolicy> policies =
         new(StringComparer.Ordinal);
+    private readonly object registrationLock = new();
+    private bool isFrozen;
 
-    public IReadOnlyCollection<string> RegisteredActions => policies.Keys.ToArray();
-
-    public void Register(string action, IAccessPolicy policy)
+    public IReadOnlyCollection<string> RegisteredActions
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(action);
-        ArgumentNullException.ThrowIfNull(policy);
+        get
+        {
+            lock (registrationLock)
+            {
+                return policies.Keys.ToArray();
+            }
+        }
+    }
 
+    public AccessResult Register(string action, IAccessPolicy? policy)
+    {
         if (!ActionId.IsValid(action))
         {
-            throw new AccessConfigurationException(
-                $"Policy cannot be registered: invalid ActionId (length {action.Length}).");
+            return AccessResult.Failure(AccessErrorCode.InvalidPolicy,
+                $"Policy cannot be registered: invalid ActionId (length {action?.Length ?? 0}).");
         }
 
-        if (string.IsNullOrWhiteSpace(policy.Id) || string.IsNullOrWhiteSpace(policy.Version))
+        if (policy is null || string.IsNullOrWhiteSpace(policy.Id) || string.IsNullOrWhiteSpace(policy.Version))
         {
-            throw new AccessConfigurationException(
+            return AccessResult.Failure(AccessErrorCode.InvalidPolicy,
                 $"Policy for '{action}' must declare a non-empty Id and Version.");
         }
 
-        if (!policies.TryAdd(action, policy))
+        lock (registrationLock)
         {
-            throw new InvalidOperationException($"Policy for '{action}' is already registered.");
+            if (isFrozen)
+            {
+                return AccessResult.Failure(AccessErrorCode.RegistrationClosed,
+                    "Access policies cannot be registered after application startup.");
+            }
+
+            if (!policies.TryAdd(action, policy))
+            {
+                return AccessResult.Failure(AccessErrorCode.DuplicatePolicy, $"Policy for '{action}' is already registered.");
+            }
+            return AccessResult.Success;
+        }
+    }
+
+    internal void Freeze()
+    {
+        lock (registrationLock)
+        {
+            isFrozen = true;
         }
     }
 
     public bool TryGet(string action, out IAccessPolicy? policy)
     {
-        if (action is null)
+        if (!ActionId.IsValid(action))
         {
             policy = null;
             return false;
         }
 
-        return policies.TryGetValue(action, out policy);
+        lock (registrationLock)
+        {
+            return policies.TryGetValue(action, out policy);
+        }
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
@@ -5,48 +6,6 @@ namespace Platform.Access.Domain.Constants;
 
 public static class AccessActions
 {
-    public static IReadOnlySet<string> RequiredIds { get; } =
-        new HashSet<string>(
-            [
-                "public.info.read",
-                "public.catalog.read",
-                "lab.read",
-                "lab.draft.manage",
-                "lab.revision.publish",
-                "lab.criteria.hidden.read",
-                "assignment.manage",
-                "attempt.create",
-                "attempt.read",
-                "attempt.submit",
-                "attempt.read.course",
-                "attempt.review",
-                "account.status.change",
-                "system.config.manage",
-                "results.sensitive.read",
-                "evaluation.task.process"
-            ],
-            StringComparer.Ordinal);
-
-    public static IReadOnlyList<ActionDefinition> All =>
-    [
-        PublicInfoRead,
-        PublicCatalogRead,
-        LabRead,
-        LabDraftManage,
-        LabRevisionPublish,
-        LabCriteriaHiddenRead,
-        AssignmentManage,
-        AttemptCreate,
-        AttemptRead,
-        AttemptSubmit,
-        AttemptReadCourse,
-        AttemptReview,
-        AccountStatusChange,
-        SystemConfigManage,
-        ResultsSensitiveRead,
-        EvaluationTaskProcess
-    ];
-
     public static ActionDefinition PublicInfoRead { get; } =
         new("public.info.read", ActionScope.Public, null, false);
 
@@ -67,6 +26,33 @@ public static class AccessActions
 
     public static ActionDefinition AssignmentManage { get; } =
         new("assignment.manage", ActionScope.Course, "assignment", false);
+
+    public static ActionDefinition AssignmentReadOwn { get; } =
+        new("assignment.read.own", ActionScope.Course, "assignment", false);
+
+    public static ActionDefinition CourseRead { get; } =
+        new("course.read", ActionScope.Authenticated, null, false);
+
+    public static ActionDefinition CourseCreate { get; } =
+        new("course.create", ActionScope.Authenticated, null, true);
+
+    public static ActionDefinition CourseArchive { get; } =
+        new("course.archive", ActionScope.Authenticated, null, true);
+
+    public static ActionDefinition GroupRead { get; } =
+        new("group.read", ActionScope.Authenticated, null, false);
+
+    public static ActionDefinition GroupCreate { get; } =
+        new("group.create", ActionScope.Authenticated, null, true);
+
+    public static ActionDefinition GroupMemberAdd { get; } =
+        new("group.member.add", ActionScope.Authenticated, null, true);
+
+    public static ActionDefinition GroupMemberRemove { get; } =
+        new("group.member.remove", ActionScope.Authenticated, null, true);
+
+    public static ActionDefinition MaterialRead { get; } =
+        new("material.read", ActionScope.Authenticated, null, false);
 
     public static ActionDefinition AttemptCreate { get; } =
         new("attempt.create", ActionScope.Course, "assignment", false);
@@ -94,4 +80,42 @@ public static class AccessActions
 
     public static ActionDefinition EvaluationTaskProcess { get; } =
         new("evaluation.task.process", ActionScope.System, null, false);
+
+    public static ActionDefinition AuditEventsRead { get; } =
+        new("audit.events.read", ActionScope.Course, "course", false);
+
+    private static readonly IReadOnlyList<ActionDefinition> AllDefinitions =
+        Array.AsReadOnly<ActionDefinition>([
+            PublicInfoRead,
+            PublicCatalogRead,
+            LabRead,
+            LabDraftManage,
+            LabRevisionPublish,
+            LabCriteriaHiddenRead,
+            AssignmentManage,
+            AssignmentReadOwn,
+            CourseRead,
+            CourseCreate,
+            CourseArchive,
+            GroupRead,
+            GroupCreate,
+            GroupMemberAdd,
+            GroupMemberRemove,
+            MaterialRead,
+            AttemptCreate,
+            AttemptRead,
+            AttemptSubmit,
+            AttemptReadCourse,
+            AttemptReview,
+            AccountStatusChange,
+            SystemConfigManage,
+            ResultsSensitiveRead,
+            EvaluationTaskProcess,
+            AuditEventsRead
+        ]);
+
+    public static IReadOnlySet<string> RequiredIds { get; } =
+        AllDefinitions.Select(action => action.Id).ToFrozenSet(StringComparer.Ordinal);
+
+    public static IReadOnlyList<ActionDefinition> All => AllDefinitions;
 }

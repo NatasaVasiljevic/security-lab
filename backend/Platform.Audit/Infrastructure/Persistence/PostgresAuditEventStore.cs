@@ -7,10 +7,25 @@ namespace Platform.Audit.Infrastructure.Persistence;
 
 internal sealed class PostgresAuditEventStore(AuditDbContext context) : IAuditEventStore
 {
-    public async Task<AuditAppendStatus> AppendAsync(
+    public Task<AuditAppendStatus> AppendAsync(AuditEvent record, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => AppendCoreAsync(record, cancellationToken), AuditAppendStatus.Unavailable, cancellationToken);
+
+    public Task<AuditEventReadResult> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => FindCoreAsync(id, cancellationToken),
+            (AuditEventReadResult)new AuditEventReadResult.Unavailable(), cancellationToken);
+
+    private static async Task<T> ExecuteAsync<T>(Func<Task<T>> operation, T unavailable, CancellationToken cancellationToken)
+    {
+        try { return await operation(); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { return unavailable; }
+    }
+
+    private async Task<AuditAppendStatus> AppendCoreAsync(
         AuditEvent record, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(record);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (record is null) return AuditAppendStatus.Invalid;
         var draft = new AuditEventDraft(record.EventType, record.Outcome, record.CourseId,
             record.ResourceType is null ? null : new AuditResourceRef(record.ResourceType, record.ResourceId!),
             record.Details, record.Id);
@@ -18,7 +33,7 @@ internal sealed class PostgresAuditEventStore(AuditDbContext context) : IAuditEv
             || new AuditDraftValidator().Validate(draft,
                 new AuditContext(new AuditActor(record.ActorKind, record.ActorId), record.CorrelationId))
                 != AuditRejectionCode.None)
-            throw new ArgumentException("The audit record does not match the supported schema.", nameof(record));
+            return AuditAppendStatus.Invalid;
 
         var row = AuditEventRow.FromDomain(record);
         // ON CONFLICT keeps a retry from aborting the caller's PostgreSQL transaction.
@@ -37,15 +52,22 @@ internal sealed class PostgresAuditEventStore(AuditDbContext context) : IAuditEv
             return AuditAppendStatus.Appended;
 
         var existing = await FindAsync(record.Id, cancellationToken);
-        return existing is not null && existing.HasSameContentAs(record)
-            ? AuditAppendStatus.AlreadyPresent
-            : AuditAppendStatus.Conflict;
+        return existing switch
+        {
+            AuditEventReadResult.Found found => found.Event.HasSameContentAs(record)
+                ? AuditAppendStatus.AlreadyPresent : AuditAppendStatus.Conflict,
+            _ => AuditAppendStatus.Unavailable
+        };
     }
 
-    public async Task<AuditEvent?> FindAsync(Guid id, CancellationToken cancellationToken = default)
+    private async Task<AuditEventReadResult> FindCoreAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var row = await context.Events.AsNoTracking()
             .SingleOrDefaultAsync(record => record.Id == id, cancellationToken);
-        return row?.ToDomain();
+        if (row is null) return new AuditEventReadResult.NotFound();
+        return row.ToDomain() is AuditEventResult.Success success
+            ? new AuditEventReadResult.Found(success.Event)
+            : new AuditEventReadResult.Unavailable();
     }
 }

@@ -23,6 +23,34 @@ public static class AuditEventCatalog
     private static readonly AuditDetailField ReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet());
+    private static readonly AuditDetailField FailureReasonCode = new(
+        AuditDetailFormat.Code,
+        new[] { AuditOutcome.Failure }.ToFrozenSet());
+    // IDN-06 (#252): a refused enrollment (step-up password check). Never the password itself.
+    private static readonly AuditDetailField MfaEnrollmentFailureReasonCode = new(
+        AuditDetailFormat.Code,
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        ValuesByOutcome((AuditOutcome.Failure, Codes("invalid_password", "account_locked"))));
+    private static readonly AuditDetailField MfaEnabledFailureReasonCode = new(
+        AuditDetailFormat.Code,
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        new[] { AuditOutcome.Failure }.ToFrozenSet(),
+        ValuesByOutcome((AuditOutcome.Failure, Codes(
+            "invalid_code",
+            "no_valid_enrollment",
+            "already_enabled",
+            "invalid_enrollment",
+            "session_inactive"))));
+    private static readonly AuditDetailField MfaVerifiedReasonCode = new(
+        AuditDetailFormat.Code,
+        new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
+        new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
+        ValuesByOutcome(
+            (AuditOutcome.Failure, Codes("invalid_code", "replayed_code", "invalid_secret", "session_inactive")),
+            (AuditOutcome.Denied, Codes("attempt_limit"))));
+    private static readonly IReadOnlySet<string> RevocationCauses =
+        Codes("user_request", "mfa_attempts_exceeded");
 
     // Privileged changes: denied for an anonymous caller too, failed only for an authenticated one.
     private static readonly IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> PrivilegedChange =
@@ -39,7 +67,10 @@ public static class AuditEventCatalog
             AuditPresence.Forbidden,
             AuditPresence.Optional,
             AuditResourceTypes.Account,
-            Fields(("reasonCode", ReasonCode))),
+            Fields(
+                ("reasonCode", ReasonCode),
+                // IDN-22: full client address, masked by the reader of the login history.
+                ("sourceAddress", new AuditDetailField(AuditDetailFormat.IpAddress)))),
 
         new AuditEventSchema(
             AuditEventTypes.AuthLogout,
@@ -56,6 +87,87 @@ public static class AuditEventCatalog
             AuditPresence.Forbidden,
             null,
             Fields()),
+        // HTTP rejection before MFA verification; no account identity is inferred from a request.
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaThrottled,
+            Outcomes((AuditOutcome.Denied, Anonymous)),
+            AuditPresence.Forbidden,
+            AuditPresence.Forbidden,
+            null,
+            Fields()),
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaBackupCodesGenerated,
+            Outcomes((AuditOutcome.Success, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields()),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaBackupCodeRedeemed,
+            Outcomes((AuditOutcome.Success, UserOrAnonymous)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields()),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaBackupCodeRejected,
+            Outcomes((AuditOutcome.Denied, UserOrAnonymous)),
+            AuditPresence.Forbidden,
+            AuditPresence.Optional,
+            AuditResourceTypes.Account,
+            Fields()),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaBackupCodesRevoked,
+            Outcomes((AuditOutcome.Success, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields()),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaEnrollmentStarted,
+            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(("reasonCode", MfaEnrollmentFailureReasonCode))),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaEnabled,
+            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(("reasonCode", MfaEnabledFailureReasonCode))),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthMfaVerified,
+            Outcomes(
+                (AuditOutcome.Success, User),
+                (AuditOutcome.Failure, User),
+                (AuditOutcome.Denied, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(("reasonCode", MfaVerifiedReasonCode))),
+
+        new AuditEventSchema(
+            AuditEventTypes.AuthSessionRevoked,
+            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(
+                ("revocationCause", new AuditDetailField(
+                    AuditDetailFormat.Code,
+                    AllowedValuesByOutcome: ValuesByOutcome(
+                        (AuditOutcome.Success, RevocationCauses),
+                        (AuditOutcome.Failure, RevocationCauses)))),
+                ("revokedHandle", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("reasonCode", FailureReasonCode))),
 
         new AuditEventSchema(
             AuditEventTypes.AccountStatusChanged,
@@ -66,6 +178,35 @@ public static class AuditEventCatalog
             Fields(
                 ("oldStatus", new AuditDetailField(AuditDetailFormat.AccountStatus)),
                 ("newStatus", new AuditDetailField(AuditDetailFormat.AccountStatus)),
+                ("reasonCode", ReasonCode))),
+
+        // IDN-05: administrator unlock. lockoutEnd is the lockout end that was cleared.
+        new AuditEventSchema(
+            AuditEventTypes.AccountUnlocked,
+            PrivilegedChange,
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(
+                ("lockoutEnd", new AuditDetailField(
+                    AuditDetailFormat.UtcTimestamp,
+                    new[] { AuditOutcome.Success }.ToFrozenSet())),
+                ("lockoutKind", new AuditDetailField(
+                    AuditDetailFormat.Code,
+                    new[] { AuditOutcome.Success }.ToFrozenSet(),
+                    AllowedValuesByOutcome: ValuesByOutcome(
+                        (AuditOutcome.Success, Codes("password", "mfa", "both"))))),
+                ("reasonCode", ReasonCode))),
+
+        // IDN-11: session identifier rotation. Never carries the token, its hash or the session handle.
+        new AuditEventSchema(
+            AuditEventTypes.SessionRotated,
+            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Denied, User), (AuditOutcome.Failure, User)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(
+                ("trigger", new AuditDetailField(AuditDetailFormat.Code)),
                 ("reasonCode", ReasonCode))),
 
         new AuditEventSchema(
@@ -116,6 +257,27 @@ public static class AuditEventCatalog
                 ("filterFrom", new AuditDetailField(AuditDetailFormat.UtcTimestamp)),
                 ("filterTo", new AuditDetailField(AuditDetailFormat.UtcTimestamp)),
                 ("resultCount", new AuditDetailField(AuditDetailFormat.Count)))),
+
+        // AUT-04/AUT-07 (Team 6): student view, preview and evaluator key read/write of one lab.
+        // The evaluator reads the key as a service. No content and no answers, only the action.
+        new AuditEventSchema(
+            AuditEventTypes.LabVisibilityAccessed,
+            Outcomes(
+                (AuditOutcome.Success, Kinds(AuditActorKind.User, AuditActorKind.Service)),
+                (AuditOutcome.Denied, Kinds(AuditActorKind.User, AuditActorKind.Service, AuditActorKind.Anonymous)),
+                (AuditOutcome.Failure, Kinds(AuditActorKind.User, AuditActorKind.Service))),
+            AuditPresence.Optional,
+            AuditPresence.Forbidden,
+            null,
+            Fields(
+                ("action", new AuditDetailField(AuditDetailFormat.ActionId)),
+                ("laboratoryId", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("reasonCode", ReasonCode)),
+            new[] { "action", "laboratoryId" }.ToFrozenSet(StringComparer.Ordinal)),
+
+        Revision(AuditEventTypes.RevisionSubmitted),
+        Revision(AuditEventTypes.RevisionApproved),
+        Revision(AuditEventTypes.RevisionReturned),
     }.ToFrozenDictionary(schema => schema.EventType, StringComparer.Ordinal);
 
     public static bool TryGet(string? eventType, [NotNullWhen(true)] out AuditEventSchema? schema)
@@ -135,7 +297,26 @@ public static class AuditEventCatalog
             ("delegationId", new AuditDetailField(AuditDetailFormat.Uuid)),
             ("reasonCode", ReasonCode)));
 
+    private static AuditEventSchema Revision(string eventType) => new(eventType,
+        Outcomes((AuditOutcome.Success, User)), AuditPresence.Required, AuditPresence.Required,
+        AuditResourceTypes.Revision, Fields(
+            ("authorId", new AuditDetailField(AuditDetailFormat.Uuid)),
+            ("operationId", new AuditDetailField(AuditDetailFormat.Uuid)),
+            ("contentHash", new AuditDetailField(AuditDetailFormat.Sha256)),
+            ("laboratoryId", new AuditDetailField(AuditDetailFormat.Uuid)),
+            ("revisionNumber", new AuditDetailField(AuditDetailFormat.RevisionNumber))),
+        (eventType == AuditEventTypes.RevisionApproved
+            ? new[] { "authorId", "operationId", "contentHash", "laboratoryId", "revisionNumber" }
+            : new[] { "authorId", "operationId", "contentHash" }).ToFrozenSet(StringComparer.Ordinal));
+
     private static IReadOnlySet<AuditActorKind> Kinds(params AuditActorKind[] kinds) => kinds.ToFrozenSet();
+
+    private static IReadOnlySet<string> Codes(params string[] values) =>
+        values.ToFrozenSet(StringComparer.Ordinal);
+
+    private static IReadOnlyDictionary<AuditOutcome, IReadOnlySet<string>> ValuesByOutcome(
+        params (AuditOutcome Outcome, IReadOnlySet<string> Values)[] entries) =>
+        entries.ToFrozenDictionary(entry => entry.Outcome, entry => entry.Values);
 
     private static IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> Outcomes(
         params (AuditOutcome Outcome, IReadOnlySet<AuditActorKind> Actors)[] entries) =>

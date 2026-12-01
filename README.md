@@ -66,6 +66,16 @@ The database listens on `127.0.0.1:5432` only. Stop it with `docker compose down
 
 Locally, the API applies the identity migrations and seeds the development accounts when it starts. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for configuration, migrations, and the database reset.
 
+### 5. Reset the LabVisibility demo data (AUT-04/AUT-07)
+
+One command brings the student view and preview demo back to a known state without losing data. It first checks everything it needs (the `db` service, a real login over TCP with the user and password from `.env`, the build, a free API port) and does a dry run of the drop. It then renames the current `lab_visibility` schema to `lab_visibility_reset_backup` instead of dropping it, starts the API once in Development to apply the `InitialLabVisibility` migration and the demo seed, and checks the result. Only then is the backup dropped (`RESTRICT`, never `CASCADE`); if anything fails, the new schema is removed and the backup is renamed back. `-CheckOnly` runs every check without changing anything.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
+```
+
+It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
@@ -116,7 +126,7 @@ The first call lists the templates (`200`), the second creates a draft from one 
 
 - `backend/SecurityLab.slnx` — backend solution file used by CI.
 - `backend/Platform.Api/` — API entry point.
-- `backend/Platform.Identity/` — identity module: entities, `DbContext`s, migrations, and core services (IDN-01, IDN-02).
+- `backend/Platform.Identity/` — identity module: entities, `DbContext`s, migrations, and core services (IDN-01, IDN-02, IDN-08). Account creation and OIDC federation: [docs/components/identity/IDN-01-IDN-08.md](docs/components/identity/IDN-01-IDN-08.md).
 - `backend/Platform.Identity.Tests/` — NUnit tests for the identity module and the identity part of the API.
 - `backend/Platform.Access/` — access control module (ACC-05, ACC-08).
 - `backend/Platform.Assignments/` — assignments module: assignment model, attempt limit and individual deadline extension (ASN-04, ASN-06). Its tests are in `backend/Platform.Tests/Assignments/`.
@@ -137,14 +147,11 @@ Use short-lived branches and pull requests for changes (for example `feature/AUT
 
 See the course specification for the full requirements.
 
-## ACC-04 and ADM-08 KT1 implementation
+## Team 21 Part 9 — ACC-01 / ACC-06 integration (KT1)
 
-The started coursework component adds concrete attempt ownership checks and course-scoped administrative delegation through the existing shared `Platform.Access` contract. It includes read/update of an own draft, version checks, two isolated courses, limited delegation/revocation, metadata-only audit, automated negative tests and a React demonstration.
+Part 9 connects Team 21 contracts to the platform without taking over identity, enrollment, content delivery or audit storage. The integrated host uses scoped `SessionCurrentActor` over the existing validated IDN `IIdentityContext`; client identity headers cannot authenticate a caller. ACC-06 services still enforce account, course and group authorization on the server. Negative HTTP tests cover invalid sessions, impersonation attempts, resource isolation and account status changes between requests. Structured application logs use server-generated correlation IDs; they are not central AUD persistence.
 
-Start the synthetic API with `dotnet run --project backend/Platform.Api/Platform.Api.csproj --launch-profile AccessKt1`, then run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/kt1-demo.ps1` in a second terminal. The frontend starts with the existing commands above. Docker is not needed for this in-memory demonstration.
+ACC-01 is on `main`, and ACC-06 reads course state from it through the real `CourseStateReader`. Account status and course membership still use Development fakes and deny-all defaults elsewhere. KT2 requires a real IDN account status adapter, real ACC-02 membership, real ACC-01 roles, and an agreed central AUD event/persistence integration.
 
-Build/test: `dotnet test backend/SecurityLab.slnx --configuration Release`. The existing backend/frontend CI jobs are retained; the backend job additionally runs the KT1 tests and live demo and uploads their results. A new remote run must still be confirmed after pushing.
+See the [Team 21 setup](docs/team-21/README.md), [integration contracts](docs/team-21/acc-integration/INTEGRATION_PLAN.md), [architecture diagram](docs/team-21/acc-integration/ARCHITECTURE.md), [data flow diagram](docs/team-21/acc-integration/DFD.md) and [KT1 evidence, checks and blockers](docs/team-21/acc-integration/KT1_READINESS.md). CI is green on this branch. PostgreSQL integration tests for Team 21 are planned for KT2.
 
-See [the KT1 checklist](docs/components/coursework/KT1.md), [startup and demonstration](docs/components/coursework/DEMO.md), [architecture and DFD diagrams](docs/components/coursework/diagrams), [domain/access matrix](docs/components/coursework/DOMAIN_MODEL.md), [threat model](docs/components/coursework/THREAT_MODEL.md), [provider contracts](docs/components/coursework/CONTRACTS.md), [backlog](docs/components/coursework/BACKLOG.md) and [actual local validation](docs/components/coursework/VALIDATION.md) and [external closure steps](docs/components/coursework/CLOSURE.md).
-
-The synthetic login is enabled only in Development with `Kt1Demo:Enabled=true`; no production authentication, persistent database or actual external contract acceptance is claimed. Other teams' shared components are preserved.
