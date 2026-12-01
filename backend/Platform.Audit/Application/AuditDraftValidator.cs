@@ -15,10 +15,11 @@ internal sealed partial class AuditDraftValidator
     private static readonly string[] ForbiddenKeyParts =
         ["password", "passwd", "secret", "token", "authorization", "apikey", "cookie", "session"];
 
-    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant)]
+    // \z, not $: in .NET, $ also matches before a final "\n", so "id\n" would pass.
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CorrelationIdPattern();
 
-    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ResourceIdPattern();
 
     public AuditRejectionCode Validate(AuditEventDraft draft, AuditContext context)
@@ -45,6 +46,11 @@ internal sealed partial class AuditDraftValidator
 
         if (schema.RequiredDetails is not null && schema.RequiredDetails.Any(key =>
                 draft.Details is null || !draft.Details.ContainsKey(key)))
+            return AuditRejectionCode.InvalidDetailValue;
+
+        if (schema.Details.Any(entry =>
+                entry.Value.RequiredForOutcomes?.Contains(draft.Outcome) == true
+                && (draft.Details is null || !draft.Details.ContainsKey(entry.Key))))
             return AuditRejectionCode.InvalidDetailValue;
 
         return CheckDetails(schema, draft.Outcome, draft.Details);
@@ -113,6 +119,11 @@ internal sealed partial class AuditDraftValidator
                 return AuditRejectionCode.UnknownDetailKey;
 
             if (!AuditDetailFormats.IsValid(field.Format, value))
+                return AuditRejectionCode.InvalidDetailValue;
+
+            if (field.AllowedValuesByOutcome is not null
+                && (!field.AllowedValuesByOutcome.TryGetValue(outcome, out var allowedValues)
+                    || !allowedValues.Contains(value)))
                 return AuditRejectionCode.InvalidDetailValue;
         }
 
