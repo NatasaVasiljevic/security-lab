@@ -17,9 +17,9 @@ public sealed class AddLabLocalization(
     /// <summary>
     /// The language is required here: unlike a read, a missing value must not silently write the default language.
     /// A revision the actor may not translate gives FORBIDDEN whether or not it exists, so callers cannot probe for ids.
+    /// A failure carries FORBIDDEN, INVALID_LANGUAGE, NOT_FOUND, REVISION_NOT_DRAFT, CONFLICT or a validation code from the domain.
     /// </summary>
-    /// <exception cref="DomainRuleException">FORBIDDEN, INVALID_LANGUAGE, NOT_FOUND, REVISION_NOT_DRAFT, CONFLICT or a validation code from the domain.</exception>
-    public async Task<LabLocalization> ExecuteAsync(
+    public async Task<LocalizationResult<LabLocalization>> ExecuteAsync(
         Guid actorId,
         Guid labId,
         Guid revisionId,
@@ -30,20 +30,22 @@ public sealed class AddLabLocalization(
         CancellationToken ct = default)
     {
         if (!await access.IsAllowedAsync(actorId, LocalizationAction.AddTranslation, revisionId, ct))
-            throw new DomainRuleException(LocalizationErrorCodes.Forbidden);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.Forbidden);
 
         if (string.IsNullOrWhiteSpace(language) || !LabLanguages.TryParse(language, out var parsedLanguage) ||
             parsedLanguage == LabLanguages.Default)
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidLanguage);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidLanguage);
 
-        var revision = await revisions.FindForLabAsync(labId, revisionId, ct)
-            ?? throw new DomainRuleException(LocalizationErrorCodes.NotFound);
+        if (await revisions.FindForLabAsync(labId, revisionId, ct) is not { } revision)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.NotFound);
 
         if (!revision.IsDraft)
-            throw new DomainRuleException(LocalizationErrorCodes.RevisionNotDraft);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.RevisionNotDraft);
 
-        var localization = LabLocalization.Create(revision.RevisionId, parsedLanguage, title, description, instructions);
-        await localizations.AddAsync(localization, ct);
-        return localization;
+        var created = LabLocalization.Create(revision.RevisionId, parsedLanguage, title, description, instructions);
+        if (!created.IsSuccess)
+            return created;
+
+        return await localizations.AddAsync(created.Value, ct);
     }
 }
