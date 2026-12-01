@@ -118,7 +118,8 @@ public sealed class CourseService : ICourseService
         if (!await _authorization.CanArchiveAsync(
                 userId, courseId, cancellationToken))
         {
-            await _audit.RecordAsync("course.archive", courseId, AuditOutcome.Denied, cancellationToken);
+            if (_courseAudit is not null)
+                await _courseAudit.RecordArchiveDeniedAsync();
             return Error.NotFound("Course not found.");
         }
 

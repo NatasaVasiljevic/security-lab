@@ -16,4 +16,7 @@ internal sealed class TestCourseAudit(IAuditTrail trail) : ICourseAudit
 
     public Task RecordCreationDeniedAsync() =>
         trail.RecordAsync("course.create", Guid.Empty, AuditOutcome.Denied);
+
+    public Task RecordArchiveDeniedAsync() =>
+        trail.RecordAsync("course.archive", Guid.Empty, AuditOutcome.Denied);
 }

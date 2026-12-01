@@ -29,6 +29,8 @@ $profiles = [ordered]@{
             'CourseChangesRollBackWhenAuditDoesNotConfirmWrite'
             'CourseCommitFailureBeforeCommitReturnsUnavailable'
             'CourseCommitFailureAfterCommitReturnsUnavailableWithoutRetrying'
+            'CourseArchiveDenialWritesExactlyOneAuditEvent'
+            'CourseArchiveDenialPreservesNotFoundWhenAuditWriteFails'
         )
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_course'

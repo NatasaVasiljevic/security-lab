@@ -31,26 +31,32 @@ internal sealed class TransactionalCourseAudit(
         return result.IsRecorded;
     }
 
-    public async Task RecordCreationDeniedAsync()
+    public Task RecordCreationDeniedAsync() => RecordDenialAsync("course.create", "policy_denied");
+
+    public Task RecordArchiveDeniedAsync() => RecordDenialAsync("course.archive");
+
+    private async Task RecordDenialAsync(string action, string? reason = null)
     {
-        // The request already passed ACC-05. Only the course service owns this denial.
+        // This service-level denial follows ACC-05 Allow and gets its own bounded Audit write.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        var draft = new AuditEventDraft(AuditEventTypes.AccessDenied, AuditOutcome.Denied,
-            Details: new Dictionary<string, string>
-            {
-                ["action"] = "course.create",
-                ["denialReason"] = "policy_denied"
-            });
+        var details = new Dictionary<string, string> { ["action"] = action };
+        if (reason is not null)
+            details["denialReason"] = reason;
+        var draft = new AuditEventDraft(AuditEventTypes.AccessDenied, AuditOutcome.Denied, Details: details);
 
         try
         {
             var result = await denialWriter.WriteAsync(draft, deadline.Token);
             if (!result.IsRecorded)
-                logger.LogError("ACC-01 creation denial was not recorded. Audit status: {AuditStatus}.", result.Status);
+                logger.LogError("ACC-01 denial for {Action} was not recorded. Audit status: {AuditStatus}.", action, result.Status);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            logger.LogError("ACC-01 creation denial Audit timed out.");
+            logger.LogError("ACC-01 denial Audit for {Action} timed out.", action);
+        }
+        catch (Exception)
+        {
+            logger.LogError("ACC-01 denial Audit for {Action} failed.", action);
         }
     }
 }

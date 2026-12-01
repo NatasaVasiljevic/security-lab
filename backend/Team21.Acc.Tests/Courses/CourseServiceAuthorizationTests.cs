@@ -178,7 +178,7 @@ public class CourseServiceAuthorizationTests
         // The missing course is not audited, so the only record is the denied attempt on B
         Assert.That(_audit.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("course.archive", courseB.Id, AuditOutcome.Denied)
+            new AuditRecord("course.archive", Guid.Empty, AuditOutcome.Denied)
         }));
     }
 

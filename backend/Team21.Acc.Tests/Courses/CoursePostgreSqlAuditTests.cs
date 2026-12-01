@@ -44,6 +44,14 @@ public partial class CoursePostgreSqlTests
     public Task CourseCommitFailureAfterCommitReturnsUnavailableWithoutRetrying() =>
         VerifyCourseAuditAsync(auditFails: false, new CommitFailureInterceptor(afterCommit: true));
 
+    [Test]
+    [Category("PostgreSql")]
+    public Task CourseArchiveDenialWritesExactlyOneAuditEvent() => VerifyArchiveDenialAsync(auditReadOnly: false);
+
+    [Test]
+    [Category("PostgreSql")]
+    public Task CourseArchiveDenialPreservesNotFoundWhenAuditWriteFails() => VerifyArchiveDenialAsync(auditReadOnly: true);
+
     [TestCase(true)]
     [TestCase(false)]
     [Category("LeastPrivilegeAuditPostgreSql")]
@@ -113,12 +121,7 @@ public partial class CoursePostgreSqlTests
         await using var courses = new CoursesDbContext(CreateOptions(connectionString));
         var membershipContexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
         await using var memberships = await membershipContexts.CreateDbContextAsync(ct);
-        foreach (var context in new DbContext[] { identity, courses, memberships })
-        {
-            Assert.That(context.Database.GetConnectionString() == connectionString, Is.True);
-            await context.Database.MigrateAsync(ct);
-        }
-        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, ct);
+        await MigrateCourseAuditDatabaseAsync(connectionString, ct, identity, courses, memberships);
         if (roles is not null)
         {
             await roles.GrantTablePrivilegesAsync(connectionString, ct);
@@ -148,8 +151,8 @@ public partial class CoursePostgreSqlTests
             var sessions = services.GetRequiredService<ISessionCreator>();
             var adminToken = await IssueTokenAsync(sessions, adminId, ct);
             var teacherToken = await IssueTokenAsync(sessions, teacherId, ct);
-            using var create = await PostAsync("/api/courses", adminToken, request);
-            using var archive = await PostAsync(archivePath, teacherToken);
+            using var create = await PostCourseAsync(client, "/api/courses", adminToken, ct, request);
+            using var archive = await PostCourseAsync(client, archivePath, teacherToken, ct);
 
             if (auditFails || auditInsertDenied || commitFailure is not null)
             {
@@ -165,9 +168,9 @@ public partial class CoursePostgreSqlTests
             {
                 Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
                 Assert.That(archive.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
-                using var duplicateCreate = await PostAsync("/api/courses", adminToken, request);
-                using var repeatArchive = await PostAsync(archivePath, teacherToken);
-                using var deniedCreate = await PostAsync("/api/courses", teacherToken, request);
+                using var duplicateCreate = await PostCourseAsync(client, "/api/courses", adminToken, ct, request);
+                using var repeatArchive = await PostCourseAsync(client, archivePath, teacherToken, ct);
+                using var deniedCreate = await PostCourseAsync(client, "/api/courses", teacherToken, ct, request);
                 Assert.That(duplicateCreate.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
                 Assert.That(repeatArchive.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
                 Assert.That(deniedCreate.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
@@ -213,16 +216,106 @@ public partial class CoursePostgreSqlTests
                 .ExecuteDeleteAsync(cleanup.Token);
             await identity.Accounts.Where(account => accountIds.Contains(account.Id)).ExecuteDeleteAsync(cleanup.Token);
         }
+    }
 
-        async Task<HttpResponseMessage> PostAsync(string path, string token, object? payload = null)
+    private static async Task VerifyArchiveDenialAsync(bool auditReadOnly)
+    {
+        if (ReadTestConnectionString() is not { } connectionString)
+            return;
+
+        AssertNamedLoopbackDatabase(connectionString);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        var auditConnection = new NpgsqlConnectionStringBuilder(connectionString);
+        if (auditReadOnly)
+            auditConnection.Options = "-c default_transaction_read_only=on";
+
+        using var host = CreateAuthorizationHost(connectionString);
+        using var factory = host.WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:Audit", auditConnection.ConnectionString));
+        using var client = factory.CreateCsrfClient(new WebApplicationFactoryClientOptions
         {
-            using var message = new HttpRequestMessage(HttpMethod.Post, path);
-            message.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
-            message.Headers.Add("X-Correlation-ID", "client-supplied");
-            if (payload is not null)
-                message.Content = JsonContent.Create(payload);
-            return await client.SendAsync(message, ct);
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false
+        });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var identity = services.GetRequiredService<PlatformIdentityDbContext>();
+        var courses = services.GetRequiredService<CoursesDbContext>();
+        var membershipContexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
+        await using var memberships = await membershipContexts.CreateDbContextAsync(ct);
+        await MigrateCourseAuditDatabaseAsync(connectionString, ct, identity, courses, memberships);
+
+        if (auditReadOnly)
+        {
+            await using var connection = new NpgsqlConnection(auditConnection.ConnectionString);
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("SHOW transaction_read_only", connection);
+            Assert.That(await command.ExecuteScalarAsync(ct), Is.EqualTo("on"));
         }
+
+        var studentId = Guid.NewGuid();
+        var course = NewCourse(studentId);
+        var membership = CourseMember.Enroll(course.Id, studentId, MemberRole.Student, studentId, DateTimeOffset.UtcNow);
+        try
+        {
+            identity.Accounts.Add(new UserAccount(studentId, $"{studentId:N}@example.invalid"));
+            await identity.SaveChangesAsync(ct);
+            courses.Courses.Add(course);
+            await courses.SaveChangesAsync(ct);
+            memberships.CourseMembers.Add(membership);
+            await memberships.SaveChangesAsync(ct);
+
+            var sessions = services.GetRequiredService<ISessionCreator>();
+            var token = await IssueTokenAsync(sessions, studentId, ct);
+            using var response = await PostCourseAsync(client, $"/api/courses/{course.Id}/archive", token, ct);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(ct);
+            Assert.That(problem?["detail"]?.GetValue<string>(), Is.EqualTo("Course not found."));
+            Assert.That(problem?["errorType"]?.GetValue<string>(), Is.EqualTo("NotFound"));
+
+            await using var read = new CoursesDbContext(CreateOptions(connectionString));
+            var stored = await read.Courses.SingleAsync(existing => existing.Id == course.Id, ct);
+            Assert.That(stored.Status, Is.EqualTo(CourseStatus.Active));
+            Assert.That(stored.ArchivedAt, Is.Null);
+            Assert.That(stored.ArchivedBy, Is.Null);
+
+            var correlation = CorrelationOf(response);
+            var audit = await ReadCourseAuditAsync(connectionString, [], ct, correlation);
+            CourseAuditRecord[] expected = auditReadOnly ? [] :
+                [new CourseAuditRecord("access.denied", "Denied", studentId, null, null, null,
+                    correlation, "course.archive", null)];
+            Assert.That(audit, Is.EquivalentTo(expected));
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await memberships.CourseMembers.Where(member => member.Id == membership.Id).ExecuteDeleteAsync(cleanup.Token);
+            await courses.Courses.Where(existing => existing.Id == course.Id).ExecuteDeleteAsync(cleanup.Token);
+            await identity.Accounts.Where(account => account.Id == studentId).ExecuteDeleteAsync(cleanup.Token);
+        }
+    }
+
+    private static async Task MigrateCourseAuditDatabaseAsync(string connectionString, CancellationToken ct,
+        params DbContext[] contexts)
+    {
+        foreach (var context in contexts)
+        {
+            Assert.That(context.Database.GetConnectionString() == connectionString, Is.True);
+            await context.Database.MigrateAsync(ct);
+        }
+        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, ct);
+    }
+
+    private static async Task<HttpResponseMessage> PostCourseAsync(HttpClient client,
+        string path, string token, CancellationToken ct, object? payload = null)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, path);
+        message.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
+        message.Headers.Add("X-Correlation-ID", "client-supplied");
+        if (payload is not null)
+            message.Content = JsonContent.Create(payload);
+        return await client.SendAsync(message, ct);
     }
 
     private static async Task AssertUnavailableAsync(HttpResponseMessage response, CancellationToken ct)
@@ -240,32 +333,35 @@ public partial class CoursePostgreSqlTests
     }
 
     private static async Task<List<CourseAuditRecord>> ReadCourseAuditAsync(
-        string connectionString, Guid[] accountIds, CancellationToken ct)
+        string connectionString, Guid[] accountIds, CancellationToken ct, string? correlationId = null)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand("""
             SELECT event_type, outcome, actor_id, course_id, resource_type, resource_id, correlation_id,
-                   details ->> 'action', details ->> 'denialReason'
+                   details ->> 'action', details ->> 'denialReason', details ->> 'policyId'
             FROM audit.audit_events
-            WHERE actor_id = ANY(@actors)
-              AND event_type IN ('course.created', 'course.archived', 'access.denied')
+            WHERE correlation_id = @correlation
+               OR (@correlation IS NULL AND actor_id = ANY(@actors)
+                   AND event_type IN ('course.created', 'course.archived', 'access.denied'))
             """, connection);
         command.Parameters.AddWithValue("actors", accountIds);
+        command.Parameters.AddWithValue("correlation", NpgsqlTypes.NpgsqlDbType.Text, (object?)correlationId ?? DBNull.Value);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var records = new List<CourseAuditRecord>();
         while (await reader.ReadAsync(ct))
         {
-            records.Add(new CourseAuditRecord(reader.GetString(0), reader.GetString(1), reader.GetGuid(2),
-                reader.IsDBNull(3) ? null : reader.GetGuid(3), Text(4), Text(5), reader.GetString(6), Text(7), Text(8)));
+            records.Add(new CourseAuditRecord(reader.GetString(0), reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                Text(4), Text(5), reader.GetString(6), Text(7), Text(8), Text(9)));
         }
         return records;
 
         string? Text(int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     }
 
-    private sealed record CourseAuditRecord(string Event, string Outcome, Guid Actor, Guid? Course,
-        string? ResourceType, string? Resource, string Correlation, string? Action, string? DenialReason);
+    private sealed record CourseAuditRecord(string Event, string Outcome, Guid? Actor, Guid? Course,
+        string? ResourceType, string? Resource, string Correlation, string? Action, string? DenialReason, string? PolicyId = null);
 
     private sealed record AuditTestRoles(string Runtime, string Reader, bool CanInsertAudit)
     {

@@ -239,7 +239,7 @@ public class CourseEndpointsHttpTests
             Assert.That(forbidden.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(forbiddenDetail, Is.EqualTo(missingDetail));
-            Assert.That(_audit.Entries, Does.Contain(("course.archive", course.Id, AuditOutcome.Denied)));
+            Assert.That(_audit.Entries, Does.Contain(("course.archive", Guid.Empty, AuditOutcome.Denied)));
         });
 
         var stillActive = await SendAsync(HttpMethod.Get, $"/api/courses/{course.Id}", Teacher);

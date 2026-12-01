@@ -8,6 +8,7 @@ public interface ICourseAudit
         CourseAuditChange change, Guid courseId, Guid actorId, DbTransaction transaction, CancellationToken ct);
 
     Task RecordCreationDeniedAsync();
+    Task RecordArchiveDeniedAsync();
 }
 
 public enum CourseAuditChange
