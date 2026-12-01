@@ -3,7 +3,7 @@ using Platform.Access.Domain.Models;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Api.Security.LabAccess;
 
 public sealed class LabCaller(
     Platform.Identity.Interfaces.Sessions.IIdentityContext identityContext,

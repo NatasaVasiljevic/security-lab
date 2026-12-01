@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
