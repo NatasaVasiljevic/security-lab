@@ -8,6 +8,7 @@ using Platform.Api.Security.AccessAudit;
 using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
+using Platform.Api.Modules.Assignments;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
@@ -148,6 +149,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddLaboratoriesPersistence(
 builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
+// ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
+builder.Services.AddAssignments(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -399,6 +402,7 @@ app.MapCompetencyEndpoints();
 app.MapCatalog(app.Configuration);
 app.MapTeam21Acc();
 app.MapRevisionReviews();
+app.MapAssignments();
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/api/access/demo-deny", async (
