@@ -135,6 +135,95 @@ it('lists the courses from ACC-01 and works with the session only, without a tes
   }
 })
 
+it('creates a group with CSRF, selects it and preserves existing groups', async () => {
+  const created = {
+    id: 'a0000000-0000-0000-0000-00000000000c',
+    courseId: active.id,
+    name: 'Grupa C',
+    status: 'Active',
+  }
+  serve({
+    [`POST /api/courses/${active.id}/groups`]: () => json(201, created),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Naziv nove grupe' }), {
+    target: { value: created.name },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Kreiraj grupu' }))
+
+  expect(await screen.findByText('Grupa je kreirana.')).toBeTruthy()
+
+  const posts = apiCalls('POST')
+  expect(posts).toHaveLength(1)
+  expect(posts[0].url).toBe(`/api/courses/${active.id}/groups`)
+  expect(JSON.parse(String(posts[0].init?.body))).toEqual({ name: created.name })
+  expect(new Headers(posts[0].init?.headers).get(CSRF_HEADER)).toBe('cookie-token')
+
+  const select = screen.getByRole('combobox', { name: 'Grupa' }) as HTMLSelectElement
+  expect(select.value).toBe(created.id)
+  expect(within(select).getByRole('option', { name: 'Grupa A · aktivna' })).toBeTruthy()
+  expect(within(select).getByRole('option', { name: 'Stara grupa · arhivirana' })).toBeTruthy()
+  expect(within(select).getByRole('option', { name: 'Grupa C · aktivna' })).toBeTruthy()
+  expect((screen.getByRole('textbox', { name: 'Naziv nove grupe' }) as HTMLInputElement).value).toBe('')
+  expect(screen.getByText('Grupa nema članova.')).toBeTruthy()
+})
+
+it('keeps the group form and existing groups when the server refuses a duplicate name', async () => {
+  serve({
+    [`POST /api/courses/${active.id}/groups`]: () =>
+      problem(409, 'A group with this name already exists in the course.'),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Naziv nove grupe' }), {
+    target: { value: groupA.name },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Kreiraj grupu' }))
+
+  expect(await screen.findByText('Grupa sa tim nazivom već postoji u kursu.')).toBeTruthy()
+  expect(apiCalls('POST')).toHaveLength(1)
+  expect((screen.getByRole('textbox', { name: 'Naziv nove grupe' }) as HTMLInputElement).value).toBe(groupA.name)
+
+  const select = screen.getByRole('combobox', { name: 'Grupa' })
+  expect(within(select).getAllByRole('option')).toHaveLength(3)
+  expect(within(select).getByRole('option', { name: 'Grupa A · aktivna' })).toBeTruthy()
+  expect(within(select).getByRole('option', { name: 'Stara grupa · arhivirana' })).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Kreiraj grupu' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.queryByText('Grupa je kreirana.')).toBeNull()
+})
+
+it('removes a member with CSRF and shows a success message', async () => {
+  serve({
+    [`DELETE /api/courses/${active.id}/groups/${groupA.id}/members/${student}`]: () =>
+      new Response(null, { status: 204 }),
+  })
+  renderScreen()
+
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  fireEvent.click(screen.getByRole('button', { name: `Ukloni člana ${student}` }))
+
+  expect(await screen.findByText('Član je uklonjen.')).toBeTruthy()
+  expect(screen.queryByText(student)).toBeNull()
+  expect(screen.getByText('Grupa nema članova.')).toBeTruthy()
+  expect((screen.getByRole('combobox', { name: 'Grupa' }) as HTMLSelectElement).value).toBe(groupA.id)
+
+  const deletes = apiCalls('DELETE')
+  expect(deletes).toHaveLength(1)
+  expect(deletes[0].url).toBe(`/api/courses/${active.id}/groups/${groupA.id}/members/${student}`)
+  expect(new Headers(deletes[0].init?.headers).get(CSRF_HEADER)).toBe('cookie-token')
+})
+
 it('offers no changes in an archived course', async () => {
   serve()
   renderScreen()
