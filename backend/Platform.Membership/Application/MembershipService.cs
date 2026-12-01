@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -19,6 +20,27 @@ public sealed class MembershipService(
     Guid studentAccountId,
     string correlationId,
     CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return await ValueTask.FromCanceled<EnrollmentResult>(cancellationToken);
+
+        try
+        {
+            return await EnrollAsync(caller, courseId, studentAccountId, correlationId, cancellationToken);
+        }
+        catch (Exception error) when (error is DbException or TimeoutException
+            or InvalidOperationException { InnerException: DbException or TimeoutException })
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<EnrollmentResult>(cancellationToken);
+
+            return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
+        }
+    }
+
+    private async ValueTask<EnrollmentResult> EnrollAsync(
+        SubjectRef? caller, Guid courseId, Guid studentAccountId, string correlationId,
+        CancellationToken cancellationToken)
     {
         // 1. Ko sme da upisuje (ACC-02-4). Provera je ovde, u servisu, pa važi za svaki
         // put do upisa, ne samo za HTTP endpoint. Bez registrovane politike: odbijanje (ACC-05).
@@ -89,6 +111,8 @@ public sealed class MembershipService(
         {
             AddMemberResult.Added => EnrollmentResult.Enrolled(member),
             AddMemberResult.AlreadyActive => EnrollmentResult.Of(EnrollmentOutcome.AlreadyEnrolled),
+            AddMemberResult.CourseNotFound => EnrollmentResult.Of(EnrollmentOutcome.CourseNotFound),
+            AddMemberResult.CourseArchived => EnrollmentResult.Of(EnrollmentOutcome.CourseArchived),
             _ => EnrollmentResult.Of(EnrollmentOutcome.Unavailable)
         };
     }

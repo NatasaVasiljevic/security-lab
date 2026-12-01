@@ -243,6 +243,22 @@ Use a disposable local Development database. Point `ConnectionStrings__Team21`, 
 
 ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture data for this Development demonstration. Production assignment and changes to existing course roles still depend on ACC-03.
 
+## Enrollment and archival locking (M1-08)
+
+Deploy the Courses, Membership and Audit migrations to the same physical PostgreSQL database
+before enabling enrollment. The Courses migration creates `courses.lock_course_for_enrollment(uuid)`
+and revokes `PUBLIC EXECUTE` in the migration transaction. After migration, the database deployment
+administrator runs `scripts/team21/bootstrap-course-enrollment-lock.sql` with psql against that database.
+Set `TEAM21_COURSE_LOCK_OWNER` to a dedicated `NOLOGIN` role name and `MEMBERSHIP_RUNTIME_ROLE`
+to the existing Membership runtime role name. The script creates the owner if needed, transfers
+function ownership and grants the Membership runtime role schema `USAGE` and function `EXECUTE`.
+Only the function owner receives the column permission needed for `FOR SHARE`.
+
+The Membership runtime role also needs its existing membership table access, database `CONNECT`,
+`USAGE` on `audit` and `SELECT, INSERT` on `audit.audit_events`. Audit readers should use the same
+database. Local integration verification uses dedicated restricted roles. The shared environment's
+actual database and role names are configured by its owners.
+
 ## Adding a table
 
 1. Write the entity in Core under your feature, for example `Team21.Acc.Core/Courses/Course.cs`, deriving from `BaseEntity`.

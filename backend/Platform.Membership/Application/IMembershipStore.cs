@@ -23,5 +23,8 @@ public enum AddMemberResult
 {
     Added,
     AlreadyActive,
-    AuditUnavailable
+    AuditUnavailable,
+    CourseNotFound,
+    CourseArchived,
+    Unavailable
 }

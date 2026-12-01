@@ -1,8 +1,11 @@
+using System.Data;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Infrastructure.Persistence;
@@ -13,7 +16,8 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfMembershipStore(
     IDbContextFactory<MembershipDbContext> contexts,
-    ITransactionalAuditWriter audit) : IMembershipStore
+    ITransactionalAuditWriter audit,
+    ICourseEnrollmentLock? courseLock = null) : IMembershipStore
 {
     public async ValueTask<CourseMember?> FindActiveAsync(
         Guid courseId, Guid accountId, CancellationToken cancellationToken = default)
@@ -29,16 +33,50 @@ internal sealed class EfMembershipStore(
     public async ValueTask<AddMemberResult> AddAsync(
         CourseMember member, AuditContext auditContext, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(member);
-        ArgumentNullException.ThrowIfNull(auditContext);
-
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        db.CourseMembers.Add(member);
+        if (cancellationToken.IsCancellationRequested)
+            return await ValueTask.FromCanceled<AddMemberResult>(cancellationToken);
+        if (member is null || auditContext is null || courseLock is null)
+            return AddMemberResult.Unavailable;
 
         try
         {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(db.Database.GetConnectionString()))
+                return AddMemberResult.Unavailable;
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.ReadCommitted, cancellationToken);
+            var dbTransaction = transaction.GetDbTransaction();
+            var locked = await courseLock.LockForEnrollmentAsync(member.CourseId, dbTransaction, cancellationToken);
+            if (locked != CourseEnrollmentLockResult.Open)
+            {
+                return locked switch
+                {
+                    CourseEnrollmentLockResult.NotFound => AddMemberResult.CourseNotFound,
+                    CourseEnrollmentLockResult.Archived => AddMemberResult.CourseArchived,
+                    _ => AddMemberResult.Unavailable
+                };
+            }
+
+            db.CourseMembers.Add(member);
             await db.SaveChangesAsync(cancellationToken);
+            var recorded = await audit.WriteAsync(
+                MembershipAuditEvents.Enrolled(member), auditContext, dbTransaction, cancellationToken);
+            if (!recorded.IsRecorded)
+                return AddMemberResult.AuditUnavailable;
+
+            try
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return await ValueTask.FromCanceled<AddMemberResult>(cancellationToken);
+
+                return AddMemberResult.Unavailable;
+            }
+            return AddMemberResult.Added;
         }
         catch (DbUpdateException exception) when (IsActiveMemberConflict(exception))
         {
@@ -46,20 +84,15 @@ internal sealed class EfMembershipStore(
             return AddMemberResult.AlreadyActive;
         }
 
-        var recorded = await audit.WriteAsync(
-            MembershipAuditEvents.Enrolled(member),
-            auditContext,
-            transaction.GetDbTransaction(),
-            cancellationToken);
-
-        // Nema audit zapisa -> nema upisa.
-        if (!recorded.IsRecorded)
+        catch (Exception exception) when (exception is DbException or TimeoutException or DbUpdateException
+            or InvalidOperationException { InnerException: DbException or TimeoutException })
         {
-            return AddMemberResult.AuditUnavailable;
-        }
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<AddMemberResult>(cancellationToken);
 
-        await transaction.CommitAsync(cancellationToken);
-        return AddMemberResult.Added;
+            // This includes an unconfirmed commit. Do not retry or assume it was rolled back.
+            return AddMemberResult.Unavailable;
+        }
     }
 
     private static bool IsActiveMemberConflict(DbUpdateException exception) =>

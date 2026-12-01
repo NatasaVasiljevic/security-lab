@@ -25,6 +25,23 @@ namespace Platform.Membership.Tests.Application;
 [TestFixture]
 public sealed class MembershipEndpointAuthorizationTests
 {
+    [TestCase(AddMemberResult.CourseArchived, HttpStatusCode.Conflict)]
+    [TestCase(AddMemberResult.CourseNotFound, HttpStatusCode.NotFound)]
+    [TestCase(AddMemberResult.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    public async Task Locked_course_result_preserves_the_HTTP_contract(
+        AddMemberResult addResult, HttpStatusCode expected)
+    {
+        var teacherId = Guid.NewGuid();
+        var store = new InMemoryMembershipStore { ForcedAddResult = addResult };
+        store.Seed(CourseId, teacherId, MemberRole.Teacher);
+        using var factory = new ApiFactory("Development", teacherId, store);
+        using var response = await factory.EnrollWithSessionAsync(StudentId);
+
+        Assert.That(response.StatusCode, Is.EqualTo(expected));
+        Assert.That(store.All, Has.Count.EqualTo(1));
+        Assert.That(store.AuditContexts, Is.Empty);
+    }
+
     private static readonly Guid CourseId = DevelopmentCourses.SecurityLab;
 
     private static readonly Guid StudentId =
