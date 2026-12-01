@@ -39,7 +39,7 @@ Ostala dva su posebno dokumentovana:
     | Politika | Endpoint | Vlasnik endpointa | Podrazumevano |
     | --- | --- | --- | --- |
     | `Login` | `POST /api/auth/login` | IDN-02 | 30 / 60 s |
-    | `MfaVerify` | `POST /api/auth/mfa/verify`, `/mfa/enroll/confirm`, `/mfa/enroll/required/confirm` | IDN-06 | 10 / 300 s, jedan brojač za sve tri rute |
+    | `MfaVerify` | `POST /api/auth/mfa/verify`, `/mfa/enroll/confirm`, `/mfa/enroll/required/confirm` | IDN-06 | 20 / 300 s, jedan brojač za sve tri rute |
     | `AccountStatusChange` | `PUT /api/admin/accounts/{id}/status` | IDN-03 | 20 / 60 s |
     | `PasswordReset` | endpoint za reset lozinke | IDN-04 | 10 / 900 s |
 
@@ -230,13 +230,26 @@ Bitne odluke na granicama poverenja:
 | IDN-05 / AUD-01 | MFA limit potrošen; zahtev nosi `X-Correlation-ID: client-correlation`. | Novi pogrešan kod. | Tačno jedan `auth.mfa.throttled`, `Denied`, `Anonymous`, serverski correlation ID iz odgovora; nema `auth.login.throttled`, koda ni tokena u auditu i logu. | `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets`, prošao |
 | IDN-05 | Podrazumevana konfiguracija (`KnownProxies` prazno); limit 2. | 3 zahteva, svaki sa drugom lažnom adresom u `X-Forwarded-For`. | Header se ignoriše; treći dobija `429`. | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, prošao |
 | IDN-05 | Limit potrošen za postojeći i za nepostojeći email. | Po jedna prijava za svaki. | Oba odgovora `429` sa identičnim telom. | `Throttle429_IsIdenticalForExistingAndNonExistingEmail`, prošao |
-| IDN-05 | Audit writer ne odgovara (ignoriše otkazivanje). | Zahtev preko limita. | `429` stiže za manje od 5 s; u logu `Throttled MFA audit timed out`. | `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response`, prošao |
+| IDN-05 | Audit writer ne odgovara (ignoriše otkazivanje). | Zahtev preko limita. | `429` stiže za manje od 5 s; u logu `Throttled mfa audit timed out`. | `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response`, prošao |
 | IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Pokretanje aplikacije. | Aplikacija se ne pokreće (`OptionsValidationException`). | `InvalidConfigurationStopsStartup`, prošao |
 
 **Poznata ograničenja:**
 
 - Brojači su u memoriji: restart ih resetuje, a više instanci API-ja bi brojalo odvojeno.
   Blokada naloga (Milan Milošev) je u bazi i deli se između instanci.
+- **Brojač je po IP adresi i deli ga svako iza iste adrese (NAT).** Svi korisnici iza istog
+  NAT-a (laboratorija na fakultetu, dom) dele jedan login i jedan MFA brojač, a broje se i uspešni
+  pokušaji. Zato je podrazumevani MFA limit 20 / 300 s: tek ako više od 20 pokušaja unosa koda iz
+  iste mreže stigne u istih 5 minuta, ostali dobijaju `429`.
+- **Zahtev bez sesije troši isti brojač.** `mfa/verify` i `mfa/enroll/required/confirm` nisu u
+  `IdentityAccessActions.IdentityOwned`, pa se sesija proverava tek posle limitera. Neko na istoj
+  adresi može sa 20 MFA zahteva bez sesije (ili 30 prijava) da potroši brojač svima iza te adrese
+  dok prozor ne istekne. Pogađanje koda bez sesije nije moguće (`401 session_invalid`), pa je ovo
+  rizik dostupnosti, ne pogađanja. Popravka je provera sesije pre limitera, što menja redosled u
+  zajedničkom `Program.cs` i traži dogovor tima.
+- **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
+  `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
+  ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
 - Distribuirani napad sa mnogo IP adresa se ne zaustavlja po IP-u. Za jedan nalog ga zaustavlja
   blokada naloga (lozinka) i MFA zaključavanje naloga (kod).
 - `UseIdentityRateLimiting` u `Program.cs` dolazi posle CSRF i Access middleware-a, a `UseRouting`
@@ -285,14 +298,14 @@ Bitne odluke na granicama poverenja:
 
   ```powershell
   $env:RateLimiting__Login__PermitLimit = "30"
-  $env:RateLimiting__MfaVerify__PermitLimit = "10"
+  $env:RateLimiting__MfaVerify__PermitLimit = "20"
   dotnet run --project backend/Platform.Api
   ```
 
   | Ključ (env varijabla) | Podrazumevano |
   | --- | --- |
   | `RateLimiting__Login__PermitLimit` / `__WindowSeconds` | 30 / 60 |
-  | `RateLimiting__MfaVerify__PermitLimit` / `__WindowSeconds` | 10 / 300 |
+  | `RateLimiting__MfaVerify__PermitLimit` / `__WindowSeconds` | 20 / 300 |
   | `RateLimiting__PasswordReset__PermitLimit` / `__WindowSeconds` | 10 / 900 |
   | `RateLimiting__AccountStatusChange__PermitLimit` / `__WindowSeconds` | 20 / 60 |
   | `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |

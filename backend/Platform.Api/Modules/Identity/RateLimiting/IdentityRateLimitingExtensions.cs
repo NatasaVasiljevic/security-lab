@@ -107,6 +107,8 @@ public static class IdentityRateLimitingExtensions
 
         http.Response.Headers["X-Correlation-ID"] = correlation;
         http.Response.Headers.CacheControl = "no-store";
+        // Namerno: odbijanje bez poznate IP politike (ne bi trebalo da se desi) dobija login prozor, kao i pre kataloga,
+        // pa Retry-After uvek postoji i nikad nije kraći od stvarnog prozora login politike.
         http.Response.Headers.RetryAfter = RetryAfterSeconds(context.Lease, http, policy ?? IdentityRateLimitPolicyCatalog.Login)
             .ToString(CultureInfo.InvariantCulture);
 

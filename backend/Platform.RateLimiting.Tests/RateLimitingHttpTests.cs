@@ -341,11 +341,11 @@ public sealed class RateLimitingHttpTests
         Assert.That(int.Parse(rejected.Response.Headers.RetryAfter.ToString()), Is.InRange(1, 300));
     }
 
-    [Test] public async Task DefaultMfaLimitIsTenPerWindow()
+    [Test] public async Task DefaultMfaLimitIsTwentyPerWindow()
     {
-        // Bez podešavanja važi podrazumevani limit od 10 MFA kodova po prozoru od 5 minuta.
+        // Bez podešavanja važi podrazumevani limit od 20 MFA kodova po prozoru od 5 minuta.
         await using var host = await RateLimitHost.StartAsync(new Dictionary<string, string?>());
-        await Exhaust(host, RateLimitHost.MfaPath, 10, Client);
+        await Exhaust(host, RateLimitHost.MfaPath, 20, Client);
         Assert.That((await host.Post(RateLimitHost.MfaPath, Client)).Response.StatusCode, Is.EqualTo(429));
     }
 

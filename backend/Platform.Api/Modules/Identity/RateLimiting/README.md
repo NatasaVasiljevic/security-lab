@@ -32,7 +32,7 @@ app.MapPost("/api/auth/password-reset", ...).RequireRateLimiting(RateLimitPolici
 | `RateLimiting__PasswordReset__WindowSeconds` | 900 |
 | `RateLimiting__AccountStatusChange__PermitLimit` | 20 |
 | `RateLimiting__AccountStatusChange__WindowSeconds` | 60 |
-| `RateLimiting__MfaVerify__PermitLimit` | 10 |
+| `RateLimiting__MfaVerify__PermitLimit` | 20 |
 | `RateLimiting__MfaVerify__WindowSeconds` | 300 |
 | `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
 | `RateLimiting__KnownNetworks__0`, ... (CIDR) | prazno |
@@ -55,7 +55,7 @@ IPv6 adrese se grupišu po /64 bloku.
 
 `POST /api/auth/mfa/verify`, `/mfa/enroll/confirm` i `/mfa/enroll/required/confirm` imaju
 `[EnableRateLimiting(RateLimitPolicies.MfaVerify)]`. Sve tri rute dele **jedan brojač po klijentu**
-(podrazumevano 10 kodova u 5 minuta), pa promena rute ne daje nove pokušaje nad istim 6-cifrenim
+(podrazumevano 20 kodova u 5 minuta), pa promena rute ne daje nove pokušaje nad istim 6-cifrenim
 prostorom. Brojač je odvojen od login brojača. Odbijen zahtev ne stiže do `MfaService`, pa ne troši
 ni brojač MFA zaključavanja naloga; to zaključavanje ostaje zaštita jednog naloga od napada sa više adresa.
 
@@ -114,6 +114,19 @@ važi za login i MFA politiku; reset lozinke i promena statusa naloga ne emituju
   `CredentialVerifier` / `EfCredentialStore`, sa brojacem i krajem blokade u `identity.accounts`.
   Zakljucan nalog, pogresna lozinka i nepostojeci email vracaju isti `401 invalid_credentials`.
   `429` i `Retry-After` pripadaju ogranicenju po IP adresi, pre provere lozinke.
+- **Brojač je po IP adresi i deli ga svako iza iste adrese (NAT).** Svi korisnici iza istog
+  NAT-a (laboratorija na fakultetu, dom) dele jedan login i jedan MFA brojač, a broje se i uspešni
+  pokušaji. Zato je podrazumevani MFA limit 20 / 300 s: tek ako više od 20 pokušaja unosa koda iz
+  iste mreže stigne u istih 5 minuta, ostali dobijaju `429`.
+- **Zahtev bez sesije troši isti brojač.** `mfa/verify` i `mfa/enroll/required/confirm` nisu u
+  `IdentityAccessActions.IdentityOwned`, pa se sesija proverava tek posle limitera. Neko na istoj
+  adresi može sa 20 MFA zahteva bez sesije (ili 30 prijava) da potroši brojač svima iza te adrese
+  dok prozor ne istekne. Pogađanje koda bez sesije nije moguće (`401 session_invalid`), pa je ovo
+  rizik dostupnosti, ne pogađanja. Popravka je provera sesije pre limitera, što menja redosled u
+  zajedničkom `Program.cs` i traži dogovor tima.
+- **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
+  `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
+  ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
 - **CSRF provera (US-15) je pre limitera.** Prijava bez ispravnog `X-CSRF-TOKEN` dobija
   `403 csrf_invalid`, ne racuna se u limit i ne pravi `auth.login.throttled`, cak i kada je
   klijent vec ogranicen (tada `403`, ne `429`). Isto vazi za promenu statusa naloga. Vidi

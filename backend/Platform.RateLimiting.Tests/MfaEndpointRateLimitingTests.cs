@@ -228,7 +228,7 @@ public sealed class MfaEndpointRateLimitingTests
         {
             Assert.That(blocked.Response.StatusCode, Is.EqualTo(StatusCodes.Status429TooManyRequests));
             Assert.That(deadlineCancelled, Is.True, "Audit dobija svoj rok i ne drzi odgovor duze od njega.");
-            Assert.That(api.Logs.Messages.Any(message => message.Contains("Throttled MFA audit timed out")), Is.True);
+            Assert.That(api.Logs.Messages.Any(message => message.Contains("Throttled mfa audit timed out")), Is.True);
         });
     }
 
