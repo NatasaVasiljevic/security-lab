@@ -39,7 +39,6 @@ using Platform.Api.Services.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
-using Platform.Identity.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
 using Platform.Identity;
@@ -104,8 +103,6 @@ builder.Services.AddIdentityModule();
 
 // IDN-02: prijava, odjava i sesije
 builder.Services.AddIdentityModule(builder.Configuration);
-// IDN-06: trajan i sertifikatom šifrovan key ring za TOTP tajne; van Development-a start pada bez njega.
-builder.Services.AddMfaKeyRing(builder.Configuration, builder.Environment);
 
 if (builder.Environment.IsDevelopment())
 {
@@ -178,13 +175,9 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
-builder.Services.AddScoped<UnlockAccount>();
-builder.Services.AddScoped<ILoginService, LoginService>();
 // IDN-08: login via an external OIDC identity
 builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
-builder.Services.AddScoped<ILogoutService, LogoutService>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
@@ -297,6 +290,9 @@ app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
 app.UseCorrelationContext();
+
+app.UseEvaluatorKeyNoStore();
+
 // US-15 / SEC-03: right after routing and correlation, before session checks, Access, rate limiting, audit and
 // authentication, so a refused request has no side effect (US-14: the session is not extended). The token is bound
 // to the session cookie (CsrfSessionBinding), not to HttpContext.User.

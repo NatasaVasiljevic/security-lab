@@ -183,6 +183,21 @@ public static class AuditEventCatalog
                 ("newStatus", new AuditDetailField(AuditDetailFormat.AccountStatus)),
                 ("reasonCode", ReasonCode))),
 
+        // IDN-01: administrator creates an account. Success names the new account; a refusal (invalid input,
+        // e-mail taken) has no account, so the resource is optional. The e-mail is never recorded (AUD-03).
+        new AuditEventSchema(
+            AuditEventTypes.AccountCreated,
+            PrivilegedChange,
+            AuditPresence.Forbidden,
+            AuditPresence.Optional,
+            AuditResourceTypes.Account,
+            Fields(
+                ("reasonCode", new AuditDetailField(
+                    AuditDetailFormat.Code,
+                    new[] { AuditOutcome.Failure }.ToFrozenSet(),
+                    new[] { AuditOutcome.Failure }.ToFrozenSet(),
+                    ValuesByOutcome((AuditOutcome.Failure, Codes("invalid_email", "weak_password", "identifier_taken"))))))),
+
         // IDN-05: administrator unlock. lockoutEnd is the lockout end that was cleared.
         new AuditEventSchema(
             AuditEventTypes.AccountUnlocked,

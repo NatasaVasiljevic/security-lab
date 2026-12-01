@@ -3,9 +3,9 @@ using Platform.Api.Models.Identity;
 using Platform.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 
 namespace Platform.Api.Development;
 

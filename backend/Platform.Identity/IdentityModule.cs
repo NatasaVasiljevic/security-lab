@@ -8,17 +8,23 @@ using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Interfaces.Login;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Persistence.Credentials;
 using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
+using Platform.Identity.Services.Credentials;
+using Platform.Identity.Services.Login;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
@@ -37,9 +43,10 @@ public static class IdentityModule
 
         services.AddDbContext<PlatformIdentityDbContext>(options => options.UseIdentityNpgsql(connectionString));
 
-        // US-22: where the keys are kept and how they are encrypted at rest is set only by AddMfaKeyRing
-        // (Program.cs), which needs the environment to refuse a start without a protected key ring.
         services.AddDataProtection().SetApplicationName(MfaKeyRingRegistration.ApplicationName);
+        // US-22: where the keys are kept and how they are encrypted at rest is set only here; outside Development the
+        // host does not start without a protected key ring.
+        services.AddMfaKeyRing(configuration);
         // IDN-06: no plain IDataProtector is registered; only MFA gets the MFA purpose.
         services.AddSingleton<ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 
@@ -80,17 +87,27 @@ public static class IdentityModule
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+
+        // IDN-01: the account and its account.created Audit record are one transaction in identity.accounts.
+        services.AddSingleton<IPasswordPolicy, PasswordPolicy>();
+        services.AddScoped<IAccountRegistrationStore, EfAccountRegistrationStore>();
         services.AddScoped<IAccountRegistration, AccountRegistrationService>();
 
         // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
         // with the session revocation and the Audit record.
         services.AddScoped<IAccountStatusStore, EfAccountStatusStore>();
         services.AddScoped<ChangeAccountStatus>();
+        // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
+        services.AddScoped<UnlockAccount>();
 
         // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
         services.AddScoped<ISessionManager, SessionManager>();
         services.AddScoped<ISessionCreator, StoreSessionCreator>();
         services.AddScoped<IIdentityContext, SessionIdentityContext>();
+
+        // IDN-05 / login, logout
+        services.AddScoped<ILoginService, LoginService>();
+        services.AddScoped<ILogoutService, LogoutService>();
 
         return services;
     }
