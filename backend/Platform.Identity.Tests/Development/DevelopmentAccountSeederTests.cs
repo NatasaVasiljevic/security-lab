@@ -5,6 +5,7 @@ using Moq;
 using Platform.Api.Development;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
@@ -92,7 +93,7 @@ public sealed class DevelopmentAccountSeederTests
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public void IsDevelopmentEnvironment_OutsideDevelopment_ReturnsFalse(string environmentName)
+    public void IsDevelopmentEnvironment_OutsideDevelopment_ShouldReturnFalse(string environmentName)
     {
         // Arrange
         var environment = EnvironmentNamed(environmentName);
@@ -105,7 +106,7 @@ public sealed class DevelopmentAccountSeederTests
     }
 
     [Test]
-    public void IsDevelopmentEnvironment_InDevelopment_ReturnsTrue()
+    public void IsDevelopmentEnvironment_InDevelopment_ShouldReturnTrue()
     {
         // Arrange
         var environment = EnvironmentNamed(Environments.Development);
@@ -119,7 +120,7 @@ public sealed class DevelopmentAccountSeederTests
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public async Task SeedAsync_OutsideDevelopment_ReturnsNotDevelopment_BeforeTouchingTheDatabase(string environmentName)
+    public async Task SeedAsync_OutsideDevelopment_ShouldReturnNotDevelopment_BeforeTouchingTheDatabase(string environmentName)
     {
         // Arrange
         await using var context = ModelOnlyContext();
@@ -138,7 +139,7 @@ public sealed class DevelopmentAccountSeederTests
     }
 
     [Test]
-    public async Task SeedAsync_BlankPassword_ReturnsInvalidPassword_BeforeTouchingTheDatabase()
+    public async Task SeedAsync_BlankPassword_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
     {
         // Arrange
         await using var context = ModelOnlyContext();
@@ -157,7 +158,7 @@ public sealed class DevelopmentAccountSeederTests
     }
 
     [Test]
-    public async Task SeedAsync_NullPassword_ReturnsInvalidPassword_BeforeTouchingTheDatabase()
+    public async Task SeedAsync_NullPassword_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
     {
         // Arrange
         await using var context = ModelOnlyContext();
@@ -176,7 +177,7 @@ public sealed class DevelopmentAccountSeederTests
     }
 
     [Test]
-    public async Task SeedAsync_PasswordLongerThanLoginAllows_ReturnsInvalidPassword_BeforeTouchingTheDatabase()
+    public async Task SeedAsync_PasswordLongerThanLoginAllows_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
     {
         // Arrange
         await using var context = ModelOnlyContext();

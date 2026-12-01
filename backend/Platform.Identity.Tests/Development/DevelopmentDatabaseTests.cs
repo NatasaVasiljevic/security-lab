@@ -44,7 +44,7 @@ public sealed class DevelopmentDatabaseTests
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public async Task ApplyIdentityMigrations_OutsideDevelopment_ReturnsFalseBeforeTouchingTheDatabase(string environmentName)
+    public async Task ApplyIdentityMigrations_OutsideDevelopment_ShouldReturnFalse_BeforeTouchingTheDatabase(string environmentName)
     {
         // Arrange
         using var host = Host(environmentName, UnreachableDatabase);

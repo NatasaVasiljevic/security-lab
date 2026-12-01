@@ -4,6 +4,7 @@ using Platform.Api.Models.Identity;
 using Platform.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
@@ -29,24 +30,29 @@ public static class DevelopmentAccountSeeder
     // BCrypt hashing of four accounts takes a few hundred milliseconds each.
     private static readonly TimeSpan DatabaseTimeout = TimeSpan.FromSeconds(15);
 
-    public static async Task SeedDevelopmentAccountsAsync(this WebApplication app, CancellationToken ct = default)
-    {
-        var logger = app.Services.GetRequiredService<ILoggerFactory>()
-            .CreateLogger(nameof(DevelopmentAccountSeeder));
+    public static Task SeedDevelopmentAccountsAsync(this WebApplication app, CancellationToken ct = default) =>
+        app.Services.SeedDevelopmentAccountsAsync(ct);
 
-        if (!IsDevelopmentEnvironment(app.Environment))
+    public static async Task SeedDevelopmentAccountsAsync(this IServiceProvider services, CancellationToken ct = default)
+    {
+        var logger = services.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(nameof(DevelopmentAccountSeeder));
+        var environment = services.GetRequiredService<IHostEnvironment>();
+        var configuration = services.GetRequiredService<IConfiguration>();
+
+        if (!IsDevelopmentEnvironment(environment))
         {
             logger.LogInformation("Development accounts are skipped outside Development.");
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)))
+        if (string.IsNullOrWhiteSpace(configuration.GetConnectionString(IdentityModule.ConnectionStringName)))
         {
             logger.LogInformation("Identity connection string is not set, development accounts are skipped. See docs/DEVELOPMENT.md.");
             return;
         }
 
-        var password = app.Configuration[PasswordConfigKey];
+        var password = configuration[PasswordConfigKey];
         if (string.IsNullOrWhiteSpace(password))
         {
             logger.LogInformation(
@@ -58,14 +64,32 @@ public static class DevelopmentAccountSeeder
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(DatabaseTimeout);
-            using var scope = app.Services.CreateScope();
+            using var scope = services.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
             var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
-            var result = await SeedAsync(context, hasher, password, app.Environment, timeout.Token);
+            var result = await SeedAsync(context, hasher, password, environment, timeout.Token);
 
             if (result.Outcome != SeedOutcome.Seeded)
             {
-                logger.LogWarning("Development accounts were not seeded ({Outcome}).", result.Outcome.ToString());
+                switch (result.Outcome)
+                {
+                    case SeedOutcome.MigrationsPending:
+                        logger.LogWarning(
+                            "Development accounts were not seeded ({Outcome}). Identity migrations are not applied. Start the API in Development or run scripts/reset-identity-db.ps1. See docs/DEVELOPMENT.md.",
+                            result.Outcome);
+                        break;
+                    case SeedOutcome.InvalidPassword:
+                        logger.LogWarning(
+                            "Development accounts were not seeded ({Outcome}). Set {Key} to a non-blank value of at most {MaxLength} characters. See docs/DEVELOPMENT.md.",
+                            result.Outcome, PasswordConfigKey, CredentialVerifier.MaxPasswordLength);
+                        break;
+                    default:
+                        logger.LogWarning(
+                            "Development accounts were not seeded ({Outcome}). Is the database running and migrated? See docs/DEVELOPMENT.md.",
+                            result.Outcome);
+                        break;
+                }
+
                 return;
             }
 
@@ -96,22 +120,6 @@ public static class DevelopmentAccountSeeder
 
         if ((await context.Database.GetPendingMigrationsAsync(ct)).Any())
             return SeedResult.Failed(SeedOutcome.MigrationsPending);
-
-        return await SeedWithoutMigrationCheckAsync(context, hasher, password, environment, ct);
-    }
-
-    internal static async Task<SeedResult> SeedWithoutMigrationCheckAsync(
-        PlatformIdentityDbContext context,
-        IPasswordHasher hasher,
-        string? password,
-        IHostEnvironment environment,
-        CancellationToken ct = default)
-    {
-        if (!IsDevelopmentEnvironment(environment))
-            return SeedResult.Failed(SeedOutcome.NotDevelopment);
-
-        if (!IsValidPassword(password))
-            return SeedResult.Failed(SeedOutcome.InvalidPassword);
 
         var emails = All.Select(account => account.Email).ToArray();
         var accounts = await context.Accounts
@@ -146,7 +154,7 @@ public static class DevelopmentAccountSeeder
         }
 
         await context.SaveChangesAsync(ct);
-        return new SeedResult(added, updated, passwordsSet);
+        return new SeedResult(SeedOutcome.Seeded, added, updated, passwordsSet);
     }
 
     public static bool IsDevelopmentEnvironment(IHostEnvironment environment) => environment.IsDevelopment();

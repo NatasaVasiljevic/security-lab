@@ -1,10 +1,8 @@
+using Platform.Identity.Enums.Development;
+
 namespace Platform.Api.Models.Identity;
 
-public sealed record SeedResult(
-    int Added,
-    int Updated,
-    int PasswordsSet,
-    SeedOutcome Outcome = SeedOutcome.Seeded)
+public sealed record SeedResult(SeedOutcome Outcome, int Added, int Updated, int PasswordsSet)
 {
-    public static SeedResult Failed(SeedOutcome outcome) => new(0, 0, 0, outcome);
+    public static SeedResult Failed(SeedOutcome outcome) => new(outcome, 0, 0, 0);
 }

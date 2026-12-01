@@ -1,4 +1,4 @@
-namespace Platform.Api.Models.Identity;
+namespace Platform.Identity.Enums.Development;
 
 public enum SeedOutcome
 {
