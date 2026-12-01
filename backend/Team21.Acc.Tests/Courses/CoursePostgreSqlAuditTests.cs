@@ -19,6 +19,7 @@ using Platform.Identity.Testing;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Courses;
+using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
 
 namespace Team21.Acc.Tests.Courses;
@@ -43,18 +44,50 @@ public partial class CoursePostgreSqlTests
     public Task CourseCommitFailureAfterCommitReturnsUnavailableWithoutRetrying() =>
         VerifyCourseAuditAsync(auditFails: false, new CommitFailureInterceptor(afterCommit: true));
 
-    private static async Task VerifyCourseAuditAsync(bool auditFails, CommitFailureInterceptor? commitFailure = null)
+    [TestCase(true)]
+    [TestCase(false)]
+    [Category("LeastPrivilegeAuditPostgreSql")]
+    public Task CourseAuditEnforcesLeastPrivilege(bool canInsertAudit)
+    {
+        var courseConnection = Environment.GetEnvironmentVariable(canInsertAudit
+            ? "TEAM21_ACC_TEST_AUDIT_RUNTIME"
+            : "TEAM21_ACC_TEST_AUDIT_NO_INSERT");
+        var auditConnection = Environment.GetEnvironmentVariable("TEAM21_ACC_TEST_AUDIT_READER");
+        if (string.IsNullOrWhiteSpace(courseConnection) || string.IsNullOrWhiteSpace(auditConnection))
+        {
+            Assert.Ignore("Configure the restricted runtime and Audit connections for the disposable PostgreSQL database.");
+            return Task.CompletedTask;
+        }
+
+        return VerifyCourseAuditAsync(auditFails: false,
+            roles: new AuditTestRoles(courseConnection, auditConnection, canInsertAudit));
+    }
+
+    private static async Task VerifyCourseAuditAsync(
+        bool auditFails, CommitFailureInterceptor? commitFailure = null, AuditTestRoles? roles = null)
     {
         if (ReadTestConnectionString() is not { } connectionString)
             return;
 
         AssertNamedLoopbackDatabase(connectionString);
+        var courseConnection = roles?.Runtime ?? connectionString;
+        var auditConnection = roles?.Reader ?? connectionString;
+        if (roles is not null)
+            roles.AssertSameDisposableDatabase(connectionString);
+
+        var auditInsertDenied = roles is { CanInsertAudit: false };
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = deadline.Token;
         using var host = CreateAuthorizationHost(connectionString);
         var failureWriter = new UnconfirmedCourseAuditWriter();
         using var factory = host.WithWebHostBuilder(builder =>
         {
+            if (roles is not null)
+            {
+                builder.UseSetting($"ConnectionStrings:{TeamDbContextRegistration.ConnectionStringName}", courseConnection);
+                builder.UseSetting("ConnectionStrings:Audit", auditConnection);
+            }
+
             if (auditFails)
                 builder.ConfigureTestServices(services =>
                     services.Replace(ServiceDescriptor.Singleton<ITransactionalAuditWriter>(failureWriter)));
@@ -74,7 +107,10 @@ public partial class CoursePostgreSqlTests
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var identity = services.GetRequiredService<PlatformIdentityDbContext>();
-        var courses = services.GetRequiredService<CoursesDbContext>();
+        Assert.That(new NpgsqlConnectionStringBuilder(
+            services.GetRequiredService<CoursesDbContext>().Database.GetConnectionString()).Username,
+            Is.EqualTo(new NpgsqlConnectionStringBuilder(courseConnection).Username));
+        await using var courses = new CoursesDbContext(CreateOptions(connectionString));
         var membershipContexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
         await using var memberships = await membershipContexts.CreateDbContextAsync(ct);
         foreach (var context in new DbContext[] { identity, courses, memberships })
@@ -83,6 +119,11 @@ public partial class CoursePostgreSqlTests
             await context.Database.MigrateAsync(ct);
         }
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, ct);
+        if (roles is not null)
+        {
+            await roles.GrantTablePrivilegesAsync(connectionString, ct);
+            await roles.AssertPrivilegesAsync(ct);
+        }
 
         var adminId = Guid.NewGuid();
         var teacherId = Guid.NewGuid();
@@ -110,7 +151,7 @@ public partial class CoursePostgreSqlTests
             using var create = await PostAsync("/api/courses", adminToken, request);
             using var archive = await PostAsync(archivePath, teacherToken);
 
-            if (auditFails || commitFailure is not null)
+            if (auditFails || auditInsertDenied || commitFailure is not null)
             {
                 await AssertUnavailableAsync(create, ct);
                 await AssertUnavailableAsync(archive, ct);
@@ -133,7 +174,7 @@ public partial class CoursePostgreSqlTests
 
                 var created = await create.Content.ReadFromJsonAsync<CourseDto>(ct);
                 Assert.That(created, Is.Not.Null);
-                var audit = await ReadCourseAuditAsync(connectionString, accountIds, ct);
+                var audit = await ReadCourseAuditAsync(auditConnection, accountIds, ct);
                 Assert.That(audit, Is.EquivalentTo(new[]
                 {
                     new CourseAuditRecord("course.created", "Success", adminId, created!.Id, "Course",
@@ -146,17 +187,17 @@ public partial class CoursePostgreSqlTests
             }
 
             // Read from separate connections after the HTTP transaction has completed.
-            await using var read = new CoursesDbContext(CreateOptions(connectionString));
+            await using var read = new CoursesDbContext(CreateOptions(courseConnection));
             var createdCourse = await read.Courses.SingleOrDefaultAsync(course => course.Code == code, ct);
-            var expectPersisted = !auditFails && (commitFailure is null || commitFailure.AfterCommit);
+            var expectPersisted = !auditFails && !auditInsertDenied && (commitFailure is null || commitFailure.AfterCommit);
             Assert.That(createdCourse is not null, Is.EqualTo(expectPersisted));
             var stored = await read.Courses.SingleAsync(course => course.Id == existing.Id, ct);
             Assert.That(stored.Status, Is.EqualTo(expectPersisted ? CourseStatus.Archived : CourseStatus.Active));
             Assert.That(stored.ArchivedBy, Is.EqualTo(expectPersisted ? teacherId : (Guid?)null));
             if (!expectPersisted)
-                Assert.That(await ReadCourseAuditAsync(connectionString, accountIds, ct), Is.Empty);
+                Assert.That(await ReadCourseAuditAsync(auditConnection, accountIds, ct), Is.Empty);
             if (commitFailure is { AfterCommit: true } && createdCourse is not null)
-                Assert.That(await ReadCourseAuditAsync(connectionString, accountIds, ct), Is.EquivalentTo(new[]
+                Assert.That(await ReadCourseAuditAsync(auditConnection, accountIds, ct), Is.EquivalentTo(new[]
                 {
                     new CourseAuditRecord("course.created", "Success", adminId, createdCourse.Id, "Course",
                         createdCourse.Id.ToString("D"), CorrelationOf(create), null, null),
@@ -225,6 +266,91 @@ public partial class CoursePostgreSqlTests
 
     private sealed record CourseAuditRecord(string Event, string Outcome, Guid Actor, Guid? Course,
         string? ResourceType, string? Resource, string Correlation, string? Action, string? DenialReason);
+
+    private sealed record AuditTestRoles(string Runtime, string Reader, bool CanInsertAudit)
+    {
+        public void AssertSameDisposableDatabase(string migrationConnection)
+        {
+            var owner = new NpgsqlConnectionStringBuilder(migrationConnection);
+            var runtime = new NpgsqlConnectionStringBuilder(Runtime);
+            var reader = new NpgsqlConnectionStringBuilder(Reader);
+            Assert.That(owner.Database, Does.StartWith("team21_m109_"));
+            Assert.That(runtime.Username, Is.Not.EqualTo(owner.Username));
+            Assert.That(reader.Username, Is.Not.EqualTo(runtime.Username).And.Not.EqualTo(owner.Username));
+            foreach (var connection in new[] { runtime, reader })
+            {
+                Assert.That((connection.Host, connection.Port, connection.Database),
+                    Is.EqualTo((owner.Host, owner.Port, owner.Database)));
+            }
+        }
+
+        public async Task GrantTablePrivilegesAsync(string migrationConnection, CancellationToken ct)
+        {
+            using var identifiers = new NpgsqlCommandBuilder();
+            var runtime = identifiers.QuoteIdentifier(new NpgsqlConnectionStringBuilder(Runtime).Username!);
+            var reader = identifiers.QuoteIdentifier(new NpgsqlConnectionStringBuilder(Reader).Username!);
+            await using var owner = new NpgsqlConnection(migrationConnection);
+            await owner.OpenAsync(ct);
+            await using var grants = new NpgsqlCommand($"""
+                GRANT USAGE ON SCHEMA courses, audit TO {runtime};
+                GRANT SELECT, INSERT ON TABLE courses."Courses" TO {runtime};
+                GRANT UPDATE ("Status", "ArchivedAt", "ArchivedBy", "UpdatedAt", "UpdatedBy")
+                    ON TABLE courses."Courses" TO {runtime};
+                GRANT SELECT ON TABLE audit.audit_events TO {runtime};
+                GRANT USAGE ON SCHEMA audit TO {reader};
+                GRANT SELECT, INSERT ON TABLE audit.audit_events TO {reader};
+                """, owner);
+            await grants.ExecuteNonQueryAsync(ct);
+            if (CanInsertAudit)
+            {
+                await using var insert = new NpgsqlCommand(
+                    $"GRANT INSERT ON TABLE audit.audit_events TO {runtime}", owner);
+                await insert.ExecuteNonQueryAsync(ct);
+            }
+        }
+
+        public async Task AssertPrivilegesAsync(CancellationToken ct)
+        {
+            await using var runtime = new NpgsqlConnection(Runtime);
+            await runtime.OpenAsync(ct);
+            await using var permissions = new NpgsqlCommand("""
+                SELECT NOT (r.rolsuper OR r.rolinherit OR r.rolcreatedb OR r.rolcreaterole
+                            OR r.rolreplication OR r.rolbypassrls)
+                    AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+                    AND d.datdba <> r.oid
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pg_namespace n
+                        LEFT JOIN pg_class c ON c.relnamespace = n.oid
+                        WHERE n.nspname IN ('courses', 'audit') AND (n.nspowner = r.oid OR c.relowner = r.oid))
+                    AND has_database_privilege(current_database(), 'CONNECT')
+                    AND NOT has_database_privilege(current_database(), 'CREATE,TEMPORARY')
+                    AND has_schema_privilege('audit', 'USAGE')
+                    AND NOT has_schema_privilege('audit', 'CREATE')
+                    AND NOT has_schema_privilege('courses', 'CREATE')
+                    AND has_table_privilege('audit.audit_events', 'SELECT')
+                    AND NOT has_table_privilege('audit.audit_events', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                    AND NOT has_any_column_privilege('audit.audit_events', 'UPDATE,REFERENCES')
+                    AND has_table_privilege('audit.audit_events', 'INSERT') = @can_insert
+                FROM pg_roles r JOIN pg_database d ON d.datname = current_database()
+                WHERE r.rolname = current_user
+                """, runtime);
+            permissions.Parameters.AddWithValue("can_insert", CanInsertAudit);
+            Assert.That(await permissions.ExecuteScalarAsync(ct), Is.EqualTo(true));
+
+            foreach (var sql in new[]
+            {
+                "UPDATE audit.audit_events SET outcome = 'Success' WHERE false",
+                "DELETE FROM audit.audit_events WHERE false",
+                "TRUNCATE audit.audit_events"
+            })
+            {
+                await using var transaction = await runtime.BeginTransactionAsync(ct);
+                await using var command = new NpgsqlCommand(sql, runtime, transaction);
+                var error = Assert.ThrowsAsync<PostgresException>(async () => await command.ExecuteNonQueryAsync(ct));
+                Assert.That(error?.SqlState, Is.EqualTo(PostgresErrorCodes.InsufficientPrivilege));
+            }
+        }
+    }
 
     private sealed class CommitFailureInterceptor(bool afterCommit) : DbTransactionInterceptor
     {
