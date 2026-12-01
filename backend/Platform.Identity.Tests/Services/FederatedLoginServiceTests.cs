@@ -7,13 +7,15 @@ using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Models;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Federation;
+
 namespace Platform.Identity.Tests.Services;
 
 /// <summary>IDN-08: validated OIDC principal -> one account -> the same session and audit as password login.</summary>

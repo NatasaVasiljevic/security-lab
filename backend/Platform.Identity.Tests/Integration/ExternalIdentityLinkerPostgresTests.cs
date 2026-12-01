@@ -5,6 +5,9 @@ using Platform.Identity.Enums;
 using Platform.Identity.Models;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
+using Platform.Identity.Enums.Federation;
+using Platform.Identity.Models.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity.Tests.Integration;
 

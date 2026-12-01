@@ -49,7 +49,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 
 - Per-account lockout (IDN-05) is in `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md).
 - An account with MFA enabled, or whose role is listed in `Identity:Mfa:RequiredForRoles` (US-19), gets a `MfaPending` session and must pass `POST /api/auth/mfa/verify` ([IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md)). A role that requires MFA, for an account without it, first enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm`. Decisions: [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
-- No registration (IDN-01): accounts exist only through seeding or direct database work.
+- Account registration (IDN-01): administrators create accounts through `POST /api/admin/accounts` in the same `identity.accounts` table used by login. Public registration is not available.
 - The login does not revoke a session that was sent with the request.
 - `SessionCheckMiddleware` validates the session and `SessionIdentityContext` derives the caller identity from it.
 - The DFD said "ASP.NET Core Identity" for the hash check. This implementation uses BCrypt (`BCrypt.Net-Next`) directly, as decided by the team member working on US-04. Confirm with the team (US-12 ADR).

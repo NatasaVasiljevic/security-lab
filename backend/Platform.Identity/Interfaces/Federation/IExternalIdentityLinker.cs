@@ -1,6 +1,8 @@
 using Platform.Identity.Models;
+using Platform.Identity.Models.Federation;
 
-namespace Platform.Identity.Interfaces;
+
+namespace Platform.Identity.Interfaces.Federation;
 
 /// <summary>
 /// IDN-08: maps a validated external identity to exactly one internal account.
