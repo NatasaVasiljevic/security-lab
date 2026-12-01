@@ -47,7 +47,6 @@ export default function MfaVerificationForm({
   const [clipboardInvalid, setClipboardInvalid] = useState(false)
   const [loading, setLoading] = useState(false)
   const inFlight = useRef(false)
-  const focusFirstAfterRequest = useRef(false)
   const inputRevision = useRef(0)
   const clipboardReadSequence = useRef(0)
   const inputRefs = useRef<Array<HTMLInputElement | null>>([])
@@ -56,11 +55,9 @@ export default function MfaVerificationForm({
   const disabled = loading || verifying
 
   useEffect(() => {
-    if (!loading && focusFirstAfterRequest.current) {
-      focusFirstAfterRequest.current = false
-      inputRefs.current[0]?.focus()
-    }
-  }, [loading])
+    const requestError = [INVALID_CODE_ERROR, CSRF_ERROR, UNAVAILABLE_ERROR, REQUEST_ERROR].includes(error)
+    if (!disabled && requestError) inputRefs.current[0]?.focus()
+  }, [disabled, error])
 
   const fillCode = (value: string) => {
     const pastedDigits = value.replace(/\D/g, '')
@@ -141,7 +138,6 @@ export default function MfaVerificationForm({
         })
       } catch {
         setDigits(Array(6).fill(''))
-        focusFirstAfterRequest.current = true
         onErrorChange(REQUEST_ERROR)
         return
       }
@@ -157,19 +153,15 @@ export default function MfaVerificationForm({
           onSessionExpired()
           return
         }
-        focusFirstAfterRequest.current = true
         onErrorChange(INVALID_CODE_ERROR)
       } else if (response.status === 403) {
         setDigits(Array(6).fill(''))
-        focusFirstAfterRequest.current = true
         onErrorChange(CSRF_ERROR)
       } else if (response.status >= 500) {
         setDigits(Array(6).fill(''))
-        focusFirstAfterRequest.current = true
         onErrorChange(UNAVAILABLE_ERROR)
       } else {
         setDigits(Array(6).fill(''))
-        focusFirstAfterRequest.current = true
         onErrorChange(REQUEST_ERROR)
       }
     } finally {

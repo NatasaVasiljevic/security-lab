@@ -18,9 +18,11 @@ function setup(response: () => Response | Promise<Response>) {
   const onAttempt = vi.fn()
   const onSessionExpired = vi.fn()
   const onVerifyingChange = vi.fn()
+  let updateParentVerifying: (value: boolean) => void = () => {}
   function MfaFormHarness() {
     const [error, setError] = useState('')
     const [verifying, setVerifying] = useState(false)
+    updateParentVerifying = setVerifying
     return <MfaVerificationForm
       onSuccess={onSuccess}
       onAttempt={onAttempt}
@@ -35,7 +37,14 @@ function setup(response: () => Response | Promise<Response>) {
     />
   }
   render(<AuthProvider><MfaFormHarness /></AuthProvider>)
-  return { fetchMock, onSuccess, onAttempt, onSessionExpired, onVerifyingChange }
+  return {
+    fetchMock,
+    onSuccess,
+    onAttempt,
+    onSessionExpired,
+    onVerifyingChange,
+    setParentVerifying: (value: boolean) => act(() => updateParentVerifying(value))
+  }
 }
 
 afterEach(() => {
@@ -319,6 +328,33 @@ describe('MfaVerificationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('could not be completed')
+  })
+
+  it.each([
+    ['403', () => new Response(JSON.stringify({ code: 'csrf_invalid' }), { status: 403 })],
+    ['network failure', () => Promise.reject(new TypeError('network failure'))],
+    ['400', () => new Response(JSON.stringify({ code: 'invalid_request' }), { status: 400 })]
+  ])('clears all digits and restores focus after a %s', async (_failure, response) => {
+    setup(response)
+    await act(async () => {})
+    const inputs = screen.getAllByRole('textbox', { name: /Authenticator code digit/ }) as HTMLInputElement[]
+    fireEvent.paste(inputs[0], { clipboardData: { getData: () => '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+
+    await screen.findByRole('alert')
+    expect(inputs.map(input => input.value).join('')).toBe('')
+    await waitFor(() => expect(document.activeElement).toBe(inputs[0]))
+  })
+
+  it('guards form submission when the shared verification state is already active', async () => {
+    const { fetchMock, setParentVerifying } = setup(() => new Response(null, { status: 200 }))
+    await act(async () => {})
+    const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6')
+    fireEvent.change(firstDigit, { target: { value: '123456' } })
+    setParentVerifying(true)
+
+    fireEvent.submit(screen.getByRole('button', { name: 'Verifying…' }).closest('form')!)
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')).toHaveLength(0)
   })
 
   it('lets the user replace a code after a server error, including repeating the same digit', async () => {

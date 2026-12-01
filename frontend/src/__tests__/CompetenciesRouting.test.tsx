@@ -19,15 +19,19 @@ type ServerOptions = {
   verificationResponse?: () => Response | Promise<Response>
   failMeAfterVerification?: boolean
   sessionRefreshResponse?: () => Promise<Response>
+  meResponse?: (call: number) => Response | Promise<Response>
 }
 
 function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
   let authenticated = initiallyAuthenticated
   let mfaVerified = false
+  let meCalls = 0
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
     if (url === '/api/auth/me') {
+      meCalls += 1
+      if (options.meResponse) return options.meResponse(meCalls)
       if (options.sessionRefreshResponse && mfaVerified) return options.sessionRefreshResponse()
       if (options.failMeAfterVerification && mfaVerified) return json(503, { code: 'session_unavailable' })
       return json(authenticated ? 200 : 401, authenticated ? user : {})
@@ -80,7 +84,7 @@ function LoginNavigation() {
   </>
 }
 
-function openPage(initialPath = path) {
+function openPage(initialPath: string | { pathname: string; state?: unknown } = path) {
   render(<MemoryRouter initialEntries={[initialPath]}><App /><LocationProbe /><ProtectedNavigation /><LoginNavigation /></MemoryRouter>)
 }
 
@@ -96,6 +100,56 @@ it('requires a real session and returns to the requested competency page after l
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
   await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
   expect(screen.getByLabelText('Trenutna putanja').textContent).toBe(path)
+})
+
+it('waits for the initial session check before showing the login form', async () => {
+  let resolveInitialCheck: (response: Response) => void = () => {}
+  const initialCheck = new Promise<Response>(resolve => { resolveInitialCheck = resolve })
+  server(false, {
+    meResponse: call => call === 1 ? initialCheck : new Response(null, { status: 401 })
+  })
+  openPage('/login')
+
+  expect(await screen.findByText('Checking session…')).not.toBeNull()
+  expect(screen.queryByLabelText('Password:')).toBeNull()
+  await act(async () => resolveInitialCheck(new Response(null, { status: 401 })))
+  expect(await screen.findByLabelText('Password:')).not.toBeNull()
+})
+
+it('shows a completion status while waiting for session refresh after password login', async () => {
+  let resolveSessionRefresh: (response: Response) => void = () => {}
+  const sessionRefresh = new Promise<Response>(resolve => { resolveSessionRefresh = resolve })
+  const fetchMock = server(false, {
+    meResponse: call => call === 1
+      ? new Response(null, { status: 401 })
+      : sessionRefresh
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+  expect(await screen.findByText('Completing sign-in…')).not.toBeNull()
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/login')
+  expect(screen.queryByLabelText('Password:')).toBeNull()
+  await act(async () => resolveSessionRefresh(new Response(JSON.stringify(user), { status: 200 })))
+
+  await screen.findByRole('heading', { name: 'Security Lab' })
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/access-demo')
+  expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/me')).toHaveLength(2)
+})
+
+it('rejects protocol-relative requested paths and uses the safe default redirect', async () => {
+  server(false)
+  openPage({ pathname: '/login', state: { from: '//example.test/account/sessions' } })
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+  await screen.findByRole('heading', { name: 'Security Lab' })
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/access-demo')
 })
 
 it('removes the protected competency page after logout', async () => {
@@ -285,6 +339,54 @@ it('keeps restart disabled and does not redirect after navigating away during MF
   expect(screen.getByRole('heading', { name: 'Security Lab' })).not.toBeNull()
 })
 
+it('does not navigate away from home when MFA verification succeeds after leaving login', async () => {
+  let resolveVerification: (response: Response) => void = () => {}
+  const verification = new Promise<Response>(resolve => { resolveVerification = resolve })
+  server(false, {
+    mfaRequired: true,
+    verificationResponse: () => verification
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Go home' }))
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/')
+
+  await act(async () => resolveVerification(new Response(null, { status: 200 })))
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/')
+  expect(screen.queryByLabelText('Password:')).toBeNull()
+})
+
+it('shows a session-refresh failure after returning to login', async () => {
+  let resolveSessionRefresh: (response: Response) => void = () => {}
+  const sessionRefresh = new Promise<Response>(resolve => { resolveSessionRefresh = resolve })
+  const fetchMock = server(false, {
+    mfaRequired: true,
+    sessionRefreshResponse: () => sessionRefresh
+  })
+  openPage('/login')
+  await screen.findByLabelText('Password:')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByLabelText('Authenticator code digit 1 of 6')
+  fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+  await waitFor(() => {
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/me')).toHaveLength(2)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Go home' }))
+  await act(async () => resolveSessionRefresh(new Response(null, { status: 503 })))
+  fireEvent.click(screen.getByRole('button', { name: 'Go to login' }))
+
+  expect(await screen.findByLabelText('Password:')).not.toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('session could not be verified')
+})
 it('keeps MFA inputs disabled across navigation and shows a delayed invalid-code response', async () => {
   let resolveVerification: (response: Response) => void = () => {}
   const verification = new Promise<Response>(resolve => { resolveVerification = resolve })
@@ -307,13 +409,14 @@ it('keeps MFA inputs disabled across navigation and shows a delayed invalid-code
   const verifyButton = screen.getByRole('button', { name: 'Verifying…' }) as HTMLButtonElement
   expect(firstDigit.disabled).toBe(true)
   expect(verifyButton.disabled).toBe(true)
-  fireEvent.click(verifyButton)
+  fireEvent.submit(verifyButton.closest('form')!)
   expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/auth/mfa/verify')).toHaveLength(1)
 
   await act(async () => resolveVerification(new Response(JSON.stringify({ code: 'invalid_mfa' }), { status: 401 })))
   expect((await screen.findByRole('alert')).textContent).toContain('code was not accepted')
   expect(screen.getAllByRole('textbox', { name: /Authenticator code digit/ })
     .map(element => (element as HTMLInputElement).value).join('')).toBe('')
+  await waitFor(() => expect(document.activeElement).toBe(firstDigit))
   expect((screen.getByRole('button', { name: 'Verify code' }) as HTMLButtonElement).disabled).toBe(true)
 })
 

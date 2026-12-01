@@ -83,7 +83,6 @@ function LoginRoute({
     } catch {
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
-      if (!isMounted.current) return
       setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     } finally {
       setSignInCompleting(false)
