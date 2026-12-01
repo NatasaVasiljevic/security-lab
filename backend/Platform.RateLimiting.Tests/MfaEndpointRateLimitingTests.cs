@@ -16,6 +16,7 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Mfa;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
