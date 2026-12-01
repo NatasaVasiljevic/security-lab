@@ -1,16 +1,21 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using NUnit.Framework;
 using System.Security.Cryptography;
 using System.Text;
 using Platform.Api.Enums.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Services.Sessions;
@@ -55,7 +60,7 @@ public class SessionManagerTests
                 AuthLevel.Active, now, now.AddHours(8)));
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        var manager = CreateManager(db);
 
         Assert.That(await manager.RevokeSession(ownerUserId, revokedHandle), Is.True);
         Assert.That(await manager.RevokeSession(ownerUserId, foreignHandle), Is.False);
@@ -129,7 +134,7 @@ public class SessionManagerTests
 
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        var manager = CreateManager(db);
 
         // Act
         var result = await manager.ListForUser(requestedUserId);
@@ -192,7 +197,7 @@ public class SessionManagerTests
         db.Sessions.AddRange(active, mfaPending);
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        var manager = CreateManager(db);
 
         // Act
         var result = await manager.ListForUser(userId);
@@ -227,7 +232,7 @@ public class SessionManagerTests
         db.Sessions.Add(otherUserSession);
         await db.SaveChangesAsync();
 
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        var manager = CreateManager(db);
 
         // Act
         var result = await manager.ListForUser(requestedUserId);
@@ -257,4 +262,25 @@ public class SessionManagerTests
 
     private static byte[] TokenHash(string token) =>
         SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    private static SessionManager CreateManager(
+        PlatformIdentityDbContext db,
+        TimeProvider? timeProvider = null)
+    {
+        var policy = new Mock<IMfaPolicy>();
+        policy.Setup(value => value.IsRequiredFor(It.IsAny<AccountRole>())).Returns(false);
+
+        var audit = new IdentityAuditProducer(
+            Mock.Of<ITrustedAuditWriter>(),
+            Mock.Of<ITransactionalAuditWriter>(),
+            NullLogger<IdentityAuditProducer>.Instance);
+
+        return new SessionManager(
+            db,
+            DefaultSessionOptions(),
+            policy.Object,
+            audit,
+            Mock.Of<ICorrelationContext>(),
+            timeProvider);
+    }
 }

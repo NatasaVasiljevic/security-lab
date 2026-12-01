@@ -332,6 +332,27 @@ public sealed class IdentityAuditProducerTests
     }
 
     [Test]
+    public async Task SessionRevokedByMfaPolicy_UsesSystemActorAndOmitsSessionIdentifiers()
+    {
+        var writer = new RecordingWriter();
+        await CreateProducer(writer).SessionRevokedByMfaPolicyAsync(TargetId, CorrelationId);
+        var write = writer.Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(write.Draft.EventType, Is.EqualTo(AuditEventTypes.AuthSessionRevoked));
+            Assert.That(write.Draft.Outcome, Is.EqualTo(AuditOutcome.Success));
+            Assert.That(write.Draft.Resource, Is.EqualTo(
+                new AuditResourceRef(AuditResourceTypes.Account, TargetId.ToString())));
+            Assert.That(write.Draft.Details, Is.EquivalentTo(
+                new Dictionary<string, string> { ["revocationCause"] = "mfa_policy" }));
+            Assert.That(write.Context.Actor,
+                Is.EqualTo(AuditActor.ForService(IdentityAuditPrincipal.ServiceActorId)));
+            Assert.That(write.Context.CorrelationId, Is.EqualTo(CorrelationId));
+        });
+    }
+
+    [Test]
     public async Task SessionRevokeFailed_UsesFailureReasonAndAccountResource()
     {
         var writer = new RecordingWriter();
@@ -370,6 +391,7 @@ public sealed class IdentityAuditProducerTests
             Guid.Parse("33333333-3333-3333-3333-333333333333"),
             "user_request",
             CorrelationId);
+        await producer.SessionRevokedByMfaPolicyAsync(ActorId, CorrelationId);
         await producer.SessionRevokeFailedAsync(ActorId, "not_found", CorrelationId);
 
         // Assert
@@ -389,7 +411,7 @@ public sealed class IdentityAuditProducerTests
         {
             Assert.That(parameterNames.Any(name =>
                 forbiddenParameterNames.Contains(name, StringComparer.OrdinalIgnoreCase)), Is.False);
-            Assert.That(writes, Has.Count.EqualTo(9));
+            Assert.That(writes, Has.Count.EqualTo(10));
             foreach (var write in writes)
             {
                 var detailKeys = write.Draft.Details?.Keys ?? Array.Empty<string>();
