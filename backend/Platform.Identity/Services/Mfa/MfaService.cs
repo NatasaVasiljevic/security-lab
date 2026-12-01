@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -12,11 +13,10 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Options.Mfa;
-using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Mfa;
 
 /// <summary>
 /// IDN-06: TOTP enrollment (US-17) and the second factor of a login (US-18).

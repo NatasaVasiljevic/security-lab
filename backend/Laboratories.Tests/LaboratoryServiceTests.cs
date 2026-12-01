@@ -233,6 +233,97 @@ public sealed class LaboratoryServiceTests
         Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
     }
 
+    // ---------- LAB-03 (KT2): preimenovanje samo za nastavnika kursa koji je autor ----------
+
+    [Test]
+    public async Task Rename_WhenCourseTeacherIsAuthor_SavesNewTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Stari naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Novi naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenStudentOnCourse_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Studentska izmena", student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenCourseTeacherIsNotAuthor_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var otherTeacher = new Caller("jelena", PlatformRole.Teacher);
+        _membership.Set(CourseId, CallerId.From(otherTeacher)!.Value, CourseRole.Teacher);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Tudja izmena", otherTeacher, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenNotCourseMember_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Izmena spolja", new Caller("mila", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenAuthorLeftCourse_ReturnsNotFoundAndKeepsTitle()
+    {
+        // Autor koji vise nije nastavnik na kursu ne menja ni svoju laboratoriju.
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        _membership.Set(CourseId, CallerId.From(marko)!.Value, CourseRole.None);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", marko, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenCallerIsAnonymous_ReturnsUnauthenticated()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", new AnonymousIdentityContext(), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Unauthenticated));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToAuthor()
+    {
+        // LegacyRowRepository baca izuzetak na UpdateAsync, pa test dokazuje i da se nista ne upisuje.
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        Laboratory legacy = Laboratory.Rehydrate(
+            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
+        var service = new LaboratoryService(
+            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
+            _publicContent);
+
+        LabResult result = await service.RenameAsync(legacy.Id, "Novi naslov", marko, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
     // ---------- LAB-03: provera konteksta pri otvaranju ----------
     // Studenti ne prolaze RequireLabAccess(Read) u FakeAccessDecision, pa se ovde testira servis direktno.
 
