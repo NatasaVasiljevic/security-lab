@@ -1,4 +1,4 @@
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.Federation;
 
 /// <summary>
 /// IDN-08: claims taken from an id_token that the OIDC handler has already validated

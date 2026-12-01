@@ -20,6 +20,8 @@ using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Persistence.Federation;
 
 namespace Platform.Identity;
 
@@ -74,7 +76,9 @@ public static class IdentityModule
         services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
+        services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+        services.AddScoped<IAccountRegistration, AccountRegistrationService>();
 
         // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction
         // with the session revocation and the Audit record.

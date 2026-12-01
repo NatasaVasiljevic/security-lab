@@ -57,7 +57,7 @@ public sealed class AuditRuntimePermissionsTests
     public async Task Runtime_CanReadPersistedEventAcrossConnections()
     {
         await using var context = OpenContext();
-        var restored = await new PostgresAuditEventStore(context).FindAsync(record.Id);
+        var restored = await new PostgresAuditEventStore(context).FindEventAsync(record.Id);
 
         Assert.That(restored!.HasSameContentAs(record), Is.True);
         Assert.That(restored.OccurredAt, Is.EqualTo(record.OccurredAt));
@@ -87,7 +87,7 @@ public sealed class AuditRuntimePermissionsTests
         }
 
         await using var context = OpenContext();
-        Assert.That((await new PostgresAuditEventStore(context).FindAsync(record.Id))!
+        Assert.That((await new PostgresAuditEventStore(context).FindEventAsync(record.Id))!
             .HasSameContentAs(record), Is.True);
     }
 

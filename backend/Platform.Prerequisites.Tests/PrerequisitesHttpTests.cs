@@ -3,8 +3,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.Identity.Testing;
 using NUnit.Framework;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -25,12 +27,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorA);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = authorA.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
                         });
                 });
@@ -45,7 +51,8 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratoryB.Id}/prerequisites",
@@ -66,12 +73,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorA);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = authorA.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
                         });
                 });
@@ -92,7 +103,8 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(requiredLaboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratoryA.Id}/prerequisites",
@@ -113,12 +125,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, studentId);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = studentId.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
                         });
                 });
@@ -131,7 +147,8 @@ public class PrerequisitesHttpTests
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, studentId);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -151,12 +168,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, null);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = "",
                             ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
                         });
                 });
@@ -169,7 +190,7 @@ public class PrerequisitesHttpTests
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -190,12 +211,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorA);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
-                        ["Identity:DevSubjectId"] = authorA.ToString(),
                         ["Authoring:AuthorAccountIds:0"] = authorA.ToString(),
                         ["Authoring:AuthorAccountIds:1"] = authorB.ToString()
                     });
@@ -211,7 +236,8 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var requiredLaboratoryId = Guid.NewGuid();
 
@@ -232,12 +258,17 @@ public class PrerequisitesHttpTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
+
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorId);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
                         });
                 });
@@ -252,7 +283,8 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         using var addResponse = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -281,12 +313,17 @@ public class PrerequisitesHttpTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
+
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorId);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
                         });
                 });
@@ -301,7 +338,8 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         using var addResponse = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -338,12 +376,16 @@ public class PrerequisitesHttpTests
             {
                 builder.UseEnvironment("Development");
 
+                builder.ConfigureTestServices(services =>
+                {
+                    PrerequisiteSessionTestSupport.Register(services, authorId);
+                });
+
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     configuration.AddInMemoryCollection(
                         new Dictionary<string, string?>
                         {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
                             ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
                         });
                 });
@@ -360,7 +402,8 @@ public class PrerequisitesHttpTests
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         var endpoint =
             $"/api/laboratories/{laboratory.Id}/prerequisites";
