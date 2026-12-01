@@ -55,12 +55,12 @@ public sealed class CatalogAccessIntegrationTests
         using var catalogResponse = await client.SendAsync(Request("/api/catalog/", Student));
         Assert.That(catalogResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-        var catalog = await catalogResponse.Content.ReadFromJsonAsync<List<CatalogItem>>()
-            ?? throw new AssertionException("Catalog response body was empty.");
-        Assert.That(catalog.Select(item => item.Id), Is.EquivalentTo(new[] { open, locked, unlockedByCompletion }));
+        var catalog = await catalogResponse.Content.ReadFromJsonAsync<List<CatalogItem>>();
+        Assert.That(catalog, Is.Not.Null);
+        Assert.That(catalog!.Select(item => item.Id), Is.EquivalentTo(new[] { open, locked, unlockedByCompletion }));
 
         var states = new Dictionary<Guid, AccessResponse>();
-        foreach (var item in catalog)
+        foreach (var item in catalog!)
         {
             using var accessResponse = await client.SendAsync(Request($"/api/laboratories/{item.Id}/access", Student));
             Assert.That(accessResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK), item.Title);
@@ -112,7 +112,7 @@ public sealed class CatalogAccessIntegrationTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(catalog.Select(item => item.Id), Is.EquivalentTo(new[] { visible }));
+            Assert.That(catalog!.Select(item => item.Id), Is.EquivalentTo(new[] { visible }));
             Assert.That(accessResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         });
     }
