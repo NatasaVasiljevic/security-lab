@@ -2,7 +2,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import type { MfaSetup } from '../../api/mfa'
 
 /** Groups of four are easier to type by hand; authenticator apps ignore the spaces. */
-const groupKey = (secret: string) => secret.match(/.{1,4}/g)?.join(' ') ?? secret
+const groupKey = (secret: string) => secret.replace(/.{4}(?=.)/g, '$& ')
 
 /** US-20: the QR code is drawn here, in the browser; the secret is not sent to another service. */
 export default function MfaSetupKey({ setup }: { setup: MfaSetup }) {

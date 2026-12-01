@@ -13,7 +13,7 @@ const ENROLL = '/api/auth/mfa/enroll'
 const CONFIRM = '/api/auth/mfa/enroll/confirm'
 const ME = '/api/auth/me'
 
-const json = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
+const json = (status: number, body: object = {}) => new Response(JSON.stringify(body), { status })
 const active = () => json(200, { userId: 'u', level: 'Active' })
 const enrolled = () => json(200, { uri: URI })
 const pending = () => json(409, { code: 'mfa_enrollment_pending' })

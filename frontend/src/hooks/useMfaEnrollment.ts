@@ -25,7 +25,7 @@ export function useMfaEnrollment() {
     const { request } = useAuth()
     const [stage, setStage] = useState<MfaStage>({ name: 'intro' })
     const [code, setCode] = useState('')
-    const [error, setError] = useState<MfaError | null>(null)
+    const [error, setError] = useState<MfaError>()
     const [busy, setBusy] = useState(false)
     const inFlight = useRef(false)
 
@@ -37,13 +37,10 @@ export function useMfaEnrollment() {
 
         inFlight.current = true
         setBusy(true)
-        setError(null)
-        try {
-            await action()
-        } finally {
-            inFlight.current = false
-            setBusy(false)
-        }
+        setError(undefined)
+        await action() // the API calls always resolve: a failed request is an 'error' outcome
+        inFlight.current = false
+        setBusy(false)
     }
 
     const start = (password: string) => run(async () => {

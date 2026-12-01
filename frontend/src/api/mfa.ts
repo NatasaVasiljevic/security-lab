@@ -30,20 +30,25 @@ export type ConfirmEnrollmentOutcome =
   | { kind: 'invalid_code' }
   | RequestFailure
 
-/** Reads the manual key from an `otpauth://totp/...?secret=...` address; null when it is not one. */
-export function parseOtpAuthUri(uri: unknown): MfaSetup | null {
-  if (typeof uri !== 'string' || !uri.startsWith('otpauth://totp/')) return null
-  const query = uri.indexOf('?')
-  if (query < 0) return null
-  const secret = new URLSearchParams(uri.slice(query + 1)).get('secret')
-  return secret && /^[A-Z2-7]+=*$/i.test(secret) ? { uri, secret } : null
+/** Reads the manual key from an `otpauth://totp/...?secret=...` address; any other value is an error. */
+function readSetup(uri?: string): StartEnrollmentOutcome {
+  if (typeof uri !== 'string' || !uri.startsWith('otpauth://totp/') || !uri.includes('?')) return { kind: 'error' }
+  const secret = new URLSearchParams(uri.slice(uri.indexOf('?') + 1)).get('secret') ?? ''
+  return /^[A-Z2-7]+=*$/i.test(secret) ? { kind: 'ok', setup: { uri, secret } } : { kind: 'error' }
 }
 
-const postJson = (path: string, data: object, request: AuthRequest) =>
-  request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+type ResponseBody = { uri?: string; code?: string }
 
-const readBody = async (res: Response) =>
-  (await res.json().catch(() => null)) as { uri?: unknown; code?: unknown } | null
+/** A request that gets no answer becomes `Response.error()` (status 0), so the callers handle only statuses. */
+const send = (request: AuthRequest, path: string, init?: RequestInit) =>
+  request(path, init).then(res => res, () => Response.error())
+
+const postJson = (path: string, data: object, request: AuthRequest) =>
+  send(request, path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+
+/** A body that is missing or is not JSON reads as an empty object. */
+const readBody = (res: Response) =>
+  res.json().then((body: ResponseBody) => Object(body) as ResponseBody, () => ({}) as ResponseBody)
 
 /**
  * Both routes answer a wrong password or code with `401 invalid_mfa`, so a 401 does not always end the session.
@@ -51,12 +56,12 @@ const readBody = async (res: Response) =>
  * then signs the user out), and any other answer says nothing about either.
  */
 async function afterUnauthorized<Refused>(refused: Refused, sessionRequest: AuthRequest) {
-  const me = await sessionRequest('/api/auth/me').catch(() => null)
-  if (me?.status === 200) return refused
-  return { kind: me?.status === 401 ? 'unauthenticated' : 'error' } as const
+  const { status } = await send(sessionRequest, '/api/auth/me')
+  if (status === 200) return refused
+  return { kind: status === 401 ? 'unauthenticated' : 'error' } as const
 }
 
-function failure(status: number, code: unknown): RequestFailure {
+function failure(status: number, code?: string): RequestFailure {
   if (status === 403) return { kind: code === 'csrf_invalid' ? 'csrf' : 'forbidden' }
   if (status === 503) return { kind: 'unavailable' }
   return { kind: 'error' }
@@ -71,28 +76,20 @@ export async function startMfaEnrollment(
   sessionRequest: AuthRequest = apiFetch,
   plainRequest: AuthRequest = apiFetch,
 ): Promise<StartEnrollmentOutcome> {
-  let res: Response
-  try {
-    res = await postJson('/api/auth/mfa/enroll', { password }, plainRequest)
-  } catch {
-    return { kind: 'error' }
-  }
-
+  const res = await postJson('/api/auth/mfa/enroll', { password }, plainRequest)
   const body = await readBody(res)
 
   switch (res.status) {
-    case 200: {
-      const setup = parseOtpAuthUri(body?.uri)
-      return setup ? { kind: 'ok', setup } : { kind: 'error' }
-    }
+    case 200:
+      return readSetup(body.uri)
     case 401:
       return afterUnauthorized({ kind: 'wrong_password' } as const, sessionRequest)
     case 409:
-      if (body?.code === 'mfa_already_enabled') return { kind: 'already_enabled' }
-      if (body?.code === 'mfa_enrollment_pending') return { kind: 'pending' }
+      if (body.code === 'mfa_already_enabled') return { kind: 'already_enabled' }
+      if (body.code === 'mfa_enrollment_pending') return { kind: 'pending' }
       return { kind: 'error' }
     default:
-      return failure(res.status, body?.code)
+      return failure(res.status, body.code)
   }
 }
 
@@ -106,22 +103,16 @@ export async function confirmMfaEnrollment(
   sessionRequest: AuthRequest = apiFetch,
   plainRequest: AuthRequest = apiFetch,
 ): Promise<ConfirmEnrollmentOutcome> {
-  let res: Response
-  try {
-    res = await postJson('/api/auth/mfa/enroll/confirm', { code }, plainRequest)
-  } catch {
-    return { kind: 'error' }
-  }
+  const res = await postJson('/api/auth/mfa/enroll/confirm', { code }, plainRequest)
 
   switch (res.status) {
     case 200:
       return { kind: 'enabled' }
     case 400:
       return { kind: 'invalid_code' }
-    case 401: {
+    case 401:
       return afterUnauthorized({ kind: 'invalid_code' } as const, sessionRequest)
-    }
     default:
-      return failure(res.status, (await readBody(res))?.code)
+      return failure(res.status, (await readBody(res)).code)
   }
 }
