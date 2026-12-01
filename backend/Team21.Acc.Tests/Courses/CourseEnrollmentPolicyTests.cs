@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -98,11 +99,12 @@ public class CourseEnrollmentPolicyTests
 
         await using (var db = new CoursesDbContext(_options))
         {
+            var audit = new NoAuditTrail();
             var service = new CourseService(
                 db,
                 new FixedActor(ManagerId),
                 new AllowAllAuthorization(),
-                new NoAuditTrail());
+                audit, new TestCourseAudit(audit));
 
             var archived = await service.ArchiveAsync(course.Id);
             Assert.That(archived.IsSuccess, Is.True);

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
@@ -50,6 +51,7 @@ public partial class CoursePostgreSqlTests
                 "All three stores must use the explicitly supplied test database.");
             await db.Database.MigrateAsync(ct);
         }
+        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, ct);
 
         var admin = NewAccount(AccountRole.Administrator);
         var teacher = NewAccount();
@@ -184,6 +186,7 @@ public partial class CoursePostgreSqlTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("ConnectionStrings:Identity", connectionString);
             builder.UseSetting("ConnectionStrings:Membership", connectionString);
+            builder.UseSetting("ConnectionStrings:Audit", connectionString);
             builder.UseSetting($"ConnectionStrings:{TeamDbContextRegistration.ConnectionStringName}", connectionString);
             builder.ConfigureLogging(logging => logging.ClearProviders());
         });

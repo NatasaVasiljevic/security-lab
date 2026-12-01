@@ -5,6 +5,7 @@ using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -265,11 +266,12 @@ public class CourseServiceTests
         bool allowed,
         Guid? visibleCourseId = null)
     {
+        var audit = new TestAuditTrail();
         return new CourseService(
             _db,
             new TestActor(actorId),
             new TestAuthorization(allowed, visibleCourseId),
-            new TestAuditTrail());
+            audit, new TestCourseAudit(audit));
     }
 
     [Test]

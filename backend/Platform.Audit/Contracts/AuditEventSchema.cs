@@ -4,7 +4,7 @@ namespace Platform.Audit.Contracts;
 /// What one event type allows. The allowed outcomes are the keys of
 /// <see cref="ActorsByOutcome"/>; each outcome lists the actor kinds allowed with it.
 /// </summary>
-/// <param name="ResourceType">Required resource type, or null for any of <see cref="AuditResourceTypes"/>.</param>
+/// <param name="ResourceType">Required resource type, or null for the default resource allowlist.</param>
 public sealed record AuditEventSchema(
     string EventType,
     IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> ActorsByOutcome,
@@ -12,7 +12,14 @@ public sealed record AuditEventSchema(
     AuditPresence Resource,
     string? ResourceType,
     IReadOnlyDictionary<string, AuditDetailField> Details,
-    IReadOnlySet<string>? RequiredDetails = null);
+    IReadOnlySet<string>? RequiredDetails = null)
+{
+    /// <summary>Outcomes where an otherwise optional resource must be present.</summary>
+    public IReadOnlySet<AuditOutcome>? RequiredResourceForOutcomes { get; init; }
+
+    /// <summary>Additional ID format required by this schema.</summary>
+    public AuditDetailFormat? ResourceIdFormat { get; init; }
+}
 
 public enum AuditPresence
 {

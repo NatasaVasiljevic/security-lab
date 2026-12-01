@@ -19,6 +19,7 @@ using Team21.Acc.Api.Courses;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Infrastructure.Courses.Services;
 using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Api;
@@ -57,6 +58,7 @@ public class CourseEndpointsHttpTests
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentActor, TestHeaderCurrentActor>();
         services.AddSingleton<IAuditTrail>(_audit);
+        services.AddScoped<ICourseAudit>(_ => new TestCourseAudit(_audit));
         services.AddDbContext<CoursesDbContext>(options => options.UseSqlite(_connection));
         services.AddScoped<ICoursesDbContext>(provider => provider.GetRequiredService<CoursesDbContext>());
 
@@ -237,7 +239,7 @@ public class CourseEndpointsHttpTests
             Assert.That(forbidden.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(forbiddenDetail, Is.EqualTo(missingDetail));
-            Assert.That(_audit.Entries, Does.Contain(("course.archive", course.Id, AuditOutcome.Denied)));
+            Assert.That(_audit.Entries, Does.Contain(("course.archive", Guid.Empty, AuditOutcome.Denied)));
         });
 
         var stillActive = await SendAsync(HttpMethod.Get, $"/api/courses/{course.Id}", Teacher);

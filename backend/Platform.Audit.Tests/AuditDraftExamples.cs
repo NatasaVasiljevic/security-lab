@@ -24,6 +24,20 @@ internal static class AuditDraftExamples
     public static AuditResourceRef Course { get; } =
         new(AuditResourceTypes.Course, CourseId.ToString());
 
+    public static AuditResourceRef Group { get; } =
+        new(AuditResourceTypes.Group, "77777777-7777-7777-7777-777777777777");
+
+    public static IEnumerable<AuditEventDraft> Team21CourseChanges()
+    {
+        yield return new(AuditEventTypes.CourseCreated, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseArchived, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseGroupCreated, AuditOutcome.Success, CourseId, Group);
+        yield return new(AuditEventTypes.CourseGroupMemberAdded, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+        yield return new(AuditEventTypes.CourseGroupMemberRemoved, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+    }
+
     public static IEnumerable<(AuditEventDraft Draft, AuditContext Context)> ValidPerEventType()
     {
         yield return (
@@ -110,6 +124,9 @@ internal static class AuditDraftExamples
                 Details(("authorId", UserId.ToString()), ("operationId", DelegationId.ToString()),
                     ("contentHash", new string('a', 64)), ("laboratoryId", TargetAccountId.ToString()),
                     ("revisionNumber", "1"))), UserContext);
+
+        foreach (var draft in Team21CourseChanges())
+            yield return (draft, UserContext);
 
         yield return (
             new AuditEventDraft(
