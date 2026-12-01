@@ -87,7 +87,7 @@ public sealed class AuditBackupRestoreTests
             GRANT SELECT, INSERT ON audit.audit_events TO securitylab_audit_runtime;
             """);
         await using var original = Audit(source);
-        var expected = (await original.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain()).ToList();
+        var expected = (await original.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain().StoredEvent()).ToList();
         var expectedAuditMigrations = await original.Database.GetAppliedMigrationsAsync();
         await using var originalIdentity = Identity(source);
         var expectedIdentityMigrations = await originalIdentity.Database.GetAppliedMigrationsAsync();
@@ -112,7 +112,7 @@ public sealed class AuditBackupRestoreTests
 
         Assert.That(await DockerAsync(0, "sha256sum", archive), Is.EqualTo(checksum));
         await using var restored = Audit(destination);
-        var actual = (await restored.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain()).ToList();
+        var actual = (await restored.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain().StoredEvent()).ToList();
         Assert.That(actual.Select(row => row.Id), Is.EquivalentTo(expected.Select(row => row.Id)));
         foreach (var record in expected)
         {
