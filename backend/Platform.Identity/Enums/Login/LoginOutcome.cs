@@ -1,4 +1,4 @@
-namespace Platform.Api.Enums.Identity;
+namespace Platform.Identity.Enums.Login;
 
 public enum LoginOutcome
 {

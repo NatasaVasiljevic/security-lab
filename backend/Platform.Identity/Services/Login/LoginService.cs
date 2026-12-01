@@ -1,8 +1,8 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Interfaces.Login;
+using Platform.Identity.Models.Login;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
@@ -11,7 +11,7 @@ using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Login;
 
 /// <summary>
 /// US-04: e-mail + password login (DFD process P1). Unknown e-mail, wrong password, missing hash and

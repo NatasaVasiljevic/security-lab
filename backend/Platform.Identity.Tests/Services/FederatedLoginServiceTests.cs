@@ -1,8 +1,8 @@
 using System.Security.Claims;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Models.Login;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;

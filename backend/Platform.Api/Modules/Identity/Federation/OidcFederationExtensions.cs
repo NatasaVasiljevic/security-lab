@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Login;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;

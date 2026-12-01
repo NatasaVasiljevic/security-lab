@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
+using Platform.Identity.Options.Login;
 
 namespace Platform.Identity.Services;
 

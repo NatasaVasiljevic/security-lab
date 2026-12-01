@@ -1,9 +1,9 @@
 using System.Data.Common;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Login;
 using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Models.Login;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;

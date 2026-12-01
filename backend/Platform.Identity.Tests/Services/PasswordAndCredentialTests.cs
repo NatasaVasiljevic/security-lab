@@ -3,6 +3,7 @@ using Moq;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Models;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Services;
 
 namespace Platform.Identity.Tests.Services;
