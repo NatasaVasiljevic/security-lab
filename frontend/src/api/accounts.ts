@@ -7,6 +7,7 @@ export type CreateAccountOutcome =
   | { kind: 'invalid'; errors: string[]; correlationId?: string }
   | { kind: 'unauthenticated'; correlationId?: string }
   | { kind: 'forbidden'; correlationId?: string }
+  | { kind: 'unavailable'; correlationId?: string }
   | { kind: 'error' }
 
 interface ApiBody {
@@ -41,10 +42,13 @@ export async function createAccount(email: string, password: string): Promise<Cr
       return { kind: 'forbidden', correlationId }
     case 409:
       return { kind: 'taken', correlationId }
+    case 503:
+      return { kind: 'unavailable', correlationId }
     default:
       return { kind: 'error' }
   }
 }
+
 export const ACCOUNT_STATUSES = ['ACTIVE', 'BLOCKED', 'ARCHIVED'] as const
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
 

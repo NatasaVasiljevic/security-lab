@@ -32,7 +32,7 @@ Srpski tekst se mapira iz definicije revizije (`PublicationDefinition`): `Title`
 | `ILocalizationAccess` | `AccessDecisionLocalizationAccess` | centralni `IAccessDecision` sa politikama `LabContentReadPolicy` i `LabTranslationPolicy` |
 | `ILabLocalizationRepository` | `InMemoryLabLocalizationRepository` | memorija procesa, samo engleski prevodi; gube se pri restartu (srpski tekst ostaje, jer je u reviziji) |
 | Identitet pozivaoca | `LabCaller` | prava sesija iz Identity modula, i u Development okruženju |
-| Uloga na kursu | `ICourseMembership` | zajednička implementacija iz `Platform.LabVisibility` |
+| Uloga na kursu | `ICourseMembership` | zajednička implementacija iz `Platform.LabVisibility`; trenutno `InMemoryCourseMembership` |
 
 - **Radnje u Access katalogu:**
 
@@ -43,7 +43,8 @@ Srpski tekst se mapira iz definicije revizije (`PublicationDefinition`): `Title`
 | `lab.localization.translate` | Course, privilegovana | `revision` | nastavnik kursa koji je autor laboratorije kojoj revizija pripada (isto pravilo kao PRG-04) |
 
 - **Stanje implementacije:**
-  - Implementirano i testirano: domen i slučajevi upotrebe (`LabLanguage`, `LabLocalization`, `GetLabContent`, `AddLabLocalization`), HTTP endpointi, adapter ka REV revizijama, adapter ka `IAccessDecision`, politike pristupa, registracija modula u `Program.cs`.
+  - Implementirano i testirano: domen i slučajevi upotrebe (`LabLanguage`, `LabLocalization`, `GetLabContent`, `AddLabLocalization`), HTTP endpointi, adapter ka REV revizijama, adapter ka `IAccessDecision`, politike pristupa, registracija modula u `Program.cs`, Result obrazac umesto izuzetaka (#323).
+  - Frontend (Marija Krsmanović, PR #334) koristi obe rute: prikaz po jeziku ide na `/content` sa kolačićem sesije, bez `X-Test-User`, a prevod kroz `csrfFetch`. Lažni sadržaj se uključuje samo izričito (`VITE_LAB07_FAKE_CONTENT=true`). Opis je u `LAB-01-LAB-07.md`, odeljak „Frontend i pristupačnost”.
   - Nije implementirano: trajno skladište prevoda (PostgreSQL) i audit zapis uspešno dodatog prevoda.
 
 ## Arhitektura komponente
@@ -77,6 +78,8 @@ flowchart LR
 Odnos podataka: `LabRevision 1 — 0..1 LabLocalization (en)`. Evaluator i srpski tekst su na reviziji, a prevod sadrži samo engleski tekst.
 
 Slojevi u `backend/Platform.LabLocalization`: `Domain` (pravila), `Application` (slučajevi upotrebe i interfejsi), `Infrastructure` (skladište u memoriji). Adapteri ka drugim modulima i HTTP sloj su u `backend/Platform.Api/Modules/LabLocalization`, da modul ne zavisi od REV, Access i Identity projekata.
+
+**Obrada grešaka (Result obrazac, issue #323):** očekivane greške se vraćaju kao vrednost, ne bacaju se. `LabLocalization.Create`, `ILabLocalizationRepository.AddAsync`, `AddLabLocalization` i `GetLabContent` vraćaju `LocalizationResult<T>`: uspeh nosi vrednost, a neuspeh stabilan kod iz `LocalizationErrorCodes`. Endpoint proverava `IsSuccess` i kod mapira u HTTP status, pa su odgovori isti kao ranije. Izuzeci su zadržani samo za tehničke greške biblioteka: neispravan JSON tela ili snapshot-a (`JsonException`), chunked telo koje Kestrel prekine (`BadHttpRequestException`) i neočekivanu grešku koju `SafeErrors` loguje i pretvara u 500. Otkazivanje zahteva se ne hvata.
 
 ## Dijagram toka podataka
 
@@ -141,7 +144,7 @@ Pravo se proverava pre jezika, pa ni neispravan jezik ne otkriva da laboratorija
 - Mapiranje `Title`/`Goal`/`Question` na `title`/`description`/`instructions` treba potvrditi sa REV-om i AUT-04.
 - Uspešno dodat prevod se još ne upisuje u audit dnevnik, upisuju se samo odbijeni pokušaji.
 - Sa AUT-04 treba dogovoriti da li se prevode i zadaci iz `LabPublicContent` i koji tekst student na kraju vidi.
-- Frontend (`frontend/src/api/labs.ts`, LAB-07 frontend) još poziva `/api/laboratories/{id}?lang=` sa `X-Test-User`. Treba preći na `/api/laboratories/{id}/content?lang=` i pravu sesiju, pa isključiti `USE_FAKE_LAB_CONTENT`.
+- Uloga na kursu dolazi iz `InMemoryCourseMembership`, koji se puni samo u testovima i u Development demo podacima (`Program.cs`, demo kurs `aaaaaaaa-…`). Dok se `ICourseMembership` ne poveže sa pravim članstvom (ACC-02), u Production okruženju niko nema ulogu na kursu, pa čitanje i prevod daju 404 i 403.
 
 ## Dokazi rada
 
@@ -157,5 +160,6 @@ dotnet test backend/Platform.LabLocalization.Tests/Platform.LabLocalization.Test
 dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj -c Release --filter "Category=LAB-07"
 ```
 
-- **Rezultat** (26. novembar 2026, .NET SDK 10.0.400, lokalno): build bez grešaka; unit testovi 58/58 prolaze; HTTP testovi 26/26 prolaze (Docker 29.3.1, `postgres:17-alpine`). Ovo je lokalni rezultat, ne GitHub CI provera.
-- **Sledeći koraci:** PostgreSQL skladište prevoda, audit uspešnog dodavanja, povezivanje frontenda sa pravim endpointom.
+- **Rezultat** (30. novembar 2026, posle prelaska na Result obrazac, .NET SDK 10.0.400, lokalno): build cele `SecurityLab.slnx` bez grešaka; unit testovi 58/58 prolaze; HTTP testovi 26/26 prolaze (Docker 29.3.1, `postgres:17-alpine`). Ovo je lokalni rezultat, ne GitHub CI provera.
+- **Frontend testovi** (`frontend/src/components/labs/`, vitest): `labsApi.test.ts`, `labTranslationsApi.test.ts`, `LabView.test.tsx`, `TranslationForm.test.tsx`; pokreću se sa `npm test` u folderu `frontend`.
+- **Sledeći koraci:** PostgreSQL skladište prevoda, audit uspešnog dodavanja, povezivanje `ICourseMembership` sa pravim članstvom (ACC-02).
