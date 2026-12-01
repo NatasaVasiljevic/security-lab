@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Options.Mfa;
@@ -18,6 +19,7 @@ using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
@@ -79,6 +81,10 @@ public static class IdentityModule
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+
+        // IDN-01: the account and its account.created Audit record are one transaction in identity.accounts.
+        services.AddSingleton<IPasswordPolicy, PasswordPolicy>();
+        services.AddScoped<IAccountRegistrationStore, EfAccountRegistrationStore>();
         services.AddScoped<IAccountRegistration, AccountRegistrationService>();
 
         // IDN-03: the account status is written to identity.accounts (the same source login reads), in one transaction

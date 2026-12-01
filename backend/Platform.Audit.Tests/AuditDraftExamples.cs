@@ -100,6 +100,7 @@ internal static class AuditDraftExamples
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (AccountCreated(), UserContext);
 
         yield return (Rotation(), UserContext);
 
@@ -164,6 +165,16 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("oldStatus", "active"), ("newStatus", "blocked")));
+
+     // IDN-01: administrator creates an account.
+    public static AuditEventDraft AccountCreated(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.AccountCreated,
+            outcome,
+            Resource: outcome == AuditOutcome.Success ? TargetAccount : null,
+            Details: details);
 
     public static AuditEventDraft Unlock(
         AuditOutcome outcome = AuditOutcome.Success,
