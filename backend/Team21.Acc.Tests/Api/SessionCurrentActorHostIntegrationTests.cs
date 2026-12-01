@@ -290,10 +290,12 @@ public class SessionCurrentActorHostIntegrationTests
 
     [TestCase("/api/courses/{course}/groups/", null, HttpStatusCode.Unauthorized)]
     [TestCase("/api/materials/assignment/{material}", null, HttpStatusCode.Unauthorized)]
-    public async Task DevelopmentPathsValidateSessionBeforeActorIsUsed(
+    public async Task DevelopmentBypassWithoutSessionLeavesActorAnonymous(
         string route, string? token, HttpStatusCode expected)
     {
-        // A small Development pipeline verifies the real middleware's former bypass paths.
+        // main's SessionCheckMiddleware lets cookieless /api/courses and /api/materials requests through in
+        // Development (ACC-02 relies on it). The actor must still be anonymous, even with a spoofed header,
+        // so ACC-05 refuses the request. A small Development pipeline checks that.
         // It does not execute Program.cs, its startup migrations or hosted seeders.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -326,7 +328,7 @@ public class SessionCurrentActorHostIntegrationTests
         using var response = await client.SendAsync(request);
 
         Assert.That(response.StatusCode, Is.EqualTo(expected));
-        Assert.That(endpointExecuted, Is.EqualTo(expected == HttpStatusCode.OK));
+        Assert.That(endpointExecuted, Is.True);
         if (expected == HttpStatusCode.OK)
             Assert.That(await response.Content.ReadFromJsonAsync<Guid>(), Is.EqualTo(_world.Teacher));
     }

@@ -108,7 +108,7 @@ Dokazi za matricu:
 
 `SessionCurrentActor` daje neprazan `UserId` samo za potvrđenog, autentifikovanog pozivaoca. `CallerIdentity.IsAuthenticated` i nivo `AuthLevel.Active` moraju biti konzistentni; `MfaPending`, odsutna sesija ili prazan ID ne daju Team 21 identitet. Adapter ne validira lozinku, cookie ili token samostalno i ne kopira session handle u audit.
 
-`SessionIdentityContext` čita rezultat `SessionCheckMiddleware`, a `SessionCurrentActor` prihvata samo autentifikovan Active identitet sa nepraznim UserId. Development bypass-i za `/api/courses` i `/api/materials` uklonjeni su u odobrenoj aktivaciji; ostali izuzeci nisu menjani. `X-Test-User` i IDN `X-Stub-User` nisu izvori identiteta u integrisanom hostu. `StubIdentityContext` postoji, ali host i dalje registruje `SessionIdentityContext`. Istek i opoziv proverava postojeći IDN validator, ne Team 21 adapter.
+`SessionIdentityContext` čita rezultat `SessionCheckMiddleware`, a `SessionCurrentActor` prihvata samo autentifikovan Active identitet sa nepraznim UserId. Development bypass za `/api/courses` i `/api/materials` u `SessionCheckMiddleware` ostaje kao na main-u (ACC-02 upis članova na `/api/courses/{id}/members` zavisi od njega) i važi samo za zahteve bez sesijskog kolačića. Team 21 rute su i dalje zaštićene: bez validne sesije `SessionCurrentActor` nema identitet, `Team21AccessSubjectProvider` ne daje subjekat i ACC-05 vraća 401. `X-Test-User` i IDN `X-Stub-User` nisu izvori identiteta u integrisanom hostu. `StubIdentityContext` postoji, ali host i dalje registruje `SessionIdentityContext`. Istek i opoziv proverava postojeći IDN validator, ne Team 21 adapter.
 
 | IDN status | Predloženi Team 21 status | Pristup |
 | --- | --- | --- |
