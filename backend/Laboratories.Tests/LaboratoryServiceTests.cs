@@ -3,7 +3,9 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -17,6 +19,8 @@ public sealed class LaboratoryServiceTests
 
     private InMemoryLaboratoryRepository _repository = null!;
     private InMemoryCourseMembership _membership = null!;
+    private InMemoryLabPublicContentReader _publicContent = null!;
+    private TestLabAccessAudit _audit = null!;
     private LaboratoryService _service = null!;
 
     [SetUp]
@@ -29,7 +33,12 @@ public sealed class LaboratoryServiceTests
         _membership.Set(CourseId, CallerId.From(new Caller("marko", PlatformRole.Teacher))!.Value, CourseRole.Teacher);
         _membership.Set(CourseId, CallerId.From(new Caller("petar", PlatformRole.Teacher))!.Value, CourseRole.Student);
 
-        _service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance);
+        // LAB-03 (KT2): objavljenost za studenta (isti izvor kao katalog).
+        _publicContent = new InMemoryLabPublicContentReader();
+        _audit = new TestLabAccessAudit();
+
+        _service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
+            NullLogger<LaboratoryService>.Instance, _publicContent, _audit);
     }
 
     [Test]
@@ -226,6 +235,191 @@ public sealed class LaboratoryServiceTests
         Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
     }
 
+    // ---------- LAB-03 (KT2): preimenovanje samo za nastavnika kursa koji je autor ----------
+
+    [Test]
+    public async Task Rename_WhenCourseTeacherIsAuthor_SavesNewTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Stari naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Novi naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenStudentOnCourse_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Studentska izmena", student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenCourseTeacherIsNotAuthor_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var otherTeacher = new Caller("jelena", PlatformRole.Teacher);
+        _membership.Set(CourseId, CallerId.From(otherTeacher)!.Value, CourseRole.Teacher);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Tudja izmena", otherTeacher, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenNotCourseMember_ReturnsNotFoundAndKeepsTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Izmena spolja", new Caller("mila", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenAuthorLeftCourse_ReturnsNotFoundAndKeepsTitle()
+    {
+        // Autor koji vise nije nastavnik na kursu ne menja ni svoju laboratoriju.
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        _membership.Set(CourseId, CallerId.From(marko)!.Value, CourseRole.None);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", marko, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenCallerIsAnonymous_ReturnsUnauthenticated()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Novi naslov", new AnonymousIdentityContext(), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Unauthenticated));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Originalni naslov"));
+    }
+
+    [Test]
+    public async Task Rename_WhenLaboratoryHasNoCourse_ReturnsNotFoundEvenToAuthor()
+    {
+        // LegacyRowRepository baca izuzetak na UpdateAsync, pa test dokazuje i da se nista ne upisuje.
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        Laboratory legacy = Laboratory.Rehydrate(
+            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
+        var service = new LaboratoryService(
+            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
+            _publicContent, _audit);
+
+        LabResult result = await service.RenameAsync(legacy.Id, "Novi naslov", marko, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
+    // ---------- LAB-03 (KT2): audit odbijanja ----------
+
+    [Test]
+    public async Task Audit_WhenCreateIsDenied_RecordsCreateWithReasonCode()
+    {
+        LabResult result = await _service.CreateAsync(CourseId, "Kontrola pristupa", new Caller("jelena", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Forbidden));
+        Assert.That(_audit.Denied, Is.EqualTo(new[] { (LabActions.Create, CourseId, LabCourseCodes.NotCourseTeacher) }));
+    }
+
+    [Test]
+    public async Task Audit_WhenOpenIsDenied_RecordsReadWithReasonCode()
+    {
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+
+        LabResult result = await _service.GetAsync(lab.Id, new Caller("mila", PlatformRole.Student), CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That(_audit.Denied, Is.EqualTo(new[] { (LabActions.Read, CourseId, LabOpenCodes.NotCourseMember) }));
+    }
+
+    [Test]
+    public async Task Audit_WhenStudentOpensDraft_RecordsStudentDraft()
+    {
+        Laboratory lab = await CreateAsync("marko", "Nacrt");
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        await _service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(_audit.Denied, Is.EqualTo(new[] { (LabActions.Read, CourseId, LabOpenCodes.StudentDraft) }));
+    }
+
+    [Test]
+    public async Task Audit_WhenRenameIsDenied_RecordsRenameWithReasonCode()
+    {
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var otherTeacher = new Caller("jelena", PlatformRole.Teacher);
+        _membership.Set(CourseId, CallerId.From(otherTeacher)!.Value, CourseRole.Teacher);
+
+        LabResult result = await _service.RenameAsync(lab.Id, "Tudja izmena", otherTeacher, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+        Assert.That(_audit.Denied, Is.EqualTo(new[] { (LabActions.Rename, CourseId, LabRenameCodes.NotOwner) }));
+    }
+
+    [Test]
+    public async Task Audit_WhenActionsAreAllowed_RecordsNoDenial()
+    {
+        var marko = new Caller("marko", PlatformRole.Teacher);
+
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        LabResult opened = await _service.GetAsync(lab.Id, marko, CancellationToken.None);
+        LabResult renamed = await _service.RenameAsync(lab.Id, "Novi naslov", marko, CancellationToken.None);
+
+        Assert.That(opened.Status, Is.EqualTo(LabResultStatus.Ok));
+        Assert.That(renamed.Status, Is.EqualTo(LabResultStatus.Ok));
+        Assert.That(_audit.Denied, Is.Empty);
+    }
+
+    [Test]
+    public async Task Audit_WhenDenialIsNotLab03Decision_RecordsNothing()
+    {
+        // Neprijavljen pozivalac i nepostojeca laboratorija nisu odluke LAB-03 politike.
+        await _service.GetAsync(Guid.NewGuid(), new AnonymousIdentityContext(), CancellationToken.None);
+        await _service.GetAsync(Guid.NewGuid(), new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+        await _service.RenameAsync(Guid.NewGuid(), "Novi naslov", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(_audit.Denied, Is.Empty);
+    }
+
+    [Test]
+    public async Task Audit_WhenAuditFails_ResponsesStayTheSame()
+    {
+        // Nedostupan audit (AUD-01, Unavailable) ne sme da promeni odgovor ni da prekine odbijanje.
+        Laboratory lab = await CreateAsync("marko", "Originalni naslov");
+        var audit = new AuditLabAccessAudit(new UnavailableAuditWriter(), NullLogger<AuditLabAccessAudit>.Instance);
+        var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
+            NullLogger<LaboratoryService>.Instance, _publicContent, audit);
+        var outsider = new Caller("jelena", PlatformRole.Teacher);
+
+        LabResult created = await service.CreateAsync(CourseId, "Lab", outsider, CancellationToken.None);
+        LabResult opened = await service.GetAsync(lab.Id, outsider, CancellationToken.None);
+        LabResult renamed = await service.RenameAsync(lab.Id, "Izmena", outsider, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(created, Is.EqualTo(LabResult.Forbidden));
+            Assert.That(opened, Is.EqualTo(LabResult.NotFound));
+            Assert.That(renamed, Is.EqualTo(LabResult.NotFound));
+        });
+    }
+
     // ---------- LAB-03: provera konteksta pri otvaranju ----------
     // Studenti ne prolaze RequireLabAccess(Read) u FakeAccessDecision, pa se ovde testira servis direktno.
 
@@ -233,6 +427,7 @@ public sealed class LaboratoryServiceTests
     public async Task Open_WhenStudentEnrolledOnCourse_ReturnsLaboratory()
     {
         Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        Publish(lab, lab.CourseId);
         var student = new Caller("ana", PlatformRole.Student);
         _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
 
@@ -240,6 +435,109 @@ public sealed class LaboratoryServiceTests
 
         Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
         Assert.That(result.Laboratory!.Id, Is.EqualTo(lab.Id));
+    }
+
+    // ---------- LAB-03 (KT2): student i objavljenost ----------
+
+    [Test]
+    public async Task Open_WhenStudentEnrolledAndLaboratoryIsDraft_ReturnsNotFound()
+    {
+        Laboratory lab = await CreateAsync("marko", "Nacrt");
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult draft = await _service.GetAsync(lab.Id, student, CancellationToken.None);
+        LabResult missing = await _service.GetAsync(Guid.NewGuid(), student, CancellationToken.None);
+
+        Assert.That(draft, Is.EqualTo(LabResult.NotFound));
+        Assert.That(draft, Is.EqualTo(missing));
+    }
+
+    [Test]
+    public async Task Open_WhenPublishedContentBelongsToOtherCourse_ReturnsNotFound()
+    {
+        // Javni sadrzaj sa drugog kursa ne sme da otvori laboratoriju ovog kursa.
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        Publish(lab, OtherCourseId);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenStudentOfOtherCourseAndLaboratoryIsPublished_ReturnsNotFound()
+    {
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        Publish(lab, lab.CourseId);
+        var student = new Caller("luka", PlatformRole.Student);
+        _membership.Set(OtherCourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenCourseTeacherIsCreator_OpensDraft()
+    {
+        // Nastavnik-autor otvara i nacrt (bez javnog sadrzaja).
+        Laboratory lab = await CreateAsync("marko", "Nacrt");
+
+        LabResult result = await _service.GetAsync(lab.Id, new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
+    }
+
+    // ---------- LAB-03 (review #304): Archived i doslednost sa PRG-04 ----------
+
+    [Test]
+    public async Task Open_WhenStudentEnrolledAndContentIsArchived_ReturnsNotFound()
+    {
+        Laboratory lab = await CreateAsync("marko", "Povucena vezba");
+        Publish(lab, lab.CourseId, LabVisibilityState.Archived);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenLaboratoryIsArchivedButContentIsPublished_ReturnsNotFound()
+    {
+        // Arhivirana laboratorija (LAB-01) nije objavljena za studenta, cak i kad javni sadrzaj kaze Published.
+        var marko = new Caller("marko", PlatformRole.Teacher);
+        Laboratory archived = Laboratory.Rehydrate(
+            Guid.NewGuid(), CourseId, "Arhivirana vezba", LabStatus.Archived, CallerId.From(marko)!.Value, Now);
+        await _repository.AddAsync(archived);
+        Publish(archived, CourseId);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await _service.GetAsync(archived.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
+    }
+
+    [Test]
+    public async Task Open_WhenPublishedContentIsForAnotherLaboratory_ReturnsNotFound()
+    {
+        // Citac vrati sadrzaj druge laboratorije: content.LabId mora biti isti kao laboratory.Id.
+        Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
+        LabPublicContent otherLab = LabPublicContent.Create(
+            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []);
+        var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
+            NullLogger<LaboratoryService>.Instance, new FixedContentReader(otherLab), _audit);
+        var student = new Caller("ana", PlatformRole.Student);
+        _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
+
+        LabResult result = await service.GetAsync(lab.Id, student, CancellationToken.None);
+
+        Assert.That(result, Is.EqualTo(LabResult.NotFound));
     }
 
     [Test]
@@ -308,7 +606,8 @@ public sealed class LaboratoryServiceTests
         Laboratory legacy = Laboratory.Rehydrate(
             Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
         var service = new LaboratoryService(
-            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance);
+            new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
+            _publicContent, _audit);
 
         LabResult result = await service.GetAsync(legacy.Id, marko, CancellationToken.None);
 
@@ -322,6 +621,11 @@ public sealed class LaboratoryServiceTests
         return result.Laboratory!;
     }
 
+    // Upisuje javni sadrzaj laboratorije (LabVisibility) za dati kurs; podrazumevano objavljen.
+    private void Publish(Laboratory lab, Guid courseId, LabVisibilityState state = LabVisibilityState.Published) =>
+        _publicContent.Save(LabPublicContent.Create(
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
+
     private sealed class Caller(string userId, PlatformRole role) : IIdentityContext
     {
         public bool IsAuthenticated => true;
@@ -334,16 +638,31 @@ public sealed class LaboratoryServiceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
+    // LAB-03 (KT2): centralni audit cije je skladiste nedostupno (Result pattern: Unavailable).
+    private sealed class UnavailableAuditWriter : Platform.Audit.Contracts.IAuditWriter
+    {
+        public ValueTask<Platform.Audit.Contracts.AuditWriteResult> WriteAsync(
+            Platform.Audit.Contracts.AuditEventDraft draft, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(Platform.Audit.Contracts.AuditWriteResult.Unavailable());
+    }
+
+    // LAB-03: citac javnog sadrzaja koji za svaki ID vraca isti sadrzaj (za proveru content.LabId).
+    private sealed class FixedContentReader(LabPublicContent content) : ILabPublicContentReader
+    {
+        public ValueTask<LabPublicContent?> GetAsync(Guid labId, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<LabPublicContent?>(content);
+    }
+
     // LAB-03: skladiste koje vraca laboratoriju bez kursa, kao PostgreSQL pre migracije Tima 20.
     private sealed class LegacyRowRepository(Laboratory stored) : ILaboratoryRepository
     {
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult<Laboratory?>(id == stored.Id ? stored : null);
 
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

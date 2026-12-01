@@ -3,7 +3,7 @@ using Platform.LabVisibility.Contracts;
 
 namespace Platform.LabVisibility.Infrastructure.Membership;
 
-// DEV STUB: zameniti ugovorom ACC tima kad ga objave.
+// Samo za Development i testove. Van njih ICourseMembership je AccCourseMembership (ACC-02).
 public sealed class InMemoryCourseMembership : ICourseMembership
 {
     private readonly ConcurrentDictionary<(Guid CourseId, Guid UserId), CourseRole> roles = new();

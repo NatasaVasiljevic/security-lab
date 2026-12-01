@@ -214,9 +214,13 @@ purpose. Drugi moduli prave sopstveni protector iz `IDataProtectionProvider`, sa
 
 Gubitak Data Protection ključeva znači da se nijedna sačuvana TOTP tajna ne može dešifrovati. Bez recovery
 kodova i admin reseta svi MFA nalozi tada ostaju zaključani. Gde se ključevi čuvaju i čime se šifruju određuje
-samo `AddMfaKeyRing` (`Composition/MfaKeyRing.cs`, opcije u `Options/Mfa/MfaKeyRingOptions.cs`, poziva ga
-`Program.cs`). `IdentityModule` registruje samo Data Protection
-sa application name-om `SecurityLab` i `ITotpSecretProtector`.
+samo `AddMfaKeyRing` (`Composition/MfaKeyRing.cs`, opcije u `Options/Mfa/MfaKeyRingOptions.cs`). Poziva ga
+`IdentityModule.AddIdentityModule`, koji registruje i Data Protection sa application name-om `SecurityLab` i
+`ITotpSecretProtector`. Okruženje uzima iz registrovanog `IHostEnvironment`, koji host dodaje pre svih modula.
+Kontejner bez hosta (`Platform.Coursework.AdminTool`) ga nema i ne koristi MFA, pa ne dobija key ring ni proveru
+(`MfaKeyRingTests.AddIdentityModule_WithoutHostEnvironment_RegistersNoKeyRing`). Ako je `IHostEnvironment`
+registrovan, ali ne kao instanca, start pada, da se key ring ne bi tiho preskočio
+(`AddIdentityModule_HostEnvironmentThatIsNotAnInstance_Throws`).
 
 | Podešavanje | Značenje |
 |-|-|

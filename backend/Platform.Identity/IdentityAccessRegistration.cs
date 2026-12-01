@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.Infrastructure.Catalog;
 using Platform.Access.Infrastructure.Policies;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Access;
 
 namespace Platform.Identity;
 

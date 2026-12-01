@@ -89,6 +89,11 @@ namespace Platform.Audit.Infrastructure.Persistence.Migrations
                     b.HasIndex("CourseId", "OccurredAt", "Id")
                         .HasDatabaseName("ix_audit_events_course_time_id");
 
+                    b.HasIndex("ResourceId", "OccurredAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_audit_events_login_account_time_id")
+                        .HasFilter("event_type = 'auth.login' AND resource_type = 'Account'");
+
                     b.ToTable("audit_events", "audit", t =>
                         {
                             t.HasCheckConstraint("ck_audit_events_actor", "(actor_kind = 'Anonymous' AND actor_id IS NULL) OR (actor_kind IN ('User', 'Service') AND actor_id IS NOT NULL AND actor_id <> '00000000-0000-0000-0000-000000000000'::uuid)");
