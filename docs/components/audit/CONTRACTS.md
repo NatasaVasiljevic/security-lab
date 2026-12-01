@@ -168,6 +168,14 @@ with `EventIdConflict` and never replaces the stored record.
    change. Without `Recorded`, the transaction MUST NOT commit and the response MUST be `503`.
 6. **Rejected MFA attempts:** a rejection MUST stay a rejection even when the audit write fails.
    An audit failure MUST NOT turn a denied attempt into a successful operation.
+7. **Account creation (IDN-01, proposed agreement):** write `account.created` with `Success`
+   through `ITransactionalAuditWriter` in the same database transaction as the new account.
+   Without `Recorded`, do not commit. Confirm creation only after commit succeeds. If a database
+   failure prevents confirmation of the commit, return `503`; the outcome may be unknown, so
+   the client should verify whether the account exists before retrying. Invalid input and
+   identifier conflicts produce a separate `Failure` audit attempt without a resource. If that
+   audit attempt fails, retain the refusal and log a diagnostic without sensitive data.
+   Team 12 confirmation of this integration remains pending.
 
 ## Identity producer methods (US-23)
 
@@ -221,7 +229,10 @@ rejected backup code or an attempt-limit denial.
 `reasonCode` is allowed for `Denied` or `Failure` in schemas that define it. It is required for
 `auth.mfa.enrollment.started` and `auth.mfa.enabled` on `Failure`, and for `auth.mfa.verified` on
 `Failure` or `Denied`; none of them requires it on `Success`, and the closed values for each outcome
-are shown below. In other schemas, `reasonCode` remains optional and uses the free Code format. For
+are shown below. For `account.created`, the proposed IDN-01 producer contract requires one of
+`invalid_email`, `weak_password`, or `identifier_taken` on `Failure`; the producer omits it on
+`Success`. This account creation agreement still needs Team 12 confirmation. In other schemas,
+`reasonCode` remains optional and uses the free Code format. For
 `auth.session.revoked`, it remains Failure-only and free Code. A refused `auth.mfa.enrollment.started`
 (wrong password or locked account at the step-up check) never carries the password. An empty GUID is
 never a valid `CourseId`.
@@ -234,7 +245,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 
 | Key | Format |
 |-|-|
-| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. Other events (including `auth.session.revoked`) retain free Code values. |
+| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. Other events (including `auth.session.revoked`) retain free Code values. |
 | `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded` (Code format). |
 | `revokedHandle` | UUID |
 | `oldStatus`, `newStatus` | one of `active`, `blocked`, `archived` |
@@ -283,7 +294,6 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 ## Consumers
 
 | Team / module | Events | Current state |
-|-|-|-|
 |-|-|-|
 | Identity, Teams 1 and 2 (IDN-01, IDN-02, IDN-03, IDN-05, IDN-06) | `auth.*`, `account.created`, `account.status.changed`, `account.unlocked` | Uses this contract. `IdentityAuditProducer` maps login, logout and MFA outcomes (`ITrustedAuditWriter`; MFA enabled and MFA verified through `ITransactionalAuditWriter` in the identity transaction). Account creation, status change and unlock write through `ITransactionalAuditWriter`. The old `LoggerAuditWriter` is removed. |
 | Access, Team 3 (ACC-05, ACC-08) | `access.denied` | Calls `IAccessAuditWriter`; today `NullAccessAuditWriter`. Connected by the host adapter (S-13). |

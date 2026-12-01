@@ -15,10 +15,14 @@ using Platform.Identity.Models.Accounts;
 namespace Platform.Identity.Services.Accounts;
 
 /// <summary>
-/// IDN-01 / ADM-01 / AUD-01: an administrator creates an account in <c>identity.accounts</c>.
-/// A created account and its <c>account.created</c> Audit record are one transaction: without the record nothing is
-/// stored. A refusal (invalid input, e-mail taken) changes nothing and is recorded as a Failure.
-/// The e-mail, the password and its hash never reach the Audit record or a log (AUD-03).
+/// IDN-01 / ADM-01 / AUD-01: an administrator creates an account in
+/// <c>identity.accounts</c>.
+/// A created account and its <c>account.created</c> Audit record
+/// are persisted within the same transaction.
+/// A refusal changes no account data and is recorded as a Failure
+/// when Audit infrastructure is available.
+/// The e-mail, password and password hash are not included
+/// in application Audit records or service logs (AUD-03).
 /// </summary>
 public sealed partial class AccountRegistrationService(
     IPasswordPolicy passwordPolicy,
@@ -28,90 +32,176 @@ public sealed partial class AccountRegistrationService(
     ICorrelationContext correlation,
     ILogger<AccountRegistrationService> logger) : IAccountRegistration
 {
+    private const string EmailUniqueConstraint =
+        "ux_accounts_email";
+
     public async ValueTask<RegisterAccountResult> RegisterAsync(
-        RegisterAccountCommand command, CancellationToken cancellationToken = default)
+        RegisterAccountCommand command,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // The endpoint always passes the administrator that Access allowed. Without one there is no Audit actor,
-        // and an account must never be created without its record.
+        // The endpoint passes the administrator allowed by Access.
+        // An account must never be created without an Audit actor.
         if (command.AdministratorId == Guid.Empty)
         {
-            logger.LogError("Account creation refused: no administrator id was given.");
+            logger.LogError(
+                "Account creation refused: no administrator id was given.");
+
             return RegisterAccountResult.Unavailable();
         }
 
-        var actor = new AuditContext(AuditActor.ForUser(command.AdministratorId), ResolveCorrelationId());
+        var actor = new AuditContext(
+            AuditActor.ForUser(command.AdministratorId),
+            ResolveCorrelationId());
 
         var email = AccountEmail.Normalize(command.Email);
+
         if (!AccountEmail.IsValid(email))
+        {
             return await RefuseAsync(
-                RegisterAccountResult.Invalid("Email adresa nije validna."), "invalid_email", actor, cancellationToken);
+                RegisterAccountResult.Invalid(
+                    "Email adresa nije validna."),
+                "invalid_email",
+                actor,
+                cancellationToken);
+        }
 
-        var passwordErrors = passwordPolicy.Check(command.Password);
+        var passwordErrors =
+            passwordPolicy.Check(command.Password);
+
         if (passwordErrors.Count > 0)
+        {
             return await RefuseAsync(
-                RegisterAccountResult.Invalid([.. passwordErrors]), "weak_password", actor, cancellationToken);
+                RegisterAccountResult.Invalid([.. passwordErrors]),
+                "weak_password",
+                actor,
+                cancellationToken);
+        }
 
-        // BCrypt is slow on purpose: hash before the transaction, so no database transaction waits for it.
-        var account = new UserAccount(Guid.NewGuid(), email, AccountStatus.Active, AccountRole.Student);
-        account.SetPasswordHash(hasher.Hash(command.Password));
+        // Hash before opening the transaction so that the database
+        // transaction does not wait for BCrypt.
+        var account = new UserAccount(
+            Guid.NewGuid(),
+            email,
+            AccountStatus.Active,
+            AccountRole.Student);
+
+        account.SetPasswordHash(
+            hasher.Hash(command.Password));
 
         try
         {
-            await using var work = await store.BeginAsync(cancellationToken);
+            await using var work =
+                await store.BeginAsync(cancellationToken);
 
-            if (!await work.EmailExistsAsync(email, cancellationToken))
+            if (!await work.EmailExistsAsync(
+                    email,
+                    cancellationToken))
             {
-                await work.AddAsync(account, cancellationToken);
+                await work.AddAsync(
+                    account,
+                    cancellationToken);
 
-                var recorded = await audit.WriteAsync(CreatedDraft(account.Id), actor, work.Transaction, cancellationToken);
+                var recorded = await audit.WriteAsync(
+                    CreatedDraft(account.Id),
+                    actor,
+                    work.Transaction,
+                    cancellationToken);
 
-                // No Audit record, no account: leaving the scope without a commit rolls the insert back.
+                // Without a recorded Audit event, the transaction
+                // must not be committed.
                 if (!recorded.IsRecorded)
                 {
-                    logger.LogError("Account creation was rolled back: Audit write ended as {Status}.", recorded.Status);
+                    logger.LogError(
+                        "Account creation was not committed: "
+                        + "Audit write ended as {Status}. "
+                        + "Correlation: {CorrelationId}",
+                        recorded.Status,
+                        actor.CorrelationId);
+
                     return RegisterAccountResult.Unavailable();
                 }
 
                 await work.CommitAsync(cancellationToken);
+
                 return RegisterAccountResult.Created(account.Id);
             }
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex)
+            when (IsEmailUniqueViolation(ex))
         {
-            // Race: a concurrent registration stored the same e-mail after the check above. The unique index
-            // ux_accounts_email decided, so this one is answered as "taken" below.
+            // A concurrent registration inserted the same email.
+            // The email unique index is the final authority.
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex)
+            when (IsDatabaseFailure(ex))
         {
-            logger.LogError(ex, "Account creation was rolled back: the database failed.");
+            // A connection failure during commit can leave the
+            // transaction outcome unknown. Do not claim rollback.
+            LogDatabaseFailure(
+                "account_creation",
+                ex,
+                actor.CorrelationId);
+
             return RegisterAccountResult.Unavailable();
         }
 
-        return await RefuseAsync(RegisterAccountResult.Taken(), "identifier_taken", actor, cancellationToken);
+        return await RefuseAsync(
+            RegisterAccountResult.Taken(),
+            "identifier_taken",
+            actor,
+            cancellationToken);
     }
 
     /// <summary>
-    /// Records a refusal in its own short transaction. A refusal changes nothing, so a failed Audit write is logged
-    /// but does not change the answer (same rule as IDN-03).
+    /// Records a refusal in a separate short transaction.
+    /// A refusal changes no account data, so an unavailable Audit
+    /// infrastructure does not change the original refusal result.
     /// </summary>
     private async ValueTask<RegisterAccountResult> RefuseAsync(
-        RegisterAccountResult result, string reasonCode, AuditContext actor, CancellationToken ct)
+        RegisterAccountResult result,
+        string reasonCode,
+        AuditContext actor,
+        CancellationToken ct)
     {
         try
         {
-            await using var work = await store.BeginAsync(ct);
-            var recorded = await audit.WriteAsync(RefusedDraft(reasonCode), actor, work.Transaction, ct);
+            await using var work =
+                await store.BeginAsync(ct);
+
+            var recorded = await audit.WriteAsync(
+                RefusedDraft(reasonCode),
+                actor,
+                work.Transaction,
+                ct);
 
             if (recorded.IsRecorded)
+            {
                 await work.CommitAsync(ct);
+            }
             else
-                logger.LogError("A refused account creation ({ReasonCode}) was not recorded: {Status}.", reasonCode, recorded.Status);
+            {
+                logger.LogError(
+                    "A refused account creation ({ReasonCode}) "
+                    + "was not recorded: {Status}. "
+                    + "Correlation: {CorrelationId}",
+                    reasonCode,
+                    recorded.Status,
+                    actor.CorrelationId);
+            }
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        catch (Exception ex)
+            when (IsDatabaseFailure(ex))
         {
-            logger.LogError(ex, "A refused account creation ({ReasonCode}) was not recorded.", reasonCode);
+            logger.LogError(
+                "A refused account creation ({ReasonCode}) "
+                + "could not be confirmed as recorded. "
+                + "Failure type: {FailureType}; "
+                + "correlation: {CorrelationId}",
+                reasonCode,
+                ex.GetType().Name,
+                actor.CorrelationId);
         }
 
         return result;
@@ -121,23 +211,74 @@ public sealed partial class AccountRegistrationService(
         new(
             AuditEventTypes.AccountCreated,
             AuditOutcome.Success,
-            Resource: new AuditResourceRef(AuditResourceTypes.Account, accountId.ToString("D")));
+            Resource: new AuditResourceRef(
+                AuditResourceTypes.Account,
+                accountId.ToString("D")));
 
-    // No resource: a refused creation has no account. The reason is a stable code, never the typed e-mail.
+    // A refused creation has no newly created account resource.
+    // The reason is a stable code, never the supplied email.
     private static AuditEventDraft RefusedDraft(string reasonCode) =>
         new(
             AuditEventTypes.AccountCreated,
             AuditOutcome.Failure,
-            Details: new Dictionary<string, string>(StringComparer.Ordinal) { ["reasonCode"] = reasonCode });
+            Details: new Dictionary<string, string>(
+                StringComparer.Ordinal)
+            {
+                ["reasonCode"] = reasonCode
+            });
 
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+    /// <summary>
+    /// Only a violation of the account email unique index
+    /// represents an identifier conflict.
+    /// </summary>
+    private static bool IsEmailUniqueViolation(
+        DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: EmailUniqueConstraint
+        };
+
+    /// <summary>
+    /// Recognizes direct and wrapped database failures.
+    /// Unrelated programming errors and cancellation
+    /// are not converted into ordinary business results.
+    /// </summary>
+    private static bool IsDatabaseFailure(Exception exception) =>
+        exception is DbException
+            or DbUpdateException
+            or InvalidOperationException
+            {
+                InnerException: DbException or DbUpdateException
+            };
+
+    /// <summary>
+    /// Logs infrastructure failures without exception messages,
+    /// database parameters or sensitive account information.
+    /// </summary>
+    private void LogDatabaseFailure(
+        string operation,
+        Exception exception,
+        string correlationId)
+    {
+        logger.LogError(
+            "Account registration database operation failed. "
+            + "Operation: {Operation}; "
+            + "failure type: {FailureType}; "
+            + "correlation: {CorrelationId}",
+            operation,
+            exception.GetType().Name,
+            correlationId);
+    }
 
     private string ResolveCorrelationId() =>
-        correlation.CorrelationId is { } id && CorrelationIdPattern().IsMatch(id)
+        correlation.CorrelationId is { } id &&
+        CorrelationIdPattern().IsMatch(id)
             ? id
             : Guid.NewGuid().ToString("N");
 
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(
+        "^[A-Za-z0-9._-]{1,64}$",
+        RegexOptions.CultureInvariant)]
     private static partial Regex CorrelationIdPattern();
 }

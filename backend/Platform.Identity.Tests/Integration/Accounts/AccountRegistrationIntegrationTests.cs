@@ -1,3 +1,6 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -258,6 +261,19 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(results.Count(r => r.Outcome == RegistrationOutcome.Created), Is.EqualTo(1));
         Assert.That(results.Count(r => r.Outcome == RegistrationOutcome.IdentifierTaken), Is.EqualTo(4));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(1));
+
+        var rows = await AuditRowsAsync();
+        var created = results.Single(r => r.Outcome == RegistrationOutcome.Created);
+        var success = rows.Single(row => row.Outcome == "Success");
+        var failures = rows.Where(row => row.Outcome == "Failure").ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(rows, Has.Count.EqualTo(5));
+            Assert.That(success.ResourceId, Is.EqualTo(created.AccountId!.Value.ToString("D")));
+            Assert.That(failures, Has.Length.EqualTo(4));
+            Assert.That(failures.All(row => ReasonCode(row) == "identifier_taken" && row.ResourceId is null), Is.True);
+            Assert.That(rows.All(row => row.ActorId == _administratorId), Is.True);
+        });
     }
 
     // ---------- Audit (ADM-01, AUD-01, AUD-03) ----------
@@ -350,6 +366,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
         Assert.That(result.AccountId, Is.Null);
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
+        Assert.That(await AuditRowsAsync(), Is.Empty);
     }
 
     [Test]
@@ -366,6 +383,211 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
         Assert.That(await CountByEmailAsync(email), Is.EqualTo(0));
     }
+
+    // ---------- Transaction failure and cancellation ----------
+
+    [Test]
+    public async Task Register_CancelledAfterAuditWrite_RollsBackAccountAndAudit()
+    {
+        // Arrange: perform a real transactional Audit write, then cancel before commit.
+        var email = NewEmail();
+        using var cancellation = new CancellationTokenSource();
+        var realAudit = GetService<ITransactionalAuditWriter>();
+        var audit = new Mock<ITransactionalAuditWriter>();
+        var auditRecorded = false;
+
+        audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
+            .Returns(async (AuditEventDraft draft, AuditContext actor, DbTransaction transaction, CancellationToken ct) =>
+            {
+                var recorded = await realAudit.WriteAsync(draft, actor, transaction, ct);
+                auditRecorded = recorded.IsRecorded;
+                cancellation.Cancel();
+                return recorded;
+            });
+
+        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit.Object);
+        }));
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        Assert.That(async () => await service.RegisterAsync(
+            new RegisterAccountCommand(email, StrongPassword, _administratorId), cancellation.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        // Assert
+        Assert.That(auditRecorded, Is.True, "The real Audit write must succeed before cancellation.");
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        Assert.That(await AuditRowsAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task Register_PostgresConnectionTerminatedBeforeInsert_ReturnsUnavailableAndStoresNothing()
+    {
+        // Arrange: terminate the actual PostgreSQL backend on the registration connection.
+        var email = NewEmail();
+        var terminated = false;
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor.Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(), It.IsAny<InterceptionResult<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken ct) =>
+                TerminateAsync(data, result, ct));
+
+        async ValueTask<InterceptionResult<int>> TerminateAsync(
+            DbContextEventData data, InterceptionResult<int> result, CancellationToken ct)
+        {
+            if (data.Context is not { } db || !db.ChangeTracker.Entries<UserAccount>().Any(entry =>
+                    entry.State == EntityState.Added && entry.Entity.Email == email))
+                return result;
+
+            var target = (NpgsqlConnection)db.Database.GetDbConnection();
+            await using var control = new NpgsqlConnection(TestDatabaseFixture.ConnectionString);
+            await control.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("SELECT pg_terminate_backend(@pid)", control);
+            command.Parameters.AddWithValue("pid", target.ProcessID);
+            terminated = (bool)(await command.ExecuteScalarAsync(ct))!;
+            return result;
+        }
+
+        using var host = HostWithIdentityInterceptor(interceptor.Object);
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, _administratorId));
+
+        // Assert
+        Assert.That(terminated, Is.True, "The PostgreSQL connection must actually be terminated.");
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        Assert.That(await AuditRowsAsync(), Is.Empty);
+    }
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    public async Task Register_AuditDatabaseFailure_ReturnsUnavailableAndRollsBack(int failureKind)
+    {
+        // Arrange
+        var email = NewEmail();
+        var audit = new Mock<ITransactionalAuditWriter>();
+        audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DatabaseFailure(failureKind));
+        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit.Object);
+        }));
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, _administratorId));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Unavailable));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        Assert.That(await AuditRowsAsync(), Is.Empty);
+        audit.Verify(writer => writer.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+            It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    public async Task Register_RefusalAuditDatabaseFailure_PreservesInvalidInput(int failureKind)
+    {
+        // Arrange
+        var email = NewEmail();
+        var audit = new Mock<ITransactionalAuditWriter>();
+        audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DatabaseFailure(failureKind));
+        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit.Object);
+        }));
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, "short1!A", _administratorId));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.InvalidInput));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        Assert.That(await AuditRowsAsync(), Is.Empty);
+        audit.Verify(writer => writer.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+            It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [TestCase("ux_accounts_email", RegistrationOutcome.IdentifierTaken)]
+    [TestCase("pk_accounts", RegistrationOutcome.Unavailable)]
+    public async Task Register_UniqueViolation_OnlyEmailIndexMeansIdentifierTaken(
+        string constraintName, RegistrationOutcome expected)
+    {
+        // Arrange: inject the PostgreSQL error shape at the actual save boundary.
+        var email = NewEmail();
+        var injected = false;
+        var interceptor = new Mock<SaveChangesInterceptor> { CallBase = true };
+        interceptor.Setup(i => i.SavingChangesAsync(
+                It.IsAny<DbContextEventData>(), It.IsAny<InterceptionResult<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((DbContextEventData data, InterceptionResult<int> result, CancellationToken ct) =>
+            {
+                if (data.Context!.ChangeTracker.Entries<UserAccount>().Any(entry =>
+                    entry.State == EntityState.Added && entry.Entity.Email == email))
+                {
+                    injected = true;
+                    return ValueTask.FromException<InterceptionResult<int>>(new DbUpdateException(
+                        "Simulated unique violation", new PostgresException("duplicate key", "ERROR", "ERROR",
+                            PostgresErrorCodes.UniqueViolation, constraintName: constraintName)));
+                }
+                return ValueTask.FromResult(result);
+            });
+        using var host = HostWithIdentityInterceptor(interceptor.Object);
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        var result = await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, _administratorId));
+
+        // Assert
+        Assert.That(injected, Is.True);
+        Assert.That(result.Outcome, Is.EqualTo(expected));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        var rows = await AuditRowsAsync();
+        if (expected == RegistrationOutcome.IdentifierTaken)
+        {
+            var failure = rows.Single();
+            Assert.That(failure.Outcome, Is.EqualTo("Failure"));
+            Assert.That(ReasonCode(failure), Is.EqualTo("identifier_taken"));
+        }
+        else
+            Assert.That(rows, Is.Empty);
+    }
+
+    private static Exception DatabaseFailure(int kind) => kind switch
+    {
+        0 => new DbUpdateException("Database unavailable"),
+        1 => new NpgsqlException("Connection interrupted"),
+        2 => new InvalidOperationException("Database operation failed", new NpgsqlException("Connection interrupted")),
+        _ => new InvalidOperationException("Database operation failed", new DbUpdateException("Database unavailable"))
+    };
 
     // ---------- Sensitive data ----------
 
