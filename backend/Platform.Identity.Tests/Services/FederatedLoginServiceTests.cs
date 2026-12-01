@@ -374,8 +374,12 @@ public class FederatedLoginServiceTests
         "oidc_no_account")]
 
     [TestCase(
-        FederatedLoginOutcome.AccountAlreadyLinked,
+                FederatedLoginOutcome.AccountAlreadyLinked,
         "oidc_account_already_linked")]
+
+    [TestCase(
+        FederatedLoginOutcome.AccountInactive,
+        "oidc_account_inactive")]
 
     public async Task RefusedIdentity_GetsTheGenericAnswer_AndNoSession(
         FederatedLoginOutcome outcome,

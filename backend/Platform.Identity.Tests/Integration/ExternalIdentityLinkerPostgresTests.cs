@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -37,14 +38,18 @@ public class ExternalIdentityLinkerPostgresTests
     private static readonly Guid TeacherId =
         Guid.Parse("44444444-4444-4444-4444-444444444444");
 
-    private MovableClock _clock = null!;
+    // A mocked TimeProvider instead of a hand-written clock (Platform.Identity.Tests/AGENTS.md section 3).
+    private Mock<TimeProvider> _clock = null!;
+    private DateTimeOffset _now;
 
     [SetUp]
     public async Task SetUp()
     {
         await TestDatabaseFixture.ResetDatabaseAsync();
 
-        _clock = new MovableClock();
+        _now = new DateTimeOffset(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
+        _clock = new Mock<TimeProvider>();
+        _clock.Setup(clock => clock.GetUtcNow()).Returns(() => _now);
 
         await using var db = NewContext();
 
@@ -97,7 +102,7 @@ public class ExternalIdentityLinkerPostgresTests
         // Arrange
         await ResolveAsync(Verified());
 
-        _clock.Advance(TimeSpan.FromHours(1));
+        _now += TimeSpan.FromHours(1);
 
         // Act
         var second = await ResolveAsync(Verified());
@@ -118,7 +123,7 @@ public class ExternalIdentityLinkerPostgresTests
 
         Assert.That(
             link.LastLoginAt,
-            Is.EqualTo(_clock.GetUtcNow()));
+            Is.EqualTo(_now));
     }
 
     [Test]
@@ -299,24 +304,14 @@ public class ExternalIdentityLinkerPostgresTests
         // Arrange
         await using (var db = NewContext())
         {
-            db.ExternalLogins.Add(new ExternalLogin(
-                Guid.NewGuid(),
-                StudentId,
-                Issuer,
-                Subject,
-                _clock.GetUtcNow()));
+            db.ExternalLogins.Add(ExternalLogin.TryCreate(StudentId, Issuer, Subject, _now)!);
 
             await db.SaveChangesAsync();
         }
 
         await using var second = NewContext();
 
-        second.ExternalLogins.Add(new ExternalLogin(
-            Guid.NewGuid(),
-            TeacherId,
-            Issuer,
-            Subject,
-            _clock.GetUtcNow()));
+        second.ExternalLogins.Add(ExternalLogin.TryCreate(TeacherId, Issuer, Subject, _now)!);
 
         // Act
         var ex = await Assert.ThrowsAsync<DbUpdateException>(
@@ -347,24 +342,14 @@ public class ExternalIdentityLinkerPostgresTests
         // Arrange
         await using (var db = NewContext())
         {
-            db.ExternalLogins.Add(new ExternalLogin(
-                Guid.NewGuid(),
-                StudentId,
-                Issuer,
-                "subject-one",
-                _clock.GetUtcNow()));
+            db.ExternalLogins.Add(ExternalLogin.TryCreate(StudentId, Issuer, "subject-one", _now)!);
 
             await db.SaveChangesAsync();
         }
 
         await using var second = NewContext();
 
-        second.ExternalLogins.Add(new ExternalLogin(
-            Guid.NewGuid(),
-            StudentId,
-            Issuer,
-            "subject-two",
-            _clock.GetUtcNow()));
+        second.ExternalLogins.Add(ExternalLogin.TryCreate(StudentId, Issuer, "subject-two", _now)!);
 
         // Act
         var ex = await Assert.ThrowsAsync<DbUpdateException>(
@@ -616,7 +601,67 @@ public class ExternalIdentityLinkerPostgresTests
         Assert.That(await LinksAsync(), Is.Empty);
     }
 
+    // ---------- IDN-03: no new link for an inactive account ----------
+
+    [TestCase(AccountStatus.Blocked)]
+    [TestCase(AccountStatus.Archived)]
+    public async Task ResolveAsync_FirstLoginOfInactiveAccount_ReturnsAccountInactive_AndStoresNoLink(AccountStatus status)
+    {
+        // Arrange
+        await SetStatusAsync(StudentId, status);
+
+        // Act
+        var result = await ResolveAsync(Verified());
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.AccountInactive));
+        Assert.That(result.AccountId, Is.Null);
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_RepeatedLoginAfterAccountWasBlocked_ReturnsSameAccount_ForTheSessionStoreToRefuse()
+    {
+        // Arrange: the link exists from before the block. The linker maps it; the session store (IDN-03) refuses
+        // the session, which FederatedLoginServiceTests covers.
+        await ResolveAsync(Verified());
+        await SetStatusAsync(StudentId, AccountStatus.Blocked);
+
+        // Act
+        var result = await ResolveAsync(Verified());
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(FederatedLoginOutcome.Linked));
+        Assert.That(result.AccountId, Is.EqualTo(StudentId));
+        Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
+    }
+
+    // ---------- ExternalLogin.TryCreate: invalid input is an answer, not an exception ----------
+
+    [TestCase("", Subject)]
+    [TestCase(Issuer, "")]
+    public void TryCreate_InvalidIssuerOrSubject_ReturnsNull(string issuer, string subject)
+    {
+        // Act & Assert
+        Assert.That(ExternalLogin.TryCreate(StudentId, issuer, subject, _now), Is.Null);
+    }
+
+    [Test]
+    public void TryCreate_EmptyAccountId_ReturnsNull()
+    {
+        // Act & Assert
+        Assert.That(ExternalLogin.TryCreate(Guid.Empty, Issuer, Subject, _now), Is.Null);
+    }
+
     // ---------- Helpers ----------
+
+    private static async Task SetStatusAsync(Guid accountId, AccountStatus status)
+    {
+        await using var db = NewContext();
+        await db.Accounts
+            .Where(account => account.Id == accountId)
+            .ExecuteUpdateAsync(update => update.SetProperty(account => account.Status, status));
+    }
 
     private static PlatformIdentityDbContext NewContext() =>
         new(new DbContextOptionsBuilder<PlatformIdentityDbContext>()
@@ -631,7 +676,7 @@ public class ExternalIdentityLinkerPostgresTests
     {
         await using var db = NewContext();
 
-        return await new ExternalIdentityLinker(db, _clock)
+        return await new ExternalIdentityLinker(db, _clock.Object)
             .ResolveAsync(identity, ct);
     }
 
@@ -652,15 +697,5 @@ public class ExternalIdentityLinkerPostgresTests
         return await db.ExternalLogins
             .AsNoTracking()
             .ToListAsync();
-    }
-
-    private sealed class MovableClock : TimeProvider
-    {
-        private DateTimeOffset _now =
-            new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => _now;
-
-        public void Advance(TimeSpan by) => _now += by;
     }
 }

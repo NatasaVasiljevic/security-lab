@@ -1,18 +1,13 @@
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Services.Identity;
-using Platform.Identity.Services.Sessions;
-using Platform.Identity.Services.Audit;
+
 namespace Platform.Api.Modules.Identity.Federation;
 
 /// <summary>
 /// IDN-08: OpenID Connect login (authorization code + PKCE). Token validation, state, nonce and
 /// PKCE are done by Microsoft.AspNetCore.Authentication.OpenIdConnect, not by our code.
+/// This class only configures the handler; what happens after the provider answers is in <see cref="OidcLoginEvents"/>.
 /// </summary>
 public static class OidcFederationExtensions
 {
@@ -30,11 +25,14 @@ public static class OidcFederationExtensions
         if (!settings.Enabled)
             return false;
 
+        // An invalid setting stops the start (allowed throw: configuration, AGENTS.md section 7).
         settings.Validate(environment.IsDevelopment());
+
+        services.AddScoped<OidcLoginEvents>();
 
         services.AddAuthentication()
             // Required by the remote handler as its sign-in scheme. The login is always completed in
-            // OnTicketReceived (HandleResponse), so nothing is ever signed in with this cookie.
+            // OidcLoginEvents.TicketReceived (HandleResponse), so nothing is ever signed in with this cookie.
             .AddCookie(ExternalCookieScheme, cookie =>
             {
                 cookie.Cookie.Name = "SecurityLab.External";
@@ -61,98 +59,11 @@ public static class OidcFederationExtensions
                 oidc.MapInboundClaims = false;              // keep "sub", "email", "email_verified" as named
                 oidc.GetClaimsFromUserInfoEndpoint = false; // the validated id_token is the only source
                 oidc.SaveTokens = false;                    // provider tokens are never stored
-                oidc.Events = new OpenIdConnectEvents
-                {
-                    // Fixed callback address from configuration; the same value is used later for the code exchange.
-                    OnRedirectToIdentityProvider = context =>
-                    {
-                        context.ProtocolMessage.RedirectUri = settings.Url(CallbackPath);
-                        return Task.CompletedTask;
-                    },
-                    OnTicketReceived = CompleteLoginAsync,
-                    OnRemoteFailure = HandleRemoteFailureAsync,
-                    OnAccessDenied = HandleAccessDeniedAsync
-                };
+
+                // Resolved from the request's services for every login, with its dependencies injected.
+                oidc.EventsType = typeof(OidcLoginEvents);
             });
 
         return true;
     }
-
-    private static async Task CompleteLoginAsync(TicketReceivedContext context)
-    {
-        context.HandleResponse();
-
-        var http = context.HttpContext;
-        var settings = http.RequestServices.GetRequiredService<IOptions<OidcFederationOptions>>().Value;
-        var login = http.RequestServices.GetRequiredService<IFederatedLoginService>();
-
-        var result = await login.ExecuteAsync(context.Principal!, http.TraceIdentifier, http.RequestAborted);
-
-        http.Response.Headers.CacheControl = "no-store";
-        if (result.Outcome == LoginOutcome.Success)
-        {
-            // Same cookie as password login (IDN-02); the token never appears in a URL or body.
-            http.Response.Cookies.Append(
-                SessionCookie.Name, result.Session!.Token, SessionCookie.Options(result.Session.ExpiresAt));
-            http.Response.Redirect(GetRedirectUrl(http, settings.SuccessRedirect));
-            return;
-        }
-
-        http.Response.Redirect(GetRedirectUrl(http, settings.FailureRedirect));
-    }
-
-
-    private static async Task HandleAccessDeniedAsync(AccessDeniedContext context)
-    {
-        context.HandleResponse();
-
-        var http = context.HttpContext;
-        var settings = http.RequestServices
-            .GetRequiredService<IOptions<OidcFederationOptions>>()
-            .Value;
-
-        var audit = http.RequestServices
-            .GetRequiredService<IdentityAuditProducer>();
-
-        var logger = http.RequestServices
-            .GetRequiredService<ILoggerFactory>()
-            .CreateLogger("Platform.Api.Identity.Oidc");
-
-        logger.LogWarning(
-            "OIDC authorization was denied by the identity provider");
-
-        await audit.LoginFailedAsync(
-            "oidc_access_denied",
-            http.TraceIdentifier,
-            null,
-            cancellationToken: CancellationToken.None);
-
-        http.Response.Headers.CacheControl = "no-store";
-
-        http.Response.Redirect(
-            GetRedirectUrl(http, settings.FailureRedirect));
-    }
-
-
-    private static async Task HandleRemoteFailureAsync(RemoteFailureContext context)
-    {
-        context.HandleResponse();
-
-        var http = context.HttpContext;
-        var settings = http.RequestServices.GetRequiredService<IOptions<OidcFederationOptions>>().Value;
-        var audit = http.RequestServices.GetRequiredService<IdentityAuditProducer>();
-        var logger = http.RequestServices.GetRequiredService<ILoggerFactory>()
-            .CreateLogger("Platform.Api.Identity.Oidc");
-
-        // Bad state, nonce, signature, a cancelled login... Only the exception type is logged, never tokens.
-        logger.LogWarning("OIDC login failed: {FailureType}", context.Failure?.GetType().Name);
-        await audit.LoginFailedAsync(
-            "oidc_remote_failure", http.TraceIdentifier, null, cancellationToken: CancellationToken.None);
-
-        http.Response.Headers.CacheControl = "no-store";
-        http.Response.Redirect(GetRedirectUrl(http, settings.FailureRedirect));
-    }
-        // Absolute address on the frontend origin from configuration; path is a validated local path.
-    private static string GetRedirectUrl(HttpContext http, string path) =>
-        http.RequestServices.GetRequiredService<IOptions<OidcFederationOptions>>().Value.Url(path);
 }

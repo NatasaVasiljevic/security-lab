@@ -58,28 +58,27 @@ internal sealed class FederatedLoginService(
                 null,
                 ct,
                 outcome: LoginOutcome.Unavailable);
-        }
+                }
 
         if (!link.IsSuccess)
-{
-    return await FailAsync(
-        ReasonCode(link.Outcome),
-        correlationId,
-        null,
-        ct);
-}
+        {
+            return await FailAsync(
+                ReasonCode(link.Outcome),
+                correlationId,
+                null,
+                ct);
+        }
 
-if (link.AccountId is not Guid accountId ||
-    accountId == Guid.Empty)
-{
-    return await FailAsync(
-        "oidc_invalid_link_result",
-        correlationId,
-        null,
-        ct,
-        outcome: LoginOutcome.Unavailable);
-}
-
+        if (link.AccountId is not Guid accountId ||
+            accountId == Guid.Empty)
+        {
+            return await FailAsync(
+                "oidc_invalid_link_result",
+                correlationId,
+                null,
+                ct,
+                outcome: LoginOutcome.Unavailable);
+        }
 
         // IDN-06: without the MFA state the level of the session
         // is unknown, so no session is created.
@@ -258,8 +257,11 @@ if (link.AccountId is not Guid accountId ||
         FederatedLoginOutcome.NoMatchingAccount =>
             "oidc_no_account",
 
-        FederatedLoginOutcome.AccountAlreadyLinked =>
+               FederatedLoginOutcome.AccountAlreadyLinked =>
             "oidc_account_already_linked",
+
+        FederatedLoginOutcome.AccountInactive =>
+            "oidc_account_inactive",
 
         _ => "oidc_refused"
     };
