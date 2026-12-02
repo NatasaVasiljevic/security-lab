@@ -3,9 +3,14 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Moq;
 using Platform.Identity.Entities;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Services.Access;
 using Platform.Identity.Persistence;
 using Platform.Identity.Interfaces.Sessions;
 
@@ -122,6 +127,50 @@ public class IdentityModuleTests
         Assert.Throws<CryptographicException>(() => totp.Unprotect(otherCiphertext));
     }
 
+    // ACC-05: the base IRequestSubjectResolver is chosen in the module by the host environment.
+    [TestCase("Production", typeof(UnauthenticatedSubjectResolver))]
+    [TestCase("Staging", typeof(UnauthenticatedSubjectResolver))]
+    [TestCase("Development", typeof(DevelopmentSubjectResolver))]
+    public void Module_RegistersSubjectResolver_ForTheEnvironment(string environment, Type expected)
+    {
+        using var provider = BuildProviderWithEnvironment(environment);
+
+        Assert.That(provider.GetRequiredService<IRequestSubjectResolver>(), Is.TypeOf(expected));
+    }
+
+    // Identity:DevSubjectId must never make a caller known outside Development.
+    [Test]
+    public void SubjectResolver_InProduction_IgnoresDevSubjectId()
+    {
+        using var provider = BuildProviderWithEnvironment(Environments.Production,
+            new Dictionary<string, string?> { ["Identity:DevSubjectId"] = "dev-user" });
+
+        var subject = provider.GetRequiredService<IRequestSubjectResolver>().Resolve(new DefaultHttpContext());
+
+        Assert.That(subject, Is.Null);
+    }
+
+    [Test]
+    public void SubjectResolver_InDevelopment_UsesDevSubjectId()
+    {
+        using var provider = BuildProviderWithEnvironment(Environments.Development,
+            new Dictionary<string, string?> { ["Identity:DevSubjectId"] = "dev-user" });
+
+        var subject = provider.GetRequiredService<IRequestSubjectResolver>().Resolve(new DefaultHttpContext());
+
+        Assert.That(subject?.Id, Is.EqualTo("dev-user"));
+    }
+
+    // The choice is made when the resolver is first resolved, so a container without IHostEnvironment must fail
+    // loudly instead of silently falling back to one of the two resolvers.
+    [Test]
+    public void SubjectResolver_WithoutHostEnvironment_Throws()
+    {
+        using var provider = BuildProvider(connectionString: null);
+
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRequestSubjectResolver>());
+    }
+
     // US-22: persistence and encryption of the key ring are tested in MfaKeyRingTests.
 
     private IEntityType AccountEntity() => _context.Model.FindEntityType(typeof(UserAccount))!;
@@ -136,5 +185,23 @@ public class IdentityModuleTests
             .Build();
 
         return new ServiceCollection().AddIdentityModule(configuration).BuildServiceProvider();
+    }
+
+    // The environment is added AFTER the module on purpose: AddMfaKeyRing reads IHostEnvironment only if it is already
+    // registered, and outside Development it then demands a certificate and KeysPath. These tests are about the
+    // resolver, so the key ring stays out; the resolver factory reads the environment lazily from the provider.
+    private static ServiceProvider BuildProviderWithEnvironment(
+        string environment,
+        Dictionary<string, string?>? settings = null)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings ?? new Dictionary<string, string?>())
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddIdentityModule(configuration);
+        services.AddSingleton(Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));
+        return services.BuildServiceProvider();
     }
 }
