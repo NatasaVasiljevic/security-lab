@@ -73,6 +73,9 @@ public static class MembershipEndpoints
             Error(StatusCodes.Status409Conflict, "already_enrolled", correlationId),
             EnrollmentOutcome.Unavailable =>
 Error(StatusCodes.Status503ServiceUnavailable, "unavailable", correlationId),
+            // Greška izvora koja nije nedostupnost (npr. 42703): 500 bez detalja; trag je u log-u.
+            EnrollmentOutcome.Failed =>
+            Error(StatusCodes.Status500InternalServerError, "unexpected", correlationId),
             _ =>
             Error(StatusCodes.Status500InternalServerError, "unexpected", correlationId)
         };

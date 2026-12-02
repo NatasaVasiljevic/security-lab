@@ -20,7 +20,8 @@ public sealed class MembershipService(
     private readonly ILogger log = logger ?? NullLogger<MembershipService>.Instance;
 
     // Result pattern (#323): kurs, nalog i članstvo se čitaju kao ReadResult. Pad baze je
-    // ReadStatus.Unavailable, pa servis nema try/catch i ne zna za izuzetke baze.
+    // ReadStatus.Unavailable, a ostala greška izvora ReadStatus.Failed, pa servis nema try/catch
+    // i ne zna za izuzetke baze.
     public async ValueTask<EnrollmentResult> EnrollStudentAsync(
     SubjectRef? caller,
     Guid courseId,
@@ -56,9 +57,9 @@ public sealed class MembershipService(
         }
         // 3. Kurs mora da postoji i da nije arhiviran (ACC-01: arhiviranje sprečava nove upise).
         var course = await courses.FindAsync(courseId, cancellationToken);
-        if (course.Status == ReadStatus.Unavailable)
+        if (course.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
-            return SourceUnavailable("course", correlationId);
+            return SourceProblem(course.Status, "course", correlationId);
         }
         if (!course.IsFound)
         {
@@ -70,9 +71,9 @@ public sealed class MembershipService(
         }
         // 4. Nalog mora da postoji i da bude aktivan (IDN-03).
         var account = await accounts.GetStatusAsync(studentAccountId, cancellationToken);
-        if (account.Status == ReadStatus.Unavailable)
+        if (account.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
-            return SourceUnavailable("account", correlationId);
+            return SourceProblem(account.Status, "account", correlationId);
         }
         if (!account.IsFound)
         {
@@ -85,9 +86,9 @@ public sealed class MembershipService(
         // 5. Nema duplog aktivnog upisa (ACC-02). Ova provera daje lepu poruku;
         // pravu zaštitu od dva istovremena zahteva daje jedinstveni indeks u bazi.
         var existing = await store.FindActiveAsync(courseId, studentAccountId, cancellationToken);
-        if (existing.Status == ReadStatus.Unavailable)
+        if (existing.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
-            return SourceUnavailable("membership", correlationId);
+            return SourceProblem(existing.Status, "membership", correlationId);
         }
         if (existing.IsFound)
         {
@@ -123,17 +124,26 @@ public sealed class MembershipService(
         {
             AddMemberResult.Added => EnrollmentResult.Enrolled(member),
             AddMemberResult.AlreadyActive => EnrollmentResult.Of(EnrollmentOutcome.AlreadyEnrolled),
+            AddMemberResult.Failed => EnrollmentResult.Of(EnrollmentOutcome.Failed),
             _ => EnrollmentResult.Of(EnrollmentOutcome.Unavailable)
         };
     }
 
-    // Izvor podataka nije dostupan: 503 bez detalja. U log idu samo naziv izvora i korelacioni ID,
-    // bez ID-jeva naloga (kao ACC-05).
-    private EnrollmentResult SourceUnavailable(string source, string correlationId)
+    // Izvor podataka nije dostupan (503) ili je vratio grešku koja nije nedostupnost (500).
+    // Odgovor je bez detalja; u log idu samo naziv izvora i korelacioni ID, bez ID-jeva naloga (kao ACC-05).
+    private EnrollmentResult SourceProblem(ReadStatus status, string source, string correlationId)
     {
-        log.LogWarning(
-            "Enrollment is unavailable: the {Source} source could not be read. CorrelationId: {CorrelationId}",
+        if (status == ReadStatus.Unavailable)
+        {
+            log.LogWarning(
+                "Enrollment is unavailable: the {Source} source could not be read. CorrelationId: {CorrelationId}",
+                source, correlationId);
+            return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
+        }
+
+        log.LogError(
+            "Enrollment failed: the {Source} source returned an error. CorrelationId: {CorrelationId}",
             source, correlationId);
-        return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
+        return EnrollmentResult.Of(EnrollmentOutcome.Failed);
     }
 }

@@ -10,7 +10,8 @@ namespace Platform.Membership.Application;
 public interface IMembershipStore
 {
     /// <summary>
-    /// Aktivno članstvo (Found), NotFound kada korisnik nije upisan, Unavailable kada baza ne radi.
+    /// Aktivno članstvo (Found), NotFound kada korisnik nije upisan, Unavailable kada baza ne radi,
+    /// Failed za grešku baze koja nije nedostupnost (npr. 42703).
     /// Ne baca izuzetke (#323): pad baze je posebna vrednost, a ne "nije upisan".
     /// </summary>
     ValueTask<ReadResult<CourseMember>> FindActiveAsync(
@@ -19,7 +20,8 @@ public interface IMembershipStore
     /// <summary>
     /// Upis članstva i audit zapisa (AUD-01, spec. 2.1) u jednoj transakciji.
     /// Ako audit zapis ne uspe, članstvo se ne upisuje. Ne baca izuzetke (#323):
-    /// nedostajući ulaz i nedostupna baza vraćaju Unavailable.
+    /// nedostajući ulaz i nedostupna baza vraćaju Unavailable, a greška baze koja nije
+    /// nedostupnost (npr. 42703) vraća Failed.
     /// </summary>
     ValueTask<AddMemberResult> AddAsync(
         CourseMember member, AuditContext auditContext, CancellationToken cancellationToken = default);
@@ -30,5 +32,6 @@ public enum AddMemberResult
     Added,
     AlreadyActive,
     AuditUnavailable,
-    Unavailable
+    Unavailable,
+    Failed
 }

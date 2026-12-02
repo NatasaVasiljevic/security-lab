@@ -222,6 +222,29 @@ public sealed class MembershipServiceTests
         Assert.That(store.All, Is.Empty);
     }
 
+    // Greška baze koja nije nedostupnost (npr. 42703) je 500 i greška u log-u, a ne 503 (PR #408).
+    [Test]
+    public async Task Database_defect_is_reported_as_failed_not_unavailable()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        store.SimulateFailure = true;
+        var failing = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await failing.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Failed));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
+    }
+
     [Test]
     public async Task Enrollment_that_was_not_saved_is_logged()
     {

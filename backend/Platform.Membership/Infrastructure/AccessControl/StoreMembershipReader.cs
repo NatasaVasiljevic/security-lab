@@ -35,10 +35,13 @@ internal sealed class StoreMembershipReader(
     {
         var member = await store.FindActiveAsync(courseId, accountId, cancellationToken);
 
-        if (member.Status == ReadStatus.Unavailable)
+        if (member.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
             // Bez ID-jeva naloga i kursa u log-u.
-            log.LogWarning("Course membership could not be read: the membership database is unavailable. Access is denied.");
+            log.Log(
+                member.Status == ReadStatus.Unavailable ? LogLevel.Warning : LogLevel.Error,
+                "Course membership could not be read: the membership database returned {Status}. Access is denied.",
+                member.Status);
             return null;
         }
 

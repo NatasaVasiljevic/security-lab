@@ -54,13 +54,14 @@ public sealed class EnrollCourseMemberPolicy(
             callerId,
             cancellationToken);
 
-        if (membership.Status == ReadStatus.Unavailable)
+        if (membership.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
-            // Ugovor IAccessPolicy (Tim 3) ima samo da/ne: nedostupna baza je odbijanje (fail-closed, #323).
-            // Upozorenje u log-u razlikuje pad baze od "nije nastavnik".
-            log.LogWarning(
-                "Enrollment permission could not be checked: the membership database is unavailable. CorrelationId: {CorrelationId}",
-                request.CorrelationId);
+            // Ugovor IAccessPolicy (Tim 3) ima samo da/ne: greška baze je odbijanje (fail-closed, #323).
+            // Zapis u log-u razlikuje grešku baze od "nije nastavnik".
+            log.Log(
+                membership.Status == ReadStatus.Unavailable ? LogLevel.Warning : LogLevel.Error,
+                "Enrollment permission could not be checked: the membership database returned {Status}. CorrelationId: {CorrelationId}",
+                membership.Status, request.CorrelationId);
             return false;
         }
 

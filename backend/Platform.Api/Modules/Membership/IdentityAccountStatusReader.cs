@@ -1,4 +1,5 @@
-﻿using Platform.Access.Domain.Enums;
+﻿using Microsoft.Extensions.Logging.Abstractions;
+using Platform.Access.Domain.Enums;
 using Platform.Membership.Contracts;
 using Platform.Membership.Infrastructure.Persistence;
 using IdentityAccountStatus = Platform.Identity.Enums.AccountStatus;
@@ -10,11 +11,16 @@ namespace Platform.Api.Modules.Membership;
 /// ACC-02: status naloga koji se upisuje citamo preko ugovora Identity modula (IDN-03),
 /// iz istog izvora koji koristi prijava (identity.accounts). Scoped, jer Identity citac koristi DbContext.
 /// Nepostojeci nalog je NotFound, pa upis ne prolazi (fail-closed).
-/// Result pattern (#323): Identity citac pri padu baze pusta izuzetak biblioteke; ovaj adapter ga
-/// hvata i vraca Unavailable, da MembershipService ne bi znao za izuzetke baze.
+/// Result pattern (#323): Identity citac pri gresci baze pusta izuzetak biblioteke; ovaj adapter ga
+/// hvata i vraca Unavailable (nedostupnost) ili Failed (ostale greske baze, beleze se kao greska),
+/// da MembershipService ne bi znao za izuzetke baze.
 /// </summary>
-public sealed class IdentityAccountStatusReader(IdentityStatusReader identity) : IAccountStatusReader
+public sealed class IdentityAccountStatusReader(
+    IdentityStatusReader identity,
+    ILogger<IdentityAccountStatusReader>? logger = null) : IAccountStatusReader
 {
+    private readonly ILogger log = logger ?? NullLogger<IdentityAccountStatusReader>.Instance;
+
     public async ValueTask<ReadResult<AccountState>> GetStatusAsync(
         Guid accountId,
         CancellationToken cancellationToken = default)
@@ -34,10 +40,16 @@ public sealed class IdentityAccountStatusReader(IdentityStatusReader identity) :
                 _ => AccountState.Archived
             });
         }
-        catch (Exception exception) when (DatabaseFailures.IsDatabaseFailure(exception))
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
         {
             // Otkazivanje (OperationCanceledException) se ne hvata.
-            return ReadResult<AccountState>.Unavailable;
+            if (DatabaseFailures.IsUnavailable(exception))
+            {
+                return ReadResult<AccountState>.Unavailable;
+            }
+
+            log.LogError(exception, "Identity database error that is not an outage (account status).");
+            return ReadResult<AccountState>.Failed;
         }
     }
 }

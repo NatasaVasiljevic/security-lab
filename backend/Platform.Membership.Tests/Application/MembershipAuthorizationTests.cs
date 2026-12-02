@@ -171,6 +171,18 @@ public async Task Unauthenticated_caller_cannot_enroll_through_service()
     }
 
     [Test]
+    public async Task Teacher_is_denied_when_the_membership_database_returns_an_error()
+    {
+        store.Seed(CourseA, Teacher, MemberRole.Teacher);
+        store.SimulateFailure = true;
+
+        var allowed = await policy.EvaluateAsync(
+            Request(Teacher, CourseA));
+
+        Assert.That(allowed, Is.False);
+    }
+
+    [Test]
     public async Task Teacher_who_left_course_is_denied()
     {
         store.Seed(CourseA, Teacher, MemberRole.Teacher);

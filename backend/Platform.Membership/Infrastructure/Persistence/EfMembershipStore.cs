@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
@@ -11,13 +13,16 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// <summary>
 /// Svaka operacija otvara kratak DbContext preko fabrike (bezbedno iz singleton politika).
 /// Upis i audit zapis su jedna PostgreSQL transakcija (pravilo S11-06 Tima 12).
-/// Result pattern (#323): nijedna metoda ne baca; greške baze se prevode u
-/// ReadStatus.Unavailable i AddMemberResult.Unavailable ovde, na granici sa bazom.
+/// Result pattern (#323): nijedna metoda ne baca. Svaka greška baze se ovde, na granici sa bazom,
+/// prevodi u rezultat: Unavailable za nedostupnost, Failed (uz grešku u log-u) za ostalo.
 /// </summary>
 internal sealed class EfMembershipStore(
     IDbContextFactory<MembershipDbContext> contexts,
-    ITransactionalAuditWriter audit) : IMembershipStore
+    ITransactionalAuditWriter audit,
+    ILogger<EfMembershipStore>? logger = null) : IMembershipStore
 {
+    private readonly ILogger log = logger ?? NullLogger<EfMembershipStore>.Instance;
+
     public async ValueTask<ReadResult<CourseMember>> FindActiveAsync(
         Guid courseId, Guid accountId, CancellationToken cancellationToken = default)
     {
@@ -34,10 +39,12 @@ internal sealed class EfMembershipStore(
                 ? ReadResult<CourseMember>.NotFound
                 : ReadResult<CourseMember>.Found(member);
         }
-        catch (Exception exception) when (DatabaseFailures.IsDatabaseFailure(exception))
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
         {
-            // Baza ne odgovara: to nije "nije upisan". Otkazivanje (OperationCanceledException) se ne hvata.
-            return ReadResult<CourseMember>.Unavailable;
+            // Greška baze nije "nije upisan". Otkazivanje (OperationCanceledException) se ne hvata.
+            return IsUnavailable(exception, "read")
+                ? ReadResult<CourseMember>.Unavailable
+                : ReadResult<CourseMember>.Failed;
         }
     }
 
@@ -78,13 +85,28 @@ internal sealed class EfMembershipStore(
             // Drugi zahtev je upisao istog korisnika; izlazak bez commit-a poništava transakciju.
             return AddMemberResult.AlreadyActive;
         }
-        catch (Exception exception) when (DatabaseFailures.IsDatabaseFailure(exception))
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
         {
-            // Izuzetak biblioteke (baza nije dostupna, commit nije potvrđen) postaje rezultat.
-            // Unavailable ne dokazuje da upis nije sačuvan, pa se ne ponavlja automatski.
+            // Izuzetak biblioteke postaje rezultat. Unavailable (baza nije dostupna, commit nije
+            // potvrđen) ne dokazuje da upis nije sačuvan, pa se ne ponavlja automatski.
             // Otkazivanje (OperationCanceledException) se ne hvata.
-            return AddMemberResult.Unavailable;
+            return IsUnavailable(exception, "enroll")
+                ? AddMemberResult.Unavailable
+                : AddMemberResult.Failed;
         }
+    }
+
+    // Nedostupnost je očekivana i ne beleži se ovde (servis je beleži sa korelacionim ID-jem).
+    // Ostala greška baze je defekt: beleži se sa izuzetkom (SqlState, poruka), da ostane vidljiva.
+    private bool IsUnavailable(Exception exception, string operation)
+    {
+        if (DatabaseFailures.IsUnavailable(exception))
+        {
+            return true;
+        }
+
+        log.LogError(exception, "Membership database error that is not an outage ({Operation}).", operation);
+        return false;
     }
 
     private static bool IsActiveMemberConflict(DbUpdateException exception) =>

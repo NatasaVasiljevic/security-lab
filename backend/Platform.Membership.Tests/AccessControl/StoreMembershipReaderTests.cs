@@ -122,6 +122,19 @@ public sealed class StoreMembershipReaderTests
     }
 
     [Test]
+    public async Task Database_defect_denies_without_an_exception_and_is_logged_as_error()
+    {
+        var log = new RecordingLogger<StoreMembershipReader>();
+        store.SimulateFailure = true;
+        var failing = new StoreMembershipReader(store, log);
+
+        var membership = await failing.GetAsync(Student, Course);
+
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
+    }
+
+    [Test]
     public async Task Not_enrolled_is_not_logged_as_a_database_failure()
     {
         var log = new RecordingLogger<StoreMembershipReader>();

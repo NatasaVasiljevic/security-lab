@@ -50,20 +50,41 @@ public sealed class MembershipUnavailableDatabaseTests
     }
 
     [Test]
-    public void Database_failures_wrapped_by_ef_are_recognized_but_programming_errors_are_not()
+    public void Database_errors_are_split_into_unavailable_and_failed_like_acc01()
     {
-        var dropped = new NpgsqlException("connection dropped");
+        var dropped = new NpgsqlException("connection dropped", new IOException("connection reset"));
+        var missingColumn = Postgres(PostgresErrorCodes.UndefinedColumn);
 
-        Assert.That(DatabaseFailures.IsDatabaseFailure(dropped), Is.True);
-        Assert.That(DatabaseFailures.IsDatabaseFailure(new DbUpdateException("save", dropped)), Is.True);
+        // Nedostupnost -> Unavailable (503), ista klasifikacija kao ACC-01.
+        Assert.That(DatabaseFailures.IsUnavailable(dropped), Is.True);
+        Assert.That(DatabaseFailures.IsUnavailable(new TimeoutException()), Is.True);
+        foreach (var sqlState in new[]
+        {
+            PostgresErrorCodes.CannotConnectNow, PostgresErrorCodes.InsufficientPrivilege,
+            PostgresErrorCodes.InvalidCatalogName, PostgresErrorCodes.InvalidSchemaName,
+            PostgresErrorCodes.TransactionResolutionUnknown, PostgresErrorCodes.StatementCompletionUnknown
+        })
+        {
+            Assert.That(DatabaseFailures.IsUnavailable(Postgres(sqlState)), Is.True, sqlState);
+        }
+        Assert.That(DatabaseFailures.IsUnavailable(new DbUpdateException("save", dropped)), Is.True);
         // Npgsql strategija izvršavanja: prolazna greška tokom SaveChanges dolazi umotana dva puta.
-        Assert.That(DatabaseFailures.IsDatabaseFailure(
+        Assert.That(DatabaseFailures.IsUnavailable(
             new InvalidOperationException("transient", new DbUpdateException("save", dropped))), Is.True);
-        Assert.That(DatabaseFailures.IsDatabaseFailure(new InvalidOperationException("transient", dropped)), Is.True);
-        // Programska greška nije pad baze i ne sme da postane 503 (isto pravilo kao u Identity modulu).
-        Assert.That(DatabaseFailures.IsDatabaseFailure(new InvalidOperationException("bug")), Is.False);
-        Assert.That(DatabaseFailures.IsDatabaseFailure(new OperationCanceledException()), Is.False);
+
+        // Programski defekt (primedba Tima 21 na PR #408): greška baze, ali ne nedostupnost -> Failed (500).
+        Assert.That(DatabaseFailures.IsDatabaseError(missingColumn), Is.True);
+        Assert.That(DatabaseFailures.IsUnavailable(missingColumn), Is.False);
+        Assert.That(DatabaseFailures.IsDatabaseError(new DbUpdateException("save", missingColumn)), Is.True);
+        Assert.That(DatabaseFailures.IsUnavailable(new DbUpdateException("save", missingColumn)), Is.False);
+
+        // Greška u našem kodu i otkazivanje nisu greške baze: adapter ih ne hvata.
+        Assert.That(DatabaseFailures.IsDatabaseError(new InvalidOperationException("bug")), Is.False);
+        Assert.That(DatabaseFailures.IsDatabaseError(new OperationCanceledException()), Is.False);
     }
+
+    private static PostgresException Postgres(string sqlState) =>
+        new("test", "ERROR", "ERROR", sqlState);
 
     private static CourseMember NewStudent() =>
         CourseMember.Enroll(Guid.NewGuid(), Guid.NewGuid(), MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow).Value!;

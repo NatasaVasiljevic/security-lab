@@ -52,9 +52,11 @@ public static class MembershipDevelopmentSeed
             foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
             {
                 var existing = await store.FindActiveAsync(courseId, teacherId, cancellationToken);
-                if (existing.Status == ReadStatus.Unavailable)
+                if (existing.Status is ReadStatus.Unavailable or ReadStatus.Failed)
                 {
-                    logger.LogWarning("Development memberships were not seeded: the membership database is unavailable.");
+                    logger.LogWarning(
+                        "Development memberships were not seeded: the membership database returned {Status}.",
+                        existing.Status);
                     return;
                 }
 

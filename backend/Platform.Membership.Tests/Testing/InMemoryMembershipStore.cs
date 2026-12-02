@@ -24,6 +24,9 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
     /// <summary>Simulira nedostupnu bazu: čitanje vraća Unavailable, kao EfMembershipStore kad baza ne radi.</summary>
     public bool SimulateUnavailable { get; set; }
 
+    /// <summary>Simulira grešku baze koja nije nedostupnost (npr. 42703): čitanje vraća Failed.</summary>
+    public bool SimulateFailure { get; set; }
+
     /// <summary>Audit podaci (akter, korelacioni ID) za svaki uspešan upis.</summary>
     public List<AuditContext> AuditContexts { get; } = [];
 
@@ -46,6 +49,11 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
         if (SimulateUnavailable)
         {
             return ValueTask.FromResult(ReadResult<CourseMember>.Unavailable);
+        }
+
+        if (SimulateFailure)
+        {
+            return ValueTask.FromResult(ReadResult<CourseMember>.Failed);
         }
 
         lock (gate)
