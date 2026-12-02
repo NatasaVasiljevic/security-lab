@@ -200,10 +200,12 @@ public class GroupService : IGroupService
         if (courseError is not null)
             return courseError;
 
+        // The course is checked too: a reader answer for another course must not let a student in
         var membership = await _membershipReader.FindAsync(userId, courseId, ct);
 
         if (membership is null ||
             !membership.Active ||
+            membership.CourseId != courseId ||
             membership.Role != CourseRole.Student)
         {
             return Error.Validation("User is not an active student in this course.");
@@ -285,7 +287,16 @@ public class GroupService : IGroupService
         member.DeletedBy = _actor.UserId!.Value;
         member.UpdatedBy = _actor.UserId.Value;
 
-        await _context.SaveChangesAsync(ct);
+        try
+        {
+            await _context.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // A parallel request removed the member first (IsDeleted is a concurrency token).
+            // Same answer as a repeated removal; its history and its audit event stay the first one's.
+            return Error.NotFound("Group member not found.");
+        }
 
         // The change is already saved, so a cancelled request must not lose its audit record
         await _audit.RecordAsync("group.member.remove", groupId, AuditOutcome.Success, CancellationToken.None);

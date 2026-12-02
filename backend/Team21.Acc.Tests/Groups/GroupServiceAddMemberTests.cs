@@ -281,6 +281,67 @@ public class GroupServiceAddMemberTests
         AssertGroupUnchanged(await StoredGroupAsync(_group.Id), _group);
     }
 
+    // M12. Spec ACC-06. Related: SEC-01 (cross-course). The student is an active student, but of
+    // course B only; the teacher of course A must not pull them into a group of course A.
+    [Test]
+    public async Task AddMember_StudentEnrolledOnlyInAnotherCourse_ReturnsValidation()
+    {
+        var otherCourse = Guid.NewGuid();
+        _courseStates.Set(otherCourse, CourseState.Active);
+        _courseMembers.Remove(_student, _courseId);
+        GivenMember(_student, otherCourse, CourseRole.Student);
+        await using var serviceDb = NewDb();
+        var service = CreateService(serviceDb);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.Validation);
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty, "nothing was added, nothing is audited as a success");
+    }
+
+    // M13. Spec ACC-06. Related: SEC-01, ACC-05 (default deny). The membership reader answers the
+    // question for course A with an active Student membership of course B. An inconsistent answer
+    // must not authorize the add.
+    [Test]
+    public async Task AddMember_ReaderReturnsMembershipOfAnotherCourse_ReturnsValidation()
+    {
+        var otherCourse = Guid.NewGuid();
+        var misrouted = new MisroutedCourseMemberships(_courseMembers, _student,
+            new CourseMembership(otherCourse, CourseRole.Student, Active: true, CanReview: false));
+        await using var serviceDb = NewDb();
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.Validation);
+        Assert.That(result.Error!.Message, Does.Not.Contain(otherCourse.ToString()));
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty);
+    }
+
+    // M14. Spec ACC-06. Related: SEC-01. Same inconsistency for the caller: a Teacher membership of
+    // course B returned for course A does not make the caller a teacher of course A.
+    [Test]
+    public async Task AddMember_ReaderReturnsTeacherMembershipOfAnotherCourse_ReturnsNotFound()
+    {
+        var otherCourse = Guid.NewGuid();
+        var misrouted = new MisroutedCourseMemberships(_courseMembers, _teacher,
+            new CourseMembership(otherCourse, CourseRole.Teacher, Active: true, CanReview: true));
+        await using var serviceDb = NewDb();
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.NotFound);
+        Assert.That(result.Error!.Message, Is.EqualTo("Course not found."));
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.EqualTo(new[]
+        {
+            new AuditRecord("group.member.add", _group.Id, AuditOutcome.Denied)
+        }));
+    }
+
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(GroupsDbContext db) => CreateService(_teacher, db);
@@ -399,6 +460,17 @@ public class GroupServiceAddMemberTests
 
         public Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default) =>
             Task.FromResult(_memberships.GetValueOrDefault((accountId, courseId)));
+    }
+
+    // Faulty reader: for one account it answers every course with the same membership,
+    // whatever course was asked. Everyone else goes to the honest double.
+    private sealed class MisroutedCourseMemberships(
+        ICourseMembershipReader inner,
+        Guid accountId,
+        CourseMembership answer) : ICourseMembershipReader
+    {
+        public Task<CourseMembership?> FindAsync(Guid id, Guid courseId, CancellationToken ct = default) =>
+            id == accountId ? Task.FromResult<CourseMembership?>(answer) : inner.FindAsync(id, courseId, ct);
     }
 
     private sealed class CourseStates : ICourseStateReader

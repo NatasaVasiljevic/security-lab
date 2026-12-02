@@ -11,6 +11,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ProtectedApp from './components/ProtectedApp'
 import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
+import Acc06 from './components/acc06/Acc06'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
 import LabCatalog from './components/catalog/LabCatalog'
@@ -222,6 +223,7 @@ export default function App() {
           <CourseworkKt1 />
           <LabsSection />
           <CoursesPage />
+          <Acc06 />
           <LabVisibilitySection />
           <AuthoringSection />
 
