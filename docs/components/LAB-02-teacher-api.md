@@ -218,7 +218,7 @@ Tok metadata zahteva:
 
 ```mermaid
 flowchart TD
-    Client[Klijent nastavnika] --> API[LAB-02 POST i PATCH API]
+    Client[Klijent nastavnika] --> API[LAB-02 GET, POST i PATCH API]
     API --> Subject[IAccessSubjectProvider]
     API --> Access[IAccessDecision]
     Access --> Context[Clanstvo i kurs laboratorije]
