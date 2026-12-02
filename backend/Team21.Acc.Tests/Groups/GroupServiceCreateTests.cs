@@ -13,9 +13,9 @@ namespace Team21.Acc.Tests.Groups;
 
 /// <summary>
 /// ACC-06 group creation and teacher-only access, through the real <see cref="GroupService"/> and the
-/// real <see cref="GroupsDbContext"/> on the EF in memory provider.
+/// real <see cref="GroupsDbContext"/> on SQLite in memory (a real transaction, BL-SH-01).
 /// <para>
-/// In memory has no unique indexes, foreign keys or Postgres errors, so a conflict here comes from the
+/// The service checks for a duplicate before saving, so a conflict here comes from the
 /// service's own check, not from the database. Account status, course membership and course state are
 /// small doubles of the other teams' readers (IDN-03, ACC-02/03, ACC-01), not their real adapters.
 /// </para>
@@ -34,7 +34,10 @@ public class GroupServiceCreateTests
     private AccountStatuses _accounts = null!;
     private CourseMemberships _courseMembers = null!;
     private CourseStates _courseStates = null!;
+    // Denials only; successful mutations go to the central transactional Audit double
     private RecordingAuditTrail _audit = null!;
+    private RecordingGroupMutationAudit _mutations = null!;
+    private SqliteGroupsDatabase _sqlite = null!;
 
     [SetUp]
     public void FreshWorld()
@@ -42,15 +45,15 @@ public class GroupServiceCreateTests
         _courseId = Guid.NewGuid();
         _teacher = Guid.NewGuid();
 
-        // One in memory database per test, named by a fresh guid
-        _dbOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        // One SQLite in-memory database per test: mutations need a real relational transaction (BL-SH-01)
+        _sqlite = new SqliteGroupsDatabase();
+        _dbOptions = _sqlite.Options;
 
         _accounts = new AccountStatuses();
         _courseMembers = new CourseMemberships();
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
+        _mutations = new RecordingGroupMutationAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
     }
@@ -87,10 +90,12 @@ public class GroupServiceCreateTests
             Assert.That(stored[0].IsDeleted, Is.False);
         });
 
-        Assert.That(_audit.Records, Is.EqualTo(new[]
+        // BL-SH-01: the success goes to the central transactional Audit, with actor, course and group
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.create", dto.Id, AuditOutcome.Success)
+            new GroupMutationRecord(RecordingGroupMutationAudit.GroupCreated, _teacher, _courseId, dto.Id, null)
         }));
+        Assert.That(_audit.Records, Is.Empty, "the logging trail no longer records successes");
     }
 
     // G02. Spec SEC-01, ACC-06: only the course's teacher manages groups
@@ -149,7 +154,7 @@ public class GroupServiceCreateTests
     }
 
     // G05. Team 21 rule: names are unique among active groups of a course. Service check only,
-    // in memory does not enforce the Postgres filtered unique index.
+    // the race against the filtered unique index is proven on PostgreSQL (GroupPostgreSqlTests).
     [Test]
     public async Task CreateGroup_DuplicateActiveName_ReturnsConflict()
     {
@@ -237,10 +242,13 @@ public class GroupServiceCreateTests
         AssertUnchanged(stored[0], foreign);
     }
 
+    [TearDown]
+    public void DropDatabase() => _sqlite.Dispose();
+
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _mutations, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenActiveMember(Guid userId, Guid courseId, CourseRole role)
     {

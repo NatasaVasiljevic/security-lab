@@ -46,7 +46,9 @@ public class GroupPostgreSqlTests
     private AccountStatuses _accounts = null!;
     private CourseMemberships _courseMembers = null!;
     private CourseStates _courseStates = null!;
+    // Denials only; successful mutations go to the central transactional Audit double (BL-SH-01)
     private RecordingAuditTrail _audit = null!;
+    private RecordingGroupMutationAudit _mutations = null!;
 
     [SetUp]
     public void ValidWorld()
@@ -66,6 +68,7 @@ public class GroupPostgreSqlTests
         _courseMembers = new CourseMemberships();
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
+        _mutations = new RecordingGroupMutationAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
         GivenMember(_teacher, CourseRole.Teacher);
@@ -168,16 +171,22 @@ public class GroupPostgreSqlTests
         Assert.That(stored, Has.Count.EqualTo(1), "the losing insert left no row");
         Assert.That(stored[0].IsDeleted, Is.False);
         Assert.That(stored[0].Id, Is.EqualTo(results.Single(r => r.IsSuccess).Value!.Id));
-        Assert.That(_audit.Snapshot(), Is.EqualTo(new[]
-        {
-            new AuditRecord("group.member.add", group.Id, AuditOutcome.Success)
-        }));
+        // Exactly one success, recorded in the winner's transaction (BL-SH-01); the loser records nothing
+        var winner = results.Single(r => r.IsSuccess).Value!;
+        Assert.That(_mutations.Records, Has.Length.EqualTo(1));
+        Assert.That(_mutations.Records[0] with { Actor = Guid.Empty }, Is.EqualTo(new GroupMutationRecord(
+            RecordingGroupMutationAudit.MemberAdded, Guid.Empty, _courseId, group.Id, _student)));
+        Assert.That(_mutations.Records[0].Actor, Is.AnyOf(_teacher, _otherTeacher));
+        Assert.That(winner.UserId, Is.EqualTo(_student));
+        Assert.That(_audit.Snapshot(), Is.Empty);
     }
 
-    // PG-C. Spec ACC-06, 2.1 (history kept), OPS-02. The winner's UPDATE holds the row lock in an open
-    // READ COMMITTED transaction; the loser's UPDATE ... WHERE "IsDeleted" = false is seen waiting on
-    // that lock in pg_stat_activity. After the commit PostgreSQL re-checks the WHERE, finds no active
-    // row and the loser gets NotFound. This is real lock contention, not only a stale update.
+    // PG-C. Spec ACC-06, 2.1 (history kept), OPS-02. The winner's UPDATE holds the row lock in its own
+    // open READ COMMITTED transaction: since BL-SH-01 GroupService owns that transaction, so the winner is
+    // held after its Audit record and before its commit (the Audit double waits there). The loser's
+    // UPDATE ... WHERE "IsDeleted" = false is seen waiting on that lock in pg_stat_activity. After the
+    // commit PostgreSQL re-checks the WHERE, finds no active row and the loser gets NotFound, without an
+    // Audit record. This is real lock contention, not only a stale update.
     [Test]
     public async Task RemoveMember_LoserWaitsOnWinnersRowLock_ReturnsNotFoundAndKeepsWinnersHistory()
     {
@@ -185,19 +194,23 @@ public class GroupPostgreSqlTests
         var group = await SeedGroupAsync(options);
         var seeded = await SeedMemberAsync(options, group.Id, _student);
 
-        await using var winnerDb = NewDb(options);
-        var winnerTransaction = await winnerDb.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        // The winner records its Audit inside its transaction and then waits here, holding the row lock
+        using var winnerHoldsLock = new ManualResetEventSlim();
+        using var releaseWinner = new ManualResetEventSlim();
+        _mutations.AfterRecord = () =>
+        {
+            winnerHoldsLock.Set();
+            releaseWinner.Wait(Bound);
+        };
+        var winnerTask = Task.Run(async () =>
+        {
+            await using var winnerDb = NewDb(options);
+            return await CreateService(_teacher, winnerDb).RemoveMemberAsync(_courseId, group.Id, _student);
+        });
         Task<Result>? loserTask = null;
-        GroupMember winnersRow;
         try
         {
-            var winner = await CreateService(_teacher, winnerDb).RemoveMemberAsync(_courseId, group.Id, _student);
-            Assert.That(winner.IsSuccess, Is.True, "precondition: the winner removed the member, not committed yet");
-            winnersRow = await winnerDb.GroupMembers
-                .IgnoreQueryFilters([TeamDbContextBase.SoftDeleteFilter])
-                .AsNoTracking()
-                .SingleAsync(m => m.Id == seeded.Id);
-
+            Assert.That(winnerHoldsLock.Wait(Bound), Is.True, "precondition: the winner saved and recorded, not committed yet");
             loserTask = Task.Run(async () =>
             {
                 await using var loserDb = NewDb(options);
@@ -205,18 +218,25 @@ public class GroupPostgreSqlTests
             });
 
             await WaitForLockWaitAsync(options, loserTask);
-            await winnerTransaction.CommitAsync();
         }
         finally
         {
-            // On a failure the uncommitted winner is rolled back first, which releases the lock, and the
-            // loser gets a bounded chance to finish, so no request outlives the test into TearDown
-            await winnerTransaction.DisposeAsync();
+            // The winner always continues, so no request outlives the test into TearDown
+            releaseWinner.Set();
+            await Task.WhenAny(winnerTask, Task.Delay(Bound));
             if (loserTask is not null)
                 await Task.WhenAny(loserTask, Task.Delay(Bound));
         }
 
+        var winner = await winnerTask.WaitAsync(Bound);
+        Assert.That(winner.IsSuccess, Is.True, "the winner committed after the loser started waiting");
         var loser = await loserTask.WaitAsync(Bound);
+        GroupMember winnersRow;
+        await using (var read = NewDb(options))
+            winnersRow = await read.GroupMembers
+                .IgnoreQueryFilters([TeamDbContextBase.SoftDeleteFilter])
+                .AsNoTracking()
+                .SingleAsync(m => m.Id == seeded.Id);
 
         Assert.That(loser.IsSuccess, Is.False);
         Assert.That(loser.Error!.Type, Is.EqualTo(ErrorType.NotFound));
@@ -234,10 +254,11 @@ public class GroupPostgreSqlTests
             Assert.That(stored[0].UpdatedAt, Is.EqualTo(winnersRow.UpdatedAt));
         });
         Assert.That(await ActiveMemberCountAsync(options, group.Id), Is.Zero);
-        Assert.That(_audit.Snapshot(), Is.EqualTo(new[]
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.member.remove", group.Id, AuditOutcome.Success)
-        }));
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, _teacher, _courseId, group.Id, _student)
+        }), "only the winner's removal is recorded");
+        Assert.That(_audit.Snapshot(), Is.Empty);
     }
 
     // PG-D. Spec ACC-06 (members of one group do not see closed materials of another), 2.1, SEC-01.
@@ -438,7 +459,7 @@ public class GroupPostgreSqlTests
             : new GroupsDbContext(new DbContextOptionsBuilder<GroupsDbContext>(options).AddInterceptors(interceptor).Options);
 
     private GroupService CreateService(Guid callerId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _mutations, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, CourseRole role)
     {

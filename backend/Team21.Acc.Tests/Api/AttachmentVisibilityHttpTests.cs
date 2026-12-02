@@ -1,3 +1,5 @@
+using Team21.Acc.Core.Groups.Interfaces;
+using Platform.Audit.Composition;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -39,8 +41,9 @@ namespace Team21.Acc.Tests.Api;
 /// <para>
 /// Real: Program host with session, CSRF and Access middleware, the ACC-06 endpoints,
 /// GroupService, MaterialVisibilityService, MaterialAccessRuleReader and GroupMembershipReader over the
-/// groups schema (EF in memory; in the PostgreSql fixture a disposable database built by the real
-/// migrations). Test doubles only for inputs owned by other teams: account status (IDN), course
+/// groups schema (SQLite in memory with an explicit IGroupMutationAudit double, since removals need a
+/// real transaction; in the PostgreSql fixture a disposable database built by the real Groups and Audit
+/// migrations, with the real central TransactionalGroupAudit from the host). Test doubles only for inputs owned by other teams: account status (IDN), course
 /// membership (ACC-02), course state (ACC-01 store), the local audit sinks, and an ACC-02 outage switch.
 /// </para>
 /// <para>
@@ -55,6 +58,7 @@ public class AttachmentVisibilityHttpTests(bool postgres)
 {
     private AttachmentWorld _world = null!;
     private DisposableGroupsDatabases? _databases;
+    private SqliteGroupsDatabase? _sqlite;
     private AttachmentHostFactory _factory = null!;
     private HttpClient _client = null!;
 
@@ -74,13 +78,15 @@ public class AttachmentVisibilityHttpTests(bool postgres)
         }
         else
         {
-            groupOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+            _sqlite = new SqliteGroupsDatabase();
+            groupOptions = _sqlite.Options;
         }
 
         try
         {
-            _world = new AttachmentWorld(groupOptions);
+            if (postgres)
+                await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(CentralGroupAudit.ConnectionStringOf(groupOptions));
+            _world = new AttachmentWorld(groupOptions, postgres);
             await _world.SeedAsync();
             _factory = new AttachmentHostFactory(_world);
             _client = _factory.CreateCsrfClient(new WebApplicationFactoryClientOptions
@@ -108,6 +114,8 @@ public class AttachmentVisibilityHttpTests(bool postgres)
             await _databases.DisposeAsync();
             _databases = null;
         }
+        _sqlite?.Dispose();
+        _sqlite = null;
     }
 
     // AT01. ACC-06 positive: a member of the allowed group opens the attachment reference.
@@ -370,6 +378,9 @@ public class AttachmentVisibilityHttpTests(bool postgres)
                 services.Replace(ServiceDescriptor.Singleton<ICourseStateReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<IVisibilityAuditWriter>(world.Denials));
                 services.Replace(ServiceDescriptor.Singleton<IAuditTrail>(NoAuditTrail.Instance));
+                // The real central adapter needs PostgreSQL; the SQLite fixture gets an explicit double
+                if (!world.Postgres)
+                    services.Replace(ServiceDescriptor.Singleton<IGroupMutationAudit>(world.Mutations));
             });
         }
     }
@@ -405,7 +416,7 @@ public class AttachmentVisibilityHttpTests(bool postgres)
     /// OtherStudent and holds a restricted attachment. Archived course: its group has ArchivedStudent and
     /// an attachment restricted to that group. The teacher teaches course A and the archived course.
     /// </summary>
-    private sealed class AttachmentWorld(DbContextOptions<GroupsDbContext> groupOptions)
+    private sealed class AttachmentWorld(DbContextOptions<GroupsDbContext> groupOptions, bool postgres)
         : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader
     {
         public const string TeacherToken = "synthetic-m2-04-teacher";
@@ -441,6 +452,8 @@ public class AttachmentVisibilityHttpTests(bool postgres)
         public Guid ArchivedCourseAttachment { get; } = Guid.NewGuid();
         public Guid CourseWideAssignment { get; } = Guid.NewGuid();
         public RecordingVisibilityAuditWriter Denials { get; } = new();
+        public RecordingGroupMutationAudit Mutations { get; } = new();
+        public bool Postgres => postgres;
 
         /// <summary>Simulates an outage of the course membership source (ACC-02).</summary>
         public bool FailMembershipLookups

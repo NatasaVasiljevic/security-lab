@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -15,7 +16,7 @@ namespace Team21.Acc.Tests.Groups;
 
 /// <summary>
 /// ACC-06 removing a student from a group, and the membership history it leaves, through the real
-/// <see cref="GroupService"/> and the real <see cref="GroupsDbContext"/> on the EF in memory provider.
+/// <see cref="GroupService"/> and the real <see cref="GroupsDbContext"/> on SQLite in memory (BL-SH-01).
 /// <para>
 /// Spec 2.1: a student leaving must not retroactively change history; denials happen on the server.
 /// Team 21 implementation: removal is a soft delete (IsDeleted, DeletedAt, DeletedBy), re-joining adds
@@ -24,7 +25,7 @@ namespace Team21.Acc.Tests.Groups;
 /// <para>
 /// Every test starts from a world where the removal would succeed (R01) and changes one condition.
 /// Account status, course membership and course state are doubles of the other modules' readers.
-/// In memory enforces no unique or filtered index; this proves the service, not Postgres.
+/// SQLite is not PostgreSQL: this proves the service; PostgreSQL locking and indexes are in GroupPostgreSqlTests.
 /// </para>
 /// </summary>
 public class GroupServiceRemoveMemberTests
@@ -40,7 +41,10 @@ public class GroupServiceRemoveMemberTests
     private AccountStatuses _accounts = null!;
     private CourseMemberships _courseMembers = null!;
     private CourseStates _courseStates = null!;
+    // Denials only; successful mutations go to the central transactional Audit double
     private RecordingAuditTrail _audit = null!;
+    private RecordingGroupMutationAudit _mutations = null!;
+    private SqliteGroupsDatabase _sqlite = null!;
 
     [SetUp]
     public async Task ValidWorld()
@@ -49,15 +53,15 @@ public class GroupServiceRemoveMemberTests
         _teacher = Guid.NewGuid();
         _student = Guid.NewGuid();
 
-        // One in memory database per test, named by a fresh guid
-        _dbOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        // One SQLite in-memory database per test: mutations need a real relational transaction (BL-SH-01)
+        _sqlite = new SqliteGroupsDatabase();
+        _dbOptions = _sqlite.Options;
 
         _accounts = new AccountStatuses();
         _courseMembers = new CourseMemberships();
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
+        _mutations = new RecordingGroupMutationAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
         GivenMember(_teacher, _courseId, CourseRole.Teacher);
@@ -96,11 +100,12 @@ public class GroupServiceRemoveMemberTests
             Assert.That(row.CreatedBy, Is.EqualTo(seeded.CreatedBy));
         });
 
-        // Team 21: the audit resource is the group id (the interface takes a single id)
-        Assert.That(_audit.Records, Is.EqualTo(new[]
+        // BL-SH-01: the success goes to the central transactional Audit, with the member's account
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.member.remove", _group.Id, AuditOutcome.Success)
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, _teacher, _courseId, _group.Id, _student)
         }));
+        Assert.That(_audit.Records, Is.Empty, "the logging trail no longer records successes");
     }
 
     // R02. Spec ACC-06, 2.1. A second removal must not touch the history of the first.
@@ -130,7 +135,8 @@ public class GroupServiceRemoveMemberTests
             Assert.That(stored[0].DeletedBy, Is.EqualTo(afterFirst.DeletedBy));
             Assert.That(stored[0].UpdatedAt, Is.EqualTo(afterFirst.UpdatedAt));
         });
-        Assert.That(_audit.Records, Has.Count.EqualTo(1), "only the first removal is audited");
+        Assert.That(_mutations.Records, Has.Length.EqualTo(1), "only the first removal is audited");
+        Assert.That(_audit.Records, Is.Empty);
     }
 
     // R03. Spec ACC-06
@@ -297,19 +303,22 @@ public class GroupServiceRemoveMemberTests
             Assert.That(newRow.UserId, Is.EqualTo(_student));
         });
 
-        Assert.That(_audit.Records, Is.EqualTo(new[]
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.member.add", _group.Id, AuditOutcome.Success),
-            new AuditRecord("group.member.remove", _group.Id, AuditOutcome.Success),
-            new AuditRecord("group.member.add", _group.Id, AuditOutcome.Success)
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _teacher, _courseId, _group.Id, _student),
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, _teacher, _courseId, _group.Id, _student),
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _teacher, _courseId, _group.Id, _student)
         }));
+        Assert.That(_audit.Records, Is.Empty);
     }
 
     // R11. Spec ACC-06, 2.1 (history kept, one audit event per real change). Two teachers
     // remove the same member at the same time: both load the active row, the other one saves first.
-    // The interceptor runs that competing removal right before this request's UPDATE is sent.
-    // In memory checks the concurrency token like a relational WHERE; it does not prove Postgres
-    // locking, see GroupMemberPersistenceTests and the M2-02 follow-up.
+    // The interceptor runs that competing removal after this request loaded the row and right before its
+    // transaction begins (SQLite's BEGIN IMMEDIATE takes the write lock at once, so a writer inside it
+    // would only meet a locked database). SQLite checks the concurrency token in the UPDATE WHERE; it
+    // does not prove PostgreSQL row locking, see GroupPostgreSqlTests (the loser waits on the winner's
+    // row lock) and GroupMemberPersistenceTests.
     [Test]
     public async Task RemoveMember_ConcurrentRemovalWinsFirst_ReturnsNotFoundAndKeepsFirstHistory()
     {
@@ -317,7 +326,7 @@ public class GroupServiceRemoveMemberTests
         GivenMember(otherTeacher, _courseId, CourseRole.Teacher);
         var seeded = await SeedMemberAsync(_group.Id, _student);
         Result? competing = null;
-        var race = new BeforeSaveInterceptor(async () =>
+        var race = new BeforeTransactionInterceptor(async () =>
         {
             await using var otherDb = NewDb();
             competing = await CreateService(otherTeacher, otherDb).RemoveMemberAsync(_courseId, _group.Id, _student);
@@ -340,22 +349,27 @@ public class GroupServiceRemoveMemberTests
             Assert.That(stored[0].DeletedBy, Is.EqualTo(otherTeacher), "the first removal's history is kept");
             Assert.That(stored[0].UpdatedBy, Is.EqualTo(otherTeacher));
         });
-        Assert.That(_audit.Records, Is.EqualTo(new[]
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.member.remove", _group.Id, AuditOutcome.Success)
-        }), "exactly one success for one real removal");
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, otherTeacher, _courseId, _group.Id, _student)
+        }), "exactly one success for one real removal, by the winner");
+        Assert.That(_audit.Records, Is.Empty);
     }
+
+    [TearDown]
+    public void DropDatabase() => _sqlite.Dispose();
 
     private GroupsDbContext NewDb() => new(_dbOptions);
 
-    // Runs a competing request once, after this request loaded its data and before it saves
-    private sealed class BeforeSaveInterceptor(Func<Task> competingRequest) : SaveChangesInterceptor
+    // Runs a competing request once, after this request loaded its data and before its transaction begins
+    private sealed class BeforeTransactionInterceptor(Func<Task> competingRequest) : DbTransactionInterceptor
     {
         private bool _ran;
 
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
             CancellationToken cancellationToken = default)
         {
             if (!_ran)
@@ -369,7 +383,7 @@ public class GroupServiceRemoveMemberTests
     }
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _mutations, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, Guid courseId, CourseRole role)
     {

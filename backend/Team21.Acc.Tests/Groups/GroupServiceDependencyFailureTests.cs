@@ -16,18 +16,20 @@ namespace Team21.Acc.Tests.Groups;
 
 /// <summary>
 /// BL-M2-01. How ACC-06 group management treats a failing dependency, unit level, through the real
-/// <see cref="GroupService"/> and the real <see cref="GroupsDbContext"/> (EF in memory; F03 uses a real
-/// Npgsql connection to a closed port, so no server is needed).
+/// <see cref="GroupService"/> and the real <see cref="GroupsDbContext"/> (SQLite in memory, so mutations
+/// run in a real transaction since BL-SH-01; F03 uses a real Npgsql connection to a closed port, so no
+/// server is needed).
 /// <para>
 /// Kept apart:
 /// an expected business failure keeps its answer (NotFound denial audited, Validation, Conflict);
 /// a supported technical failure of a reader, query or save is Unavailable (503) with a fixed message,
 /// never an allow, a denial, an empty list or a NotFound, and only the exception type is logged;
-/// a save that failed leaves nothing tracked and writes no success audit; a save without an answer from
-/// the server is reported as unconfirmed, not as failed;
+/// a save that failed leaves nothing tracked and writes no success audit; since BL-SH-01 the save runs
+/// before the explicit commit, so a failing save is never committed (commit-phase outcomes, including
+/// the unconfirmed one, are in GroupServiceTransactionTests);
 /// a technical failure of the denial audit sink keeps the denial and logs the lost record;
 /// a programming defect and the caller's own cancellation propagate.
-/// The success audit after a save is unchanged (F13): that path is the open shared task BL-SH-01.
+/// The success audit is the central transactional Audit (BL-SH-01): its failure prevents the commit (F13).
 /// </para>
 /// <para>
 /// The readers here are doubles. The production ACC-02 membership adapter still turns some failures
@@ -37,11 +39,14 @@ namespace Team21.Acc.Tests.Groups;
 public class GroupServiceDependencyFailureTests
 {
     private const string Unavailable = "Group management is temporarily unavailable.";
-    private const string Unconfirmed = "The group change could not be confirmed.";
+    private const string NotRecorded = "Group change could not be recorded.";
     private const string SecretDetail = "Host=db.internal;Password=synthetic-bl-m2-01";
     private const string Correlation = "bl-m2-01-dependency";
 
     private DbContextOptions<GroupsDbContext> _dbOptions = null!;
+    private SqliteGroupsDatabase _sqlite = null!;
+    private RecordingGroupMutationAudit _mutations = null!;
+    private CommitProbe _commits = null!;
     private Inputs _inputs = null!;
     private RecordingLogger _log = null!;
     private FailingSave _save = null!;
@@ -90,9 +95,10 @@ public class GroupServiceDependencyFailureTests
         _teacher = Guid.NewGuid();
         _member = Guid.NewGuid();
         _newStudent = Guid.NewGuid();
-        _dbOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        _sqlite = new SqliteGroupsDatabase();
+        _dbOptions = _sqlite.Options;
+        _mutations = new RecordingGroupMutationAudit();
+        _commits = new CommitProbe();
         _inputs = new Inputs(_course, _teacher, [_member, _newStudent]);
         _log = new RecordingLogger();
         _save = new FailingSave();
@@ -105,6 +111,9 @@ public class GroupServiceDependencyFailureTests
         await db.SaveChangesAsync();
         _group = group.Id;
     }
+
+    [TearDown]
+    public void DropDatabase() => _sqlite.Dispose();
 
     // F01. A technical failure of any reader, at every place it is used, is Unavailable: not a denial
     // (no Denied audit), not a NotFound, not a Validation error blaming the input, and nothing changes.
@@ -192,17 +201,18 @@ public class GroupServiceDependencyFailureTests
         await AssertSaveFailureAsync(operation, Unavailable, "NotSaved");
     }
 
-    // F14. A server answer that does not settle the commit is not "not saved": 40003 statement
-    // completion unknown, 08007 transaction resolution unknown, and a FATAL that ended the session
-    // (57P01 admin shutdown). These are reported as unconfirmed.
+    // F14 (BL-SH-01). 40003, 08007 or a FATAL (57P01) while saving, before the explicit commit: no COMMIT
+    // was sent, so the change is not committed; the answer is plain Unavailable, not unconfirmed. (BL-M2-01
+    // reported these as unconfirmed because the save was its own commit. The same states while committing
+    // stay unconfirmed: GroupServiceTransactionTests.CommitWithUnknownOutcome_IsUnconfirmed.)
     [TestCase(PostgresErrorCodes.StatementCompletionUnknown, "ERROR")]
     [TestCase(PostgresErrorCodes.TransactionResolutionUnknown, "ERROR")]
     [TestCase(PostgresErrorCodes.AdminShutdown, "FATAL")]
-    public async Task SaveWithUnknownServerOutcome_ReturnsUnconfirmed(string sqlState, string severity)
+    public async Task SaveWithUnknownServerOutcome_BeforeCommit_IsNotCommitted(string sqlState, string severity)
     {
         _save.Throw(new DbUpdateException("synthetic", new PostgresException(SecretDetail, severity, severity, sqlState)));
 
-        await AssertSaveFailureAsync(Operation.Add, Unconfirmed, "Unconfirmed");
+        await AssertSaveFailureAsync(Operation.Add, Unavailable, "NotSaved");
     }
 
     // F15. A server error that is not an unavailability state is a defect in code, data or
@@ -227,20 +237,21 @@ public class GroupServiceDependencyFailureTests
         Assert.That(_log.Entries, Is.Empty, "a defect is not reported as a dependency outage");
     }
 
-    // F05. No reply from the server (connection lost, timeout): the commit may have happened, so the
-    // answer says the change could not be confirmed, not that it failed. Still no success audit and no
-    // tracked change left behind. There is no automatic retry.
+    // F05 (BL-SH-01). No reply from the server (connection lost, timeout) while saving, before the
+    // explicit commit: no COMMIT was sent, so nothing is committed and the answer is Unavailable. No
+    // success audit, no tracked change, no retry. (Without an answer while committing the outcome is
+    // unknown: GroupServiceTransactionTests.CommitWithoutServerAnswer_IsUnconfirmed.)
     [TestCase(Operation.Create, false)]
     [TestCase(Operation.Add, false)]
     [TestCase(Operation.Remove, false)]
     [TestCase(Operation.Add, true)]
-    public async Task SaveWithoutServerAnswer_ReturnsUnconfirmed_AndForgetsTheChange(Operation operation, bool timeout)
+    public async Task SaveWithoutServerAnswer_BeforeCommit_IsNotCommitted(Operation operation, bool timeout)
     {
         _save.Throw(timeout
             ? new TimeoutException(SecretDetail)
             : new DbUpdateException("synthetic", new NpgsqlException(SecretDetail, new IOException(SecretDetail))));
 
-        await AssertSaveFailureAsync(operation, Unconfirmed, "Unconfirmed");
+        await AssertSaveFailureAsync(operation, Unavailable, "NotSaved");
     }
 
     // F06. Known save outcomes keep their meaning: the unique index is a Conflict, the concurrency token
@@ -262,6 +273,7 @@ public class GroupServiceDependencyFailureTests
         Assert.That(result.Error!.Type, Is.EqualTo(expected));
         Assert.That(_inputs.Audit, Is.Empty);
         Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That((_mutations.Calls, _commits.Attempts), Is.EqualTo((0, 0)), "neither Audit nor commit is reached");
         Assert.That(_log.Entries, Is.Empty, "an expected outcome is not an outage");
         Assert.That(await SnapshotAsync(), Is.EqualTo(before));
     }
@@ -363,27 +375,62 @@ public class GroupServiceDependencyFailureTests
 
         Assert.That(added.IsSuccess, Is.True);
         Assert.That(denied.Error!.Type, Is.EqualTo(ErrorType.NotFound));
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
+        {
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _teacher, _course, _group, _newStudent)
+        }), "the success is recorded by the central transactional Audit");
         Assert.That(_inputs.Audit, Is.EqualTo(new[]
         {
-            ("group.member.add", AuditOutcome.Success),
             ("group.member.remove", AuditOutcome.Denied)
-        }));
+        }), "the logging trail keeps only the denial");
         Assert.That(_log.Entries, Is.Empty);
     }
 
-    // F13. Open BL-SH-01 (shared, central transactional audit). The success audit runs after the save
-    // and is unchanged here: its failure is neither swallowed as a full success nor reported as a failed
-    // change. It propagates and the saved change stays saved. This pins today's behavior, it does not
-    // claim the path is solved.
-    [Test]
-    public async Task SuccessAuditFailure_AfterSave_PropagatesAndKeepsTheSavedChange_OpenBlSh01()
+    public enum AuditFault
     {
-        _inputs.Fail(Dependency.SuccessAudit, Failure.Database);
+        Unavailable,
+        Rejected,
+        DependencyException,
+        Defect
+    }
 
-        Assert.ThrowsAsync<SyntheticDbException>(() => RunAsync(Operation.Add));
+    // F13 (BL-SH-01, replaces the BL-M2-01 pin of the post-save audit). The mandatory transactional Audit
+    // decides the commit: if it is unavailable or rejects the record (the adapter answers both with
+    // Unavailable "Group change could not be recorded."), or its dependency fails, nothing is committed,
+    // nothing stays tracked and the answer is 503. A defect in it propagates, still without a commit.
+    [TestCase(Operation.Create, AuditFault.Unavailable)]
+    [TestCase(Operation.Add, AuditFault.Rejected)]
+    [TestCase(Operation.Remove, AuditFault.Unavailable)]
+    [TestCase(Operation.Add, AuditFault.DependencyException)]
+    [TestCase(Operation.Remove, AuditFault.Defect)]
+    public async Task MutationAuditFailure_PreventsCommit(Operation operation, AuditFault fault)
+    {
+        if (fault is AuditFault.Unavailable or AuditFault.Rejected)
+            _mutations.Answer = () => Error.Unavailable(NotRecorded);
+        else
+            _mutations.Failure = () => fault == AuditFault.Defect
+                ? new InvalidOperationException(SecretDetail)
+                : new SyntheticDbException(SecretDetail);
+        await using var db = TrackedDb();
+        var before = await SnapshotAsync();
 
-        Assert.That(await SnapshotAsync(), Has.Some.Contain(_newStudent.ToString()), "the add was saved before the audit failed");
-        Assert.That(_log.Entries, Is.Empty, "no outage is logged for an already saved change");
+        if (fault == AuditFault.Defect)
+        {
+            Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(operation, db: db));
+        }
+        else
+        {
+            var result = await RunAsync(operation, db: db);
+            AssertUnavailable(result, NotRecorded);
+        }
+
+        Assert.That(_mutations.Calls, Is.EqualTo(1), "Audit was asked once, inside the transaction");
+        Assert.That(_mutations.Records, Is.Empty);
+        Assert.That(_commits.Attempts, Is.Zero, "no commit without a confirmed Audit record");
+        Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(await db.SaveChangesAsync(), Is.Zero, "a later save on the same context writes nothing");
+        Assert.That(await SnapshotAsync(), Is.EqualTo(before), "checked through a fresh connection");
+        Assert.That(_inputs.Audit, Is.Empty);
     }
 
     private async Task AssertSaveFailureAsync(Operation operation, string message, string outcome)
@@ -395,6 +442,8 @@ public class GroupServiceDependencyFailureTests
 
         AssertUnavailable(result, message);
         Assert.That(_inputs.Audit, Is.Empty, "no success audit for a change that was not confirmed");
+        Assert.That(_mutations.Calls, Is.Zero, "the save failed before the Audit record");
+        Assert.That(_commits.Attempts, Is.Zero, "no commit was attempted");
         Assert.That(db.ChangeTracker.Entries(), Is.Empty, "the failed change is not left tracked");
         Assert.That(await db.SaveChangesAsync(), Is.Zero, "a later save on the same context writes nothing");
         Assert.That(await SnapshotAsync(), Is.EqualTo(before), "checked through a fresh context");
@@ -412,8 +461,8 @@ public class GroupServiceDependencyFailureTests
     private Task<ResultView> RunAsync(Operation operation, CancellationToken ct = default, GroupsDbContext? db = null)
     {
         var context = db ?? new GroupsDbContext(_dbOptions);
-        var service = new GroupService(context, new FixedActor(_teacher), _inputs, _inputs, _inputs, _inputs,
-            new TestCorrelationContext(Correlation), _log);
+        var service = new GroupService(context, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations,
+            _inputs, new TestCorrelationContext(Correlation), _log);
 
         return operation switch
         {
@@ -439,7 +488,7 @@ public class GroupServiceDependencyFailureTests
     }
 
     private GroupsDbContext TrackedDb() =>
-        new(new DbContextOptionsBuilder<GroupsDbContext>(_dbOptions).AddInterceptors(_save).Options);
+        new(new DbContextOptionsBuilder<GroupsDbContext>(_dbOptions).AddInterceptors(_save, _commits).Options);
 
     // Every group and membership row, deleted ones included, through a fresh context
     private async Task<string[]> SnapshotAsync()
@@ -492,6 +541,20 @@ public class GroupServiceDependencyFailureTests
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) =>
             Entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    /// <summary>Counts commit attempts of the explicit transaction (none must happen after a failure).</summary>
+    private sealed class CommitProbe : DbTransactionInterceptor
+    {
+        public int Attempts { get; private set; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            Attempts++;
+            return ValueTask.FromResult(result);
+        }
     }
 
     /// <summary>Fails the next save once with the given exception, before anything reaches the store.</summary>

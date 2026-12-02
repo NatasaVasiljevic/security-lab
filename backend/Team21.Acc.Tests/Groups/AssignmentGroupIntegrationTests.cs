@@ -38,6 +38,7 @@ public class AssignmentGroupIntegrationTests(bool postgres)
     private DisposableGroupsDatabases? _databases;
     private DbContextOptions<GroupsDbContext> _options = null!;
     private World _world = null!;
+    private SqliteGroupsDatabase? _sqlite;
 
     [SetUp]
     public async Task SetUp()
@@ -54,9 +55,10 @@ public class AssignmentGroupIntegrationTests(bool postgres)
 
         try
         {
+            // Removals go through GroupService, whose mutations need a real transaction (BL-SH-01)
             _options = _databases is not null
                 ? await _databases.CreateAsync()
-                : new DbContextOptionsBuilder<GroupsDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+                : (_sqlite = new SqliteGroupsDatabase()).Options;
             _world = new World();
             await _world.SeedAsync(_options);
         }
@@ -70,6 +72,8 @@ public class AssignmentGroupIntegrationTests(bool postgres)
     [TearDown]
     public async Task TearDown()
     {
+        _sqlite?.Dispose();
+        _sqlite = null;
         if (_databases is not null)
         {
             await _databases.DisposeAsync();
@@ -323,7 +327,9 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         }
 
         public GroupService Groups(GroupsDbContext db) =>
-            new(db, new Actor(Teacher), this, this, this, this, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+            new(db, new Actor(Teacher), this, this, this, Mutations, this, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+
+        public RecordingGroupMutationAudit Mutations { get; } = new();
 
         // ASN enrollment and start authorization (ACC-02/ASN inputs, doubles): active student of the course
         public ValueTask<bool> IsActiveStudentAsync(string studentId, string courseId, CancellationToken ct = default) =>

@@ -1,5 +1,6 @@
 ﻿using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Team21.Acc.Core.Common;
@@ -21,16 +22,24 @@ namespace Team21.Acc.Infrastructure.Groups.Services;
 /// for supported technical failures (see <see cref="IsTechnicalFailure"/>). Such a failure ends the call
 /// with Unavailable (503) and a fixed message, and only the exception type is logged. It is never an
 /// allow, a denial, an empty list or a NotFound. Programming defects and the caller's own cancellation
-/// keep propagating. A save that did not succeed leaves nothing tracked. When the database cannot say
-/// whether a save was committed, the answer says the change could not be confirmed, never that nothing
-/// was saved. A technical failure of the denial audit sink keeps the denial and logs the lost record.
-/// The success audit after a save is unchanged: its failure is the open shared task BL-SH-01.
+/// keep propagating. A technical failure of the denial audit sink keeps the denial and logs the lost
+/// record.
+/// </para>
+/// <para>
+/// Mutations (BL-SH-01) are atomic with their central Audit record: one explicit transaction holds the
+/// group change and the <see cref="IGroupMutationAudit"/> record, and it is committed only after the
+/// Audit write is confirmed. Success is returned only after a confirmed commit. Before the commit nothing
+/// is confirmed; a failure while committing leaves the outcome unknown and is reported as unconfirmed,
+/// never as rolled back and never retried. A change that did not commit leaves nothing tracked. If the
+/// cleanup itself fails, this service stops using its (request scoped) context.
 /// </para>
 /// </summary>
 public class GroupService : IGroupService
 {
     private const string UnavailableMessage = "Group management is temporarily unavailable.";
     private const string UnconfirmedMessage = "The group change could not be confirmed.";
+    // Same text as the central adapter's answer: the Audit record, and so the change, was not written
+    private const string NotRecordedMessage = "Group change could not be recorded.";
 
     // SQLSTATE classes in which the server reports that it cannot serve the request now: 08 connection,
     // 40 transaction rollback (serialization, deadlock), 53 insufficient resources, 57 operator
@@ -44,9 +53,14 @@ public class GroupService : IGroupService
     private readonly ICourseMembershipReader _membershipReader;
     private readonly IAccountStatusReader _accountStatusReader;
     private readonly ICourseStateReader _courseStates;
+    private readonly IGroupMutationAudit _mutationAudit;
     private readonly IAuditTrail _audit;
     private readonly ICorrelationContext _correlation;
     private readonly ILogger<GroupService> _logger;
+
+    // Set when cleaning up after a mutation failed: the context may still hold or point at an unfinished
+    // change, so this service does not use it again (the context lives as long as the request scope).
+    private bool _contextUnavailable;
 
     public GroupService(
         IGroupsDbContext context,
@@ -54,6 +68,7 @@ public class GroupService : IGroupService
         ICourseMembershipReader membershipReader,
         IAccountStatusReader accountStatusReader,
         ICourseStateReader courseStates,
+        IGroupMutationAudit mutationAudit,
         IAuditTrail audit,
         ICorrelationContext correlation,
         ILogger<GroupService> logger)
@@ -63,6 +78,7 @@ public class GroupService : IGroupService
         _membershipReader = membershipReader;
         _accountStatusReader = accountStatusReader;
         _courseStates = courseStates;
+        _mutationAudit = mutationAudit;
         _audit = audit;
         _correlation = correlation;
         _logger = logger;
@@ -74,6 +90,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.create";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -115,14 +133,13 @@ public class GroupService : IGroupService
 
         _context.Groups.Add(group);
 
+        var actorId = _actor.UserId!.Value;
         var saveError = await SaveAsync(operation,
             ex => IsUniqueViolation(ex) ? Error.Conflict("A group with this name already exists in the course.") : null,
+            transaction => _mutationAudit.RecordGroupCreatedAsync(actorId, courseId, group.Id, transaction, ct),
             ct);
         if (saveError is not null)
             return saveError;
-
-        // The change is already saved, so a cancelled request must not lose its audit record
-        await _audit.RecordAsync(operation, group.Id, AuditOutcome.Success, CancellationToken.None);
 
         return Result<GroupDto>.Success(ToDto(group.Id, group.CourseId, group.Name, group.Status));
     }
@@ -132,6 +149,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.list";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -156,6 +175,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.get";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -184,6 +205,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.member.list";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -220,6 +243,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.member.add";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -286,14 +311,13 @@ public class GroupService : IGroupService
 
         _context.GroupMembers.Add(member);
 
+        var actorId = _actor.UserId!.Value;
         var saveError = await SaveAsync(operation,
             ex => IsUniqueViolation(ex) ? Error.Conflict("Student is already a member of this group.") : null,
+            transaction => _mutationAudit.RecordMemberAddedAsync(actorId, courseId, groupId, userId, transaction, ct),
             ct);
         if (saveError is not null)
             return saveError;
-
-        // The change is already saved, so a cancelled request must not lose its audit record
-        await _audit.RecordAsync(operation, groupId, AuditOutcome.Success, CancellationToken.None);
 
         return Result<GroupMemberDto>.Success(
             new GroupMemberDto(member.Id, member.GroupId, member.UserId, member.CreatedAt));
@@ -306,6 +330,8 @@ public class GroupService : IGroupService
         CancellationToken ct = default)
     {
         const string operation = "group.member.remove";
+        if (_contextUnavailable)
+            return Error.Unavailable(UnavailableMessage);
 
         var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
         if (accessError is not null)
@@ -349,14 +375,13 @@ public class GroupService : IGroupService
 
         // A parallel request removed the member first (IsDeleted is a concurrency token).
         // Same answer as a repeated removal; its history and its audit event stay the first one's.
+        var actorId = _actor.UserId!.Value;
         var saveError = await SaveAsync(operation,
             ex => ex is DbUpdateConcurrencyException ? Error.NotFound("Group member not found.") : null,
+            transaction => _mutationAudit.RecordMemberRemovedAsync(actorId, courseId, groupId, userId, transaction, ct),
             ct);
         if (saveError is not null)
             return saveError;
-
-        // The change is already saved, so a cancelled request must not lose its audit record
-        await _audit.RecordAsync(operation, groupId, AuditOutcome.Success, CancellationToken.None);
 
         return Result.Success();
     }
@@ -451,38 +476,146 @@ public class GroupService : IGroupService
         }
     }
 
-    /// <summary>
-    /// Saves the pending change. null means saved. <paramref name="expectedFailure"/> maps the known
-    /// business outcomes (unique index, concurrency token); a supported technical failure is Unavailable.
-    /// Anything that did not save leaves nothing tracked, so a later save on the same context cannot
-    /// write it. There is no retry: the outcome of a lost connection is unknown.
-    /// </summary>
-    private async Task<Error?> SaveAsync(string operation, Func<DbUpdateException, Error?> expectedFailure, CancellationToken ct)
+    private enum SavePhase
     {
-        var saved = false;
+        Begin,
+        Save,
+        Audit,
+        Commit
+    }
+
+    /// <summary>
+    /// Commits the pending change together with its central Audit record (BL-SH-01). null means the
+    /// commit is confirmed. Order: open the transaction, save the change, record Audit in that same
+    /// transaction, check the caller's cancellation, commit. <paramref name="expectedFailure"/> maps the
+    /// known business outcomes of the save (unique index, concurrency token). Audit failure is never
+    /// success. A supported technical failure before the commit means nothing was committed; while
+    /// committing it means the outcome is unknown unless the server answered with an ordinary error.
+    /// There is no retry. The caller's cancellation propagates in every phase.
+    /// </summary>
+    private async Task<Error?> SaveAsync(
+        string operation,
+        Func<DbUpdateException, Error?> expectedFailure,
+        Func<DbTransaction, ValueTask<Result>> recordAudit,
+        CancellationToken ct)
+    {
+        IDbContextTransaction? transaction = null;
+        var phase = SavePhase.Begin;
+        var committed = false;
         try
         {
+            transaction = await _context.BeginTransactionAsync(ct);
+
+            phase = SavePhase.Save;
             await _context.SaveChangesAsync(ct);
-            saved = true;
+
+            // The same transaction carries the change and its Audit record
+            phase = SavePhase.Audit;
+            var recorded = await recordAudit(transaction.GetDbTransaction());
+            if (recorded.IsFailure)
+            {
+                _logger.LogWarning(
+                    "ACC-06 group change was not recorded by Audit and is not committed. Operation: {Operation}. CorrelationId: {CorrelationId}",
+                    operation, _correlation.CorrelationId);
+                return recorded.Error!;
+            }
+
+            if (ct.IsCancellationRequested)
+                return await Task.FromCanceled<Error?>(ct);
+
+            phase = SavePhase.Commit;
+            await transaction.CommitAsync(ct);
+            committed = true;
             return null;
         }
-        catch (DbUpdateException ex) when (expectedFailure(ex) is { } expected)
+        catch (DbUpdateException ex) when (phase == SavePhase.Save && expectedFailure(ex) is { } expected)
         {
             return expected;
         }
         catch (Exception ex) when (IsTechnicalFailure(ex, ct))
         {
-            var rejected = IsDefinitelyNotSaved(ex);
-            _logger.LogError(
-                "ACC-06 group change failed. Operation: {Operation}. Outcome: {Outcome}. ExceptionType: {ExceptionType}. CauseType: {CauseType}. CorrelationId: {CorrelationId}",
-                operation, rejected ? "NotSaved" : "Unconfirmed", ex.GetType().FullName,
-                Innermost(ex).GetType().FullName, _correlation.CorrelationId);
-            return Error.Unavailable(rejected ? UnavailableMessage : UnconfirmedMessage);
+            return TechnicalSaveFailure(operation, phase, ex);
         }
         finally
         {
-            if (!saved)
+            await CleanUpAsync(operation, transaction, committed, phase == SavePhase.Commit);
+        }
+    }
+
+    // Before the commit no COMMIT was sent, so nothing is committed. While committing, only an ordinary
+    // server error proves the commit failed; anything else (no answer, FATAL, 08xxx, 40003) is unknown.
+    private Error TechnicalSaveFailure(string operation, SavePhase phase, Exception ex)
+    {
+        var unconfirmed = phase == SavePhase.Commit && !IsDefinitelyNotSaved(ex);
+        _logger.LogError(
+            "ACC-06 group change failed. Operation: {Operation}. Phase: {Phase}. Outcome: {Outcome}. ExceptionType: {ExceptionType}. CauseType: {CauseType}. CorrelationId: {CorrelationId}",
+            operation, phase, unconfirmed ? "Unconfirmed" : "NotSaved", ex.GetType().FullName,
+            Innermost(ex).GetType().FullName, _correlation.CorrelationId);
+
+        return Error.Unavailable(
+            unconfirmed ? UnconfirmedMessage
+            : phase == SavePhase.Audit ? NotRecordedMessage
+            : UnavailableMessage);
+    }
+
+    /// <summary>
+    /// Disposes the transaction on every exit and forgets a change that did not commit, so a later save
+    /// on the same context cannot write it. A failure of the cleanup itself never replaces the outcome
+    /// already decided (result, cancellation or exception): it is logged and the context is not used again.
+    /// </summary>
+    private async ValueTask CleanUpAsync(string operation, IDbContextTransaction? transaction, bool committed, bool commitAttempted)
+    {
+        Exception? disposalError = null;
+        Exception? trackerError = null;
+
+        if (transaction is not null)
+        {
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            catch (Exception error)
+            {
+                // Cleanup boundary: the primary outcome stands, the failure is logged below
+                disposalError = error;
+            }
+        }
+
+        if (!committed)
+        {
+            try
+            {
                 _context.ClearChangeTracker();
+            }
+            catch (Exception error)
+            {
+                // Cleanup boundary: the primary outcome stands, the failure is logged below
+                trackerError = error;
+            }
+        }
+
+        if (disposalError is null && trackerError is null)
+            return;
+
+        _contextUnavailable = true;
+        var commitState = committed ? "Confirmed" : commitAttempted ? "Unconfirmed" : "NotAttempted";
+        if (disposalError is not null)
+            LogCleanupFailure(operation, "transaction disposal", commitState, disposalError);
+        if (trackerError is not null)
+            LogCleanupFailure(operation, "change tracker clear", commitState, trackerError);
+    }
+
+    private void LogCleanupFailure(string operation, string step, string commitState, Exception error)
+    {
+        try
+        {
+            _logger.LogError(
+                "ACC-06 group {CleanupStep} failed. Operation: {Operation}. CommitState: {CommitState}. ExceptionType: {ExceptionType}. CorrelationId: {CorrelationId}",
+                step, operation, commitState, error.GetType().FullName, _correlation.CorrelationId);
+        }
+        catch (Exception)
+        {
+            // Best-effort diagnostics: a failing logger must not replace the outcome already decided
         }
     }
 

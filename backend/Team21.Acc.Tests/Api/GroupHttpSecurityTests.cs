@@ -8,17 +8,22 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Platform.Api.Services.Identity;
+using Platform.Audit.Composition;
+using CentralAudit = Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
+using Team21.Acc.Core.Groups.Interfaces;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
@@ -36,10 +41,14 @@ namespace Team21.Acc.Tests.Api;
 /// <para>
 /// Real: HTTP pipeline, SessionManager over the Identity store, CsrfProtectionMiddleware, Access
 /// policies, GroupService, MaterialVisibilityService, GroupMembershipReader, MaterialAccessRuleReader.
-/// Database: the groups schema runs on EF in memory, and in the PostgreSql fixture on a disposable
-/// PostgreSQL database built by the real migrations. The Identity store is EF in memory.
+/// Database: the groups schema runs on SQLite in memory (mutations need a real transaction), and in the
+/// PostgreSql fixture on a disposable PostgreSQL database built by the real Groups and Audit migrations.
 /// Test doubles: account status, course membership and course state readers (ACC-02/IDN/ACC-01
-/// inputs), and IAuditTrail (records the local audit calls; this is not central AUD storage).
+/// inputs), and IAuditTrail (local denial records; not central AUD storage).
+/// Successful mutations (BL-SH-01): in the PostgreSql fixture the real TransactionalGroupAudit from the
+/// host's DI with the real central PostgreSQL writer, Groups and Audit in the same database; in the
+/// SQLite fixture an explicit IGroupMutationAudit double. The Identity store stays EF in memory and
+/// ACC-02 membership stays a double, so this is not a fully integrated Identity/Membership test.
 /// Authorization is never replaced: every decision comes from the real Access policies and services.
 /// </para>
 /// <para>
@@ -53,6 +62,7 @@ public class GroupHttpSecurityTests(bool postgres)
 {
     private GroupWorld _world = null!;
     private DisposableGroupsDatabases? _databases;
+    private SqliteGroupsDatabase? _sqlite;
     private GroupHostFactory _factory = null!;
     private HttpClient _client = null!;
     private HttpClient _noCsrf = null!;
@@ -73,13 +83,16 @@ public class GroupHttpSecurityTests(bool postgres)
         }
         else
         {
-            groupOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+            _sqlite = new SqliteGroupsDatabase();
+            groupOptions = _sqlite.Options;
         }
 
         try
         {
-            _world = new GroupWorld(groupOptions);
+            // Groups and Audit share the database: the central writer joins the mutation's transaction
+            if (postgres)
+                await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(CentralGroupAudit.ConnectionStringOf(groupOptions));
+            _world = new GroupWorld(groupOptions, postgres);
             await _world.SeedAsync();
             _factory = new GroupHostFactory(_world);
             var options = new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") };
@@ -107,6 +120,8 @@ public class GroupHttpSecurityTests(bool postgres)
             await _databases.DisposeAsync();
             _databases = null;
         }
+        _sqlite?.Dispose();
+        _sqlite = null;
     }
 
     // H01. ACC-06 positive, SEC-01, SEC-03. Valid session and CSRF: the teacher creates a group, adds and
@@ -141,12 +156,15 @@ public class GroupHttpSecurityTests(bool postgres)
             Assert.That(row.IsDeleted, Is.True, "removal is a soft delete, the history row stays");
             Assert.That(row.DeletedBy, Is.EqualTo(_world.Teacher));
         });
-        Assert.That(_world.Audit.Snapshot(), Is.EqualTo(new[]
+        // BL-SH-01: exactly one central Audit record per committed mutation, with the session user as
+        // actor and the member's account; the logging trail no longer records successes
+        Assert.That(await _world.MutationAuditAsync(), Is.EquivalentTo(new[]
         {
-            ("group.create", group.Id, AuditOutcome.Success),
-            ("group.member.add", group.Id, AuditOutcome.Success),
-            ("group.member.remove", group.Id, AuditOutcome.Success)
+            new GroupMutationRecord(RecordingGroupMutationAudit.GroupCreated, _world.Teacher, _world.CourseA, group.Id, null),
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _world.Teacher, _world.CourseA, group.Id, _world.StudentC),
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, _world.Teacher, _world.CourseA, group.Id, _world.StudentC)
         }));
+        Assert.That(_world.Audit.Snapshot(), Is.Empty);
     }
 
     // H02. ACC-06, SEC-01 (server side authorization). A student, a teacher of another course, an
@@ -178,6 +196,7 @@ public class GroupHttpSecurityTests(bool postgres)
         Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
         Assert.That(_world.Audit.Snapshot().Select(r => r.Outcome), Is.All.EqualTo(AuditOutcome.Denied));
         Assert.That(_world.Audit.Snapshot(), Has.Length.EqualTo(3), "every denied change of a signed-in user is audited");
+        Assert.That(await _world.MutationAuditAsync(), Is.Empty, "a denial never records a successful mutation");
     }
 
     // H03. SEC-01 (IDOR, cross-course). The teacher of course A reaches course B's group neither through
@@ -247,6 +266,7 @@ public class GroupHttpSecurityTests(bool postgres)
         }
         Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
         Assert.That(_world.Audit.Snapshot(), Is.Empty, "the request never reached the service");
+        Assert.That(await _world.MutationAuditAsync(), Is.Empty);
     }
 
     // H06. ACC-06. Adding an existing active member answers 409 and keeps exactly one active row.
@@ -261,6 +281,7 @@ public class GroupHttpSecurityTests(bool postgres)
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         await AssertSafeBodyAsync(response);
         Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
+        Assert.That(await _world.MutationAuditAsync(), Is.Empty, "a duplicate records no successful mutation");
     }
 
     // H07. ACC-06, ACC-01 (archived course keeps history, no new changes). Archived course and archived
@@ -374,6 +395,99 @@ public class GroupHttpSecurityTests(bool postgres)
         Assert.That(_world.FailedStatusReads, Is.EqualTo(1), "the request reached the failing lookup inside GroupService");
         Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
         Assert.That(_world.Audit.Snapshot(), Is.Empty, "neither a success nor a denial is recorded");
+        Assert.That(await _world.MutationAuditAsync(), Is.Empty);
+    }
+
+    public enum Mutation
+    {
+        Create,
+        Add,
+        Remove
+    }
+
+    // H12. BL-SH-01, AUD producer obligation 1. When the central Audit does not confirm the record, the
+    // mutation is not committed: 503 with the adapter's fixed message, no change, no Audit row. In the
+    // PostgreSql fixture the real central writer first inserts the row in the same transaction and then
+    // reports Unavailable, so the test also proves that the inserted Audit row is rolled back with the
+    // group change. In the SQLite fixture the Audit double answers Unavailable.
+    [TestCase(Mutation.Create)]
+    [TestCase(Mutation.Add)]
+    [TestCase(Mutation.Remove)]
+    public async Task AuditNotConfirmed_Returns503AndCommitsNothing(Mutation mutation)
+    {
+        var before = await _world.SnapshotAsync();
+        var writer = new UnconfirmedGroupAuditWriter();
+        _world.Mutations.Answer = () => Error.Unavailable("Group change could not be recorded.");
+        using var failing = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Singleton<CentralAudit.ITransactionalAuditWriter>(writer))));
+        using var client = failing.CreateCsrfClient(
+            new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
+
+        using var request = mutation switch
+        {
+            Mutation.Create => Request(HttpMethod.Post, GroupsPath(_world.CourseA), GroupWorld.TeacherToken, new { name = "Unaudited" }),
+            Mutation.Add => Request(HttpMethod.Post, MembersPath(_world.CourseA, _world.GroupA), GroupWorld.TeacherToken,
+                new { userId = _world.StudentC }),
+            _ => Request(HttpMethod.Delete, $"{MembersPath(_world.CourseA, _world.GroupA)}/{_world.StudentA}", GroupWorld.TeacherToken)
+        };
+        using var response = await client.SendAsync(request);
+        await response.Content.LoadIntoBufferAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        using (var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()))
+            Assert.That(problem.RootElement.GetProperty("detail").GetString(), Is.EqualTo("Group change could not be recorded."));
+        await AssertSafeBodyAsync(response);
+        Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before), "the group change was not committed");
+        Assert.That(await _world.MutationAuditAsync(), Is.Empty, "no Audit row survives");
+        if (postgres)
+            Assert.That(writer.Inserted, Is.EqualTo(1), "the real writer inserted the row before reporting the failure");
+        Assert.That(_world.Audit.Snapshot(), Is.Empty);
+    }
+
+    // H13. BL-SH-01, commit uncertainty, one request each. (a) The commit fails before the COMMIT reaches
+    // the database: nothing is persisted, no Audit row. (b) The COMMIT really happens and only its
+    // acknowledgement is lost: group change and Audit row are both persisted exactly once. Either way the
+    // service cannot know the outcome, answers 503 "could not be confirmed" (the message the frontend
+    // reconciles on) and does not retry. Checked through a fresh connection; in the PostgreSql fixture
+    // with the real central adapter and writer.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task CommitOutcomeUnknown_Returns503UnconfirmedWithoutRetry(bool committed)
+    {
+        var commit = new CommitFault(committed);
+        using var faulty = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Scoped<IGroupsDbContext>(_ => _world.GroupsDb(commit)))));
+        using var client = faulty.CreateCsrfClient(
+            new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
+
+        using var request = Request(HttpMethod.Post, MembersPath(_world.CourseA, _world.GroupA), GroupWorld.TeacherToken,
+            new { userId = _world.StudentC });
+        using var response = await client.SendAsync(request);
+        await response.Content.LoadIntoBufferAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        using (var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()))
+            Assert.That(problem.RootElement.GetProperty("detail").GetString(), Is.EqualTo("The group change could not be confirmed."));
+        await AssertSafeBodyAsync(response);
+        Assert.That(commit.Attempts, Is.EqualTo(1), "one commit attempt, no retry");
+
+        await using var db = _world.GroupsDb();
+        var rows = await db.GroupMembers.CountAsync(m => m.GroupId == _world.GroupA && m.UserId == _world.StudentC);
+        var audit = await _world.MutationAuditAsync();
+        if (committed)
+        {
+            Assert.That(rows, Is.EqualTo(1), "the commit had happened, exactly once");
+            Assert.That(audit, Is.EqualTo(new[]
+            {
+                new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _world.Teacher, _world.CourseA, _world.GroupA, _world.StudentC)
+            }));
+        }
+        else
+        {
+            Assert.That(rows, Is.Zero, "the COMMIT never reached the database");
+            if (postgres)
+                Assert.That(audit, Is.Empty, "the Audit row was not committed either");
+        }
     }
 
     // SEC-05, OPS-07: an error body names no other resource and carries no internals
@@ -439,11 +553,55 @@ public class GroupHttpSecurityTests(bool postgres)
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseStateReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<IAuditTrail>(world.Audit));
+                // The real central adapter needs PostgreSQL; the SQLite fixture gets an explicit double
+                if (!world.Postgres)
+                    services.Replace(ServiceDescriptor.Singleton<IGroupMutationAudit>(world.Mutations));
             });
         }
     }
 
     private sealed class SyntheticDbException(string message) : DbException(message);
+
+    /// <summary>Fails the commit before it starts, or after it completed (lost acknowledgement).</summary>
+    private sealed class CommitFault(bool afterCommit) : DbTransactionInterceptor
+    {
+        private int _attempts;
+
+        public int Attempts => Volatile.Read(ref _attempts);
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _attempts);
+            return afterCommit
+                ? ValueTask.FromResult(result)
+                : ValueTask.FromException<InterceptionResult>(new TimeoutException("synthetic: commit did not start"));
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default) =>
+            afterCommit ? Task.FromException(new TimeoutException("synthetic: commit not acknowledged")) : Task.CompletedTask;
+    }
+
+    /// <summary>The real central writer, which then reports Unavailable (like M1's course audit test).</summary>
+    private sealed class UnconfirmedGroupAuditWriter : CentralAudit.ITransactionalAuditWriter
+    {
+        private readonly PostgresTransactionalAuditWriter _writer = new(TimeProvider.System);
+        private int _inserted;
+
+        public int Inserted => Volatile.Read(ref _inserted);
+
+        public async ValueTask<CentralAudit.AuditWriteResult> WriteAsync(
+            CentralAudit.AuditEventDraft draft, CentralAudit.AuditContext context, DbTransaction transaction,
+            CancellationToken ct = default)
+        {
+            var result = await _writer.WriteAsync(draft, context, transaction, ct);
+            if (result.IsRecorded)
+                Interlocked.Increment(ref _inserted);
+            return CentralAudit.AuditWriteResult.Unavailable();
+        }
+    }
 
     /// <summary>Thread safe: the host may run requests in parallel.</summary>
     private sealed class RecordingAuditTrail : IAuditTrail
@@ -471,7 +629,7 @@ public class GroupHttpSecurityTests(bool postgres)
     /// Material A is restricted to group A, material B to group B. StudentC is enrolled in course A
     /// and in no group. The outsider has a valid session and no course membership.
     /// </summary>
-    private sealed class GroupWorld(DbContextOptions<GroupsDbContext> groupOptions)
+    private sealed class GroupWorld(DbContextOptions<GroupsDbContext> groupOptions, bool postgres)
         : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader
     {
         public const string TeacherToken = "synthetic-m2-08-teacher";
@@ -511,11 +669,29 @@ public class GroupHttpSecurityTests(bool postgres)
         public Guid MaterialA { get; } = Guid.NewGuid();
         public Guid MaterialB { get; } = Guid.NewGuid();
         public RecordingAuditTrail Audit { get; } = new();
+        public RecordingGroupMutationAudit Mutations { get; } = new();
+        public bool Postgres => postgres;
+
+        /// <summary>Successful mutation Audit: central PostgreSQL rows (all Success) or the double's records.</summary>
+        public async Task<GroupMutationRecord[]> MutationAuditAsync()
+        {
+            if (!postgres)
+                return Mutations.Records;
+
+            var rows = new List<(GroupMutationRecord Record, string Outcome)>();
+            foreach (var course in new[] { CourseA, CourseB, ArchivedCourse })
+                rows.AddRange(await CentralGroupAudit.ReadAsync(CentralGroupAudit.ConnectionStringOf(groupOptions), course));
+            Assert.That(rows.Select(r => r.Outcome), Is.All.EqualTo("Success"));
+            return [.. rows.Select(r => r.Record)];
+        }
 
         public DbContextOptions<PlatformIdentityDbContext> IdentityOptions { get; } =
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
 
         public GroupsDbContext GroupsDb() => new(groupOptions);
+
+        public GroupsDbContext GroupsDb(IInterceptor interceptor) =>
+            new(new DbContextOptionsBuilder<GroupsDbContext>(groupOptions).AddInterceptors(interceptor).Options);
 
         public async Task SeedAsync()
         {

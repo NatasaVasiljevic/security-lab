@@ -27,7 +27,6 @@ namespace Team21.Acc.Tests.Groups;
 public class GroupServiceDependencyFailurePostgreSqlTests
 {
     private const string Unavailable = "Group management is temporarily unavailable.";
-    private const string Unconfirmed = "The group change could not be confirmed.";
     private const string SecretDetail = "Host=db.internal;Password=synthetic-bl-m2-01";
 
     private DisposableGroupsDatabases _databases = null!;
@@ -80,16 +79,19 @@ public class GroupServiceDependencyFailurePostgreSqlTests
             await _databases.DisposeAsync();
     }
 
-    // P01. The connection breaks while the write command runs (no answer from the server; EF wraps the
-    // Npgsql error in DbUpdateException). Unconfirmed 503, no success audit, nothing left tracked.
+    // P01 (BL-SH-01). The connection breaks while the write command runs, inside the explicit
+    // transaction and before the commit (EF wraps the Npgsql error in DbUpdateException). No COMMIT was
+    // sent, so nothing is committed: plain Unavailable 503, no Audit call, no commit, nothing tracked.
+    // (BL-M2-01 answered "unconfirmed" because SaveChanges was its own commit; commit-phase uncertainty
+    // is in GroupServiceTransactionalAuditPostgreSqlTests.)
     [TestCase(Operation.Create)]
     [TestCase(Operation.Add)]
     [TestCase(Operation.Remove)]
-    public async Task WriteWithoutServerAnswer_IsUnconfirmed(Operation operation)
+    public async Task WriteWithoutServerAnswer_BeforeCommit_IsNotCommitted(Operation operation)
     {
         _commands.OnWrite(_ => throw new NpgsqlException(SecretDetail, new IOException(SecretDetail)));
 
-        await AssertWriteFailureAsync(operation, Unconfirmed);
+        await AssertWriteFailureAsync(operation, Unavailable);
     }
 
     // P02. The server itself rejects the write command (a real PostgreSQL error, SQLSTATE 53300, raised
@@ -141,6 +143,7 @@ public class GroupServiceDependencyFailurePostgreSqlTests
         Assert.That(result.Error!.Type, Is.EqualTo(ErrorType.Unavailable));
         Assert.That(result.Error.Message, Is.EqualTo(message));
         Assert.That(_inputs.SuccessAudits, Is.Zero);
+        Assert.That((_mutations.Calls, _commits.Attempts), Is.EqualTo((0, 0)), "neither Audit nor commit is reached");
         Assert.That(db.ChangeTracker.Entries(), Is.Empty);
         Assert.That(await db.SaveChangesAsync(), Is.Zero, "a later save on the same context writes nothing");
         Assert.That(await SnapshotAsync(), Is.EqualTo(before), "checked through a fresh connection");
@@ -149,11 +152,28 @@ public class GroupServiceDependencyFailurePostgreSqlTests
     private static Result ToResult<T>(Result<T> result) => result.IsSuccess ? Result.Success() : result.Error!;
 
     private GroupsDbContext Db() =>
-        new(new DbContextOptionsBuilder<GroupsDbContext>(_options).AddInterceptors(_commands).Options);
+        new(new DbContextOptionsBuilder<GroupsDbContext>(_options).AddInterceptors(_commands, _commits).Options);
 
     private GroupService Service(GroupsDbContext db) =>
-        new(db, new FixedActor(_teacher), _inputs, _inputs, _inputs, _inputs,
+        new(db, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations, _inputs,
             new TestCorrelationContext("bl-m2-01-postgres"), NullLogger<GroupService>.Instance);
+
+    private readonly RecordingGroupMutationAudit _mutations = new();
+    private readonly CommitCounter _commits = new();
+
+    /// <summary>Counts commit attempts of the explicit transaction.</summary>
+    private sealed class CommitCounter : DbTransactionInterceptor
+    {
+        public int Attempts { get; private set; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            Attempts++;
+            return ValueTask.FromResult(result);
+        }
+    }
 
     private async Task<string[]> SnapshotAsync()
     {
