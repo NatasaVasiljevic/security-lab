@@ -17,11 +17,14 @@
 | Contract / module | Direction | Current state |
 |-|-|-|
 | `IIdentityContext` | we provide | Implemented by `SessionIdentityContext`; see [contract](../../contracts/IIdentityContext.md). |
-| `ISessionManager` | we provide | Database-backed validation, revocation, and listing; see [contract](../../contracts/ISessionManagement.md). |
-| `ISessionCreator` | internal dependency | Implemented by `StoreSessionCreator`; creates sessions through `ISessionStore`. |
+| `ISessionManager` | we provide | Database-backed validation, revocation, and listing; see [contract](../../contracts/ISessionManager.md). |
+| `ISessionCreator` / `ISessionStore` | internal application-to-persistence contracts | `StoreSessionCreator` issues sessions through `SessionStore`; only SHA-256 token hashes are persisted. |
+| `IMfaService` | API uses | `MfaService` implements optional enrollment, mandatory-role enrollment, confirmation, and verification flows. |
+| `IMfaPolicy` | we use | `RoleMfaPolicy` applies the configured `Identity:Mfa:RequiredForRoles` policy during login and mandatory enrollment. |
+| `IMfaCredentialsStore` | application-to-persistence contract | `EfMfaCredentialsStore` persists protected TOTP credentials and atomic enrollment/verification updates. |
 | Audit (`ITrustedAuditWriter`, `ITransactionalAuditWriter`) | we use, owned by AUD | `IdentityAuditProducer` maps login, logout and MFA outcomes to the Audit catalog (`auth.login`, `auth.logout`, `auth.mfa.*`) in `audit.audit_events`. MFA enabled and MFA verified are written in the identity transaction: no record, no commit. No secrets are included. |
 | Account status | we use, owned by IDN-03 | `LoginService` denies non-active accounts. IDN-03 writes the status to `identity.accounts` and revokes all sessions of a blocked or archived account in the same transaction (`EfAccountStatusStore`). |
-| Access control | we use, owned by ACC-05 | Every endpoint declares an action (`RequireAccess`); MFA uses `identity.mfa.enroll`, `identity.mfa.enroll.confirm` and `identity.mfa.verify`. |
+| Access control | we use, owned by ACC-05 | Every endpoint declares an action (`RequireAccess`); MFA uses `identity.mfa.enroll`, `identity.mfa.enroll.confirm`, the required-role enrollment actions, and `identity.mfa.verify`. |
 | Attempt limiting | we use, owned by IDN-05 | Per-account lockout runs inside `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md). |
 | User credentials | we use, owned by IDN-01 | `ICredentialVerifier`/`EfCredentialStore` read the account and password hash; passwords are checked with the configured BCrypt hasher. ASP.NET Core Identity is not used. |
 
@@ -41,42 +44,97 @@ Not our responsibility: user registration (IDN-01), account status rules (IDN-03
 ## Implemented component architecture
 
 ```mermaid
-flowchart LR
-  Browser[Browser] -->|POST login| Auth[AuthController]
-  Auth --> Login[LoginService]
-  Login --> Cred[ICredentialVerifier]
-  Cred --> Accounts[EfCredentialStore]
-  Accounts --> DB[("PostgreSQL: accounts and sessions")]
-  Login --> Creator[StoreSessionCreator]
-  Creator --> Store[ISessionStore / SessionStore]
-  Store --> DB
-  Auth -->|HttpOnly session cookie; no token in body| Browser
+flowchart TB
+  Browser["User browser"]
 
-  Browser -->|protected request with cookie| Middleware[SessionCheckMiddleware]
-  Middleware --> Manager[SessionManager: ValidateAsync]
-  Manager --> DB
-  Middleware -->|validated session in HttpContext.Items| Context[SessionIdentityContext]
-  Context --> Consumers[IIdentityContext consumers]
+  subgraph FRONT["Frontend layer"]
+    SPA["React SPA: login, MFA enrollment/verification, session UI"]
+    AuthClient["Auth API client: credentials, TOTP, cookies, CSRF token"]
+    SPA --> AuthClient
+  end
 
-  Browser -->|POST logout| LogoutController
-  LogoutController --> Logout[LogoutAccount]
-  Logout --> Store
-  Logout --> DB
+  subgraph API["API layer"]
+    Routes["Identity HTTP routes: login, logout, me, MFA, sessions"]
+    Pipeline["Request pipeline: CSRF, session validation, access policies, rate limits"]
+    IdentityContext["Validated request identity: IIdentityContext"]
+  end
 
-  Consumers -->|status change revocation| Manager
+  subgraph APP["Application layer - use-case flows"]
+    Login["Password / OIDC login and MFA policy decision"]
+    Logout["Logout and session revocation"]
+    Session["Session validation, listing and revocation"]
+    Enrollment["Optional MFA enrollment and confirmation"]
+    Required["Required-role enrollment and confirmation"]
+    Verify["MFA verification and session promotion"]
+    Audit["Identity audit event production"]
+  end
 
-  Browser -->|POST mfa/enroll, enroll/confirm, verify| Auth
-  Auth --> Mfa[MfaService]
-  Mfa --> MfaStore[IMfaCredentialsStore / EfMfaCredentialsStore]
-  MfaStore --> DB
-  Mfa --> Store
-  Login -->|mfa_enabled?| MfaStore
+  subgraph PERSIST["Persistence layer"]
+    Ports["Persistence contracts and adapters: credential, session and MFA stores"]
+    AccountStore["EfCredentialStore / account status store"]
+    SessionStore["SessionStore"]
+    MfaStore["EfMfaCredentialsStore"]
+    IdentityDB[("PostgreSQL: identity.accounts, identity.sessions, identity.mfa_credentials")]
+    Ports --> AccountStore
+    Ports --> SessionStore
+    Ports --> MfaStore
+    AccountStore --> IdentityDB
+    SessionStore --> IdentityDB
+    MfaStore --> IdentityDB
+  end
 
-  Login --> Audit[IdentityAuditProducer]
+  AuditStore["Audit module: audit.audit_events"]
+
+  Browser --> SPA
+  AuthClient -->|"HTTPS requests; session cookie and CSRF header"| Routes
+  Routes --> Pipeline
+  Pipeline --> Login
+  Pipeline --> Logout
+  Pipeline --> Session
+  Pipeline --> Enrollment
+  Pipeline --> Required
+  Pipeline --> Verify
+  Login --> Ports
+  Logout --> Ports
+  Session --> Ports
+  Enrollment --> Ports
+  Required --> Ports
+  Verify --> Ports
+  Login -->|"Active or MfaPending session"| Routes
+  Verify -->|"revoke pending token; issue new Active cookie"| Routes
+  Session -->|"validated session"| Pipeline
+  Login --> Audit
   Logout --> Audit
-  Mfa --> Audit
-  Audit --> AuditDB[("PostgreSQL: audit.audit_events")]
+  Enrollment --> Audit
+  Required --> Audit
+  Verify --> Audit
+  Audit --> AuditStore
+  Pipeline --> IdentityContext
+  IdentityContext --> Consumers["Other API use cases"]
 ```
+
+The diagram is organized by runtime layer, not by controller. Application boxes describe user-facing flows; persistence contracts are shown at the application/persistence boundary, with their database adapters and PostgreSQL in the persistence layer. The raw session token is returned only as an HttpOnly cookie and is never included in a response body.
+
+### Session state and transitions
+
+```mermaid
+flowchart LR
+  Start((No session))
+  Active["Active"]
+  Pending["MfaPending"]
+  Revoked["Revoked"]
+  Expired["Expired"]
+
+  Start -->|"password or OIDC login; MFA not required"| Active
+  Start -->|"password or OIDC login; MFA enabled or required"| Pending
+  Pending -->|"valid TOTP; revoke pending session, issue new Active session"| Active
+  Active -->|"logout, explicit revocation, account blocked/archived"| Revoked
+  Pending -->|"logout, explicit revocation, account blocked/archived, MFA lockout"| Revoked
+  Active -->|"absolute lifetime or inactivity timeout"| Expired
+  Pending -->|"pending lifetime or inactivity timeout"| Expired
+```
+
+`AuthLevel` has only two values: `Active` and `MfaPending`. `Revoked` and `Expired` are lifecycle outcomes determined by `revoked_at` and the session deadlines, not additional `AuthLevel` values. Required-role enrollment confirmation and an invalid TOTP below the lockout threshold leave the session `MfaPending`; optional enrollment leaves it `Active`. These events do not change session state, so they are not drawn as self-loops. See the [DFD flows and contracts](./IDN-02_IDN-06_DFD.md).
 
 `SessionCookie` centralizes cookie name and options: HttpOnly, Secure, SameSite Strict, path `/`, and the session expiration. `StoreSessionCreator` issues `Active` sessions with the configured absolute lifetime (8 hours by default) and `MfaPending` sessions with the configured pending timeout (5 minutes by default). Successful MFA verification replaces the pending session with a new `Active` session using the same configured absolute lifetime. Active sessions expire after 45 minutes of inactivity by default; `MfaPending` sessions expire after 5 minutes by default. Validation lazily revokes an inactive session. `SessionStore` generates a new token and stores its SHA-256 hash with the session. `SessionCheckMiddleware` reads the cookie, bypasses endpoints marked `AllowAnonymous`, and otherwise calls `ISessionManager.ValidateAsync`.
 
@@ -107,12 +165,12 @@ The cookie token and its hash, passwords, and password hashes are not included i
 - Session revocation by public handle checks both owner id and handle; `false` is returned for both unknown and foreign handles.
 - Login, logout and MFA audit records do not include passwords, tokens, hashes, TOTP secrets or codes.
 - MFA (US-17, US-18): TOTP secrets are stored protected with ASP.NET Core Data Protection; a step is accepted once (also under parallel requests); wrong codes are counted atomically and lock the second factor at the threshold; a locked second factor refuses even a correct code with the same `401 invalid_mfa`.
-- A `MfaPending` session gives no Access subject, so ACC-05 denies it everywhere except `POST /api/auth/mfa/verify` (and the public login/logout actions).
+- A `MfaPending` session gives no authenticated Access subject. ACC-05 allows only the intended MFA routes for it: verification and, when the role requires MFA and no authenticator is enrolled, required-role enrollment and confirmation. Other protected actions are denied.
+- CSRF (SEC-03): state-changing requests require a session-bound antiforgery token; see [`IDN-02_CSRF.md`](./IDN-02_CSRF.md).
 
 ### Not implemented or not enforced by this component yet
 
-- `SessionCheckMiddleware` validates the session but does not enforce authentication level itself; endpoint authorization is the central ACC-05 middleware (`RequireAccess`).
-- CSRF (SEC-03) is in US-15: every state-changing request needs a token bound to the session, see [`IDN-02_CSRF.md`](./IDN-02_CSRF.md).
+- `SessionCheckMiddleware` validates sessions but does not itself enforce the authentication level; that is intentionally delegated to the central ACC-05 endpoint policies (`RequireAccess`).
 - `ISessionManager.RevokeAllForUser` accepts `reason` but currently does not use or audit it.
 
 ## Test evidence and local verification
