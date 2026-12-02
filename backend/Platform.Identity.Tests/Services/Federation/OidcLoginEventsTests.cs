@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
 using Platform.Identity.Enums.Login;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Models.Login;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Audit.Contracts;

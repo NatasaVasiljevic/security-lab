@@ -4,10 +4,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Moq;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
+using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Persistence;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Persistence;
+using Platform.Identity.Services.Federation;
 
 namespace Platform.Identity.Tests;
 
@@ -47,6 +52,35 @@ public class IdentityModuleTests
     public void Module_ResolvesSessionStore()
     {
         Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionStore>(), Is.Not.Null);
+    }
+
+    [Test]
+    public void Module_ResolvesFederatedLoginService()
+    {
+        var service = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        Assert.That(service, Is.TypeOf<FederatedLoginService>());
+    }
+
+    [Test]
+    public void Module_FederatedLoginService_IsScoped()
+    {
+        var first = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        var second = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        using var anotherScope = _provider.CreateScope();
+
+        var third = anotherScope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        Assert.That(second, Is.SameAs(first));
+        Assert.That(third, Is.Not.SameAs(first));
+    }
+
+    [Test]
+    public void Module_ResolvesSessionManager_WithAuditDependencies()
+    {
+        Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionManager>(), Is.Not.Null);
     }
 
     [Test]
@@ -127,14 +161,27 @@ public class IdentityModuleTests
     private IEntityType AccountEntity() => _context.Model.FindEntityType(typeof(UserAccount))!;
 
     private static ServiceProvider BuildProvider(string? connectionString)
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [$"ConnectionStrings:{IdentityModule.ConnectionStringName}"] = connectionString
-            })
-            .Build();
+{
+    var configuration = new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"ConnectionStrings:{IdentityModule.ConnectionStringName}"] = connectionString
+        })
+        .Build();
 
-        return new ServiceCollection().AddIdentityModule(configuration).BuildServiceProvider();
-    }
+    return new ServiceCollection()
+        .AddLogging()
+        .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+        .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+        
+            .AddLogging()
+            .AddSingleton(Mock.Of<IHostEnvironment>(environment =>
+                environment.EnvironmentName == Environments.Development))
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
+            .AddIdentityModule(configuration)
+            
+        .BuildServiceProvider();
+}
 }

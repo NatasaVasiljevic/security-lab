@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Moq;
 using Platform.Api.Modules.Identity.Federation;
 
 namespace Platform.Identity.Tests.Options;
@@ -25,21 +25,17 @@ public sealed class OidcFederationRegistrationTests
         CookieSecurePolicy expectedSecurePolicy)
     {
         // Arrange
-        var builder = WebApplication.CreateBuilder(
-            new WebApplicationOptions
-            {
-                EnvironmentName = environment
-            });
-
         var configuration = CreateConfiguration();
+        var hostEnvironment = CreateEnvironment(environment);
+        var services = CreateServices(configuration, hostEnvironment);
 
         // Act
-        var enabled = builder.Services.AddOidcFederation(
+        var enabled = services.AddOidcFederation(
             configuration,
-            builder.Environment);
+            hostEnvironment);
 
         using var provider =
-            builder.Services.BuildServiceProvider();
+            services.BuildServiceProvider();
 
         var options = provider
             .GetRequiredService<
@@ -107,7 +103,7 @@ public sealed class OidcFederationRegistrationTests
                     new[] { "openid", "email" }));
 
             Assert.That(
-                builder.Services.Any(descriptor =>
+                services.Any(descriptor =>
                     descriptor.ServiceType ==
                         typeof(OidcLoginEvents) &&
                     descriptor.Lifetime ==
@@ -120,35 +116,34 @@ public sealed class OidcFederationRegistrationTests
     public void AddOidcFederation_InsecureProductionConfiguration_RejectsSettings()
     {
         // Arrange
-        var builder = WebApplication.CreateBuilder(
-            new WebApplicationOptions
-            {
-                EnvironmentName = Environments.Production
-            });
-
         var configuration = CreateConfiguration(
             requireHttps: false);
+        var hostEnvironment = CreateEnvironment(Environments.Production);
+        var services = CreateServices(configuration, hostEnvironment);
 
-        // Act & Assert
-        Assert.Throws<InvalidOperationException>(() =>
-            builder.Services.AddOidcFederation(
+        // Act
+        void Register() =>
+            services.AddOidcFederation(
                 configuration,
-                builder.Environment));
+                hostEnvironment);
+
+        // Assert
+        Assert.Throws<InvalidOperationException>(Register);
     }
 
     [Test]
     public void AddOidcFederation_DisabledConfiguration_DoesNotRegisterEvents()
     {
         // Arrange
-        var builder = WebApplication.CreateBuilder();
-
         var configuration = CreateConfiguration(
             enabled: false);
+        var hostEnvironment = CreateEnvironment(Environments.Production);
+        var services = CreateServices(configuration, hostEnvironment);
 
         // Act
-        var enabled = builder.Services.AddOidcFederation(
+        var enabled = services.AddOidcFederation(
             configuration,
-            builder.Environment);
+            hostEnvironment);
 
         // Assert
         Assert.Multiple(() =>
@@ -156,11 +151,36 @@ public sealed class OidcFederationRegistrationTests
             Assert.That(enabled, Is.False);
 
             Assert.That(
-                builder.Services.Any(descriptor =>
+                services.Any(descriptor =>
                     descriptor.ServiceType ==
                         typeof(OidcLoginEvents)),
                 Is.False);
         });
+    }
+
+    /// <summary>
+    /// The services the OIDC handler needs when its options are read: logging (Data Protection),
+    /// IConfiguration (the authentication configuration provider) and the host environment.
+    /// No web host is built.
+    /// </summary>
+    private static ServiceCollection CreateServices(
+        IConfiguration configuration,
+        IHostEnvironment hostEnvironment)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(configuration);
+        services.AddSingleton(hostEnvironment);
+        return services;
+    }
+
+    private static IHostEnvironment CreateEnvironment(string environmentName)
+    {
+        var environment = new Mock<IHostEnvironment>();
+        environment
+            .Setup(host => host.EnvironmentName)
+            .Returns(environmentName);
+        return environment.Object;
     }
 
     private static IConfiguration CreateConfiguration(

@@ -97,6 +97,14 @@ internal static class AuditDraftExamples
                     ("revokedHandle", "66666666-6666-6666-6666-666666666666"))),
             UserContext);
 
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthSessionRevoked,
+                AuditOutcome.Success,
+                Resource: TargetAccount,
+                Details: Details(("revocationCause", "mfa_policy"))),
+            ServiceContext);
+
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
