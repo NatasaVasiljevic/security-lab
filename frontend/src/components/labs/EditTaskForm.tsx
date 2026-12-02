@@ -53,10 +53,10 @@ function validateServerTask(taskId: string, data: unknown): TaskData {
   if (typeof raw.id !== 'string' || raw.id !== taskId) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-  if (typeof raw.title !== 'string' || raw.title.trim() === '') {
+  if (typeof raw.title !== 'string' || raw.title.trim() === '' || raw.title.length > 120 || Array.from(raw.title).some(char => /[\u0000-\u001F\u007F]/.test(char))) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-  if (typeof raw.goal !== 'string' || raw.goal.length > 2000) {
+  if (typeof raw.goal !== 'string' || raw.goal.length > 2000 || Array.from(raw.goal).some(char => /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(char))) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
   if (!isValidLabType(raw.type)) {

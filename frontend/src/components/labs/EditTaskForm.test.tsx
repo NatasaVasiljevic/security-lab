@@ -151,6 +151,29 @@ describe('AUT-01 EditTaskForm', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('prima prazan goal jer je backend draft-u dozvoljen nekompletan sadržaj', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      id: task.id, title: 'Valid title', goal: '', type: 'AccessControl', status: 'Draft', version: 1,
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<EditTaskForm taskId={task.id} />)
+    await screen.findByDisplayValue('Valid title')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    ['naslov duži od 120 znakova', { id: task.id, title: 'a'.repeat(121), goal: '', type: 'AccessControl', status: 'Draft', version: 1 }],
+    ['naslov sa kontrolnim znakom', { id: task.id, title: 'Neispravan\0naslov', goal: '', type: 'AccessControl', status: 'Draft', version: 1 }],
+    ['opis duži od 2000 znakova', { id: task.id, title: 'Valid title', goal: 'a'.repeat(2001), type: 'AccessControl', status: 'Draft', version: 1 }],
+  ])('odbija server odgovor sa %s', async (_caseName, payload) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<EditTaskForm taskId={task.id} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('odbija nepotpun odgovor ili pogrešnu verziju i ne šalje PUT', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
       id: task.id, title: 'Valid title', goal: '', type: 'AccessControl', status: 'Draft', version: 0,
