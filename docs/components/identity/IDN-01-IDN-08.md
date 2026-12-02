@@ -196,7 +196,7 @@ flowchart LR
 | Interfejs | Implementacija | Modul / vlasnik | Uloga |
 |---|---|---|---|
 | `IAccessDecision` | `DefaultDenyAccessDecision` + `CreateAccountPolicy`, `PublicAuthenticationPolicy` | Platform.Access (ACC-05) | Odluka pre svakog endpointa |
-| `IAccessSubjectProvider` | `ResolverAccessSubjectProvider` | Platform.Api | Pozivalac iz session kolačića, nikad iz zahteva |
+| `IAccessSubjectProvider` | `ResolverAccessSubjectProvider` | Platform.Identity (`Interfaces/Access`, `Services/Access`) | Pozivalac iz session kolačića, nikad iz zahteva |
 | `IAccountRegistration` | `AccountRegistrationService` | Platform.Identity (IDN-01) | Validacija, heširanje, koordinacija transakcije i audita |
 | `IAccountRegistrationStore` | `EfAccountRegistrationStore` | Platform.Identity | Provera emaila, upis i upravljanje transakcijom |
 | `ITransactionalAuditWriter` | Audit modul | AUD-01 | Upis `account.created` u prosleđenu transakciju |
