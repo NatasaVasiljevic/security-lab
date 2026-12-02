@@ -13,4 +13,10 @@ public static class RateLimitPolicies
 
     /// <summary>IDN-03 / SEC-04: <c>PUT /api/admin/accounts/{id}/status</c>.</summary>
     public const string AccountStatusChange = "identity-account-status-change";
+
+    /// <summary>
+    /// IDN-05 / SEC-04 (#270): routes that accept a TOTP code, <c>POST /api/auth/mfa/verify</c>,
+    /// <c>/mfa/enroll/confirm</c> and <c>/mfa/enroll/required/confirm</c>. One counter per client for all three.
+    /// </summary>
+    public const string MfaVerify = "identity-mfa-verify";
 }
