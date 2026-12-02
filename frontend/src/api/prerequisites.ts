@@ -81,3 +81,31 @@ export async function removePrerequisite(
     ),
   )
 }
+
+export type UnlockStatus = {
+  isUnlocked: boolean
+  missingPrerequisites: string[]
+}
+
+// Server kaže da li je laboratorija otključana i koji preduslovi nedostaju.
+export async function getUnlockStatus(
+  laboratoryId: string,
+): Promise<ApiResult<UnlockStatus>> {
+  return withMessage(
+    await apiRequest<UnlockStatus>(
+      'GET',
+      `${BASE}/${encodeURIComponent(laboratoryId)}/access`,
+    ),
+  )
+}
+
+// Naziv laboratorije iz kataloga; null ako nije dostupan studentu.
+export async function getLabTitle(
+  laboratoryId: string,
+): Promise<string | null> {
+  const result = await apiRequest<{ title?: string }>(
+    'GET',
+    `/api/catalog/${encodeURIComponent(laboratoryId)}`,
+  )
+  return result.ok && result.data.title ? result.data.title : null
+}
