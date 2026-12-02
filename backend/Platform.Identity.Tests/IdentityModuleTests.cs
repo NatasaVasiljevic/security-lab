@@ -4,6 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Moq;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
@@ -47,6 +50,12 @@ public class IdentityModuleTests
     public void Module_ResolvesSessionStore()
     {
         Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionStore>(), Is.Not.Null);
+    }
+
+    [Test]
+    public void Module_ResolvesSessionManager_WithAuditDependencies()
+    {
+        Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionManager>(), Is.Not.Null);
     }
 
     [Test]
@@ -135,6 +144,14 @@ public class IdentityModuleTests
             })
             .Build();
 
-        return new ServiceCollection().AddIdentityModule(configuration).BuildServiceProvider();
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Mock.Of<IHostEnvironment>(environment =>
+                environment.EnvironmentName == Environments.Development))
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
+            .AddIdentityModule(configuration)
+            .BuildServiceProvider();
     }
 }
