@@ -12,6 +12,8 @@ using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Policies;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Tests.Support;
+using Platform.Api.Modules.Access.Api;
+using Platform.Api.Modules.Access.Integration;
 
 namespace Platform.Access.Tests;
 
@@ -186,6 +188,62 @@ public sealed class DevelopmentSourcesRegistrationTests
         services.AddAccessControl();
         using var provider = services.BuildServiceProvider();
         Assert.That(provider.ValidateAccessConfiguration().Error, Is.EqualTo(error));
+    }
+
+    [Test]
+    public void ACC08_DevelopmentSeed_WithAcc04Resolver_RejectsStartupWithoutRegisteringSeed()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IResourceDescriptorResolver>(new EmptyResourceDescriptorResolver());
+        services.AddSingleton<AttemptResourceAttributeResolver>();
+        services.AddSingleton<IResourceAttributeResolver>(
+            provider => provider.GetRequiredService<AttemptResourceAttributeResolver>());
+        Assert.That(services.AddAttemptResourceResolution(), Is.True);
+
+        services.AddAccessDevelopmentSources(Env("Development"), Config("true"));
+        services.AddAccessControl();
+        using var provider = services.BuildServiceProvider();
+
+        var error = provider.ValidateAccessConfiguration().Error;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+            Assert.That(error?.Message, Does.Contain("Development resource sources cannot be combined"));
+            Assert.That(provider.GetRequiredService<IMembershipReader>(), Is.InstanceOf<EmptyMembershipReader>());
+            Assert.That(services.Any(descriptor =>
+                descriptor.ImplementationInstance is InMemoryMembershipReader or
+                    InMemoryResourceDescriptorResolver or InMemoryResourceAttributeResolver), Is.False);
+        });
+    }
+
+    [Test]
+    public void ACC08_RequiredResolverActivationFailure_ReturnsTypedDependencyFailure()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IResourceDescriptorResolver, ResolverWithUnavailableDependency>();
+        services.AddAccessControl();
+        using var provider = services.BuildServiceProvider();
+
+        var error = provider.ValidateAccessConfiguration().Error;
+
+        Assert.That(error?.Code, Is.EqualTo(AccessErrorCode.DependencyFailure));
+    }
+
+    private sealed class ResolverWithUnavailableDependency : IResourceDescriptorResolver
+    {
+        public ResolverWithUnavailableDependency(UnavailableResolverDependency dependency)
+        {
+        }
+
+        public ValueTask<Guid?> ResolveCourseIdAsync(
+            ResourceRef resource,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<Guid?>(null);
+    }
+
+    private sealed class UnavailableResolverDependency
+    {
     }
 
     [Test]

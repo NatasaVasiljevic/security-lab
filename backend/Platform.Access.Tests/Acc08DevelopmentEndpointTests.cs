@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -197,6 +198,37 @@ public sealed class Acc08DevelopmentEndpointTests
                     Has.Some.InstanceOf<LaboratoryResourceAccessResolver>());
             }
             Assert.That(demoRoutes.Length > 0, Is.EqualTo(enabled));
+        });
+    }
+
+    [Test]
+    public void ACC08_ProductionHostWithDemoFlag_DoesNotRegisterDemoSourcesOrRoutes()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, "true");
+            });
+
+        var services = factory.Services;
+        var demoRoutes = services
+            .GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<Acc08DevelopmentEndpointMetadata>() is not null)
+            .ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(services.GetRequiredService<IConfiguration>()[Acc08DevelopmentEndpoints.DevelopmentSourcesKey],
+                Is.EqualTo("true"));
+            Assert.That(services.GetRequiredService<IHostEnvironment>().IsProduction(), Is.True);
+            Assert.That(services.GetRequiredService<IMembershipReader>(), Is.Not.InstanceOf<InMemoryMembershipReader>());
+            Assert.That(services.GetRequiredService<IResourceDescriptorResolver>(),
+                Is.Not.InstanceOf<InMemoryResourceDescriptorResolver>());
+            Assert.That(services.GetServices<IResourceAttributeResolver>(),
+                Has.None.InstanceOf<InMemoryResourceAttributeResolver>());
+            Assert.That(demoRoutes, Is.Empty);
         });
     }
 
