@@ -1,5 +1,7 @@
 import { callJson, callNoContent } from './team21Http'
 import type { ErrorCatalog, Send, Team21ApiError, Team21ErrorKind, Team21Result } from './team21Http'
+import { arrayOf, isRecord, isString, oneOf } from './team21Validation'
+import type { Validator } from './team21Validation'
 
 /**
  * ACC-06 API client over the shared Team 21 transport (session cookie, CSRF, 401 sign-out). Every
@@ -31,6 +33,32 @@ export type Material = {
   materialId: string
 }
 
+// The DTOs as the server sends them: GroupDto, GroupMemberDto and MaterialResponse (camelCase; Guid
+// and DateTime as strings; a status is the enum name). A material type is the MaterialType name; any
+// string is accepted, so a type added on the server is not a broken answer here.
+export const isGroup: Validator<Group> = (value): value is Group =>
+  isRecord(value)
+  && isString(value.id)
+  && isString(value.courseId)
+  && isString(value.name)
+  && oneOf('Active', 'Archived')(value.status)
+
+export const isGroupMember: Validator<GroupMember> = (value): value is GroupMember =>
+  isRecord(value)
+  && isString(value.id)
+  && isString(value.groupId)
+  && isString(value.userId)
+  && isString(value.joinedAt)
+
+export const isMaterial: Validator<Material> = (value): value is Material =>
+  isRecord(value)
+  && isString(value.type)
+  && isString(value.materialId)
+
+const isGroupList = arrayOf(isGroup)
+const isMemberList = arrayOf(isGroupMember)
+const isMaterialList = arrayOf(isMaterial)
+
 // Reasons the UI reacts to, each only with the status the server sends it with
 const catalog: ErrorCatalog = {
   details: new Map([
@@ -46,6 +74,21 @@ const catalog: ErrorCatalog = {
     ['Invalid user ID.', { message: 'ID studenta nije ispravan.', status: 422 }],
     ['Student account is not active.', { message: 'Nalog studenta nije aktivan.', status: 422 }],
     ['User is not an active student in this course.', { message: 'Korisnik nije aktivan student ovog kursa.', status: 422 }],
+    // GroupService (BL-M2-01): a dependency is down, or a save got no answer and may have happened
+    ['Group management is temporarily unavailable.', {
+      message: 'Upravljanje grupama je privremeno nedostupno. Pokušaj ponovo kasnije.',
+      status: 503,
+    }],
+    ['The group change could not be confirmed.', {
+      message: 'Izmena grupe nije potvrđena. Osveži prikaz i proveri trenutno stanje pre nego što pokušaš ponovo.',
+      reason: 'unconfirmed',
+      status: 503,
+    }],
+    // MaterialVisibilityService answers a dependency failure with 500
+    ['Material visibility is temporarily unavailable.', {
+      message: 'Vidljivost materijala trenutno nije dostupna. Pokušaj ponovo kasnije.',
+      status: 500,
+    }],
   ]),
   fallback: { notFound: 'Kurs ili grupa nisu dostupni.' },
 }
@@ -56,31 +99,31 @@ const membersPath = (courseId: string, groupId: string) =>
   `${groupsPath(courseId)}/${encodeURIComponent(groupId)}/members`
 
 export function listGroups(send: Send, courseId: string, signal?: AbortSignal): Promise<Team21Result<Group[]>> {
-  return callJson<Group[]>(send, groupsPath(courseId), { signal }, catalog)
+  return callJson(send, groupsPath(courseId), { signal }, catalog, isGroupList)
 }
 
 export function createGroup(send: Send, courseId: string, name: string, signal?: AbortSignal): Promise<Team21Result<Group>> {
-  return callJson<Group>(send, groupsPath(courseId), {
+  return callJson(send, groupsPath(courseId), {
     method: 'POST',
     body: JSON.stringify({ name }),
     signal,
-  }, catalog)
+  }, catalog, isGroup)
 }
 
 export function listMembers(
   send: Send, courseId: string, groupId: string, signal?: AbortSignal,
 ): Promise<Team21Result<GroupMember[]>> {
-  return callJson<GroupMember[]>(send, membersPath(courseId, groupId), { signal }, catalog)
+  return callJson(send, membersPath(courseId, groupId), { signal }, catalog, isMemberList)
 }
 
 export function addMember(
   send: Send, courseId: string, groupId: string, studentId: string, signal?: AbortSignal,
 ): Promise<Team21Result<GroupMember>> {
-  return callJson<GroupMember>(send, membersPath(courseId, groupId), {
+  return callJson(send, membersPath(courseId, groupId), {
     method: 'POST',
     body: JSON.stringify({ userId: studentId }),
     signal,
-  }, catalog)
+  }, catalog, isGroupMember)
 }
 
 export function removeMember(
@@ -93,12 +136,12 @@ export function removeMember(
 }
 
 export function listVisibleMaterials(send: Send, courseId: string, signal?: AbortSignal): Promise<Team21Result<Material[]>> {
-  return callJson<Material[]>(send, `${coursePath(courseId)}/materials`, { signal }, catalog)
+  return callJson(send, `${coursePath(courseId)}/materials`, { signal }, catalog, isMaterialList)
 }
 
 export function readMaterial(send: Send, material: Material, signal?: AbortSignal): Promise<Team21Result<Material>> {
   const path = `/api/materials/${encodeURIComponent(material.type)}/${encodeURIComponent(material.materialId)}`
-  return callJson<Material>(send, path, { signal }, catalog)
+  return callJson(send, path, { signal }, catalog, isMaterial)
 }
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
