@@ -38,4 +38,3 @@ flowchart TD
     Materials -->|"GET zahtev za listu ili pojedinačni materijal"| Backend
     Backend -->|"Lista, materijal ili greška"| Materials
 ```
-

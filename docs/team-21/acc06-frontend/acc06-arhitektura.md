@@ -36,4 +36,3 @@ flowchart TD
 ```
 
 `Acc06.tsx` čuva izbor demo korisnika i kursa, a prikazuje se samo u razvojnom režimu. `acc06.ts` šalje zahteve sa zaglavljem `X-Test-User` i obrađuje API greške.
-

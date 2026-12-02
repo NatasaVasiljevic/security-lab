@@ -71,11 +71,16 @@ You need the .NET 10 SDK, Node 22.12+ and Docker.
    ```bash
    docker compose up -d db
    ```
-2. Put the connection string in user secrets, with the values from your `.env`:
+2. Create a dedicated local PostgreSQL database for Team 21, for example `team21_dev`. Put its connection string
+   in Team 21 user secrets for Development, using your local PostgreSQL settings:
    ```bash
-   dotnet user-secrets set "ConnectionStrings:Team21" "Host=localhost;Port=5432;Database=platform;Username=platform;Password=YOUR_PASSWORD" --project backend/Team21.Acc.Infrastructure
+   dotnet user-secrets set "ConnectionStrings:Team21" "Host=localhost;Port=5432;Database=team21_dev;Username=platform;Password=YOUR_PASSWORD" --project backend/Team21.Acc.Infrastructure
    ```
-   The api and `dotnet ef` both read it from there. The environment variable `ConnectionStrings__Team21` works as well.
+   For both the API and `dotnet ef`, `ConnectionStrings__Team21` takes precedence over Development user secrets.
+   Set it in the process environment for both commands whenever targeting a database outside Development or
+   overriding the local secret. Use the same environment and connection string for migrations and startup.
+   If the API is configured through appsettings alone, set `ConnectionStrings__Team21` to the same target
+   before running either migration command. Check the PostgreSQL host and database name before applying migrations.
 3. Install the EF tool:
    ```bash
    dotnet tool install --global dotnet-ef
@@ -97,6 +102,48 @@ You need the .NET 10 SDK, Node 22.12+ and Docker.
 
 Without the connection string the api still starts. Only our endpoints fail.
 
+
+## Isolated PostgreSQL tests
+
+Run from the repository root with the .NET 10 SDK and a local Docker engine for Linux containers. Use Windows PowerShell 5.1 on Windows 10 or newer with Docker Desktop. PowerShell 7.4+ on Windows still needs end-to-end verification. On Linux the runner requires PowerShell 7.4+, `/usr/bin/setsid`, `/bin/sh`, `/usr/bin/base64`, readable `/proc`, and the local Docker socket at `/var/run/docker.sock` or `/run/docker.sock`. Ubuntu Docker-host execution of the PostgreSQL profiles still needs end-to-end verification. Docker pulls the public `postgres:17-alpine` image if it is missing. The runner checks the effective endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
+
+```powershell
+./scripts/test-team21-postgres.ps1
+./scripts/test-team21-postgres.ps1 -Profile Course
+./scripts/test-team21-postgres.ps1 -Profile Identity
+./scripts/test-team21-postgres.ps1 -NoBuild
+$sdk = Join-Path $env:LOCALAPPDATA 'SecurityLab-tools/dotnet-10.0.404/dotnet.exe'
+./scripts/test-team21-postgres.ps1 -DotnetPath $sdk -NoBuild -TestTimeoutSeconds 180
+```
+
+The default builds the Team 21 test project in Release and runs both profiles. Use `-NoBuild` only after a successful Release build from the same checkout. Each profile has a 180-second test timeout by default, configurable from 1 to 1800 seconds. Docker calls, readiness, discovery and the optional build also have time limits. The runner expects the baseline's file-based host configuration. An `appsettings.json` or `appsettings.Testing.json` in a checked host startup directory requires an isolation review before the runner can proceed.
+
+| Profile | Test child process variable | Disposable database and role |
+|---|---|---|
+| Course | `TEAM21_ACC_TEST_POSTGRES` | `team21_course` and `team21_course_owner` |
+| Identity | `TEAM21_IDENTITY_TEST_POSTGRES` | `team21_identity` and `team21_identity_owner` |
+
+Each invocation creates one labelled container with tmpfs storage and a dynamically assigned IPv4 loopback port. The separate roles own their respective databases without `SUPERUSER`, `CREATEDB` or `CREATEROLE`. The bootstrap role provisions the container's databases. Each profile runs in a separate process in `Testing` with only its own generated test connection. The runner leaves the caller's environment intact and excludes inherited database settings and Development user secrets from test startup.
+
+A successful run requires a clean process exit and a fresh TRX with the expected fixture, distinct passing case names and no skips. Changes to the PostgreSQL discovery inventory require updating the runner expectations. Sanitized reports go to `TestResults/team21-postgres-<run-id>/`. A failure returns a nonzero exit code and reports the stage or validation failure. Raw test output and TRX can contain secrets. The runner discards process output and deletes the private scratch directory outside the checkout during cleanup.
+
+Windows starts each native child in a private Job Object and verifies cleanup through that job. Linux starts each workload after checking an isolated session and process group. A watchdog in the group handles cancellation and cleanup when the control pipe closes, and the launcher verifies that no live members of that group remain. This covers descendants that stay in the group, including those that outlive the direct child. A failed containment check or cleanup verification fails the runner. Processes that escape the group, machine failures and abrupt termination are outside this verification.
+
+The runner removes its container after checking the full ID and `org.securitylab.team21.pg-run` label. After a hard stop, use the same verified local Docker endpoint. Inspect the reported ID, or the reported unique name if creation was interrupted, using `docker inspect --type container --format '{{.Id}} {{json .Config.Labels}}' <id-or-name>`. Once both the full ID and ownership label match the run, use `docker rm --force --volumes <full-id>`. Remove any leftover private scratch directory for that exact run under `%LOCALAPPDATA%\Temp` on Windows or `/tmp` on Linux.
+
+The M2-02 Groups fixture is outside this baseline. It uses `TEAM21_ACC_TEST_POSTGRES` as a maintenance connection and needs a separate non-superuser `CREATEDB` role to create and drop its per-case databases. Enable it only after coordinated integration, with its own child-process profile and evidence gate. The Course and Identity runner is available locally. GitHub Actions integration is pending review.
+
+### Process lifecycle regression probes
+
+Run the platform-specific command from the repository root. The probes exercise the launchers directly and require no Docker or PostgreSQL access. The Windows probe uses Windows PowerShell 5.1 to compile its small console fixture. The Linux probe uses PowerShell 7.4+ and the Linux utilities listed above.
+
+```powershell
+powershell.exe -NoProfile -File scripts/tests/test-team21-processes-windows.ps1
+pwsh -NoProfile -File scripts/tests/test-team21-processes-linux.ps1
+```
+
+The probes check exit codes, argument and input handling, caller environment isolation, descendants retaining stdout or stderr, nested descendants, timeout, and cancellation. For the parent-exit cases, each probe checks the expected live process identities before releasing the parent. It observes survivors and an unrelated control process before teardown. The Linux probe also checks that the control pipe stays out of the workload and that a TCP Docker endpoint is rejected before invoking Docker or .NET.
+
 ## Calling our endpoints in Development
 
 Platform.Api now authenticates Team 21 requests through the existing IDN session cookie, `SecurityLab.Session`. The host replaces our temporary actor with `SessionCurrentActor`, which reads the validated `IIdentityContext`. `X-Test-User`, `X-Stub-User` and other identity headers do not sign a caller in or override the session user, including in Development.
@@ -109,12 +156,10 @@ curl --cookie cookies.txt "$API_BASE_URL/api/courses/21000000-0000-0000-0000-000
 
 The demo ids are in `Team21.Acc.Infrastructure/Groups/Fakes/DemoIds.cs`. They describe the ACC-06 authorization fixtures, not provisioned IDN login accounts or sessions. In Development the groups demo data is seeded at startup once the groups migration is applied. The two demo courses use the same ids as the ACC-01 sample courses. A real session still needs an account and course membership recognized by the current readers; their fake/deny-all implementations have not been integrated yet. A valid login alone therefore does not guarantee a 200 response for these demo ids.
 
-If your local database was seeded before the demo courses moved to the ACC-01 ids, reset it once and apply the migrations again:
-
-```bash
-docker compose down -v
-docker compose up -d db
-```
+If your local database was seeded before the demo courses moved to the ACC-01 ids, create a new dedicated
+Team 21 development database and point `ConnectionStrings__Team21` or your Development user secret at it.
+Apply both migrations to the new database and start the Development host to seed it. Keep the original
+database and the shared PostgreSQL volume so other modules' data and the old demo history remain available.
 
 | Id ends in | Who or what |
 |---|---|
@@ -186,9 +231,33 @@ Responses:
 At the course service boundary, both missing and forbidden courses return the same
 `Course not found.` message to avoid revealing resource existence.
 
-### Development course authorization
+### ACC-01 teacher demonstration (M1-07)
 
-The parent ACC-01 service authorization remains in place. After validated session identity and an Active account pass Access, Development permits viewing courses for a non-empty user ID and permits creating/archiving only for the configured demo manager ID `00000000-0000-0000-0000-000000000001`. This ID is not a login credential; sending it in a header does not authenticate a caller. Outside Development, course permissions retain the parent's deny-all fallback until real permission integration is approved.
+ACC-01 uses the same authorization rules in all environments. An active Identity administrator can create a course. An active course membership permits reading and listing, and only an active `Teacher` membership on that course permits archiving. `CreatedBy` records the creator for audit and grants no permission.
+
+Use a disposable local Development database. Point `ConnectionStrings__Team21`, `ConnectionStrings__Identity` and `ConnectionStrings__Membership` at the isolated database, set the local `Seed__DevelopmentPassword`, and apply the Courses and Groups migrations before starting the host. See [Development accounts](../DEVELOPMENT.md#development-accounts-us-09).
+
+1. Start the Development API with `Team21__SeedTeacherDemo=true` in the process environment. The flag is off by default. After the existing Development seeds run, it records one explicit Teacher membership for `teacher@example.com` (`44444444-4444-4444-4444-444444444444`) on active `OIB-2026` (`21000000-0000-0000-0000-000000000001`) through the ACC-02 store and its transactional audit. Existing membership records are preserved, including revoked or suspended memberships.
+2. Sign in with the real Development account. The teacher can get and list `OIB-2026` and archive it using the session's CSRF token. The same teacher receives `404` for a different course without membership. The seeded administrator can create a course but receives `404` when reading or archiving it until granted an appropriate membership.
+3. Archiving is a persisted change. Use a fresh disposable database for a fresh scenario.
+
+ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture data for this Development demonstration. Production assignment and changes to existing course roles still depend on ACC-03.
+
+## Enrollment and archival locking (M1-08)
+
+Deploy the Courses, Membership and Audit migrations to the same physical PostgreSQL database
+before enabling enrollment. The Courses migration creates `courses.lock_course_for_enrollment(uuid)`
+and revokes `PUBLIC EXECUTE` in the migration transaction. After migration, the database deployment
+administrator runs `scripts/team21/bootstrap-course-enrollment-lock.sql` with psql against that database.
+Set `TEAM21_COURSE_LOCK_OWNER` to a dedicated `NOLOGIN` role name and `MEMBERSHIP_RUNTIME_ROLE`
+to the existing Membership runtime role name. The script creates the owner if needed, transfers
+function ownership and grants the Membership runtime role schema `USAGE` and function `EXECUTE`.
+Only the function owner receives the column permission needed for `FOR SHARE`.
+
+The Membership runtime role also needs its existing membership table access, database `CONNECT`,
+`USAGE` on `audit` and `SELECT, INSERT` on `audit.audit_events`. Audit readers should use the same
+database. Local integration verification uses dedicated restricted roles. The shared environment's
+actual database and role names are configured by its owners.
 
 ## Adding a table
 

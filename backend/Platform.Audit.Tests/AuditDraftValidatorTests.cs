@@ -32,6 +32,96 @@ public sealed class AuditDraftValidatorTests
         Assert.That(_validator.Validate(draft, context), Is.EqualTo(AuditRejectionCode.None));
     }
 
+    private static IEnumerable<TestCaseData> Team21Changes() =>
+        Team21CourseChanges().Select(draft => new TestCaseData(draft).SetArgDisplayNames(draft.EventType));
+
+    [TestCaseSource(nameof(Team21Changes))]
+    public void Validate_Team21Change_RequiresKnownCourseAndTypedUuidResource(AuditEventDraft draft)
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_validator.Validate(draft with { CourseId = null }, UserContext),
+                Is.EqualTo(AuditRejectionCode.CourseRequired));
+            Assert.That(_validator.Validate(draft with { CourseId = Guid.Empty }, UserContext),
+                Is.EqualTo(AuditRejectionCode.CourseRequired));
+            Assert.That(_validator.Validate(draft with { Resource = null }, UserContext),
+                Is.EqualTo(AuditRejectionCode.InvalidResource));
+            Assert.That(_validator.Validate(draft with
+                { Resource = new AuditResourceRef(AuditResourceTypes.Revision, Course.Id) }, UserContext),
+                Is.EqualTo(AuditRejectionCode.InvalidResource));
+            Assert.That(_validator.Validate(draft with
+                { Resource = draft.Resource! with { Id = Guid.Empty.ToString("D") } }, UserContext),
+                Is.EqualTo(AuditRejectionCode.InvalidResource));
+            Assert.That(_validator.Validate(draft with
+                { Resource = draft.Resource! with { Id = "non_uuid" } }, UserContext),
+                Is.EqualTo(AuditRejectionCode.InvalidResource));
+        }
+    }
+
+    [TestCaseSource(nameof(Team21Changes))]
+    public void Validate_Team21Change_AppliesPrivilegedActorAndReasonRules(AuditEventDraft draft)
+    {
+        var details = draft.Details is null
+            ? Details(("reasonCode", "policy_denied"))
+            : Details(("groupId", Group.Id), ("reasonCode", "policy_denied"));
+        var denied = draft with { Outcome = AuditOutcome.Denied, Details = details };
+        var failed = draft with { Outcome = AuditOutcome.Failure, Details = details };
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_validator.Validate(draft, AnonymousContext), Is.EqualTo(AuditRejectionCode.InvalidContext));
+            Assert.That(_validator.Validate(denied, AnonymousContext), Is.EqualTo(AuditRejectionCode.None));
+            Assert.That(_validator.Validate(failed, UserContext), Is.EqualTo(AuditRejectionCode.None));
+            Assert.That(_validator.Validate(failed, AnonymousContext), Is.EqualTo(AuditRejectionCode.InvalidContext));
+            Assert.That(_validator.Validate(draft with { Details = details }, UserContext),
+                Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
+        }
+    }
+
+    [TestCase(AuditEventTypes.CourseCreated, AuditOutcome.Denied)]
+    [TestCase(AuditEventTypes.CourseCreated, AuditOutcome.Failure)]
+    [TestCase(AuditEventTypes.CourseGroupCreated, AuditOutcome.Denied)]
+    [TestCase(AuditEventTypes.CourseGroupCreated, AuditOutcome.Failure)]
+    public void Validate_Team21Creation_OnlyAllowsOmittedResourceWhenCourseIsKnown(
+        string eventType, AuditOutcome outcome)
+    {
+        var draft = new AuditEventDraft(eventType, outcome, CourseId);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.None));
+            Assert.That(_validator.Validate(draft with { CourseId = null }, UserContext),
+                Is.EqualTo(AuditRejectionCode.CourseRequired));
+        }
+    }
+
+    [TestCase(AuditEventTypes.CourseGroupMemberAdded)]
+    [TestCase(AuditEventTypes.CourseGroupMemberRemoved)]
+    public void Validate_Team21GroupMemberChange_RequiresGroupUuidAndRejectsNames(string eventType)
+    {
+        var draft = new AuditEventDraft(eventType, AuditOutcome.Success, CourseId, TargetAccount);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+            Assert.That(_validator.Validate(draft with { Details = Details(("groupId", "not_a_uuid")) }, UserContext),
+                Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+            Assert.That(_validator.Validate(draft with { Details = Details(("groupId", Guid.Empty.ToString("D"))) },
+                UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+            Assert.That(_validator.Validate(draft with
+                { Details = Details(("groupId", Group.Id), ("groupName", "example")) }, UserContext),
+                Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
+        }
+    }
+
+    [Test]
+    public void Validate_AccessDenied_DoesNotAcceptUnapprovedGroupResource()
+    {
+        var draft = new AuditEventDraft(AuditEventTypes.AccessDenied, AuditOutcome.Denied, CourseId, Group);
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
     [Test]
     public void Validate_WhenFailedLoginIsAnonymousWithReason_AcceptsIt()
     {

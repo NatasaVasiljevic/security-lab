@@ -19,6 +19,8 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
     /// <summary>Simulira da Audit nije mogao da sačuva zapis.</summary>
     public bool SimulateAuditFailure { get; set; }
 
+    public AddMemberResult? ForcedAddResult { get; init; }
+
     /// <summary>Simulira nedostupnu bazu: citanje baca izuzetak, kao EfMembershipStore kad baza ne radi.</summary>
     public bool SimulateUnavailable { get; set; }
 
@@ -58,6 +60,9 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
         AuditContext auditContext,
         CancellationToken cancellationToken = default)
     {
+        if (ForcedAddResult is { } result)
+            return ValueTask.FromResult(result);
+
         lock (gate)
         {
             if (SimulateConcurrentInsert)
