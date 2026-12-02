@@ -58,14 +58,26 @@ public sealed class MfaPolicyOptionsTests
     public void Validate_ProductionWithExplicitlyEmptyRoleList_Succeeds()
     {
         // Arrange
-        var validator = ValidatorWithExplicitEmptyRoleList("Production");
+        var values = new Dictionary<string, string?>
+        {
+            [$"{MfaPolicyOptions.Section}:RequiredForRoles"] = ""
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var hostEnvironment = new Mock<IHostEnvironment>();
+        hostEnvironment.SetupGet(value => value.EnvironmentName).Returns("Production");
         var options = new MfaPolicyOptions();
+        configuration.GetSection(MfaPolicyOptions.Section).Bind(options);
+        var validator = new MfaPolicyOptionsValidator(hostEnvironment.Object, configuration);
 
         // Act
         var result = validator.Validate(null, options);
 
         // Assert
-        Assert.That(result.Succeeded, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(options.RequiredForRoles, Is.Empty);
+            Assert.That(result.Succeeded, Is.True);
+        });
     }
 
     [Test]
@@ -108,18 +120,6 @@ public sealed class MfaPolicyOptionsTests
         for (var index = 0; index < roles.Length; index++)
             values[$"{MfaPolicyOptions.Section}:RequiredForRoles:{index}"] = roles[index];
 
-        var hostEnvironment = new Mock<IHostEnvironment>();
-        hostEnvironment.SetupGet(value => value.EnvironmentName).Returns(environment);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        return new MfaPolicyOptionsValidator(hostEnvironment.Object, configuration);
-    }
-
-    private static MfaPolicyOptionsValidator ValidatorWithExplicitEmptyRoleList(string environment)
-    {
-        var values = new Dictionary<string, string?>
-        {
-            [$"{MfaPolicyOptions.Section}:RequiredForRoles"] = ""
-        };
         var hostEnvironment = new Mock<IHostEnvironment>();
         hostEnvironment.SetupGet(value => value.EnvironmentName).Returns(environment);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();

@@ -18,8 +18,10 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
    Pogrešno napisan ključ se smatra nedostajućom konfiguracijom i van Development-a zaustavlja pokretanje.
    Lista se čita i proverava jednom, pri startu (`IOptions<MfaPolicyOptions>`), pa izmena traži restart API-ja.
 3. **Prazna ili nepostojeća lista.** Eksplicitno prazna vrednost znači da nijedna uloga ne mora MFA.
-   Van Development-a nedostajuća lista zaustavlja pokretanje API-ja; podesite ključ na praznu vrednost
-   ili koristite prazan JSON niz ako nijedna uloga ne zahteva MFA. Development i dalje dozvoljava da lista izostane.
+   Van Development-a nedostajuća lista zaustavlja pokretanje API-ja; podesite env promenljivu
+   `Identity__Mfa__RequiredForRoles=` (bez indeksiranih podključeva) ili koristite prazan JSON niz (`[]`)
+   ako nijedna uloga ne zahteva MFA.
+   Development i dalje dozvoljava da lista izostane.
 4. **Prijava.** Sesija je `MfaPending` ako korisnik ima uključen MFA ili ako njegova uloga traži MFA.
    Odgovor prijave dobija `mfaEnrollmentRequired = true` kada uloga traži MFA, a korisnik ga nema.
    Isto pravilo važi i za prijavu lozinkom (`LoginService`) i za OIDC prijavu (`FederatedLoginService`);

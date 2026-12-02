@@ -44,7 +44,7 @@ public sealed class MfaPolicyOptionsValidator : IValidateOptions<MfaPolicyOption
         {
             errors.Add(
                 $"{MfaPolicyOptions.Section}:RequiredForRoles mora biti podešen van Development okruženja. " +
-                "Postavite ga na praznu vrednost ako nijedna uloga ne zahteva MFA.");
+                "Postavite eksplicitnu listu uloga ili praznu vrednost ako nijedna uloga ne zahteva MFA.");
         }
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
