@@ -1,18 +1,21 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Interfaces.Access;
+using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Services.Access;
-using Platform.Identity.Persistence;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Persistence;
+using Platform.Identity.Services.Access;
+using Platform.Identity.Services.Federation;
 
 namespace Platform.Identity.Tests;
 
@@ -52,6 +55,29 @@ public class IdentityModuleTests
     public void Module_ResolvesSessionStore()
     {
         Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionStore>(), Is.Not.Null);
+    }
+
+    [Test]
+    public void Module_ResolvesFederatedLoginService()
+    {
+        var service = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        Assert.That(service, Is.TypeOf<FederatedLoginService>());
+    }
+
+    [Test]
+    public void Module_FederatedLoginService_IsScoped()
+    {
+        var first = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        var second = _scope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        using var anotherScope = _provider.CreateScope();
+
+        var third = anotherScope.ServiceProvider.GetRequiredService<IFederatedLoginService>();
+
+        Assert.That(second, Is.SameAs(first));
+        Assert.That(third, Is.Not.SameAs(first));
     }
 
     [Test]
@@ -184,7 +210,12 @@ public class IdentityModuleTests
             })
             .Build();
 
-        return new ServiceCollection().AddIdentityModule(configuration).BuildServiceProvider();
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddIdentityModule(configuration)
+            .BuildServiceProvider();
     }
 
     // The environment is added AFTER the module on purpose: AddMfaKeyRing reads IHostEnvironment only if it is already
@@ -199,6 +230,9 @@ public class IdentityModuleTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<ITrustedAuditWriter>());
+        services.AddSingleton(Mock.Of<ITransactionalAuditWriter>());
         services.AddSingleton<IConfiguration>(configuration);
         services.AddIdentityModule(configuration);
         services.AddSingleton(Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));

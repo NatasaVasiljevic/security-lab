@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using Platform.Identity.Models.Login;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Federation;
 
 /// <summary>
 /// IDN-08: login with an identity the OIDC handler has already validated (signature, issuer, audience,

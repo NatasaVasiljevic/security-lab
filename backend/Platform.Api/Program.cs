@@ -167,8 +167,7 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-08: login via an external OIDC identity
-builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
+// IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
