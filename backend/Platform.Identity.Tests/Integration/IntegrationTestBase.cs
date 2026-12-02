@@ -30,7 +30,7 @@ public abstract class IntegrationTestBase
     [OneTimeSetUp]
     public void BaseClassSetup()
     {
-        Factory = new CustomWebApplicationFactory<Program>();
+        Factory = CreateFactory();
         Client = Factory.CreateCsrfClient();
     }
 
@@ -65,6 +65,9 @@ public abstract class IntegrationTestBase
     }
 
     #region Helper methods
+    protected virtual CustomWebApplicationFactory<Program> CreateFactory() =>
+        new();
+
     // Insert u bazu
     protected static async Task InsertAsync<TEntity>(TEntity entity) where TEntity : class
     {

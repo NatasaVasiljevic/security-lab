@@ -2,15 +2,24 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Services.Sessions;
 
-public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<SessionOptions> sessionOptions, TimeProvider? timeProvider = null) : ISessionManager
+public sealed class SessionManager(
+    PlatformIdentityDbContext db,
+    IOptions<SessionOptions> sessionOptions,
+    IMfaPolicy mfaPolicy,
+    IdentityAuditProducer audit,
+    ICorrelationContext correlation,
+    TimeProvider? timeProvider = null) : ISessionManager
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly SessionOptions options = sessionOptions.Value;
@@ -93,11 +102,40 @@ public sealed class SessionManager(PlatformIdentityDbContext db, IOptions<Sessio
 
         // SEC-03 / IDN-03: a blocked or archived account is refused on its very next request, even if a session
         // was created after the revocation (a login that raced with the status change).
-        var status = await db.Accounts
+        var account = await db.Accounts
             .Where(account => account.Id == session.UserId)
-            .Select(account => (AccountStatus?)account.Status)
+            .Select(account => new
+            {
+                account.Status,
+                account.Role,
+                MfaEnabled = db.MfaCredentials.Any(credentials =>
+                    credentials.UserId == account.Id && credentials.MfaEnabled)
+            })
             .SingleOrDefaultAsync(ct);
-        if (status != AccountStatus.Active) return null;
+        if (account?.Status != AccountStatus.Active) return null;
+
+        if (session.AuthLevel == AuthLevel.Active &&
+            mfaPolicy.IsRequiredFor(account.Role) &&
+            !account.MfaEnabled)
+        {
+            session.Revoke(now);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                db.Entry(session).State = EntityState.Detached;
+                return null;
+            }
+
+            // Persist the security decision before auditing; audit unavailability must not preserve an MFA-invalid session.
+            await audit.SessionRevokedByMfaPolicyAsync(
+                session.UserId,
+                correlation.CorrelationId ?? Guid.NewGuid().ToString("N"),
+                CancellationToken.None);
+            return null;
+        }
 
         if (recordActivity)
         {
