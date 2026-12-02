@@ -18,6 +18,10 @@ using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Development;
 
+/// <summary>
+/// OPS-01: verifies the startup seeding entry point skips outside Development without connecting to an unreachable database,
+/// and logs an invalid-password warning instead of reporting success.
+/// </summary>
 [TestFixture]
 [Category("OPS-01")]
 public sealed class SeedDevelopmentAccountsTests
