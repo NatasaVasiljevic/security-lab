@@ -1,6 +1,6 @@
 //using Platform.Api.Security;
 using Platform.Access.Middleware;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Membership.Application;
 using Platform.Audit.Contracts;
 namespace Platform.Api.Modules.Membership;
