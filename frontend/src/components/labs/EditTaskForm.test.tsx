@@ -4,10 +4,15 @@ import { EditTaskForm } from './EditTaskForm'
 
 const task = {
   id: 'task-42',
+  labId: 'lab-42',
+  sourceTemplateId: null,
+  ownerId: '11111111-1111-1111-1111-111111111111',
+  status: 'Draft',
+  version: 3,
   title: 'Početni naslov',
-  description: 'Početni opis',
   goal: 'Početni opis',
   type: 'AccessControl',
+  correlationId: 'test-correlation',
 }
 
 afterEach(() => {
@@ -15,10 +20,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function prepareWrite(status = 204) {
+function prepareWrite(status = 200) {
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify(task), { status: 200 }))
-    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(new Response(status === 200 ? JSON.stringify({
+      ...task,
+      title: 'Novi naslov',
+      goal: 'Novi opis',
+      type: 'LogAnalysis',
+      version: 4,
+    }) : null, { status }))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -57,11 +68,11 @@ describe('AUT-01 EditTaskForm', () => {
     expect(options.method).toBe('PUT')
     expect(JSON.parse(options.body)).toEqual({
       title: 'Novi naslov',
-      description: 'Novi opis',
       goal: 'Novi opis',
       type: 'LogAnalysis',
+      expectedVersion: 3,
     })
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/authoring/tasks/task-42')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/authoring/drafts/task-42')
   })
 
   it('prikazuje formu i grešku kada zadatak ne može da se učita', async () => {
@@ -80,7 +91,7 @@ describe('AUT-01 EditTaskForm', () => {
     await screen.findByRole('alert')
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/authoring/tasks/task-42')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/authoring/drafts/task-42')
   })
 
   it('odbija odgovor bez obaveznih polja i ne dozvoljava čuvanje', async () => {
@@ -96,30 +107,23 @@ describe('AUT-01 EditTaskForm', () => {
 
   it('odbija odgovor sa pogrešnim ID-em zadatka', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      id: 'other-task',
-      title: 'Valid title',
-      description: 'Valid description',
-      type: 'AccessControl',
+      id: 'other-task', title: 'Valid title', goal: 'Valid description', type: 'AccessControl', status: 'Draft', version: 1,
     }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-
     render(<EditTaskForm taskId={task.id} />)
-
     expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it.each([
-    ['ID', { id: 42, title: 'Valid title', description: 'Valid description', type: 'AccessControl' }],
-    ['naslov', { id: task.id, title: 42, description: 'Valid description', type: 'AccessControl' }],
-    ['opis', { id: task.id, title: 'Valid title', description: 42, type: 'AccessControl' }],
+    ['ID', { id: 42, title: 'Valid title', goal: 'Valid description', type: 'AccessControl', status: 'Draft', version: 1 }],
+    ['naslov', { id: task.id, title: 42, goal: 'Valid description', type: 'AccessControl', status: 'Draft', version: 1 }],
+    ['opis', { id: task.id, title: 'Valid title', goal: 42, type: 'AccessControl', status: 'Draft', version: 1 }],
   ])('odbija odgovor kada polje %s ima pogrešan tip', async (_field, payload) => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-
     render(<EditTaskForm taskId={task.id} />)
-
     expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -127,32 +131,32 @@ describe('AUT-01 EditTaskForm', () => {
 
   it('odbija odgovor sa nedozvoljenim tipom zadatka', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      id: task.id,
-      title: 'Valid title',
-      description: 'Valid description',
-      type: 'UnknownType',
+      id: task.id, title: 'Valid title', goal: 'Valid description', type: 'UnknownType', status: 'Draft', version: 1,
     }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-
     render(<EditTaskForm taskId={task.id} />)
-
     expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('ne dozvoljava PUT ako server vrati nepotpun odgovor iako je GET uspeo', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        id: task.id,
-        title: 'Valid title',
-        description: '',
-        type: 'AccessControl',
-      }), { status: 200 }))
+  it('odbija draft koji nije u statusu Draft', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      id: task.id, title: 'Valid title', goal: 'Valid description', type: 'AccessControl', status: 'InReview', version: 1,
+    }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-
     render(<EditTaskForm taskId={task.id} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('ne može da se uređuje')
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
 
+  it('odbija nepotpun odgovor ili pogrešnu verziju i ne šalje PUT', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      id: task.id, title: 'Valid title', goal: '', type: 'AccessControl', status: 'Draft', version: 0,
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<EditTaskForm taskId={task.id} />)
     expect((await screen.findByRole('alert')).textContent).toContain('neispravne podatke')
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)

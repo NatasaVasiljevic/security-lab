@@ -1,12 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { csrfFetch } from '../../auth/csrf'
 
 interface TaskData {
   id: string
   title: string
-  description: string
-  goal?: string
-  type?: string
+  goal: string
+  type: string
+  version: number
+  status: string
 }
 
 const LAB_TYPES = [
@@ -26,9 +27,10 @@ function emptyTask(taskId: string): TaskData {
   return {
     id: taskId,
     title: '',
-    description: '',
     goal: '',
     type: DEFAULT_TYPE,
+    version: 0,
+    status: '',
   }
 }
 
@@ -46,38 +48,34 @@ function validateServerTask(taskId: string, data: unknown): TaskData {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
 
-  const raw = data as Partial<TaskData>
+  const raw = data as Record<string, unknown>
 
   if (typeof raw.id !== 'string' || raw.id !== taskId) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-
   if (typeof raw.title !== 'string' || raw.title.trim() === '') {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-
-  const description = typeof raw.description === 'string' ? raw.description : typeof raw.goal === 'string' ? raw.goal : ''
-  if (description.trim() === '') {
+  if (typeof raw.goal !== 'string' || raw.goal.length > 2000) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-
   if (!isValidLabType(raw.type)) {
     throw new Error('Server je vratio neispravne podatke o zadatku.')
   }
-
-  return normalizeTask(taskId, raw)
-}
-
-function normalizeTask(taskId: string, data: Partial<TaskData>): TaskData {
-  const description = typeof data.description === 'string' ? data.description : typeof data.goal === 'string' ? data.goal : ''
-  const type = isValidLabType(data.type) ? data.type : DEFAULT_TYPE
+  if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) {
+    throw new Error('Server je vratio neispravne podatke o zadatku.')
+  }
+  if (raw.status !== 'Draft') {
+    throw new Error('Zadatak nije u statusu nacrta i ne može da se uređuje.')
+  }
 
   return {
-    id: typeof data.id === 'string' ? data.id : taskId,
-    title: typeof data.title === 'string' ? data.title : '',
-    description,
-    goal: typeof data.goal === 'string' ? data.goal : description,
-    type,
+    id: raw.id,
+    title: raw.title,
+    goal: raw.goal,
+    type: raw.type,
+    version: raw.version,
+    status: raw.status,
   }
 }
 
@@ -103,7 +101,7 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
       return () => controller.abort()
     }
 
-    void fetch(`/api/authoring/tasks/${encodeURIComponent(taskId)}`, {
+    void fetch(`/api/authoring/drafts/${encodeURIComponent(taskId)}`, {
       signal: controller.signal,
       credentials: 'same-origin',
     }).then(async response => {
@@ -140,9 +138,17 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
     }
 
     const title = task.title.trim()
-    const goal = (task.goal ?? task.description ?? '').trim()
-    if (!title || !goal) {
-      setError('Naslov i opis zadatka su obavezni.')
+    const goal = task.goal.trim()
+    if (!title) {
+      setError('Naslov zadatka je obavezan.')
+      return
+    }
+    if (title.length > 120) {
+      setError('Naslov zadatka može imati najviše 120 znakova.')
+      return
+    }
+    if (goal.length > 2000) {
+      setError('Opis zadatka može imati najviše 2000 znakova.')
       return
     }
 
@@ -155,19 +161,35 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
     try {
       const body = {
         title,
-        description: goal,
         goal,
         type: task.type ?? DEFAULT_TYPE,
+        expectedVersion: task.version,
       }
 
-      const response = await csrfFetch(`/api/authoring/tasks/${encodeURIComponent(taskId)}`, {
+      const response = await csrfFetch(`/api/authoring/drafts/${encodeURIComponent(taskId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify(body),
       })
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 409) {
+          try {
+            const body = await response.json() as { error?: unknown }
+            if (body.error === 'draft_not_editable')
+              throw new Error('Nacrt više nije moguće uređivati.')
+            if (body.error === 'conflict')
+              throw new Error('Verzija nacrta je zastarela. Ponovo učitajte podatke pre čuvanja.')
+          } catch (cause) {
+            if (cause instanceof Error && (cause.message.includes('nije moguće uređivati') || cause.message.includes('zastarela'))) throw cause
+          }
+        }
         throw new Error(`Čuvanje nije uspelo (HTTP ${response.status}). Izmene nisu potvrđene.`)
+      }
+
+      const updated = validateServerTask(taskId, await response.json())
+      setTask(updated)
+      setLoaded(true)
       setSuccess('Izmene su uspešno sačuvane.')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Čuvanje nije uspelo. Izmene nisu potvrđene.')
@@ -193,7 +215,7 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
             value={task.title}
             onChange={event => setTask({ ...task, title: event.target.value })}
             required
-            maxLength={200}
+            maxLength={120}
           />
         </div>
 
@@ -201,13 +223,10 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
           <label htmlFor="edit-task-goal">Opis zadatka</label>
           <textarea
             id="edit-task-goal"
-            value={task.goal ?? task.description}
-            onChange={event => {
-              const nextValue = event.target.value
-              setTask(current => current ? { ...current, goal: nextValue, description: nextValue } : current)
-            }}
-            required
+            value={task.goal}
+            onChange={event => setTask(current => current ? { ...current, goal: event.target.value } : current)}
             rows={5}
+            maxLength={2000}
           />
         </div>
 
