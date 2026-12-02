@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -23,46 +24,14 @@ namespace Platform.Access.Tests.AspNet;
 [Property("RequirementId", "ACC-08")]
 public sealed class AccessCompositionMiddlewareTests
 {
+    private const string CorrelationHeader = "X-Test-Correlation-Id";
     private static readonly Guid AccountId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid CourseId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid OtherOwnerId = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid OwnerAttemptId = Guid.Parse("44444444-4444-4444-4444-444444444444");
     private static readonly Guid ForeignAttemptId = Guid.Parse("55555555-5555-5555-5555-555555555555");
-    private static readonly Guid G7AttemptId = Guid.Parse("66666666-6666-6666-6666-666666666666");
     private static readonly Guid AssignmentId = Guid.Parse("77777777-7777-7777-7777-777777777777");
     private static readonly DateTimeOffset Now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
-
-    private sealed class TestMembershipReader : IMembershipReader
-    {
-        private int callCount;
-
-        public ValueTask<CourseMembership?> GetAsync(
-            Guid accountId,
-            Guid courseId,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var call = Interlocked.Increment(ref callCount);
-            var membership = call switch
-            {
-                1 => Member(CourseRole.Assistant, MembershipStatus.Active, AccessActions.AttemptReview.Id),
-                2 => Member(CourseRole.Assistant, MembershipStatus.Suspended, AccessActions.AttemptReview.Id),
-                _ => Member(CourseRole.Student, MembershipStatus.Active)
-            };
-            return ValueTask.FromResult<CourseMembership?>(membership);
-        }
-
-        private static CourseMembership Member(
-            CourseRole role,
-            MembershipStatus status,
-            params string[] delegated) =>
-            new(
-                AccountId,
-                CourseId,
-                role,
-                status,
-                delegated.ToHashSet(StringComparer.Ordinal));
-    }
 
     private sealed class FixedSubjectProvider : IAccessSubjectProvider
     {
@@ -103,9 +72,8 @@ public sealed class AccessCompositionMiddlewareTests
         var resources = new InMemoryResourceDescriptorResolver();
         var attributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
         var assignmentAttributes = InMemoryResourceAttributeResolver.Create("assignment").RequireValue();
-        AddAttempt(OwnerAttemptId, AccountId, "InProgress");
-        AddAttempt(ForeignAttemptId, OtherOwnerId, "InProgress");
-        AddAttempt(G7AttemptId, AccountId, "AwaitingManualReview");
+        AddAttempt(resources, attributes, OwnerAttemptId, AccountId);
+        AddAttempt(resources, attributes, ForeignAttemptId, OtherOwnerId);
         var assignment = new ResourceRef("assignment", AssignmentId.ToString("D"));
         resources.SetCourse(assignment, CourseId);
         Assert.That(assignmentAttributes.Set(new ResourceDescriptor(
@@ -125,37 +93,13 @@ public sealed class AccessCompositionMiddlewareTests
                 [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(3)
             })).Error, Is.Null);
         var audit = new RecordingAuditWriter();
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
-        {
-            EnvironmentName = Environments.Production
-        });
-        builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<IMembershipReader, TestMembershipReader>();
-        builder.Services.AddSingleton<IResourceDescriptorResolver>(resources);
-        builder.Services.AddSingleton<IResourceOwnershipResolver>(resources);
-        builder.Services.AddSingleton<IResourceAttributeResolver>(attributes);
-        builder.Services.AddSingleton<IResourceAttributeResolver>(assignmentAttributes);
-        builder.Services.AddSingleton<TimeProvider>(new ManualTimeProvider(Now));
-        builder.Services.AddSingleton<IAccessSubjectProvider, FixedSubjectProvider>();
-        builder.Services.AddSingleton<IAccessAuditWriter>(audit);
-        builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
-        builder.Services.AddDefaultContextualRules();
-        builder.Services.AddAccessControl();
-
-        var app = builder.Build();
+        await using var app = CreateHost(StudentMembership(), resources, audit, attributes, assignmentAttributes);
         var handlerCalls = 0;
-        app.UseRouting();
-        app.UseAccessControl();
         app.MapPost("/attempts/{id}", () =>
         {
             handlerCalls++;
             return Results.Ok("handled");
         }).RequireAccess(AccessActions.AttemptSubmit.Id, "attempt", "id");
-        app.MapGet("/attempt-reviews/{id}", () =>
-        {
-            handlerCalls++;
-            return Results.Ok("handled");
-        }).RequireAccess(AccessActions.AttemptReview.Id, "attempt", "id");
         app.MapPost("/assignments/{id}", () =>
         {
             handlerCalls++;
@@ -184,85 +128,273 @@ public sealed class AccessCompositionMiddlewareTests
 
         await app.StartAsync();
         using var client = app.GetTestClient();
-        try
+        using var ownerRequest = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/attempts/{OwnerAttemptId:D}?userId=attacker&role=administrator&correlationId=client" +
+            $"&courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}&status=Submitted" +
+            "&dueAtUtc=2000-01-01T00:00:00Z&now=2099-01-01T00:00:00Z");
+        ownerRequest.Headers.Add("X-Role", "Administrator");
+        ownerRequest.Headers.Add("X-User-Id", "attacker");
+        using var ownerAllowed = await client.SendAsync(ownerRequest);
+        using var foreignDenied = await client.PostAsync($"/attempts/{ForeignAttemptId:D}", null);
+        using var missingDenied = await client.PostAsync($"/attempts/{Guid.NewGuid():D}", null);
+        using var legacyPublicDenied = await client.PostAsync(
+            $"/legacy-public/{OwnerAttemptId:D}?userId=attacker&role=administrator",
+            null);
+        using var legacyDelegatedDenied = await client.PostAsync(
+            $"/legacy-delegated/{OwnerAttemptId:D}?userId=attacker&role=administrator",
+            null);
+        using var legacyPublicMetadataDenied = await client.GetAsync(
+            $"/legacy-public-metadata/{OwnerAttemptId:D}?userId=attacker&role=administrator");
+        using var assignmentWithConflictingInputs = await client.PostAsync(
+            $"/assignments/{AssignmentId:D}?courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}" +
+            "&status=Archived&availability=Expired&dueAtUtc=2000-01-01T00:00:00Z" +
+            "&now=2099-01-01T00:00:00Z&attemptsUsed=3&maxAttempts=3",
+            null);
+
+        var foreignBody = await NormalizeCorrelationAsync(foreignDenied);
+        var missingBody = await NormalizeCorrelationAsync(missingDenied);
+        var ownerAudit = AuditFor(audit, ownerAllowed);
+        var assignmentAudit = AuditFor(audit, assignmentWithConflictingInputs);
+
+        Assert.Multiple(() =>
         {
-            var g7Denied = await client.GetAsync($"/attempt-reviews/{G7AttemptId:D}");
-            var ownerRequest = new HttpRequestMessage(
-                HttpMethod.Post,
-                $"/attempts/{OwnerAttemptId:D}?userId=attacker&role=administrator&correlationId=client" +
-                $"&courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}&status=Submitted" +
-                "&dueAtUtc=2000-01-01T00:00:00Z&now=2099-01-01T00:00:00Z");
-            ownerRequest.Headers.Add("X-Role", "Administrator");
-            ownerRequest.Headers.Add("X-User-Id", "attacker");
-            var ownerAllowed = await client.SendAsync(ownerRequest);
-            var foreignDenied = await client.PostAsync($"/attempts/{ForeignAttemptId:D}", null);
-            var missingDenied = await client.PostAsync($"/attempts/{Guid.NewGuid():D}", null);
-            var legacyPublicDenied = await client.PostAsync(
-                $"/legacy-public/{OwnerAttemptId:D}?userId=attacker&role=administrator",
-                null);
-            var legacyDelegatedDenied = await client.PostAsync(
-                $"/legacy-delegated/{OwnerAttemptId:D}?userId=attacker&role=administrator",
-                null);
-            var legacyPublicMetadataDenied = await client.GetAsync(
-                $"/legacy-public-metadata/{OwnerAttemptId:D}?userId=attacker&role=administrator");
-            var assignmentWithConflictingInputs = await client.PostAsync(
-                $"/assignments/{AssignmentId:D}?courseId={OtherOwnerId:D}&ownerId={OtherOwnerId:D}" +
-                "&status=Archived&availability=Expired&dueAtUtc=2000-01-01T00:00:00Z" +
-                "&now=2099-01-01T00:00:00Z&attemptsUsed=3&maxAttempts=3",
-                null);
+            Assert.That(ownerAllowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(foreignDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(missingDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(foreignBody, Is.EqualTo(missingBody));
+            Assert.That(foreignDenied.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
+            Assert.That(missingDenied.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
+            Assert.That(foreignDenied.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(missingDenied.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(legacyPublicDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(legacyDelegatedDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(legacyPublicMetadataDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(assignmentWithConflictingInputs.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(handlerCalls, Is.EqualTo(2));
+            Assert.That(audit.Writes, Has.Count.EqualTo(7));
+            Assert.That(ownerAudit.Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(AuditFor(audit, foreignDenied).Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(AuditFor(audit, missingDenied).Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(AuditFor(audit, legacyPublicDenied).Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+            Assert.That(AuditFor(audit, legacyDelegatedDenied).Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+            Assert.That(AuditFor(audit, legacyPublicMetadataDenied).Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+            Assert.That(ownerAudit.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
+            Assert.That(ownerAudit.Request.CorrelationId, Does.Not.Contain("client"));
+            Assert.That(assignmentAudit.Request.Action, Is.EqualTo(AccessActions.AttemptCreate.Id));
+            Assert.That(assignmentAudit.Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        });
+    }
 
-            var foreignBody = await NormalizeCorrelationAsync(foreignDenied);
-            var missingBody = await NormalizeCorrelationAsync(missingDenied);
-            var requestAudits = audit.Writes.ToArray();
+    [Test]
+    public async Task ReviewFailsWhenMembershipIsSuspendedBetweenRoleAndSnapshotChecks()
+    {
+        var memberships = new InMemoryMembershipReader();
+        var assistant = new CourseMembership(
+            AccountId, CourseId, CourseRole.Assistant, MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReview.Id });
+        Assert.That(memberships.Set(assistant).Error, Is.Null);
+        var resources = new InMemoryResourceDescriptorResolver();
+        var attempt = new ResourceRef("attempt", OwnerAttemptId.ToString("D"));
+        resources.SetCourse(attempt, CourseId);
+        resources.SetOwner(attempt, AccountId);
+        var attributes = new FakeResourceResolver("attempt", (resource, _) =>
+        {
+            memberships.Set(assistant with { Status = MembershipStatus.Suspended });
+            return ValueTask.FromResult<ResourceDescriptor?>(DescribeAttempt(resource, AccountId, "AwaitingManualReview"));
+        });
+        var audit = new RecordingAuditWriter();
+        await using var app = CreateHost(memberships, resources, audit, attributes);
+        var handlerCalls = 0;
+        app.MapGet("/attempt-reviews/{id}", () =>
+        {
+            handlerCalls++;
+            return Results.Ok("handled");
+        }).RequireAccess(AccessActions.AttemptReview.Id, "attempt", "id");
 
-            Assert.Multiple(() =>
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync($"/attempt-reviews/{OwnerAttemptId:D}");
+        var entry = AuditFor(audit, response);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(attributes.Calls, Is.EqualTo(1));
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(handlerCalls, Is.Zero);
+            Assert.That(audit.Writes, Has.Count.EqualTo(1));
+            Assert.That(entry.Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
+        });
+    }
+
+    [Test]
+    public async Task AttributeSourceFailureReturnsGenericDenialAndAuditsSameRequest()
+    {
+        var resources = new InMemoryResourceDescriptorResolver();
+        var availableAttributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        AddAttempt(resources, availableAttributes, OwnerAttemptId, AccountId);
+        AddAttempt(resources, availableAttributes, ForeignAttemptId, AccountId);
+        const string failureMessage = "Resource source unavailable.";
+        var attributes = new FakeResourceResolver("attempt", (resource, cancellationToken) =>
+            resource.Id == ForeignAttemptId.ToString("D")
+                ? ValueTask.FromException<ResourceDescriptor?>(new IOException(failureMessage))
+                : availableAttributes.ResolveAsync(resource, cancellationToken));
+        var audit = new RecordingAuditWriter();
+        await using var app = CreateHost(StudentMembership(), resources, audit, attributes);
+        var handlerCalls = 0;
+        app.MapPost("/attempts/{id}", () =>
+        {
+            handlerCalls++;
+            return Results.Ok("handled");
+        }).RequireAccess(AccessActions.AttemptSubmit.Id, "attempt", "id");
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var denied = await client.PostAsync($"/attempts/{ForeignAttemptId:D}", null);
+        using var problem = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+        var entry = AuditFor(audit, denied);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(attributes.Calls, Is.EqualTo(1));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(denied.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
+            Assert.That(denied.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(problem.RootElement.GetProperty("title").GetString(), Is.EqualTo("Forbidden"));
+            Assert.That(problem.RootElement.TryGetProperty("detail", out _), Is.False);
+            Assert.That(problem.RootElement.GetRawText(), Does.Not.Contain(failureMessage));
+            Assert.That(problem.RootElement.GetProperty("correlationId").GetString(), Is.EqualTo(entry.Request.CorrelationId));
+            Assert.That(handlerCalls, Is.Zero);
+            Assert.That(audit.Writes, Has.Count.EqualTo(1));
+            Assert.That(entry.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(entry.Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+        });
+
+        using var allowed = await client.PostAsync($"/attempts/{OwnerAttemptId:D}", null);
+        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(handlerCalls, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task AuthorizationIgnoresConflictingContextInJsonBody()
+    {
+        var resources = new InMemoryResourceDescriptorResolver();
+        var attributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
+        AddAttempt(resources, attributes, OwnerAttemptId, AccountId);
+        AddAttempt(resources, attributes, ForeignAttemptId, OtherOwnerId);
+        var audit = new RecordingAuditWriter();
+        await using var app = CreateHost(StudentMembership(), resources, audit, attributes);
+        var handlerCalls = 0;
+        app.MapPost("/attempts/{id}", (JsonElement body) =>
+        {
+            handlerCalls++;
+            return Results.Ok(body.GetProperty("status").GetString());
+        }).RequireAccess(AccessActions.AttemptSubmit.Id, "attempt", "id");
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var body = new
+        {
+            userId = OtherOwnerId,
+            ownerId = AccountId,
+            courseId = CourseId,
+            role = "Administrator",
+            status = "InProgress"
+        };
+
+        using var denied = await client.PostAsJsonAsync($"/attempts/{ForeignAttemptId:D}", body);
+        using var problem = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+        var entry = AuditFor(audit, denied);
+        Assert.Multiple(() =>
+        {
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(denied.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(problem.RootElement.GetProperty("title").GetString(), Is.EqualTo("Forbidden"));
+            Assert.That(handlerCalls, Is.Zero);
+            Assert.That(entry.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
+            Assert.That(entry.Request.Resource?.Id, Is.EqualTo(ForeignAttemptId.ToString("D")));
+            Assert.That(entry.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        });
+
+        using var allowed = await client.PostAsJsonAsync($"/attempts/{OwnerAttemptId:D}", body);
+        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await allowed.Content.ReadFromJsonAsync<string>(), Is.EqualTo(body.status));
+        Assert.That(handlerCalls, Is.EqualTo(1));
+    }
+
+    private static WebApplication CreateHost(
+        IMembershipReader memberships,
+        InMemoryResourceDescriptorResolver resources,
+        RecordingAuditWriter audit,
+        params IResourceAttributeResolver[] attributes)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Production
+        });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(memberships);
+        builder.Services.AddSingleton<IResourceDescriptorResolver>(resources);
+        builder.Services.AddSingleton<IResourceOwnershipResolver>(resources);
+        foreach (var resolver in attributes)
+        {
+            builder.Services.AddSingleton(resolver);
+        }
+
+        builder.Services.AddSingleton<TimeProvider>(new ManualTimeProvider(Now));
+        builder.Services.AddSingleton<IAccessSubjectProvider, FixedSubjectProvider>();
+        builder.Services.AddSingleton<IAccessAuditWriter>(audit);
+        builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
+        builder.Services.AddDefaultContextualRules();
+        builder.Services.AddAccessControl();
+
+        var app = builder.Build();
+        app.UseRouting();
+        app.Use(async (context, next) =>
+        {
+            context.Response.OnStarting(() =>
             {
-                Assert.That(g7Denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(ownerAllowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                Assert.That(foreignDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(missingDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(foreignBody, Is.EqualTo(missingBody));
-                Assert.That(foreignDenied.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
-                Assert.That(missingDenied.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
-                Assert.That(foreignDenied.Headers.CacheControl?.NoStore, Is.True);
-                Assert.That(missingDenied.Headers.CacheControl?.NoStore, Is.True);
-                Assert.That(legacyPublicDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(legacyDelegatedDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(legacyPublicMetadataDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-                Assert.That(assignmentWithConflictingInputs.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                Assert.That(handlerCalls, Is.EqualTo(2));
-                Assert.That(requestAudits, Has.Length.EqualTo(8));
-                Assert.That(requestAudits[0].Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
-                Assert.That(requestAudits[1].Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
-                Assert.That(requestAudits[2].Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-                Assert.That(requestAudits[3].Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-                Assert.That(requestAudits[4].Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
-                Assert.That(requestAudits[5].Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
-                Assert.That(requestAudits[6].Decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
-                Assert.That(requestAudits[1].Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
-                Assert.That(requestAudits[1].Request.CorrelationId, Does.Not.Contain("client"));
-                Assert.That(requestAudits[7].Request.Action, Is.EqualTo(AccessActions.AttemptCreate.Id));
-                Assert.That(requestAudits[7].Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+                context.Response.Headers[CorrelationHeader] = context.TraceIdentifier;
+                return Task.CompletedTask;
             });
-        }
-        finally
-        {
-            await app.DisposeAsync();
-        }
+            await next(context);
+        });
+        app.UseAccessControl();
+        return app;
+    }
 
-        void AddAttempt(Guid id, Guid ownerId, string status)
-        {
-            var resource = new ResourceRef("attempt", id.ToString("D"));
-            resources.SetCourse(resource, CourseId);
-            resources.SetOwner(resource, ownerId);
-            Assert.That(attributes.Set(new ResourceDescriptor(
-                resource.Type,
-                resource.Id,
-                CourseId,
-                ownerId,
-                status,
-                new Dictionary<string, AttributeValue>(StringComparer.Ordinal))).Error, Is.Null);
-        }
+    private static InMemoryMembershipReader StudentMembership()
+    {
+        var memberships = new InMemoryMembershipReader();
+        memberships.Set(new CourseMembership(
+            AccountId, CourseId, CourseRole.Student, MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal)));
+        return memberships;
+    }
+
+    private static void AddAttempt(
+        InMemoryResourceDescriptorResolver resources,
+        InMemoryResourceAttributeResolver attributes,
+        Guid id,
+        Guid ownerId)
+    {
+        var resource = new ResourceRef("attempt", id.ToString("D"));
+        resources.SetCourse(resource, CourseId);
+        resources.SetOwner(resource, ownerId);
+        Assert.That(attributes.Set(DescribeAttempt(resource, ownerId, "InProgress")).Error, Is.Null);
+    }
+
+    private static ResourceDescriptor DescribeAttempt(ResourceRef resource, Guid ownerId, string status) =>
+        new(resource.Type, resource.Id, CourseId, ownerId, status,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal));
+
+    private static (AccessRequest Request, AccessDecision Decision) AuditFor(
+        RecordingAuditWriter audit, HttpResponseMessage response)
+    {
+        var correlationId = response.Headers.GetValues(CorrelationHeader).Single();
+        var entry = audit.Writes.Single(write => write.Request.CorrelationId == correlationId);
+        Assert.That(entry.Decision.CorrelationId, Is.EqualTo(correlationId));
+        return entry;
     }
 
     private static async Task<string> NormalizeCorrelationAsync(HttpResponseMessage response)
