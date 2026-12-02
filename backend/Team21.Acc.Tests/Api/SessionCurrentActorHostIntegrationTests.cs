@@ -511,15 +511,11 @@ public class SessionCurrentActorHostIntegrationTests
             Assert.That(body, Does.Not.Contain(value));
     }
 
-    [TestCase("/api/courses/{course}/groups/", null, HttpStatusCode.Unauthorized)]
-    [TestCase("/api/materials/assignment/{material}", null, HttpStatusCode.Unauthorized)]
-    public async Task DevelopmentBypassWithoutSessionLeavesActorAnonymous(
-        string route, string? token, HttpStatusCode expected)
+    [TestCase("/api/courses/{course}/groups/")]
+    [TestCase("/api/materials/assignment/{material}")]
+    public async Task DevelopmentTeam21RoutesRejectMissingSessionBeforeEndpointExecution(string route)
     {
-        // main's SessionCheckMiddleware lets cookieless /api/courses and /api/materials requests through in
-        // Development (ACC-02 relies on it). The actor must still be anonymous, even with a spoofed header,
-        // so ACC-05 refuses the request. A small Development pipeline checks that.
-        // It does not execute Program.cs, its startup migrations or hosted seeders.
+        // Exercise the Development session gate in isolation from host migrations and seeders.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             EnvironmentName = "Development",
@@ -534,26 +530,42 @@ public class SessionCurrentActorHostIntegrationTests
         builder.Services.AddScoped<ISessionManager, SessionManager>();
         await using var app = builder.Build();
         app.UseRouting();
+        (bool IsAuthenticated, Guid? UserId)? observedActor = null;
+        app.Use(async (context, next) =>
+        {
+            await next(context);
+            var actor = context.RequestServices.GetRequiredService<ICurrentActor>();
+            observedActor = (actor.IsAuthenticated, actor.UserId);
+        });
         app.UseMiddleware<SessionCheckMiddleware>();
         var endpointExecuted = false;
-        app.MapGet(route, (ICurrentActor actor) =>
+        app.MapGet(route, () =>
         {
             endpointExecuted = true;
-            return actor.IsAuthenticated ? Results.Ok(actor.UserId) : Results.Unauthorized();
+            return Results.NoContent();
         });
         await app.StartAsync();
         using var client = app.GetTestClient();
         var path = route.Replace("{course}", _world.CourseId.ToString())
             .Replace("{material}", _world.MaterialId.ToString());
-        using var request = Request(HttpMethod.Get, path, token);
+        using var request = Request(HttpMethod.Get, path);
         request.Headers.Add("X-Test-User", _world.OtherTeacher.ToString());
 
         using var response = await client.SendAsync(request);
 
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        Assert.That(endpointExecuted, Is.True);
-        if (expected == HttpStatusCode.OK)
-            Assert.That(await response.Content.ReadFromJsonAsync<Guid>(), Is.EqualTo(_world.Teacher));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        var body = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+        Assert.That(body?.GetValueOrDefault("code"), Is.EqualTo(SessionCheckMiddleware.InvalidSessionCode));
+        Assert.That(endpointExecuted, Is.False);
+        Assert.That(observedActor, Is.EqualTo((false, (Guid?)null)));
+
+        await using var db = new GroupsDbContext(_world.GroupOptions);
+        Assert.That(await db.Groups.CountAsync(), Is.EqualTo(2));
+        Assert.That(await db.GroupMembers.CountAsync(), Is.EqualTo(1));
+        Assert.That(await db.GroupMembers.AnyAsync(member =>
+            member.GroupId == _world.GroupId && member.UserId == _world.StudentA && !member.IsDeleted), Is.True);
+        Assert.That(await db.MaterialAudiences.CountAsync(), Is.EqualTo(1));
+        Assert.That(await db.GroupMaterialAccesses.CountAsync(), Is.EqualTo(1));
     }
 
     private string GroupsPath => $"/api/courses/{_world.CourseId}/groups/";
