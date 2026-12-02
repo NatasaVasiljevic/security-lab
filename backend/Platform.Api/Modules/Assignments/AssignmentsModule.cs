@@ -48,7 +48,13 @@ public static class AssignmentsModule
 
         services.AddScoped<VisibleAssignmentsService>();
         services.AddScoped<ICourseEnrollmentCheck, CourseMembershipEnrollmentCheck>();
-        services.TryAddSingleton<IAssignmentVisibilityLog, LoggingAssignmentVisibilityLog>();
+        services.TryAddSingleton<LoggingAssignmentVisibilityLog>();
+        // Server log plus central audit (access.denied); IAuditWriter is registered by AddAudit in Program.cs.
+        services.TryAddScoped<IAssignmentVisibilityLog>(sp => new AuditAssignmentVisibilityLog(
+            sp.GetRequiredService<LoggingAssignmentVisibilityLog>(),
+            sp.GetRequiredService<IAssignmentRepository>(),
+            sp.GetRequiredService<Platform.Audit.Contracts.IAuditWriter>(),
+            sp.GetRequiredService<ILogger<AuditAssignmentVisibilityLog>>()));
 
         if (environment.IsDevelopment())
         {

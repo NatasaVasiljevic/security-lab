@@ -430,13 +430,13 @@ Run the Assignments tests: `dotnet test backend/Platform.Tests/Platform.Tests.cs
 - Group membership (`InMemoryGroupMembership`) and the assignment store (`InMemoryAssignmentRepository`) exist only in Development and are lost on restart. Outside Development, `DenyAllGroupMembership` and `UnavailableAssignmentRepository` are registered: group assignments stay hidden, and the list answers `503` until a persistent store is provided (membership/storage owners).
 - Course enrollment comes from the central `IMembershipReader`; it needs real memberships in that source.
 - `SessionCheckMiddleware` does not cover `/api/assignments`; the route relies on `ISessionManager.ValidateAsync`, which itself refuses sessions of blocked and archived accounts.
-- The reason code is only logged (`ILogger`); writing it to the Audit module is not done.
+- The reason code is written to the server log and to the central Audit as `access.denied` (`AuditAssignmentVisibilityLog`: action `assignment.list.visible`, `policyId=asn05.<code>`, course ID; no student answers or group IDs). One event is written per hidden assignment per list request, so a busy list produces many events; a failed audit write is only a technical warning and never changes the list.
 
 ### Next steps
 
 - Done: DI registration (`AddAssignments`), the log adapter, the enrollment adapter on `IMembershipReader`, the route and its HTTP tests.
 - Persistent assignment store and persistent group membership (membership/storage owners), then replace the in-memory and deny-all registrations.
-- Writing the hidden-assignment reason to the Audit module as well as the server log.
+- Done: hidden-assignment reason is written to the Audit module (`AuditAssignmentVisibilityLogTests`, 11 tests incl. the real Audit catalog).
 - A frontend list for students.
 
 ### Files
@@ -449,3 +449,4 @@ Run the Assignments tests: `dotnet test backend/Platform.Tests/Platform.Tests.cs
 - `backend/Platform.Api/Modules/Assignments/AssignmentsModule.cs`, `AssignmentAccess.cs`, `AssignmentContracts.cs` (new)
 - `backend/Platform.Api/Program.cs` (three lines: `AddAssignments`, `MapAssignments`, a using) and `Platform.Api.csproj` (project reference)
 - `backend/Platform.Tests/Assignments/LoggingAssignmentVisibilityLogTests.cs`, `AssignmentsHttpTests.cs` (new)
+- `backend/Platform.Api/Modules/Assignments/AuditAssignmentVisibilityLog.cs`, `backend/Platform.Tests/Assignments/AuditAssignmentVisibilityLogTests.cs` (new)
