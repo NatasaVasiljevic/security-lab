@@ -118,6 +118,10 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+// AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
+var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
+if (!string.IsNullOrWhiteSpace(authoringConnectionString))
+    builder.Services.AddAuthoringPersistence(authoringConnectionString);
 builder.Services.AddLabVisibility();
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
 builder.Services.AddControllers();
@@ -146,6 +150,37 @@ builder.Services
     .AddAccessAction<CreateAccountPolicy>(
         new ActionDefinition(
             CreateAccountPolicy.ActionId,
+            ActionScope.Authenticated,
+            null,
+            false))
+    //AUT-01: only an authenticated author can create a draft
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftEdit,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftList,
+            ActionScope.Authenticated,
+            null,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftRead,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftCreate,
             ActionScope.Authenticated,
             null,
             false))
@@ -357,6 +392,20 @@ if (app.Environment.IsDevelopment())
         }
 
         await app.SeedDevelopmentAccountsAsync();
+    }
+    // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
+    // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
+    // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.
+    if (!string.IsNullOrWhiteSpace(authoringConnectionString) && builder.Configuration.GetValue<bool>("Authoring:MigrateOnStartup"))
+    {
+        try
+        {
+            await AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync(authoringConnectionString);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("The authoring schema was not migrated: {Message}", ex.Message);
+        }
     }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
