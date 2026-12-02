@@ -13,6 +13,7 @@ public sealed class ElevatedGrantValidator : IElevatedGrantValidator
         DateTimeOffset now)
     {
         return grant is not null && resource is not null && !grant.Revoked
+            && grant.Id != Guid.Empty
             && grant.HolderId == holderId
             && grant.IssuerId != holderId
             && string.Equals(grant.Action, action, StringComparison.Ordinal)

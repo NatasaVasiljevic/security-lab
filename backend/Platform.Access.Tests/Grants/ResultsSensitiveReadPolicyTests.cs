@@ -139,8 +139,10 @@ public sealed class ResultsSensitiveReadPolicyTests
     {
         var valid = Grant(expiresAt: Now.AddHours(2));
         var revokedAttemptGrant = Grant(scope: AttemptScope, revoked: true);
+        var attemptGrantWithoutId = Grant(id: Guid.Empty, scope: AttemptScope);
 
-        var result = await PolicyFor(Snapshot(grants: [revokedAttemptGrant, valid])).EvaluateOutcomeAsync(Request(), default);
+        var result = await PolicyFor(Snapshot(grants: [revokedAttemptGrant, attemptGrantWithoutId, valid]))
+            .EvaluateOutcomeAsync(Request(), default);
 
         Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Permit));
         Assert.That(result.GrantId, Is.EqualTo(valid.Id));
@@ -360,6 +362,19 @@ public sealed class ResultsSensitiveReadPolicyTests
         var decision = await fixture.Engine().DecideAsync(Request());
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task Engine_DeniesAdministratorWithEmptyGrantId()
+    {
+        var grant = Grant(id: Guid.Empty);
+        var fixture = new EngineFixture().WithPolicy(Action, PolicyFor(Snapshot(grants: grant)));
+
+        var decision = await fixture.Engine().DecideAsync(Request());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
         Assert.That(decision.GrantId, Is.Null);
     }
 
