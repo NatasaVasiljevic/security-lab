@@ -244,16 +244,22 @@ public class CoursePersistenceTests
         return course;
     }
 
-    private static string UpdateColumnSql(string column) => column switch
+    private static string UpdateColumnSql(string column)
     {
-        "Code" => "UPDATE \"Courses\" SET \"Code\" = {0}",
-        "Name" => "UPDATE \"Courses\" SET \"Name\" = {0}",
-        "Description" => "UPDATE \"Courses\" SET \"Description\" = {0}",
-        "Status" => "UPDATE \"Courses\" SET \"Status\" = {0}",
-        "CreatedBy" => "UPDATE \"Courses\" SET \"CreatedBy\" = {0}",
-        "ArchivedBy" => "UPDATE \"Courses\" SET \"ArchivedBy\" = {0}",
-        _ => throw new ArgumentOutOfRangeException(nameof(column))
-    };
+        var sql = column switch
+        {
+            "Code" => "UPDATE \"Courses\" SET \"Code\" = {0}",
+            "Name" => "UPDATE \"Courses\" SET \"Name\" = {0}",
+            "Description" => "UPDATE \"Courses\" SET \"Description\" = {0}",
+            "Status" => "UPDATE \"Courses\" SET \"Status\" = {0}",
+            "CreatedBy" => "UPDATE \"Courses\" SET \"CreatedBy\" = {0}",
+            "ArchivedBy" => "UPDATE \"Courses\" SET \"ArchivedBy\" = {0}",
+            _ => null
+        };
+
+        Assert.That(sql, Is.Not.Null, $"Unsupported course column '{column}'.");
+        return sql!;
+    }
 
     private sealed class HistoryRecord
     {
