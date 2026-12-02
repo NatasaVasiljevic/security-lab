@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
@@ -350,11 +351,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<System.Data.Common.DbTransaction>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AuditWriteResult.Unavailable());
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
         var email = NewEmail();
@@ -407,11 +404,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 return recorded;
             });
 
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -482,11 +475,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(DatabaseFailure(failureKind));
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -515,11 +504,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(DatabaseFailure(failureKind));
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -605,6 +590,17 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
     }
 
     // ---------- Helpers ----------
+
+    /// <summary>
+    /// A variant of <see cref="IntegrationTestBase.Factory"/> whose ITransactionalAuditWriter is <paramref name="audit"/>,
+    /// for tests that make the Audit write fail or cancel at an exact point. Factory itself stays unchanged.
+    /// </summary>
+    private static WebApplicationFactory<Program> HostWithTransactionalAudit(ITransactionalAuditWriter audit) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit);
+        }));
 
     private static string NewEmail() => $"user-{Guid.NewGuid():N}@example.com";
 
