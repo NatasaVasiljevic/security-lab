@@ -205,6 +205,7 @@ builder.Services.Replace(
     ServiceDescriptor.Scoped<Team21AccountStatusReader, SessionAccountStatusReader>());
 builder.Services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization, Team21CourseAuthorization>());
 builder.Services.AddScoped<ICourseAudit, TransactionalCourseAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Interfaces.IGroupMutationAudit, TransactionalGroupAudit>();
 
 if (builder.Environment.IsDevelopment())
 {

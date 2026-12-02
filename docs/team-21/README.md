@@ -243,6 +243,27 @@ Use a disposable local Development database. Point `ConnectionStrings__Team21`, 
 
 ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture data for this Development demonstration. Production assignment and changes to existing course roles still depend on ACC-03.
 
+### ACC-06 transactional Audit prerequisites
+
+The integrated host registers the scoped central `IGroupMutationAudit` adapter in every
+environment. `GroupService` still needs to connect its mutations to this adapter. Once
+connected, it must save the group mutation and record Audit in the same transaction, then
+commit only after the central writer confirms `IsRecorded`. The writer may report some
+internal failures as `Unavailable`. The adapter returns a safe failure using the status
+the writer provides.
+The central writer joins the caller's Groups connection and transaction. The Groups and Audit
+migrations must be present in the same physical PostgreSQL database, and Audit readers must
+target that database.
+
+Apply migrations with a separate deployment role. The Groups runtime role needs database
+`CONNECT`, schema `USAGE` on `groups` and `audit`, and the existing group and group-member
+table permissions. Creating groups and adding members require `SELECT` and `INSERT` on
+their respective tables. Removing a member uses `UPDATE` on the soft-delete and update
+metadata columns of `groups."GroupMembers"`. Audit requires only `SELECT` and `INSERT` on
+`audit.audit_events`. Grant the runtime role neither ownership nor DDL privileges, and
+omit `UPDATE`, `DELETE` and `TRUNCATE` on Audit history. The actual production database
+and roles remain to be confirmed in BL-OPS-01.
+
 ## Enrollment and archival locking (M1-08)
 
 Deploy the Courses, Membership and Audit migrations to the same physical PostgreSQL database
