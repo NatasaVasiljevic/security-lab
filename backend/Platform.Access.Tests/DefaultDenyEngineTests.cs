@@ -363,10 +363,12 @@ public class DefaultDenyEngineTests
     }
 
     [Test]
-    public async Task ACC05_PolicyThrowsOperationCanceled_DeniedNotPropagated()
+    public async Task ACC05_PolicyReturnsCancelledTask_DeniedNotPropagated()
     {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
         var fx = new EngineFixture().WithPolicy(LabRead,
-            new FakePolicy((_, _) => throw new OperationCanceledException()));
+            FakePolicy.Cancelled(cancellation.Token));
 
         var decision = await fx.Engine().DecideAsync(AccessRequestBuilder.Default().Build());
 

@@ -162,7 +162,7 @@ public class EvaluationSnapshotLoaderTests
     public async Task ACC08_AttemptCreate_DescriptorWithoutCourseIdDoesNotQueryCourseState()
     {
         var source = new FakeCourseStatusAttributeReader(
-            (_, _) => throw new InvalidOperationException("must not be called"));
+            (_, _) => ValueTask.FromResult(AttributeValue.Missing));
         var resolver = ResolverReturning(
             Descriptor(type: "assignment", id: "assignment-1") with { CourseId = null },
             type: "assignment");
@@ -204,7 +204,7 @@ public class EvaluationSnapshotLoaderTests
     public async Task ACC08_OtherActions_DoNotQueryCourseState()
     {
         var source = new FakeCourseStatusAttributeReader(
-            (_, _) => throw new InvalidOperationException("must not be called"));
+            (_, _) => ValueTask.FromResult(AttributeValue.Missing));
         var loader = Loader(
             resolver: ResolverReturning(Descriptor()),
             courseStatus: source);

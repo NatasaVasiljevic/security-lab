@@ -23,6 +23,8 @@ public sealed class FakePolicy(
     public static FakePolicy Permit() => new((_, _) => ValueTask.FromResult(true));
     public static FakePolicy Refuse() => new((_, _) => ValueTask.FromResult(false));
     public static FakePolicy Throwing() => new((_, _) => throw new InvalidOperationException("boom"));
+    public static FakePolicy Cancelled(CancellationToken cancellationToken) =>
+        new((_, _) => new ValueTask<bool>(Task.FromCanceled<bool>(cancellationToken)));
     public static FakePolicy FaultedAsync() => new(async (_, _) =>
     {
         await Task.Yield();

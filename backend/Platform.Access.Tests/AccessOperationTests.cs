@@ -4,11 +4,11 @@ using Platform.Access.Domain.Enums;
 namespace Platform.Access.Tests;
 
 [TestFixture]
-[Property("RequirementId", "ACC-08")]
+[Property("RequirementId", "ACC-05")]
 public sealed class AccessOperationTests
 {
     [Test]
-    public async Task ACC08_AccessOperationTimeoutReturnsTimeout()
+    public async Task ACC05_AccessOperationTimeoutReturnsTimeout()
     {
         var operation = AccessOperation.RunAsync<int>(
             async cancellationToken =>
@@ -24,21 +24,30 @@ public sealed class AccessOperationTests
     }
 
     [Test]
-    public async Task ACC08_AccessOperationCancelledReturnsCancelled()
+    public async Task ACC05_AccessOperationActiveCancellationReturnsCancelled()
     {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var caller = new CancellationTokenSource();
-        caller.Cancel();
 
-        var result = await AccessOperation.RunAsync(
-            cancellationToken => new ValueTask<int>(Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ContinueWith(_ => 1)),
+        var operation = AccessOperation.RunAsync(
+            async cancellationToken =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 1;
+            },
             TimeSpan.FromSeconds(1),
-            caller.Token);
+            caller.Token).AsTask();
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        caller.Cancel();
+        var result = await operation.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.Cancelled));
     }
 
     [Test]
-    public async Task ACC08_AccessOperationDependencyFailureReturnsDependencyFailure()
+    public async Task ACC05_AccessOperationDependencyFailureReturnsDependencyFailure()
     {
         var result = await AccessOperation.RunAsync(
             static cancellationToken => new ValueTask<int>(Task.FromException<int>(

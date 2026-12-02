@@ -34,4 +34,7 @@ public sealed class FakeOutcomePolicy(
 
     public static FakeOutcomePolicy Returning(PolicyOutcome outcome, AccessDenialReason reason) =>
         new((_, _) => ValueTask.FromResult(Result(outcome, reason)));
+
+    public static FakeOutcomePolicy Cancelled(CancellationToken cancellationToken) =>
+        new((_, _) => new ValueTask<PolicyResult>(Task.FromCanceled<PolicyResult>(cancellationToken)));
 }

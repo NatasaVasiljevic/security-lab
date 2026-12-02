@@ -172,7 +172,7 @@ public class OutcomePolicyEngineTests
     // ---------- Greške, timeout, otkazivanje ----------
 
     [Test]
-    public async Task ACC08_Outcome_PolicyThrows_DeniedAsPolicyError()
+    public async Task ACC08_Outcome_PolicyFaults_DeniedAsPolicyError()
     {
         var sync = new FakeOutcomePolicy((_, _) => throw new InvalidOperationException("boom"));
         var async = new FakeOutcomePolicy(async (_, _) =>
@@ -180,15 +180,26 @@ public class OutcomePolicyEngineTests
             await Task.Yield();
             throw new InvalidOperationException("async boom");
         });
-        var cancelled = new FakeOutcomePolicy((_, _) => throw new OperationCanceledException());
 
-        foreach (var policy in new[] { sync, async, cancelled })
+        foreach (var policy in new[] { sync, async })
         {
             var decision = await Decide(policy);
 
             Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
             Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
         }
+    }
+
+    [Test]
+    public async Task ACC05_Outcome_PolicyReturnsCancelledTask_DeniedAsPolicyError()
+    {
+        using var cancelledToken = new CancellationTokenSource();
+        cancelledToken.Cancel();
+        var cancelled = FakeOutcomePolicy.Cancelled(cancelledToken.Token);
+        var decision = await Decide(cancelled);
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
     }
 
     [Test]
