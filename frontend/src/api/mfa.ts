@@ -18,6 +18,8 @@ type RequestFailure =
   | { kind: 'unavailable' }
   | { kind: 'error' }
 
+type NonSessionRequestFailure = Exclude<RequestFailure, { kind: 'unauthenticated' }>
+
 export type StartEnrollmentOutcome =
   | { kind: 'ok'; setup: MfaSetup }
   | { kind: 'wrong_password' }
@@ -35,13 +37,13 @@ export type StartRequiredEnrollmentOutcome =
   | { kind: 'already_enabled' }
   | { kind: 'pending' }
   | { kind: 'session_expired' }
-  | RequestFailure
+  | NonSessionRequestFailure
 
 export type ConfirmRequiredEnrollmentOutcome =
   | { kind: 'enabled' }
   | { kind: 'invalid_code' }
   | { kind: 'session_expired' }
-  | RequestFailure
+  | NonSessionRequestFailure
 
 /** Reads the manual key from an `otpauth://totp/...?secret=...` address; any other value is an error. */
 function readSetup(uri?: string): { kind: 'ok'; setup: MfaSetup } | { kind: 'error' } {
@@ -74,7 +76,7 @@ async function afterUnauthorized<Refused>(refused: Refused, sessionRequest: Auth
   return { kind: status === 401 ? 'unauthenticated' : 'error' } as const
 }
 
-function failure(status: number, code?: string): RequestFailure {
+function failure(status: number, code?: string): NonSessionRequestFailure {
   if (status === 403) return { kind: code === 'csrf_invalid' ? 'csrf' : 'forbidden' }
   if (status === 503) return { kind: 'unavailable' }
   return { kind: 'error' }
@@ -117,7 +119,7 @@ export async function startRequiredMfaEnrollment(
     case 200:
       return readSetup(body.uri)
     case 401:
-      return { kind: 'session_expired' }
+      return body.code === 'session_invalid' ? { kind: 'session_expired' } : { kind: 'forbidden' }
     case 409:
       if (body.code === 'mfa_already_enabled') return { kind: 'already_enabled' }
       if (body.code === 'mfa_enrollment_pending') return { kind: 'pending' }

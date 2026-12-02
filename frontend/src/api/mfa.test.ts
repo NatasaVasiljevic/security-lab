@@ -31,8 +31,10 @@ describe('required MFA enrollment API', () => {
     expect(await startRequiredMfaEnrollment(requestWith(json(409, { code })))).toEqual({ kind })
   })
 
-  it('maps a missing session during enrollment to session_expired', async () => {
+  it('maps only session_invalid to session_expired during enrollment', async () => {
     expect(await startRequiredMfaEnrollment(requestWith(json(401, { code: 'session_invalid' })))).toEqual({ kind: 'session_expired' })
+    expect(await startRequiredMfaEnrollment(requestWith(json(401, { code: 'invalid_mfa' })))).toEqual({ kind: 'forbidden' })
+    expect(await startRequiredMfaEnrollment(requestWith(json(401)))).toEqual({ kind: 'forbidden' })
   })
 
   it('confirms with the code and maps success', async () => {

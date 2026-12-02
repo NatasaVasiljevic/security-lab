@@ -65,7 +65,6 @@ export function useRequiredMfaEnrollment(
         setStage({ name: 'pending' })
         break
       case 'session_expired':
-      case 'unauthenticated':
         expireSession()
         break
       default:
@@ -92,7 +91,6 @@ export function useRequiredMfaEnrollment(
           setError('invalidCode')
           break
         case 'session_expired':
-        case 'unauthenticated':
           expireSession()
           break
         default:
@@ -106,13 +104,7 @@ export function useRequiredMfaEnrollment(
     setError(undefined)
   }
 
-  const reset = () => {
-    setCode('')
-    setStage({ name: 'intro' })
-    setError(undefined)
-  }
-
-  return { stage, code, setCode: updateCode, error, busy, start, confirm, reset }
+  return { stage, code, setCode: updateCode, error, busy, start, confirm }
 }
 
 export const REQUIRED_MFA_ERROR_MESSAGES: Record<RequiredMfaErrorKind, string> = {

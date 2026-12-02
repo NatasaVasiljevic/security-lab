@@ -109,6 +109,11 @@ ruti to ne sme da važi za `401` sa `code: "invalid_mfa"`: ekran ga prikazuje ka
 ostaje prijavljen, jer sesija na serveru i dalje važi. Sesiju koja ne postoji ili je istekla odbija
 `SessionCheckMiddleware` pre handler-a, sa `401` i `code: "session_invalid"`; samo taj kod znači odjavu.
 
+Napomena za obavezni enrollment na login stranici (IDN-06): ovaj tok ne koristi `useAuth().request` i ne poziva
+`/api/auth/me` da razlikuje pogrešan kod od istekle sesije. `MfaPending` sesija nije autentifikovana, pa provera preko
+`/api/auth/me` ne bi pouzdano razlikovala te ishode. Potvrda čita `code` iz tela odgovora na `401`: `session_invalid`
+vraća korisnika na prijavu, dok `invalid_mfa` znači da TOTP kod nije prihvaćen.
+
 ### 3.2 Obavezno uključivanje za izabrane uloge (US-19)
 
 Uloge koje moraju imati MFA navedene su u `Identity:Mfa:RequiredForRoles` (`IMfaPolicy`, `RoleMfaPolicy`). Prijava

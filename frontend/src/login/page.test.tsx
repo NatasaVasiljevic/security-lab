@@ -25,6 +25,7 @@ function fakeApi(confirmResponse = json(200), startResponse = json(200, { uri: U
     const path = String(input)
     if (path === '/api/auth/me') return json(401, { code: 'session_invalid' })
     if (path === '/api/auth/csrf') return json(200, { token: 'csrf-token' })
+    if (path === '/api/auth/login') return json(200, { userId: 'user-id', mfaRequired: false, mfaEnrollmentRequired: true })
     if (path === START) return startResponse
     if (path === CONFIRM) return confirmResponse
     return json(404)
@@ -60,9 +61,22 @@ function RequiredEnrollmentFlow() {
       setStep('verification')
       setEnrolled(wasEnrolled)
     }}
-    onMfaEnrollmentRequired={vi.fn()}
+    onMfaEnrollmentRequired={() => {
+      setStep('enrollment')
+      setEnrolled(false)
+    }}
     onSuccess={() => true}
   />
+}
+
+function renderPendingEnrollment(confirmResponse = json(200)) {
+  fakeApi(confirmResponse, json(409, { code: 'mfa_enrollment_pending' }))
+  return render(<MemoryRouter><AuthProvider><RequiredEnrollmentFlow /></AuthProvider></MemoryRouter>)
+}
+
+async function beginPendingEnrollment() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator' }))
+  expect(await screen.findByText(MFA_MESSAGES.requiredPending)).toBeTruthy()
 }
 
 describe('LoginPage MFA transition', () => {
@@ -177,6 +191,27 @@ describe('LoginPage MFA transition', () => {
     expect(screen.queryByText(KEY)).toBeNull()
   })
 
+  it('shows a forbidden message and stays in enrollment when the start request returns invalid_mfa', async () => {
+    fakeApi(json(200), json(401, { code: 'invalid_mfa' }))
+    render(<MemoryRouter><AuthProvider><RequiredEnrollmentFlow /></AuthProvider></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain(MFA_MESSAGES.forbidden)
+    expect(screen.getByRole('button', { name: 'Set up authenticator' })).not.toBeNull()
+    expect(screen.queryByLabelText('E-mail:')).toBeNull()
+  })
+
+  it('returns to credentials when the start request returns session_invalid', async () => {
+    fakeApi(json(200), json(401, { code: 'session_invalid' }))
+    render(<MemoryRouter><AuthProvider><RequiredEnrollmentFlow /></AuthProvider></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator' }))
+
+    expect(await screen.findByLabelText('E-mail:')).not.toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Your sign-in has expired')
+  })
+
   it('does not send duplicate required-enrollment requests on double click', async () => {
     const fetchMock = fakeApi()
     render(<MemoryRouter><AuthProvider><RequiredEnrollmentFlow /></AuthProvider></MemoryRouter>)
@@ -200,14 +235,61 @@ describe('LoginPage MFA transition', () => {
     expect(screen.queryByRole('img', { name: 'QR code for your authenticator app' })).toBeNull()
   })
 
-  it('shows a clear restart message when the server has a pending enrollment', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
-      String(input) === START ? json(409, { code: 'mfa_enrollment_pending' }) : json(401, { code: 'session_invalid' })))
-    render(<AuthProvider><RequiredEnrollmentFlow /></AuthProvider>)
-
+  it('starts fresh enrollment after restarting sign-in following a completed enrollment', async () => {
+    fakeApi()
+    render(<MemoryRouter><AuthProvider><RequiredEnrollmentFlow /></AuthProvider></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator' }))
+    await screen.findByText(KEY)
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+    await screen.findByLabelText('Authenticator code digit 1 of 6')
 
-    expect(await screen.findByText(MFA_MESSAGES.requiredPending)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start sign-in again' }))
+    fireEvent.change(await screen.findByLabelText('E-mail:'), { target: { value: 'admin@example.com' } })
+    fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    expect(await screen.findByRole('button', { name: 'Set up authenticator' })).not.toBeNull()
+  })
+
+  it('shows a clear restart message when the server has a pending enrollment', async () => {
+    renderPendingEnrollment()
+    await beginPendingEnrollment()
+    expect(screen.getByLabelText('6-digit code')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Start sign-in again' })).not.toBeNull()
+  })
+
+  it('confirms a pending enrollment and moves to MFA verification', async () => {
+    renderPendingEnrollment()
+    await beginPendingEnrollment()
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+
+    expect(await screen.findByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+    expect(screen.getByText(MFA_MESSAGES.verificationAfterEnrollment)).not.toBeNull()
+    expect(screen.queryByRole('img', { name: 'QR code for your authenticator app' })).toBeNull()
+  })
+
+  it('keeps a pending enrollment screen visible after a wrong code', async () => {
+    renderPendingEnrollment(json(401, { code: 'invalid_mfa' }))
+    await beginPendingEnrollment()
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain(MFA_MESSAGES.requiredInvalidCode)
+    expect(screen.getByText(MFA_MESSAGES.requiredPending)).not.toBeNull()
+    expect(screen.getByLabelText('6-digit code')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Start sign-in again' })).not.toBeNull()
+  })
+
+  it('returns to credentials when a pending enrollment confirmation session has expired', async () => {
+    renderPendingEnrollment(json(401, { code: 'session_invalid' }))
+    await beginPendingEnrollment()
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+
+    expect(await screen.findByLabelText('E-mail:')).not.toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Your sign-in has expired')
+    expect(screen.queryByText(MFA_MESSAGES.requiredPending)).toBeNull()
   })
 })
