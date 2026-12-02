@@ -1,5 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.LabVisibility.Application.StudentView;
 using Platform.Access.Middleware;
 using Platform.LabVisibility.Contracts;

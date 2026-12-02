@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Login;
 
 namespace Platform.Identity.Options.Mfa;
 

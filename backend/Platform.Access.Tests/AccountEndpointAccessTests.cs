@@ -57,6 +57,8 @@ public sealed class AccountEndpointAccessTests
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
             Assert.That(registration.Commands, Has.Count.EqualTo(1));
             Assert.That(registration.Commands.Single().Email, Is.EqualTo("new-user@example.test"));
+            // IDN-01: the Audit actor is the subject Access allowed, never a value from the body.
+            Assert.That(registration.Commands.Single().AdministratorId, Is.EqualTo(administratorId));
         }
     }
 
