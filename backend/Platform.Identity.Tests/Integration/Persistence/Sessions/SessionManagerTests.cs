@@ -1,245 +1,119 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using NUnit.Framework;
-using System.Security.Cryptography;
-using System.Text;
-using Platform.Identity.Options.Sessions;
-using Platform.Api.Services.Identity;
-using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Persistence;
-using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Models.Sessions;
-using Platform.Identity.Services.Sessions;
+using Platform.Identity.Tests.Helpers;
 
-namespace Platform.Identity.Tests.Services.Sessions;
+namespace Platform.Identity.Tests.Integration.Persistence.Sessions;
 
+/// <summary>
+/// IDN-02 / IDN-07: <c>SessionManager</c> revoke and list queries against the real identity.sessions table
+/// (PostgreSQL, Testcontainers). The class host replaces only the clock, with a Moq mock.
+/// </summary>
 [TestFixture]
+[NonParallelizable]
 [Category("IDN-02")]
 [Category("IDN-07")]
-public class SessionManagerTests
+public sealed class SessionManagerTests : SessionClockIntegrationTestBase
 {
-    private static IOptions<SessionOptions> DefaultSessionOptions() =>
-        SessionOptionsTestDefaults.Create();
-
     [Test]
-    public async Task RevokeSession_RevokesOnlyOwnedSession_RejectsItsToken()
+    public async Task RevokeSession_OwnedAndForeignHandles_ShouldRevokeOnlyTheOwnedSession()
     {
-        var ownerUserId = Guid.NewGuid();
-        var otherUserId = Guid.NewGuid();
-        const string revokedToken = "token-to-revoke";
-        const string otherOwnerToken = "other-session-same-owner";
-        const string foreignToken = "token-owned-by-someone-else";
-        var revokedHandle = Guid.NewGuid();
-        var otherHandle = Guid.NewGuid();
-        var foreignHandle = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
+        // Arrange
+        var ownerUserId = await AddUserAsync();
+        var otherUserId = await AddUserAsync();
+        var (revokedToken, revoked) = await CreateSessionAsync(ownerUserId);
+        var (otherOwnerToken, _) = await CreateSessionAsync(ownerUserId);
+        var (foreignToken, foreign) = await CreateSessionAsync(otherUserId);
 
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        // Act
+        var ownedResult = await InRequestAsync(manager => manager.RevokeSession(ownerUserId, revoked.SessionHandle));
+        var foreignResult = await InRequestAsync(manager => manager.RevokeSession(ownerUserId, foreign.SessionHandle));
 
-        await using var db = new PlatformIdentityDbContext(options);
-
-        // IDN-03 / SEC-03: ValidateAsync refuses sessions of missing or non-Active accounts.
-        db.Accounts.AddRange(
-            new UserAccount(ownerUserId, $"{ownerUserId:N}@example.test"),
-            new UserAccount(otherUserId, $"{otherUserId:N}@example.test"));
-        db.Sessions.AddRange(
-            new Session(Guid.NewGuid(), ownerUserId, TokenHash(revokedToken), revokedHandle,
-                AuthLevel.Active, now, now.AddHours(8)),
-            new Session(Guid.NewGuid(), ownerUserId, TokenHash(otherOwnerToken), otherHandle,
-                AuthLevel.Active, now, now.AddHours(8)),
-            new Session(Guid.NewGuid(), otherUserId, TokenHash(foreignToken), foreignHandle,
-                AuthLevel.Active, now, now.AddHours(8)));
-        await db.SaveChangesAsync();
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
-
-        Assert.That(await manager.RevokeSession(ownerUserId, revokedHandle), Is.True);
-        Assert.That(await manager.RevokeSession(ownerUserId, foreignHandle), Is.False);
-
-        Assert.That(await manager.ValidateAsync(revokedToken), Is.Null);
-        Assert.That(await manager.ValidateAsync(otherOwnerToken), Is.Not.Null);
-        Assert.That(await manager.ValidateAsync(foreignToken), Is.Not.Null);
+        // Assert
+        Assert.That(ownedResult, Is.True);
+        Assert.That(foreignResult, Is.False);
+        Assert.That(await ValidateAsync(revokedToken), Is.Null);
+        Assert.That(await ValidateAsync(otherOwnerToken), Is.Not.Null);
+        Assert.That(await ValidateAsync(foreignToken), Is.Not.Null);
     }
 
     [Test]
-    public async Task ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser()
+    public async Task ListForUser_RevokedExpiredAndForeignSessions_ShouldReturnOnlyTheActiveSessionOfTheUser()
     {
         // Arrange
-        var requestedUserId = Guid.NewGuid();
-        var otherUserId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
+        var requestedUserId = await AddUserAsync();
+        var otherUserId = await AddUserAsync();
 
         // Active session for the requested user.
-        var requestedActive = new Session(
-            Guid.NewGuid(),
-            requestedUserId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddMinutes(-10),
-            now.AddHours(6));
+        var (_, requestedActive) = await CreateSessionAsync(requestedUserId);
 
         // Revoked session for the requested user.
-        var requestedRevoked = new Session(
-            Guid.NewGuid(),
-            requestedUserId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-2),
-            now.AddHours(6));
+        var (_, requestedRevoked) = await CreateSessionAsync(requestedUserId);
+        await SessionTestData.RevokeAsync(requestedRevoked.Id);
 
-        requestedRevoked.Revoke(now);
-
-        // Expired session for the requested user.
-        var requestedExpired = new Session(
-            Guid.NewGuid(),
-            requestedUserId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-8),
-            now.AddMinutes(-1));
+        // Expired session for the requested user: its lifetime ends before the listing, its last request does
+        // not reach the inactivity timeout, so only the absolute expiry can leave it out.
+        await CreateSessionAsync(requestedUserId, lifetime: TimeSpan.FromMinutes(1));
 
         // Active session for another user.
-        var otherUserActive = new Session(
-            Guid.NewGuid(),
-            otherUserId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-1),
-            now.AddHours(6));
+        await CreateSessionAsync(otherUserId);
 
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        db.Sessions.AddRange(
-            requestedActive,
-            requestedRevoked,
-            requestedExpired,
-            otherUserActive);
-
-        await db.SaveChangesAsync();
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        Advance(TimeSpan.FromMinutes(2));
 
         // Act
-        var result = await manager.ListForUser(requestedUserId);
+        var result = await InRequestAsync(manager => manager.ListForUser(requestedUserId));
 
         // Assert
         Assert.That(result, Has.Count.EqualTo(1));
-
-        Assert.That(
-            result[0].Handle,
-            Is.EqualTo(requestedActive.SessionHandle));
-
-        Assert.That(
-            result[0].CreatedAt,
-            Is.EqualTo(requestedActive.CreatedAt));
-
-        Assert.That(
-            result[0].LastActivityAt,
-            Is.EqualTo(requestedActive.LastActivityAt));
-
-        Assert.That(
-            result[0].ExpiresAt,
-            Is.EqualTo(requestedActive.ExpiresAt));
+        Assert.That(result[0].Handle, Is.EqualTo(requestedActive.SessionHandle));
+        Assert.That(result[0].CreatedAt, Is.EqualTo(requestedActive.CreatedAt));
+        Assert.That(result[0].LastActivityAt, Is.EqualTo(requestedActive.LastActivityAt));
+        Assert.That(result[0].ExpiresAt, Is.EqualTo(requestedActive.ExpiresAt));
     }
 
     [Test]
     [Category("IDN-06")]
-    public async Task ListForUser_LeavesOutMfaPendingSessions()
+    public async Task ListForUser_MfaPendingSession_ShouldLeaveItOut()
     {
         // Arrange
-        var userId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
+        var userId = await AddUserAsync();
 
         // Signed in with both factors: the user has access from this session.
-        var active = new Session(
-            Guid.NewGuid(),
-            userId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddMinutes(-10),
-            now.AddHours(7));
+        var (_, active) = await CreateSessionAsync(userId);
 
         // Password accepted, TOTP code not yet: no access from this session. It is well within its own
         // inactivity timeout (US-14), so only the AuthLevel filter can leave it out.
-        var mfaPending = new Session(
-            Guid.NewGuid(),
-            userId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.MfaPending,
-            now.AddMinutes(-1),
-            now.AddHours(8));
-
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        db.Sessions.AddRange(active, mfaPending);
-        await db.SaveChangesAsync();
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        await CreateSessionAsync(userId, AuthLevel.MfaPending);
 
         // Act
-        var result = await manager.ListForUser(userId);
+        var result = await InRequestAsync(manager => manager.ListForUser(userId));
 
         // Assert
         Assert.That(result.Select(session => session.Handle), Is.EqualTo(new[] { active.SessionHandle }));
     }
 
     [Test]
-    public async Task ListForUser_ReturnsEmptyListWhenUserHasNoSessions()
+    public async Task ListForUser_UserWithoutSessions_ShouldReturnEmptyList()
     {
         // Arrange
-        var requestedUserId = Guid.NewGuid();
-        var otherUserId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
-
-        var otherUserSession = new Session(
-            Guid.NewGuid(),
-            otherUserId,
-            TokenHash(),
-            Guid.NewGuid(),
-            Platform.Identity.Enums.AuthLevel.Active,
-            now.AddHours(-1),
-            now.AddHours(6));
-
-        var options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        await using var db = new PlatformIdentityDbContext(options);
-
-        db.Sessions.Add(otherUserSession);
-        await db.SaveChangesAsync();
-
-        var manager = new SessionManager(db, DefaultSessionOptions());
+        var requestedUserId = await AddUserAsync();
+        var otherUserId = await AddUserAsync();
+        await CreateSessionAsync(otherUserId);
 
         // Act
-        var result = await manager.ListForUser(requestedUserId);
+        var result = await InRequestAsync(manager => manager.ListForUser(requestedUserId));
 
         // Assert
         Assert.That(result, Is.Empty);
     }
 
     [Test]
-    public void SessionInfo_ExposesNoTokenOrHash()
+    public void SessionInfo_Properties_ShouldExposeNoTokenOrHash()
     {
-        // Arrange & Act
-        var propertyNames = typeof(SessionInfo)
+        // Arrange
+        var sessionInfoType = typeof(SessionInfo);
+
+        // Act
+        var propertyNames = sessionInfoType
             .GetProperties()
             .Select(property => property.Name.ToLowerInvariant());
 
@@ -248,12 +122,4 @@ public class SessionManagerTests
         Assert.That(propertyNames, Has.None.Contains("hash"));
         Assert.That(propertyNames, Has.None.Contains("cookie"));
     }
-
-    private static byte[] TokenHash() =>
-        Guid.NewGuid().ToByteArray()
-            .Concat(Guid.NewGuid().ToByteArray())
-            .ToArray();
-
-    private static byte[] TokenHash(string token) =>
-        SHA256.HashData(Encoding.UTF8.GetBytes(token));
 }

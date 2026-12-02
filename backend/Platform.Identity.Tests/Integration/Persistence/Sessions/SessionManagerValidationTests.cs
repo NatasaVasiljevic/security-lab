@@ -1,172 +1,198 @@
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Platform.Identity.Options.Sessions;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Persistence;
-using Platform.Identity.Persistence.Sessions;
-using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-using Platform.Identity.Services.Sessions;
+using Platform.Identity.Options.Sessions;
+using Platform.Identity.Tests.Helpers;
 
-namespace Platform.Identity.Tests.Services.Sessions;
+namespace Platform.Identity.Tests.Integration.Persistence.Sessions;
 
-/// IDN-07: ValidateAsync runs on every protected request and reads the saved state of the session.
+/// <summary>
+/// IDN-07: ValidateAsync runs on every protected request and reads the saved state of the session. The class host
+/// replaces only the clock, with a Moq mock, and the timeouts are the ones the host really runs with.
+/// </summary>
 [TestFixture]
+[NonParallelizable]
 [Category("IDN-07")]
-public class SessionManagerValidationTests
+public sealed class SessionManagerValidationTests : SessionClockIntegrationTestBase
 {
-    private TimeSpan _lifetime = TimeSpan.FromHours(8);
+    private SessionOptions _options = null!;
 
-    private DbContextOptions<PlatformIdentityDbContext> _options = null!;
-    private MovableClock _clock = null!;
-    private PlatformIdentityDbContext _db = null!;
-    private SessionManager _manager = null!;
-
-    private IOptions<SessionOptions> _optionsTime = null!;
-    [SetUp]
-    public void SetUp()
-    {
-        _options = new DbContextOptionsBuilder<PlatformIdentityDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-
-        _optionsTime = SessionOptionsTestDefaults.Create();
-        _clock = new MovableClock();
-        _db = new PlatformIdentityDbContext(_options);
-        _manager = new SessionManager(_db, _optionsTime, _clock);
-        _lifetime = TimeSpan.FromMinutes(_optionsTime.Value.AbsoluteLifetimeMinutes);
-    }
-
-    [TearDown]
-    public void TearDown() => _db.Dispose();
+    [OneTimeSetUp]
+    public void ReadSessionOptions() => _options = GetService<IOptions<SessionOptions>>().Value;
 
     [Test]
-    public async Task ActiveSession_IsValid_AndLastActivityIsUpdated()
+    public async Task ValidateAsync_ActiveSession_ShouldReturnSession_AndUpdateLastActivity()
     {
-        var userId = Guid.NewGuid();
+        // Arrange
+        var userId = await AddUserAsync();
         var (token, session) = await CreateSessionAsync(userId);
-        _clock.Advance(TimeSpan.FromMinutes(5));
+        Advance(TimeSpan.FromMinutes(5));
 
-        var result = await _manager.ValidateAsync(token);
+        // Act
+        var result = await ValidateAsync(token);
 
+        // Assert
         Assert.That(result, Is.EqualTo(new ValidateSession(session.SessionHandle, userId, AuthLevel.Active)));
-        Assert.That(ReadSaved(session.Id).LastActivityAt, Is.EqualTo(_clock.GetUtcNow()));
+        Assert.That((await ReadSavedAsync(session.Id)).LastActivityAt, Is.EqualTo(Now));
     }
 
     [Test]
-    public async Task MfaPendingSession_IsReturnedWithItsLevel_SoThePolicyCanRefuseIt()
+    public async Task ValidateAsync_MfaPendingSession_ShouldReturnItWithItsLevel_SoThePolicyCanRefuseIt()
     {
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
+        // Arrange
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), AuthLevel.MfaPending);
 
-        var result = await _manager.ValidateAsync(token);
+        // Act
+        var result = await ValidateAsync(token);
 
+        // Assert
         Assert.That(result!.Level, Is.EqualTo(AuthLevel.MfaPending));
     }
 
     [Test]
-    public async Task RevokedSession_IsRejected_AndLastActivityIsNotUpdated()
+    public async Task ValidateAsync_RevokedSession_ShouldReturnNull_AndKeepLastActivity()
     {
-        var (token, session) = await CreateSessionAsync(Guid.NewGuid());
+        // Arrange
+        var (token, session) = await CreateSessionAsync(await AddUserAsync());
         await RevokeAsync(token);
-        var activityBefore = ReadSaved(session.Id).LastActivityAt;
-        _clock.Advance(TimeSpan.FromMinutes(5));
+        var activityBefore = (await ReadSavedAsync(session.Id)).LastActivityAt;
+        Advance(TimeSpan.FromMinutes(5));
 
-        var result = await _manager.ValidateAsync(token);
+        // Act
+        var result = await ValidateAsync(token);
 
+        // Assert
         Assert.That(result, Is.Null);
-        Assert.That(ReadSaved(session.Id).LastActivityAt, Is.EqualTo(activityBefore));
+        Assert.That((await ReadSavedAsync(session.Id)).LastActivityAt, Is.EqualTo(activityBefore));
     }
 
     [Test]
-    public async Task SessionRevokedAfterItWasUsed_IsRejectedOnTheNextRequest()
+    public async Task ValidateAsync_SessionRevokedAfterItWasUsed_ShouldReturnNullOnTheNextRequest()
     {
+        // Arrange
         // Same token, another tab or a copy of the token: the check always reads the saved state.
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid());
-        Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
-
+        var (token, _) = await CreateSessionAsync(await AddUserAsync());
+        Assert.That(await ValidateAsync(token), Is.Not.Null);
         await RevokeAsync(token);
 
-        using var nextRequestDb = new PlatformIdentityDbContext(_options);
-        Assert.That(await new SessionManager(nextRequestDb, _optionsTime, _clock).ValidateAsync(token), Is.Null);
+        // Act
+        var result = await ValidateAsync(token);
+
+        // Assert
+        Assert.That(result, Is.Null);
     }
 
     [Test]
-    public async Task ExpiredSession_IsRejected_AtTheExactExpiryTime()
+    public async Task ValidateAsync_SessionAtItsExpiryTime_ShouldReturnNull()
     {
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid());
-        for (var elapsed = 0; elapsed + 44 < 480; elapsed += 44)
-        {
-            _clock.Advance(TimeSpan.FromMinutes(44));
-            Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
-        }
-        _clock.Advance(TimeSpan.FromMinutes(40));
-        Assert.That(await _manager.ValidateAsync(token), Is.Null);
+        // Arrange
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), lifetime: _options.AbsoluteLifetime);
+        await KeepActiveUntilAsync(token, Start + _options.AbsoluteLifetime);
+
+        // Act
+        var result = await ValidateAsync(token);
+
+        // Assert
+        Assert.That(result, Is.Null);
     }
 
     [Test]
-    public async Task SessionJustBeforeExpiry_IsStillValid()
+    public async Task ValidateAsync_SessionJustBeforeItsExpiry_ShouldReturnSession()
     {
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid());
-        for (var i = 0; i < 10; i++)
-        {
-            _clock.Advance(TimeSpan.FromMinutes(44));
-            Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
-        }
-        _clock.Advance(_lifetime - TimeSpan.FromMinutes(440) - TimeSpan.FromSeconds(1));
+        // Arrange
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), lifetime: _options.AbsoluteLifetime);
+        await KeepActiveUntilAsync(token, Start + _options.AbsoluteLifetime - TimeSpan.FromSeconds(1));
 
-        Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
+        // Act
+        var result = await ValidateAsync(token);
+
+        // Assert
+        Assert.That(result, Is.Not.Null);
     }
 
     [Test]
-    public async Task ListForUser_DropsASession_AtTheExactExpiryTime()
+    public async Task ListForUser_SessionJustBeforeItsExpiry_ShouldListIt()
     {
-        var userId = Guid.NewGuid();
+        // Arrange
+        var userId = await AddUserAsync();
+        var (_, session) = await CreateSessionAsync(userId, lifetime: _options.AbsoluteLifetime);
+        await MoveToWithRecentActivityAsync(session, Start + _options.AbsoluteLifetime - TimeSpan.FromSeconds(1));
+
+        // Act
+        var listed = await InRequestAsync(manager => manager.ListForUser(userId));
+
+        // Assert
+        Assert.That(listed.Select(info => info.Handle), Is.EqualTo(new[] { session.SessionHandle }));
+    }
+
+    [Test]
+    public async Task ListForUser_SessionAtItsExpiryTime_ShouldLeaveItOut()
+    {
+        // Arrange
+        var userId = await AddUserAsync();
+        var (_, session) = await CreateSessionAsync(userId, lifetime: _options.AbsoluteLifetime);
+        await MoveToWithRecentActivityAsync(session, Start + _options.AbsoluteLifetime);
+
+        // Act
+        var listed = await InRequestAsync(manager => manager.ListForUser(userId));
+
+        // Assert
+        Assert.That(listed, Is.Empty);
+    }
+
+    [Test]
+    public async Task RevokeSession_OwnedSession_ShouldStampRevokedAtFromTheClock()
+    {
+        // Arrange
+        var userId = await AddUserAsync();
         var (_, session) = await CreateSessionAsync(userId);
-        var optionsWithoutEarlierInactivityExpiry = Microsoft.Extensions.Options.Options.Create(new SessionOptions
-        {
-            AbsoluteLifetimeMinutes = _optionsTime.Value.AbsoluteLifetimeMinutes,
-            ActivityTimeoutMinutes = (int)_lifetime.TotalMinutes + 1,
-            MfaPendingTimeoutMinutes = _optionsTime.Value.MfaPendingTimeoutMinutes
-        });
-        var manager = new SessionManager(_db, optionsWithoutEarlierInactivityExpiry, _clock);
+        Advance(TimeSpan.FromMinutes(10));
 
-        _clock.Advance(_lifetime - TimeSpan.FromSeconds(1));
-        Assert.That((await manager.ListForUser(userId)).Select(info => info.Handle),
-            Is.EqualTo(new[] { session.SessionHandle }));
+        // Act
+        var revoked = await InRequestAsync(manager => manager.RevokeSession(userId, session.SessionHandle));
 
-        _clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.That(await manager.ListForUser(userId), Is.Empty);
+        // Assert
+        Assert.That(revoked, Is.True);
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Now));
     }
 
     [Test]
-    public async Task RevokeSession_AndRevokeAllForUser_StampTheRevocationFromTheClock()
+    public async Task RevokeAllForUser_UserWithTwoSessions_ShouldStampRevokedAtFromTheClock()
     {
-        var userId = Guid.NewGuid();
+        // Arrange
+        var userId = await AddUserAsync();
         var (_, first) = await CreateSessionAsync(userId);
         var (_, second) = await CreateSessionAsync(userId);
-        _clock.Advance(TimeSpan.FromMinutes(10));
+        Advance(TimeSpan.FromMinutes(15));
 
-        Assert.That(await _manager.RevokeSession(userId, first.SessionHandle), Is.True);
-        Assert.That(ReadSaved(first.Id).RevokedAt, Is.EqualTo(_clock.GetUtcNow()));
+        // Act
+        var count = await InRequestAsync(manager => manager.RevokeAllForUser(userId, "test"));
 
-        _clock.Advance(TimeSpan.FromMinutes(5));
-        Assert.That(await _manager.RevokeAllForUser(userId, "test"), Is.EqualTo(1));
-        Assert.That(ReadSaved(second.Id).RevokedAt, Is.EqualTo(_clock.GetUtcNow()));
+        // Assert
+        Assert.That(count, Is.EqualTo(2));
+        Assert.That((await ReadSavedAsync(first.Id)).RevokedAt, Is.EqualTo(Now));
+        Assert.That((await ReadSavedAsync(second.Id)).RevokedAt, Is.EqualTo(Now));
     }
 
     [Test]
-    public async Task RevokingOneSession_LeavesOtherSessionsOfTheUserValid()
+    public async Task ValidateAsync_OneOfTwoSessionsRevoked_ShouldKeepTheOtherSessionValid()
     {
-        var userId = Guid.NewGuid();
+        // Arrange
+        var userId = await AddUserAsync();
         var (revokedToken, _) = await CreateSessionAsync(userId);
         var (otherToken, _) = await CreateSessionAsync(userId);
-
         await RevokeAsync(revokedToken);
 
-        Assert.That(await _manager.ValidateAsync(revokedToken), Is.Null);
-        Assert.That(await _manager.ValidateAsync(otherToken), Is.Not.Null);
+        // Act
+        var revoked = await ValidateAsync(revokedToken);
+        var other = await ValidateAsync(otherToken);
+
+        // Assert
+        Assert.That(revoked, Is.Null);
+        Assert.That(other, Is.Not.Null);
     }
 
     [TestCase("unknown-token")]
@@ -176,43 +202,55 @@ public class SessionManagerValidationTests
     [TestCase("'; DROP TABLE sessions; --")]
     [TestCase("\0")]
     [TestCase("šđčćž-токен-🔒")]
-    public async Task UnknownBlankOrMaliciousToken_IsRejected(string token)
+    public async Task ValidateAsync_UnknownBlankOrMaliciousToken_ShouldReturnNull(string token)
     {
-        await CreateSessionAsync(Guid.NewGuid());
+        // Arrange
+        await CreateSessionAsync(await AddUserAsync());
 
-        Assert.That(await _manager.ValidateAsync(token), Is.Null);
+        // Act
+        var result = await ValidateAsync(token);
+
+        // Assert
+        Assert.That(result, Is.Null);
     }
 
     [Test]
-    public async Task VeryLongToken_IsRejected()
+    public async Task ValidateAsync_VeryLongToken_ShouldReturnNull()
     {
-        await CreateSessionAsync(Guid.NewGuid());
+        // Arrange
+        await CreateSessionAsync(await AddUserAsync());
 
-        Assert.That(await _manager.ValidateAsync(new string('a', 100_000)), Is.Null);
+        // Act
+        var result = await ValidateAsync(new string('a', 100_000));
+
+        // Assert
+        Assert.That(result, Is.Null);
     }
 
     [Test]
-    public async Task TokenWithChangedCaseOrExtraCharacter_IsRejected()
+    public async Task ValidateAsync_TokenWithChangedCaseOrExtraCharacter_ShouldReturnNull()
     {
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid());
+        // Arrange
+        var (token, _) = await CreateSessionAsync(await AddUserAsync());
 
-        Assert.That(await _manager.ValidateAsync(token.ToUpperInvariant()), Is.Null);
-        Assert.That(await _manager.ValidateAsync(token + "x"), Is.Null);
-        Assert.That(await _manager.ValidateAsync(token[..^1]), Is.Null);
+        // Act & Assert
+        Assert.That(await ValidateAsync(token.ToUpperInvariant()), Is.Null);
+        Assert.That(await ValidateAsync(token + "x"), Is.Null);
+        Assert.That(await ValidateAsync(token[..^1]), Is.Null);
     }
 
     // US-14: an MfaPending session has its own, shorter inactivity timeout (5 minutes by default).
 
     [Test]
     [Category("US-14")]
-    public async Task ValidateAsync_MfaPendingSessionJustBeforeItsTimeout_IsValid()
+    public async Task ValidateAsync_MfaPendingSessionJustBeforeItsTimeout_ShouldReturnSession()
     {
         // Arrange
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes) - TimeSpan.FromSeconds(1));
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), AuthLevel.MfaPending);
+        Advance(_options.MfaPendingTimeout - TimeSpan.FromSeconds(1));
 
         // Act
-        var validated = await _manager.ValidateAsync(token);
+        var validated = await ValidateAsync(token);
 
         // Assert
         Assert.That(validated, Is.Not.Null);
@@ -220,14 +258,14 @@ public class SessionManagerValidationTests
 
     [Test]
     [Category("US-14")]
-    public async Task ValidateAsync_MfaPendingSessionAtExactlyItsTimeout_IsRejected()
+    public async Task ValidateAsync_MfaPendingSessionAtExactlyItsTimeout_ShouldReturnNull()
     {
         // Arrange
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes));
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), AuthLevel.MfaPending);
+        Advance(_options.MfaPendingTimeout);
 
         // Act
-        var validated = await _manager.ValidateAsync(token);
+        var validated = await ValidateAsync(token);
 
         // Assert
         Assert.That(validated, Is.Null);
@@ -235,14 +273,14 @@ public class SessionManagerValidationTests
 
     [Test]
     [Category("US-14")]
-    public async Task ValidateAsync_MfaPendingSessionPastItsTimeout_IsRejected()
+    public async Task ValidateAsync_MfaPendingSessionPastItsTimeout_ShouldReturnNull()
     {
         // Arrange
-        var (token, _) = await CreateSessionAsync(Guid.NewGuid(), AuthLevel.MfaPending);
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.MfaPendingTimeoutMinutes + 1));
+        var (token, _) = await CreateSessionAsync(await AddUserAsync(), AuthLevel.MfaPending);
+        Advance(_options.MfaPendingTimeout + TimeSpan.FromMinutes(1));
 
         // Act
-        var validated = await _manager.ValidateAsync(token);
+        var validated = await ValidateAsync(token);
 
         // Assert
         Assert.That(validated, Is.Null);
@@ -250,56 +288,49 @@ public class SessionManagerValidationTests
 
     [Test]
     [Category("US-14")]
-    public async Task ValidateAsync_ActiveSessionPastItsActivityTimeout_IsRejected_AndRevoked()
+    public async Task ValidateAsync_ActiveSessionPastItsActivityTimeout_ShouldReturnNull_AndRevokeIt()
     {
         // Arrange
         // A request after one minute moves LastActivityAt, so the timeout counts from that request.
-        var (token, session) = await CreateSessionAsync(Guid.NewGuid());
-        _clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.That(await _manager.ValidateAsync(token), Is.Not.Null);
-        _clock.Advance(TimeSpan.FromMinutes(_optionsTime.Value.ActivityTimeoutMinutes));
+        var (token, session) = await CreateSessionAsync(await AddUserAsync());
+        Advance(TimeSpan.FromMinutes(1));
+        Assert.That(await ValidateAsync(token), Is.Not.Null);
+        Advance(_options.ActivityTimeout);
 
         // Act
-        var validated = await _manager.ValidateAsync(token);
+        var validated = await ValidateAsync(token);
 
         // Assert
         Assert.That(validated, Is.Null);
-        Assert.That(ReadSaved(session.Id).RevokedAt, Is.EqualTo(_clock.GetUtcNow()));
+        Assert.That((await ReadSavedAsync(session.Id)).RevokedAt, Is.EqualTo(Now));
     }
 
-    // Sessions are created and revoked through their own contexts, like separate requests would do.
-    private async Task<(string Token, Session Session)> CreateSessionAsync(Guid userId, AuthLevel level = AuthLevel.Active)
+    // Each request moves LastActivityAt, so the inactivity timeout never ends the session before its absolute
+    // lifetime does. The session is validated on the way and left untouched at the target time itself.
+    private async Task KeepActiveUntilAsync(string token, DateTimeOffset target)
     {
-        using var db = new PlatformIdentityDbContext(_options);
-
-        // IDN-03 / SEC-03: ValidateAsync refuses a session whose account is missing or not Active,
-        // so every session here belongs to a persisted Active account.
-        if (!await db.Accounts.AnyAsync(account => account.Id == userId))
+        var step = _options.ActivityTimeout - TimeSpan.FromMinutes(1);
+        while (Now + step < target)
         {
-            db.Accounts.Add(new UserAccount(userId, $"{userId:N}@example.test"));
-            await db.SaveChangesAsync();
+            Advance(step);
+            Assert.That(await ValidateAsync(token), Is.Not.Null, $"the session ended early, at {Now:O}");
         }
 
-        return await new SessionStore(db, _clock).CreateAsync(userId, level, _lifetime, CancellationToken.None);
+        SetNow(target);
     }
 
+    // ListForUser records no activity, so the last request is set by hand to keep the listing about the expiry only.
+    private async Task MoveToWithRecentActivityAsync(Session session, DateTimeOffset target)
+    {
+        SetNow(target);
+        await SessionTestData.SetLastActivityAsync(Host, session.Id, target);
+    }
+
+    // The session is revoked in its own request, the way a logout of another tab would do.
     private async Task RevokeAsync(string token)
     {
-        using var db = new PlatformIdentityDbContext(_options);
-        await new SessionStore(db, _clock).RevokeByTokenAsync(token, CancellationToken.None);
-    }
-
-    private Session ReadSaved(Guid id)
-    {
-        using var fresh = new PlatformIdentityDbContext(_options);
-        return fresh.Sessions.AsNoTracking().Single(s => s.Id == id);
-    }
-
-    private sealed class MovableClock : TimeProvider
-    {
-        private DateTimeOffset _now = new(2026, 11, 1, 12, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan by) => _now += by;
+        await using var scope = Host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ISessionStore>()
+            .RevokeByTokenAsync(token, CancellationToken.None);
     }
 }
