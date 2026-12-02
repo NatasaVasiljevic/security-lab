@@ -34,6 +34,8 @@ using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
 using Team21.Acc.Infrastructure.Groups.Data;
+using Team21.Acc.Core.Groups.Interfaces;
+using Team21.Acc.Tests.Groups;
 using Team21.Acc.Tests.Support;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
@@ -626,6 +628,7 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => new CoursesDbContext(world.CourseOptions)));
                 services.Replace(ServiceDescriptor.Scoped<ICourseAudit>(
                     provider => new TestCourseAudit(provider.GetRequiredService<IAuditTrail>())));
+                services.Replace(ServiceDescriptor.Singleton<IGroupMutationAudit>(world.GroupAudit));
                 services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(world));
                 services.Replace(ServiceDescriptor.Singleton<IAccountStatusReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
@@ -640,6 +643,7 @@ public class SessionCurrentActorHostIntegrationTests
         // Controlled Team 21 status input only; this is not an authoritative IDN repository.
         private readonly Dictionary<Guid, AccountStatus> _accountStatuses = new();
         private readonly SqliteConnection _coursesConnection = new("Data Source=:memory:");
+        private readonly SqliteGroupsDatabase _groups = new();
 
         public const string TeacherToken = "synthetic-teacher-session";
         public const string OtherTeacherToken = "synthetic-other-teacher-session";
@@ -666,14 +670,18 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid MaterialId { get; } = Guid.NewGuid();
         public DbContextOptions<PlatformIdentityDbContext> IdentityOptions { get; } =
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
-        public DbContextOptions<GroupsDbContext> GroupOptions { get; } =
-            new DbContextOptionsBuilder<GroupsDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        public DbContextOptions<GroupsDbContext> GroupOptions => _groups.Options;
+        public RecordingGroupMutationAudit GroupAudit { get; } = new();
         public DbContextOptions<CoursesDbContext> CourseOptions { get; }
 
         public SessionWorld() =>
             CourseOptions = new DbContextOptionsBuilder<CoursesDbContext>().UseSqlite(_coursesConnection).Options;
 
-        public void Dispose() => _coursesConnection.Dispose();
+        public void Dispose()
+        {
+            _groups.Dispose();
+            _coursesConnection.Dispose();
+        }
 
         public async Task SeedCoursesAsync()
         {

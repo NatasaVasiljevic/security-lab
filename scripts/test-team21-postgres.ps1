@@ -44,8 +44,16 @@ $profiles = [ordered]@{
     }
     LeastPrivilegeAudit = @{
         Category = 'LeastPrivilegeAuditPostgreSql'
-        Fixture = 'Team21.Acc.Tests.Courses.CoursePostgreSqlTests'
-        Cases = @('CourseAuditEnforcesLeastPrivilege(True)', 'CourseAuditEnforcesLeastPrivilege(False)')
+        Fixtures = [ordered]@{
+            'Team21.Acc.Tests.Courses.CoursePostgreSqlTests' = @(
+                'CourseAuditEnforcesLeastPrivilege(True)'
+                'CourseAuditEnforcesLeastPrivilege(False)'
+            )
+            'Team21.Acc.Tests.Api.GroupLeastPrivilegeAuditPostgreSqlTests' = @(
+                'GroupMutationsEnforceLeastPrivilege(True)'
+                'GroupMutationsEnforceLeastPrivilege(False)'
+            )
+        }
         Variable = 'TEAM21_ACC_TEST_POSTGRES'
         Database = 'team21_m109_audit'
         RestrictedAudit = $true
@@ -115,8 +123,14 @@ $profiles = [ordered]@{
             )
             'Team21.Acc.Tests.Api.GroupHttpSecurityTests(True)' = @(
                 'ArchivedCourseAndGroup_RejectChanges'
+                'AuditNotConfirmed_Returns503AndCommitsNothing(Create)'
+                'AuditNotConfirmed_Returns503AndCommitsNothing(Add)'
+                'AuditNotConfirmed_Returns503AndCommitsNothing(Remove)'
+                'CommitOutcomeUnknown_Returns503UnconfirmedWithoutRetry(False)'
+                'CommitOutcomeUnknown_Returns503UnconfirmedWithoutRetry(True)'
                 'DuplicateMembership_ReturnsConflict'
                 'GroupBStudent_CannotListOrOpenGroupARestrictedMaterial'
+                'GroupServiceDependencyFailure_Returns503WithoutChange'
                 'Mutation_WithoutValidCsrfToken_ChangesNothing("forged")'
                 'Mutation_WithoutValidCsrfToken_ChangesNothing("missing")'
                 'Mutation_WithoutValidCsrfToken_ChangesNothing("other-session")'
@@ -134,6 +148,7 @@ $profiles = [ordered]@{
             'Team21.Acc.Tests.Groups.AssignmentGroupIntegrationTests(True)' = @(
                 'Cancellation_PropagatesThroughAsnServicesAndCreatesNoAttempt'
                 'CourseWideAssignment_OpenToEnrolledStudentOnly'
+                'DirectAccessById_FollowsGroupMembership'
                 'GroupAStudent_SeesAndStartsGroupAAssignment'
                 'GroupBStudent_CannotSeeOrStartGroupAAssignment'
                 'MembershipInAnotherCoursesGroup_DoesNotGrantAssignment'
@@ -156,6 +171,15 @@ $profiles = [ordered]@{
                 'ReAddAfterRemoval_KeepsDeletedRowAndIndexAllowsOnlyOneActiveRow'
                 'RemoveMember_LoserWaitsOnWinnersRowLock_ReturnsNotFoundAndKeepsWinnersHistory'
                 'RemoveMember_SoftDeletedRowIsHistoryOnlyAndRestrictedMaterialIsDenied'
+            )
+            'Team21.Acc.Tests.Groups.GroupServiceDependencyFailurePostgreSqlTests' = @(
+                'WriteWithoutServerAnswer_BeforeCommit_IsNotCommitted(Create)'
+                'WriteWithoutServerAnswer_BeforeCommit_IsNotCommitted(Add)'
+                'WriteWithoutServerAnswer_BeforeCommit_IsNotCommitted(Remove)'
+                'WriteRejectedByServer_IsUnavailable(Create)'
+                'WriteRejectedByServer_IsUnavailable(Add)'
+                'WriteRejectedByServer_IsUnavailable(Remove)'
+                'MemberListQueryFailure_IsUnavailableNotEmpty'
             )
         }
     }
