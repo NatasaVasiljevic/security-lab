@@ -1,25 +1,29 @@
+using Moq;
 using Platform.Api.Services.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Audit;
 
 [TestFixture]
+[Category("AUD-01")]
 public sealed class ServerAuditContextProviderTests
 {
     [Test]
-    public void AuthenticatedRequest_UsesValidatedSessionActorAndServerCorrelation()
+    public void GetCurrentContext_WithAuthenticatedSession_ShouldUseValidatedActor_AndServerCorrelation()
     {
+        // Arrange
         var userId = Guid.NewGuid();
-        var provider = new ServerAuditContextProvider(
-            new StubIdentityContext(new CallerIdentity(
-                true, userId, AuthLevel.Active, Guid.NewGuid())),
-            new StubCorrelationContext("server-correlation"));
+        var provider = CreateProvider(
+            new CallerIdentity(true, userId, AuthLevel.Active, Guid.NewGuid()),
+            "server-correlation");
 
+        // Act
         var context = provider.GetCurrentContext();
 
+        // Assert
         Assert.Multiple(() =>
         {
             Assert.That(context, Is.Not.Null);
@@ -29,34 +33,40 @@ public sealed class ServerAuditContextProviderTests
     }
 
     [Test]
-    public void RequestWithoutValidatedSession_UsesAnonymousActor()
+    public void GetCurrentContext_WithoutValidatedSession_ShouldUseAnonymousActor()
     {
-        var provider = new ServerAuditContextProvider(
-            new StubIdentityContext(null),
-            new StubCorrelationContext("server-correlation"));
+        // Arrange
+        var provider = CreateProvider(null, "server-correlation");
 
-        Assert.That(provider.GetCurrentContext()!.Actor, Is.EqualTo(AuditActor.Anonymous));
+        // Act
+        var context = provider.GetCurrentContext();
+
+        // Assert
+        Assert.That(context?.Actor, Is.EqualTo(AuditActor.Anonymous));
     }
 
     [TestCase(null)]
     [TestCase("")]
     [TestCase("   ")]
-    public void RequestWithoutServerCorrelation_HasNoAuditContext(string? correlationId)
+    public void GetCurrentContext_WithoutServerCorrelation_ShouldReturnNull(string? correlationId)
     {
-        var provider = new ServerAuditContextProvider(
-            new StubIdentityContext(null),
-            new StubCorrelationContext(correlationId));
+        // Arrange
+        var provider = CreateProvider(null, correlationId);
 
-        Assert.That(provider.GetCurrentContext(), Is.Null);
+        // Act
+        var context = provider.GetCurrentContext();
+
+        // Assert
+        Assert.That(context, Is.Null);
     }
 
-    private sealed class StubIdentityContext(CallerIdentity? current) : IIdentityContext
+    private static ServerAuditContextProvider CreateProvider(CallerIdentity? current, string? correlationId)
     {
-        public CallerIdentity? Current { get; } = current;
-    }
+        var identity = new Mock<IIdentityContext>(MockBehavior.Strict);
+        identity.SetupGet(context => context.Current).Returns(current);
+        var correlation = new Mock<ICorrelationContext>(MockBehavior.Strict);
+        correlation.SetupGet(context => context.CorrelationId).Returns(correlationId);
 
-    private sealed class StubCorrelationContext(string? correlationId) : ICorrelationContext
-    {
-        public string? CorrelationId { get; } = correlationId;
+        return new ServerAuditContextProvider(identity.Object, correlation.Object);
     }
 }
