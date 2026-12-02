@@ -99,25 +99,37 @@ U API hostu, uključivanje ACC-08 Development izvora izostavlja LAB-ov razvojni 
 - Ugovor v2: po jedan `IResourceAttributeResolver` za tipove `laboratory`, `assignment` i `attempt`.
 - Obe strane se pune iz jedne liste deskriptora (`CreateDescriptors`), pa se kurs i vlasnik ne mogu razići.
 
-**Članstva.**
+**Dogovoreni razvojni podaci** (odluka u [#299](https://github.com/owlCoder/security-lab/issues/299), 2026-12-01). Ovaj seed je
+isključivo ACC-08 Development/demo izvor; nije zajednički seed i ne zamenjuje
+lokalne razvojne izvore drugih modula. Novi i izmenjeni ACC-08 primeri koriste
+dogovorene ID-jeve:
 
-| Uloga u seed-u | ID | Kurs |
+| Nalog | ID | Seed uloga / članstvo |
 |---|---|---|
-| Nastavnik A | `11111111-1111-1111-1111-111111111111` | A |
-| Student A | `22222222-2222-2222-2222-222222222222` | A |
-| Saradnik A (delegirano samo `attempt.read.course`) | `77777777-7777-7777-7777-777777777777` | A |
-| Bivši student A (status `Left`) | `88888888-8888-8888-8888-888888888888` | A |
-| Student B | `33333333-3333-3333-3333-333333333333` | B |
-| Nastavnik B | `66666666-6666-6666-6666-666666666666` | B |
+| Administrator | `11111111-1111-1111-1111-111111111111` | Nema članstvo ni u jednom kursu |
+| Student A | `22222222-2222-2222-2222-222222222222` | Student u OIB-2026 i OIB-2025 |
+| Student B | `33333333-3333-3333-3333-333333333333` | Student u OIB-2026 i WEB-2026 |
+| Teacher A | `44444444-4444-4444-4444-444444444444` | Teacher u OIB-2026 i OIB-2025 |
+| Blocked student | `55555555-5555-5555-5555-555555555555` | Aktivno članstvo u OIB-2026; nalog mora biti odbijen zbog `AccountState.Blocked` |
+| Teacher B | `66666666-6666-6666-6666-666666666666` | Teacher u WEB-2026 |
+| Assistant A | `77777777-7777-7777-7777-777777777777` | Assistant u OIB-2026; delegacije ostaju ograničene na seed akcije |
+| Former student | `88888888-8888-8888-8888-888888888888` | Članstvo `Left` u OIB-2026 |
 
-**Resursi.** Laboratorije A, A (arhivirana) i B; dodele A, A (istekla), A (nepotpuna, svi atributi `Missing`) i B; pokušaji A, A (predat), B i pokušaj bivšeg studenta. ID-jevi su u `AccessDevelopmentSeed`.
+| Kurs | ID | Stanje |
+|---|---|---|
+| OIB-2026 | `21000000-0000-0000-0000-000000000001` | Active |
+| WEB-2026 | `21000000-0000-0000-0000-000000000002` | Active |
+| OIB-2025 | `21000000-0000-0000-0000-000000000003` | Archived |
 
-**Probni identiteti u ostatku koda.** ID-jevi kurseva i naloga A i B poklapaju se sa probnim podacima iz `Program.cs` (LabVisibility): kurs A `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`, kurs B `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb`.
+Seed uključuje raspoloživu dodelu za OIB-2025 i završen pokušaj kao demo
+istoriju: čitanje sopstvenog istorijskog pokušaja ostaje dozvoljeno članu, dok
+`attempt.create` na arhiviranom kursu mora biti odbijen. Administrator bez
+članstva i blokirani student sa aktivnim članstvom takođe moraju biti odbijeni.
 
-**Napomene.**
-- Nalozi `66666666`, `77777777` i `88888888` postoje samo u seed-u, ne i u Identity seed-u.
-- Nalog `11111111` je u Identity seed-u administrator, a u seed-u nastavnik kursa A (isto kao u postojećem LabVisibility demou).
-- Grana ACC-02 koristi druge ID-jeve kurseva (`aaaaaaaa-0000-0000-0000-00000000000{1,2,3}`) i nastavnike `44444444` i `55555555`. Pri spajanju treba odabrati jedan skup.
+Identity seed sadrži samo naloge `1111…`, `2222…`, `4444…` i `5555…`;
+ostale identitete ovaj ACC-08 demo mokuje lokalno. Postojeći seed/testovi drugih
+modula nisu automatski migrirani i nemaju obavezu da koriste zajedničko
+memorijsko skladište. Izuzetak je ACC-08 demo koji se menja ovde.
 
 ## 7. Otvorena pitanja
 

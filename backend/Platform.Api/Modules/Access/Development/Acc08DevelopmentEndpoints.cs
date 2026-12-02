@@ -17,8 +17,10 @@ public sealed class Acc08DevelopmentSubjectProvider(IAccessSubjectProvider inner
     public static readonly IReadOnlyDictionary<string, Guid> Personas =
         new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase)
         {
+            ["administrator"] = AccessDevelopmentSeed.Administrator,
             ["student-a"] = AccessDevelopmentSeed.StudentA,
             ["student-b"] = AccessDevelopmentSeed.StudentB,
+            ["blocked-student-a"] = AccessDevelopmentSeed.BlockedStudentA,
             ["teacher-a"] = AccessDevelopmentSeed.TeacherA,
             ["teacher-b"] = AccessDevelopmentSeed.TeacherB,
             ["assistant-a"] = AccessDevelopmentSeed.AssistantA,
@@ -34,7 +36,15 @@ public sealed class Acc08DevelopmentSubjectProvider(IAccessSubjectProvider inner
 
         var persona = httpContext.Request.RouteValues.TryGetValue("persona", out var rawPersona) ? Convert.ToString(rawPersona) : null;
 
-        return persona is not null && Personas.TryGetValue(persona, out var accountId) ? new SubjectRef(accountId.ToString("D"), AccountState.Active) : null;
+        if (persona is null || !Personas.TryGetValue(persona, out var accountId))
+        {
+            return null;
+        }
+
+        var state = string.Equals(persona, "blocked-student-a", StringComparison.OrdinalIgnoreCase)
+            ? AccountState.Blocked
+            : AccountState.Active;
+        return new SubjectRef(accountId.ToString("D"), state);
     }
 }
 

@@ -11,31 +11,37 @@ namespace Platform.Access.Infrastructure.Development;
 
 public static class AccessDevelopmentSeed
 {
-    public static readonly Guid CourseA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    public static readonly Guid CourseB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+    public static readonly Guid CourseOib2026 = Guid.Parse("21000000-0000-0000-0000-000000000001");
+    public static readonly Guid CourseWeb2026 = Guid.Parse("21000000-0000-0000-0000-000000000002");
+    public static readonly Guid CourseOib2025 = Guid.Parse("21000000-0000-0000-0000-000000000003");
+    public static readonly Guid CourseA = CourseOib2026;
+    public static readonly Guid CourseB = CourseWeb2026;
 
-    public static readonly Guid TeacherA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    public static readonly Guid Administrator = Guid.Parse("11111111-1111-1111-1111-111111111111");
     public static readonly Guid StudentA = Guid.Parse("22222222-2222-2222-2222-222222222222");
     public static readonly Guid StudentB = Guid.Parse("33333333-3333-3333-3333-333333333333");
-
+    public static readonly Guid TeacherA = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    public static readonly Guid BlockedStudentA = Guid.Parse("55555555-5555-5555-5555-555555555555");
     public static readonly Guid TeacherB = Guid.Parse("66666666-6666-6666-6666-666666666666");
     public static readonly Guid AssistantA = Guid.Parse("77777777-7777-7777-7777-777777777777");
     public static readonly Guid FormerStudentA = Guid.Parse("88888888-8888-8888-8888-888888888888");
 
-    public static readonly ResourceRef LabA = new("laboratory", "44444444-4444-4444-4444-444444444444");
-    public static readonly ResourceRef LabArchivedA = new("laboratory", "44444444-4444-4444-4444-4444444444a1");
-    public static readonly ResourceRef LabB = new("laboratory", "99999999-9999-9999-9999-999999999999");
+    public static readonly ResourceRef LabA = new("laboratory", "30000000-0000-0000-0000-000000000001");
+    public static readonly ResourceRef LabArchivedA = new("laboratory", "30000000-0000-0000-0000-000000000002");
+    public static readonly ResourceRef LabB = new("laboratory", "30000000-0000-0000-0000-000000000003");
 
     public static readonly ResourceRef AssignmentA = new("assignment", "10000000-0000-0000-0000-0000000000a1");
     public static readonly ResourceRef AssignmentExpiredA = new("assignment", "10000000-0000-0000-0000-0000000000a2");
     public static readonly ResourceRef AssignmentIncompleteA = new("assignment", "10000000-0000-0000-0000-0000000000a3");
     public static readonly ResourceRef AssignmentB = new("assignment", "10000000-0000-0000-0000-0000000000b1");
+    public static readonly ResourceRef AssignmentArchivedCourse = new("assignment", "10000000-0000-0000-0000-0000000000c1");
 
     public static readonly ResourceRef AttemptA = new("attempt", "20000000-0000-0000-0000-0000000000a1");
     public static readonly ResourceRef AttemptSubmittedA = new("attempt", "20000000-0000-0000-0000-0000000000a2");
     public static readonly ResourceRef AttemptAwaitingReviewA = new("attempt", "20000000-0000-0000-0000-0000000000a3");
     public static readonly ResourceRef AttemptB = new("attempt", "20000000-0000-0000-0000-0000000000b1");
     public static readonly ResourceRef AttemptOfFormerStudentA = new("attempt", "20000000-0000-0000-0000-0000000000c1");
+    public static readonly ResourceRef HistoricalAttemptOib2025 = new("attempt", "20000000-0000-0000-0000-0000000000d1");
 
     private static readonly DateTimeOffset FutureDue = new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset PastDue = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -62,6 +68,8 @@ public static class AccessDevelopmentSeed
         {
             Member(TeacherA, CourseA, CourseRole.Teacher),
             Member(StudentA, CourseA, CourseRole.Student),
+            Member(StudentB, CourseA, CourseRole.Student),
+            Member(BlockedStudentA, CourseA, CourseRole.Student),
             Member(FormerStudentA, CourseA, CourseRole.Student, MembershipStatus.Left),
             new CourseMembership(AssistantA, CourseA, CourseRole.Assistant, MembershipStatus.Active,
                 new HashSet<string>(StringComparer.Ordinal)
@@ -71,7 +79,9 @@ public static class AccessDevelopmentSeed
                     AccessActions.AttemptReview.Id
                 }),
             Member(StudentB, CourseB, CourseRole.Student),
-            Member(TeacherB, CourseB, CourseRole.Teacher)
+            Member(TeacherB, CourseB, CourseRole.Teacher),
+            Member(TeacherA, CourseOib2025, CourseRole.Teacher),
+            Member(StudentA, CourseOib2025, CourseRole.Student)
         };
         foreach (var member in members)
         {
@@ -145,6 +155,9 @@ public static class AccessDevelopmentSeed
             ResourceAttributeKeys.AssignmentAvailabilities.Expired, PastDue, maxAttempts: 3, attemptsUsed: 1),
         AssignmentDescriptor(AssignmentB, CourseB, StudentB,
             ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 0),
+        AssignmentDescriptor(AssignmentArchivedCourse, CourseOib2025, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 0,
+            courseStatus: ResourceAttributeKeys.CourseStatuses.Archived),
 
         Descriptor(AssignmentIncompleteA, CourseA, StudentA, ResourceAttributeKeys.AssignmentStatuses.Active,
             Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active),
@@ -162,7 +175,9 @@ public static class AccessDevelopmentSeed
             ResourceAttributeKeys.AttemptStatuses.AwaitingManualReview),
         AttemptDescriptor(AttemptB, CourseB, StudentB, ResourceAttributeKeys.AttemptStatuses.InProgress),
         AttemptDescriptor(AttemptOfFormerStudentA, CourseA, FormerStudentA,
-            ResourceAttributeKeys.AttemptStatuses.InProgress)
+            ResourceAttributeKeys.AttemptStatuses.InProgress),
+        AttemptDescriptor(HistoricalAttemptOib2025, CourseOib2025, StudentA,
+            ResourceAttributeKeys.AttemptStatuses.Completed, ResourceAttributeKeys.CourseStatuses.Archived)
     ];
 
     private static ResourceDescriptor AssignmentDescriptor(
@@ -172,9 +187,10 @@ public static class AccessDevelopmentSeed
         string availability,
         DateTimeOffset dueAtUtc,
         int maxAttempts,
-        int attemptsUsed) =>
+        int attemptsUsed,
+        string courseStatus = ResourceAttributeKeys.CourseStatuses.Active) =>
         Descriptor(resource, courseId, ownerId, ResourceAttributeKeys.AssignmentStatuses.Active,
-            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active),
+            Text(ResourceAttributeKeys.CourseStatus, courseStatus),
             Text(ResourceAttributeKeys.LaboratoryStatus, ResourceAttributeKeys.LaboratoryStatuses.Draft),
             Text(ResourceAttributeKeys.Availability, availability),
             (ResourceAttributeKeys.DueAtUtc, AttributeValue.Of(dueAtUtc)),
@@ -186,9 +202,10 @@ public static class AccessDevelopmentSeed
         ResourceRef resource,
         Guid courseId,
         Guid ownerId,
-        string status) =>
+        string status,
+        string courseStatus = ResourceAttributeKeys.CourseStatuses.Active) =>
         Descriptor(resource, courseId, ownerId, status,
-            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active));
+            Text(ResourceAttributeKeys.CourseStatus, courseStatus));
 
     private static ResourceDescriptor Descriptor(
         ResourceRef resource,

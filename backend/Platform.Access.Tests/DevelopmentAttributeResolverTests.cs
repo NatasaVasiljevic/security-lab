@@ -230,10 +230,30 @@ public sealed class DevelopmentSeedGuardTests
             Is.EqualTo(PolicyOutcome.Deny));
 
     [Test]
-    public async Task ACC08_Guard_StudentOfAnotherCourseReadsAttempt_Deny() =>
+    public async Task ACC08_Guard_StudentOfAnotherCourseReadsAttempt_Deny()
+    {
+        var otherCourseStudent = Guid.Parse("90000000-0000-0000-0000-000000000001");
+        var membershipReader = new InMemoryMembershipReader();
+        membershipReader.Set(new CourseMembership(
+            otherCourseStudent,
+            AccessDevelopmentSeed.CourseWeb2026,
+            CourseRole.Student,
+            MembershipStatus.Active,
+            System.Collections.Frozen.FrozenSet<string>.Empty));
+
+        var snapshot = EvaluationSnapshotBuilder.Default()
+            .WithSubject(new SubjectRef(otherCourseStudent.ToString("D"), AccountState.Active))
+            .WithMembership(await membershipReader.GetAsync(
+                otherCourseStudent,
+                AccessDevelopmentSeed.CourseWeb2026,
+                CancellationToken.None))
+            .WithResource(await Resolve(AccessDevelopmentSeed.AttemptA))
+            .Build();
+
         Assert.That(
-            await Guard(AccessDevelopmentSeed.StudentB, "attempt.read", AccessDevelopmentSeed.AttemptA),
+            new OwnershipScopeGuard().Evaluate(snapshot, "attempt.read").Outcome,
             Is.EqualTo(PolicyOutcome.Deny));
+    }
 
     [TestCase(MembershipStatus.Left)]
     [TestCase(MembershipStatus.Suspended)]

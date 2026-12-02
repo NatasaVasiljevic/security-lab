@@ -125,7 +125,7 @@ public sealed class DevelopmentSourcesRegistrationTests
 
         memberships.Set(new CourseMembership(
             Guid.Parse("77777777-7777-7777-7777-777777777777"),
-            Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            AccessDevelopmentSeed.CourseOib2026,
             CourseRole.Assistant,
             MembershipStatus.Active,
             delegated));
@@ -135,7 +135,7 @@ public sealed class DevelopmentSourcesRegistrationTests
 
         var membership = memberships.GetAsync(
             Guid.Parse("77777777-7777-7777-7777-777777777777"),
-            Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            AccessDevelopmentSeed.CourseOib2026,
             CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
         Assert.That(membership, Is.Not.Null);
@@ -306,7 +306,15 @@ public sealed class DevelopmentSeedDecisionTests
     [Test]
     public async Task ACC08_StudentOfAnotherCourseReadsAttempt_Deny()
     {
-        var decision = await Decide(AccessDevelopmentSeed.StudentB, "attempt.read", AccessDevelopmentSeed.AttemptA);
+        var otherCourseStudent = Guid.Parse("90000000-0000-0000-0000-000000000001");
+        memberships.Set(new CourseMembership(
+            otherCourseStudent,
+            AccessDevelopmentSeed.CourseWeb2026,
+            CourseRole.Student,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal)));
+
+        var decision = await Decide(otherCourseStudent, "attempt.read", AccessDevelopmentSeed.AttemptA);
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
@@ -314,7 +322,8 @@ public sealed class DevelopmentSeedDecisionTests
     [Test]
     public async Task ACC08_StudentNotEnrolledCreatesAttempt_Deny()
     {
-        var decision = await Decide(AccessDevelopmentSeed.StudentB, "attempt.create", AccessDevelopmentSeed.AssignmentA);
+        var notEnrolledStudent = Guid.Parse("90000000-0000-0000-0000-000000000002");
+        var decision = await Decide(notEnrolledStudent, "attempt.create", AccessDevelopmentSeed.AssignmentA);
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
@@ -397,6 +406,90 @@ public sealed class DevelopmentSeedDecisionTests
     }
 
     [Test]
+    public async Task ACC08_SeedMatchesAgreedAccountAndCourseMatrix()
+    {
+        var oibTeacher = await memberships.GetAsync(
+            AccessDevelopmentSeed.TeacherA,
+            AccessDevelopmentSeed.CourseOib2026);
+        var oibAssistant = await memberships.GetAsync(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseOib2026);
+        var oibStudentB = await memberships.GetAsync(
+            AccessDevelopmentSeed.StudentB,
+            AccessDevelopmentSeed.CourseOib2026);
+        var blockedStudent = await memberships.GetAsync(
+            AccessDevelopmentSeed.BlockedStudentA,
+            AccessDevelopmentSeed.CourseOib2026);
+        var formerStudent = await memberships.GetAsync(
+            AccessDevelopmentSeed.FormerStudentA,
+            AccessDevelopmentSeed.CourseOib2026);
+        var webTeacher = await memberships.GetAsync(
+            AccessDevelopmentSeed.TeacherB,
+            AccessDevelopmentSeed.CourseWeb2026);
+        var webStudent = await memberships.GetAsync(
+            AccessDevelopmentSeed.StudentB,
+            AccessDevelopmentSeed.CourseWeb2026);
+        var archivedTeacher = await memberships.GetAsync(
+            AccessDevelopmentSeed.TeacherA,
+            AccessDevelopmentSeed.CourseOib2025);
+        var archivedStudent = await memberships.GetAsync(
+            AccessDevelopmentSeed.StudentA,
+            AccessDevelopmentSeed.CourseOib2025);
+        var administratorMemberships = new[]
+        {
+            await memberships.GetAsync(AccessDevelopmentSeed.Administrator, AccessDevelopmentSeed.CourseOib2026),
+            await memberships.GetAsync(AccessDevelopmentSeed.Administrator, AccessDevelopmentSeed.CourseWeb2026),
+            await memberships.GetAsync(AccessDevelopmentSeed.Administrator, AccessDevelopmentSeed.CourseOib2025)
+        };
+        var descriptors = AccessDevelopmentSeed.CreateDescriptors();
+        var archivedAssignment = descriptors.Single(
+            descriptor => descriptor.Id == AccessDevelopmentSeed.AssignmentArchivedCourse.Id);
+        var historicalAttempt = descriptors.Single(
+            descriptor => descriptor.Id == AccessDevelopmentSeed.HistoricalAttemptOib2025.Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(AccessDevelopmentSeed.CourseOib2026,
+                Is.EqualTo(Guid.Parse("21000000-0000-0000-0000-000000000001")));
+            Assert.That(AccessDevelopmentSeed.CourseWeb2026,
+                Is.EqualTo(Guid.Parse("21000000-0000-0000-0000-000000000002")));
+            Assert.That(AccessDevelopmentSeed.CourseOib2025,
+                Is.EqualTo(Guid.Parse("21000000-0000-0000-0000-000000000003")));
+            Assert.That(oibTeacher?.Role, Is.EqualTo(CourseRole.Teacher));
+            Assert.That(oibAssistant?.Role, Is.EqualTo(CourseRole.Assistant));
+            Assert.That(oibStudentB?.Role, Is.EqualTo(CourseRole.Student));
+            Assert.That(blockedStudent?.Role, Is.EqualTo(CourseRole.Student));
+            Assert.That(blockedStudent?.Status, Is.EqualTo(MembershipStatus.Active));
+            Assert.That(formerStudent?.Status, Is.EqualTo(MembershipStatus.Left));
+            Assert.That(webTeacher?.Role, Is.EqualTo(CourseRole.Teacher));
+            Assert.That(webStudent?.Role, Is.EqualTo(CourseRole.Student));
+            Assert.That(archivedTeacher?.Role, Is.EqualTo(CourseRole.Teacher));
+            Assert.That(archivedStudent?.Role, Is.EqualTo(CourseRole.Student));
+            Assert.That(administratorMemberships, Is.All.Null);
+            Assert.That(archivedAssignment.CourseId, Is.EqualTo(AccessDevelopmentSeed.CourseOib2025));
+            Assert.That(
+                archivedAssignment.Attributes[ResourceAttributeKeys.CourseStatus].Value,
+                Is.EqualTo(ResourceAttributeKeys.CourseStatuses.Archived));
+            Assert.That(historicalAttempt.CourseId, Is.EqualTo(AccessDevelopmentSeed.CourseOib2025));
+            Assert.That(historicalAttempt.Status, Is.EqualTo(ResourceAttributeKeys.AttemptStatuses.Completed));
+            Assert.That(
+                historicalAttempt.Attributes[ResourceAttributeKeys.CourseStatus].Value,
+                Is.EqualTo(ResourceAttributeKeys.CourseStatuses.Archived));
+        });
+    }
+
+    [Test]
+    public async Task ACC08_ArchivedCourseKeepsHistoricalAttemptReadable()
+    {
+        var historicalRead = await Decide(
+            AccessDevelopmentSeed.StudentA,
+            AccessActions.AttemptRead.Id,
+            AccessDevelopmentSeed.HistoricalAttemptOib2025);
+
+        Assert.That(historicalRead.Outcome, Is.EqualTo(AccessOutcome.Allow));
+    }
+
+    [Test]
     public async Task ACC08_LabDraftManagement_OnlyTeacherOfThatCourse()
     {
         var teacher = await Decide(AccessDevelopmentSeed.TeacherA, "lab.draft.manage", AccessDevelopmentSeed.LabA);
@@ -433,7 +526,7 @@ public sealed class DevelopmentSeedDecisionTests
     public async Task ACC08_BlockedAccountWithValidMembership_Deny()
     {
         var decision = await Decide(
-            AccessDevelopmentSeed.StudentA,
+            AccessDevelopmentSeed.BlockedStudentA,
             "attempt.read",
             AccessDevelopmentSeed.AttemptA,
             AccountState.Blocked);

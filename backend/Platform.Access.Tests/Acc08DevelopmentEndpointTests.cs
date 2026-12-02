@@ -90,6 +90,18 @@ public sealed class Acc08DevelopmentEndpointTests
     }
 
     [Test]
+    public async Task ACC08_BlockedPersonaMapsToBlockedAccountState()
+    {
+        var provider = new Acc08DevelopmentSubjectProvider(new InnerSubjectProvider());
+
+        var subject = await provider.GetSubjectAsync(DemoContext("blocked-student-a"));
+
+        Assert.That(subject, Is.Not.Null);
+        Assert.That(subject!.Id, Is.EqualTo(AccessDevelopmentSeed.BlockedStudentA.ToString("D")));
+        Assert.That(subject.State, Is.EqualTo(AccountState.Blocked));
+    }
+
+    [Test]
     public async Task ACC08_InvalidPersonaReturnsNoSubject()
     {
         var provider = new Acc08DevelopmentSubjectProvider(new InnerSubjectProvider());
@@ -236,9 +248,9 @@ public sealed class Acc08DevelopmentEndpointTests
             "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a1");
         Assert.That(ownAttempt.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-        var otherCourse = await client.GetAsync(
+        var classmateAttempt = await client.GetAsync(
             "/api/acc08-demo/student-b/attempts/20000000-0000-0000-0000-0000000000a1");
-        Assert.That(otherCourse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(classmateAttempt.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var formerStudent = await client.GetAsync(
             "/api/acc08-demo/former-student-a/attempts/20000000-0000-0000-0000-0000000000c1");
@@ -266,6 +278,23 @@ public sealed class Acc08DevelopmentEndpointTests
             null);
         Assert.That(createAttempt.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
+        var createAttemptInArchivedCourse = await client.PostAsync(
+            $"/api/acc08-demo/student-a/attempts/create/{AccessDevelopmentSeed.AssignmentArchivedCourse.Id}",
+            null);
+        Assert.That(createAttemptInArchivedCourse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var historicalAttemptRead = await client.GetAsync(
+            $"/api/acc08-demo/student-a/attempts/{AccessDevelopmentSeed.HistoricalAttemptOib2025.Id}");
+        Assert.That(historicalAttemptRead.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        var administratorCourseAttemptRead = await client.GetAsync(
+            $"/api/acc08-demo/administrator/attempts/{AccessDevelopmentSeed.AttemptA.Id}");
+        Assert.That(administratorCourseAttemptRead.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var blockedStudentAttemptRead = await client.GetAsync(
+            $"/api/acc08-demo/blocked-student-a/attempts/{AccessDevelopmentSeed.AttemptA.Id}");
+        Assert.That(blockedStudentAttemptRead.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
         var teacherCreateAttempt = await client.PostAsync(
             "/api/acc08-demo/teacher-a/attempts/create/10000000-0000-0000-0000-0000000000a1",
             null);
@@ -289,36 +318,37 @@ public sealed class Acc08DevelopmentEndpointTests
             null);
         Assert.That(studentManageAssignment.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
+        var labId = AccessDevelopmentSeed.LabA.Id;
         var studentLab = await client.GetAsync(
-            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444");
+            $"/api/acc08-demo/student-a/labs/{labId}");
         Assert.That(studentLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var teacherManageLab = await client.PutAsync(
-            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/draft",
+            $"/api/acc08-demo/teacher-a/labs/{labId}/draft",
             null);
         Assert.That(teacherManageLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var studentManageLab = await client.PutAsync(
-            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/draft",
+            $"/api/acc08-demo/student-a/labs/{labId}/draft",
             null);
         Assert.That(studentManageLab.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var teacherPublishLab = await client.PostAsync(
-            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/publish",
+            $"/api/acc08-demo/teacher-a/labs/{labId}/publish",
             null);
         Assert.That(teacherPublishLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var studentPublishLab = await client.PostAsync(
-            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/publish",
+            $"/api/acc08-demo/student-a/labs/{labId}/publish",
             null);
         Assert.That(studentPublishLab.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var teacherCriteria = await client.GetAsync(
-            "/api/acc08-demo/teacher-a/labs/44444444-4444-4444-4444-444444444444/criteria");
+            $"/api/acc08-demo/teacher-a/labs/{labId}/criteria");
         Assert.That(teacherCriteria.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var studentCriteria = await client.GetAsync(
-            "/api/acc08-demo/student-a/labs/44444444-4444-4444-4444-444444444444/criteria");
+            $"/api/acc08-demo/student-a/labs/{labId}/criteria");
         Assert.That(studentCriteria.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
 
         var unknownPersona = await client.GetAsync(
