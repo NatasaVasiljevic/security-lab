@@ -1,7 +1,8 @@
-﻿
+
 using Microsoft.AspNetCore.Http;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
@@ -72,7 +73,8 @@ internal static class MetadataTestData
 
     public static void ConfigureAccess(
         InMemoryMembershipReader memberships,
-        InMemoryResourceDescriptorResolver resources)
+        InMemoryResourceDescriptorResolver resources,
+        InMemoryResourceAttributeResolver attributes)
     {
         memberships.Set(new CourseMembership(
             TeacherId,
@@ -100,6 +102,18 @@ internal static class MetadataTestData
                 "laboratory",
                 LaboratoryId.ToString()),
             CourseId).Error, Is.Null);
+
+        Assert.That(attributes.Set(new ResourceDescriptor(
+            "laboratory",
+            LaboratoryId.ToString(),
+            CourseId,
+            TeacherId,
+            ResourceAttributeKeys.LaboratoryStatuses.Draft,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.LaboratoryStatus] =
+                    AttributeValue.Of(ResourceAttributeKeys.LaboratoryStatuses.Draft)
+            })).Error, Is.Null);
     }
 }
 
@@ -130,9 +144,13 @@ internal static class MetadataTestHost
                         sp.GetRequiredService<InMemoryMembershipReader>());
 
                     services.RemoveAll<IResourceDescriptorResolver>();
+                    services.RemoveAll<IResourceAttributeResolver>();
                     services.AddSingleton<InMemoryResourceDescriptorResolver>();
                     services.AddSingleton<IResourceDescriptorResolver>(sp =>
                         sp.GetRequiredService<InMemoryResourceDescriptorResolver>());
+                    services.AddSingleton(InMemoryResourceAttributeResolver.Create("laboratory").Value!);
+                    services.AddSingleton<IResourceAttributeResolver>(sp =>
+                        sp.GetRequiredService<InMemoryResourceAttributeResolver>());
 
                     configureServices?.Invoke(services);
 
@@ -157,7 +175,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
 
         var laboratoryId = MetadataTestData.LaboratoryId;
@@ -239,7 +260,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var laboratoryId = MetadataTestData.LaboratoryId;
 
@@ -275,7 +299,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         client.DefaultRequestHeaders.Add(
             TestMetadataSubjectProvider.HeaderName,
@@ -304,7 +331,10 @@ public sealed class LaboratoryMetadataApiTests
         using var client = factory.CreateClient();
         var memberships = factory.Services.GetRequiredService<InMemoryMembershipReader>();
         var resources = factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>();
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
@@ -327,7 +357,10 @@ public sealed class LaboratoryMetadataApiTests
         using var client = factory.CreateClient();
         var memberships = factory.Services.GetRequiredService<InMemoryMembershipReader>();
         var resources = factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>();
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
@@ -354,7 +387,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var laboratoryId = MetadataTestData.LaboratoryId;
 
