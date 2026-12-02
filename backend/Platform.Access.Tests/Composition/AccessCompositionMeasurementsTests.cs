@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Application.Snapshots;
@@ -24,21 +25,30 @@ public sealed class AccessCompositionMeasurementsTests
     {
         public int Calls { get; private set; }
         public List<CancellationToken> Tokens { get; } = [];
+        public List<double> ElapsedMilliseconds { get; } = [];
 
         public ValueTask<CourseMembership?> GetAsync(
             Guid accountId,
             Guid courseId,
             CancellationToken cancellationToken = default)
         {
+            var started = Stopwatch.GetTimestamp();
             Calls++;
             Tokens.Add(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<CourseMembership?>(new CourseMembership(
-                accountId,
-                courseId,
-                CourseRole.Student,
-                MembershipStatus.Active,
-                new HashSet<string>(StringComparer.Ordinal)));
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult<CourseMembership?>(new CourseMembership(
+                    accountId,
+                    courseId,
+                    CourseRole.Student,
+                    MembershipStatus.Active,
+                    new HashSet<string>(StringComparer.Ordinal)));
+            }
+            finally
+            {
+                ElapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
     }
 
@@ -47,25 +57,43 @@ public sealed class AccessCompositionMeasurementsTests
         public int CourseCalls { get; private set; }
         public int OwnerCalls { get; private set; }
         public List<CancellationToken> Tokens { get; } = [];
+        public List<double> CourseElapsedMilliseconds { get; } = [];
+        public List<double> OwnerElapsedMilliseconds { get; } = [];
 
         public ValueTask<Guid?> ResolveCourseIdAsync(
             ResourceRef resource,
             CancellationToken cancellationToken = default)
         {
+            var started = Stopwatch.GetTimestamp();
             CourseCalls++;
             Tokens.Add(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<Guid?>(CourseId);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult<Guid?>(CourseId);
+            }
+            finally
+            {
+                CourseElapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
 
         public ValueTask<Guid?> ResolveOwnerIdAsync(
             ResourceRef resource,
             CancellationToken cancellationToken = default)
         {
+            var started = Stopwatch.GetTimestamp();
             OwnerCalls++;
             Tokens.Add(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<Guid?>(AccountId);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult<Guid?>(AccountId);
+            }
+            finally
+            {
+                OwnerElapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
     }
 
@@ -74,6 +102,7 @@ public sealed class AccessCompositionMeasurementsTests
         public string ResourceType => "attempt";
         public int Calls { get; private set; }
         public List<CancellationToken> Tokens { get; } = [];
+        public List<double> ElapsedMilliseconds { get; } = [];
         public TaskCompletionSource CancellationObserved { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -81,29 +110,34 @@ public sealed class AccessCompositionMeasurementsTests
             ResourceRef resource,
             CancellationToken cancellationToken)
         {
+            var started = Stopwatch.GetTimestamp();
             Calls++;
             Tokens.Add(cancellationToken);
-            if (blockUntilCancelled)
+            try
             {
-                try
+                if (blockUntilCancelled)
                 {
                     await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    CancellationObserved.TrySetResult();
-                    throw;
-                }
-            }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ResourceDescriptor(
-                resource.Type,
-                resource.Id,
-                CourseId,
-                AccountId,
-                "InProgress",
-                new Dictionary<string, AttributeValue>(StringComparer.Ordinal));
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ResourceDescriptor(
+                    resource.Type,
+                    resource.Id,
+                    CourseId,
+                    AccountId,
+                    "InProgress",
+                    new Dictionary<string, AttributeValue>(StringComparer.Ordinal));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                CancellationObserved.TrySetResult();
+                throw;
+            }
+            finally
+            {
+                ElapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
     }
 
@@ -111,16 +145,25 @@ public sealed class AccessCompositionMeasurementsTests
     {
         public int Calls { get; private set; }
         public List<CancellationToken> Tokens { get; } = [];
+        public List<double> ElapsedMilliseconds { get; } = [];
 
         public ValueTask<IReadOnlyList<ElevatedGrant>> GetForHolderAsync(
             Guid holderId,
             string action,
             CancellationToken cancellationToken)
         {
+            var started = Stopwatch.GetTimestamp();
             Calls++;
             Tokens.Add(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(Array.Empty<ElevatedGrant>());
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(Array.Empty<ElevatedGrant>());
+            }
+            finally
+            {
+                ElapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
     }
 
@@ -139,17 +182,52 @@ public sealed class AccessCompositionMeasurementsTests
     [Test]
     public async Task ACC08_AccessCompositionMeasurements_RecordSourceCallsAndCancellableTokens()
     {
-        using var harness = CreateHarness();
-        var decision = await harness.Decision.DecideAsync(Request(), CancellationToken.None);
+        using (var warmup = CreateHarness())
+        {
+            await warmup.Decision.DecideAsync(Request(), CancellationToken.None);
+        }
 
-        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        using var harness = CreateHarness();
+        const int Samples = 50;
+        var elapsedMilliseconds = new double[Samples];
+        for (var index = 0; index < Samples; index++)
+        {
+            var started = Stopwatch.StartNew();
+            var decision = await harness.Decision.DecideAsync(Request(), CancellationToken.None);
+            started.Stop();
+            Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            elapsedMilliseconds[index] = started.Elapsed.TotalMilliseconds;
+        }
+
+        Array.Sort(elapsedMilliseconds);
+        var average = elapsedMilliseconds.Average();
+        var p95 = elapsedMilliseconds[(int)Math.Ceiling(Samples * 0.95) - 1];
+        TestContext.Progress.WriteLine(
+            $"Access composition with deterministic in-memory readers: samples={Samples}, " +
+            $"sourceCallsPerDecision=6, meanMs={average:F3}, p95Ms={p95:F3}; " +
+            $"membership={Describe(harness.Memberships.ElapsedMilliseconds)}, " +
+            $"course={Describe(harness.Resources.CourseElapsedMilliseconds)}, " +
+            $"owner={Describe(harness.Resources.OwnerElapsedMilliseconds)}, " +
+            $"attributes={Describe(harness.Attributes.ElapsedMilliseconds)}, " +
+            $"grants={Describe(harness.Grants.ElapsedMilliseconds)}.");
+
         Assert.Multiple(() =>
         {
-            Assert.That(harness.Memberships.Calls, Is.EqualTo(2));
-            Assert.That(harness.Resources.CourseCalls, Is.EqualTo(1));
-            Assert.That(harness.Resources.OwnerCalls, Is.EqualTo(1));
-            Assert.That(harness.Attributes.Calls, Is.EqualTo(1));
-            Assert.That(harness.Grants.Calls, Is.EqualTo(1));
+            Assert.That(harness.Memberships.Calls, Is.EqualTo(2 * Samples));
+            Assert.That(harness.Resources.CourseCalls, Is.EqualTo(Samples));
+            Assert.That(harness.Resources.OwnerCalls, Is.EqualTo(Samples));
+            Assert.That(harness.Attributes.Calls, Is.EqualTo(Samples));
+            Assert.That(harness.Grants.Calls, Is.EqualTo(Samples));
+            Assert.That(harness.Memberships.ElapsedMilliseconds, Has.Count.EqualTo(2 * Samples));
+            Assert.That(harness.Resources.CourseElapsedMilliseconds, Has.Count.EqualTo(Samples));
+            Assert.That(harness.Resources.OwnerElapsedMilliseconds, Has.Count.EqualTo(Samples));
+            Assert.That(harness.Attributes.ElapsedMilliseconds, Has.Count.EqualTo(Samples));
+            Assert.That(harness.Grants.ElapsedMilliseconds, Has.Count.EqualTo(Samples));
+            Assert.That(harness.Memberships.ElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
+            Assert.That(harness.Resources.CourseElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
+            Assert.That(harness.Resources.OwnerElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
+            Assert.That(harness.Attributes.ElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
+            Assert.That(harness.Grants.ElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
             Assert.That(harness.Memberships.Tokens.All(token => token.CanBeCanceled), Is.True);
             Assert.That(harness.Resources.Tokens.All(token => token.CanBeCanceled), Is.True);
             Assert.That(harness.Attributes.Tokens.All(token => token.CanBeCanceled), Is.True);
@@ -162,13 +240,22 @@ public sealed class AccessCompositionMeasurementsTests
     {
         using var harness = CreateHarness(blockAttributes: true);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        var started = Stopwatch.StartNew();
 
         var decision = await harness.Decision.DecideAsync(Request(), cancellation.Token);
         await harness.Attributes.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        started.Stop();
+        TestContext.Progress.WriteLine(
+            $"Access cancellation reached the attribute reader after {started.Elapsed.TotalMilliseconds:F3} ms.");
+        TestContext.Progress.WriteLine(
+            $"Cancelled attribute source duration: {Describe(harness.Attributes.ElapsedMilliseconds)}.");
 
-        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
-        Assert.That(harness.Attributes.Tokens.Single().CanBeCanceled, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+            Assert.That(harness.Attributes.Tokens.Single().CanBeCanceled, Is.True);
+        });
     }
 
     private static Harness CreateHarness(bool blockAttributes = false)
@@ -196,4 +283,16 @@ public sealed class AccessCompositionMeasurementsTests
             AccessActions.AttemptSubmit.Id,
             Attempt,
             "access-measurement");
+
+    private static string Describe(IEnumerable<double> elapsedMilliseconds)
+    {
+        var samples = elapsedMilliseconds.OrderBy(value => value).ToArray();
+        if (samples.Length == 0)
+        {
+            return "calls=0";
+        }
+
+        var p95Index = (int)Math.Ceiling(samples.Length * 0.95) - 1;
+        return $"calls={samples.Length},meanMs={samples.Average():F3},p95Ms={samples[p95Index]:F3}";
+    }
 }
