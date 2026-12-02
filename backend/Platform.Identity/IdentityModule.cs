@@ -28,6 +28,7 @@ using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Persistence.Federation;
+using Platform.Identity.Services.Federation;
 
 namespace Platform.Identity;
 
@@ -86,6 +87,8 @@ public static class IdentityModule
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
 
+        // IDN-08: validated OIDC principal -> account -> MFA -> session and Audit.
+        services.AddScoped<IFederatedLoginService, FederatedLoginService>();
         // IDN-01: the account and its account.created Audit record are one transaction in identity.accounts.
         services.AddSingleton<IPasswordPolicy, PasswordPolicy>();
         services.AddScoped<IAccountRegistrationStore, EfAccountRegistrationStore>();

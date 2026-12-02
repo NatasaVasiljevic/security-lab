@@ -3,7 +3,6 @@ using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.Identity.Enums.Login;
-using Platform.Api.Interfaces.Identity;
 using Platform.Identity.Models.Login;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
@@ -15,7 +14,7 @@ using Platform.Identity.Models.Federation;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Federation;
 
 /// <summary>
 /// IDN-08: validated OIDC principal -> one internal account -> platform session.
