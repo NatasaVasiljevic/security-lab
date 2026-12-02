@@ -55,8 +55,8 @@ internal sealed class Team21DevelopmentTeacherSeed(
             var member = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher, adminId, clock.GetUtcNow());
             var context = new AuditContext(AuditActor.ForUser(adminId), "team21-teacher-demo");
             var result = await memberships.AddAsync(member, context, ct);
-            if (result == AddMemberResult.AuditUnavailable)
-                logger.LogWarning("ACC-01 teacher demo membership was not recorded because Audit was unavailable.");
+            if (result is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
+                logger.LogWarning("ACC-01 teacher demo membership was not confirmed. Status: {Status}.", result);
         }
         catch (Exception error) when (error is DbException or TimeoutException
             or InvalidOperationException { InnerException: DbException or TimeoutException })

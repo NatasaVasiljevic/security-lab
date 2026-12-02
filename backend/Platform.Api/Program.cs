@@ -83,6 +83,7 @@ if (builder.Environment.IsDevelopment())
 // Access module
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
+builder.Services.AddSingleton<Platform.Membership.Contracts.ICourseEnrollmentLock, Team21CourseEnrollmentLock>();
 builder.Services.Replace(ServiceDescriptor.Scoped<MembershipCourseReader, Team21CourseReader>());
 
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Team21:SeedTeacherDemo"))

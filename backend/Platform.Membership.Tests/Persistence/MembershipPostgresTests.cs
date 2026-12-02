@@ -1,7 +1,9 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
@@ -112,7 +114,16 @@ public sealed class MembershipPostgresTests
     }
 
     private EfMembershipStore Store() =>
-        new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System));
+        new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System), new OpenFixtureCourse());
+
+    private sealed class OpenFixtureCourse : ICourseEnrollmentLock
+    {
+        public ValueTask<CourseEnrollmentLockResult> LockForEnrollmentAsync(
+            Guid courseId, DbTransaction transaction, CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled<CourseEnrollmentLockResult>(cancellationToken)
+                : ValueTask.FromResult(CourseEnrollmentLockResult.Open);
+    }
 
     private Guid NewCourse()
     {
