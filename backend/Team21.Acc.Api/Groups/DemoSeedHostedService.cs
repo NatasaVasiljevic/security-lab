@@ -15,7 +15,8 @@ namespace Team21.Acc.Api.Groups;
 /// startup writes no demo rows. The check runs before any database service is resolved.
 /// <para>
 /// A database that is unreachable or not migrated is logged without the connection string and the
-/// api starts anyway. Cancellation and any other failure propagate.
+/// api starts anyway. A rejected course seed is logged and prevents dependent group seeding.
+/// Cancellation and unexpected exceptions propagate.
 /// </para>
 /// </summary>
 public sealed class DemoSeedHostedService : IHostedService
@@ -54,7 +55,16 @@ public sealed class DemoSeedHostedService : IHostedService
         {
             using var scope = _scopes.CreateScope();
             var courses = scope.ServiceProvider.GetRequiredService<ICoursesDbContext>();
-            await CourseDevelopmentSeed.SeedAsync(courses, _environment.EnvironmentName, cancellationToken);
+            var courseSeed = await CourseDevelopmentSeed.SeedAsync(courses, _environment.EnvironmentName, cancellationToken);
+            if (courseSeed.IsFailure)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    await Task.FromCanceled(cancellationToken);
+
+                _logger.LogWarning("Demo group seeding skipped because course seeding failed ({ErrorType}).",
+                    courseSeed.Error!.Type);
+                return;
+            }
 
             var seeder = scope.ServiceProvider.GetRequiredService<DemoGroupsSeeder>();
 

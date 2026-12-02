@@ -79,6 +79,20 @@ public class DemoSeedHostedServiceTests
         Assert.That(await CountsAsync(), Is.EqualTo((3, 2, 2, 3)));
     }
 
+    [Test]
+    public async Task Development_RejectedCourseSeed_DoesNotSeedGroups()
+    {
+        using var services = BuildServices();
+        var scopes = new CountingScopeFactory(services);
+        // Host environment matching is case-insensitive; the course seed requires the canonical name.
+        await NewService(scopes, "development", "true").StartAsync(CancellationToken.None);
+
+        Assert.That(scopes.Created, Is.EqualTo(1));
+        Assert.That(await CountsAsync(), Is.EqualTo((0, 0, 0, 0)));
+        Assert.That(_logger.Entries, Has.Some.Matches<RecordedLog>(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("course seeding failed (Forbidden)")));
+    }
+
     // DS04. A second start adds nothing
     [Test]
     public async Task Development_WithOptIn_SeedingTwiceIsIdempotent()
