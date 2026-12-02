@@ -14,15 +14,17 @@ public class InMemoryPrerequisiteRepositoryTests
     public async Task AddAsync_NewPrerequisite_IsSaved()
     {
         var repository = new InMemoryPrerequisiteRepository();
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
 
-        AddPrerequisiteResult result =
-            await repository.AddAsync(new LabPrerequisite(_labA, _labB));
+        var result = await repository.AddAsync(prerequisite);
         var saved = await repository.GetForLaboratoryAsync(_labA);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result, Is.EqualTo(AddPrerequisiteResult.Added));
-            Assert.That(saved, Has.Count.EqualTo(1));
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+            Assert.That(saved.IsSuccess, Is.True);
+            Assert.That(saved.Value, Has.Count.EqualTo(1));
         });
     }
 
@@ -30,16 +32,21 @@ public class InMemoryPrerequisiteRepositoryTests
     public async Task AddAsync_Duplicate_IsRejected()
     {
         var repository = new InMemoryPrerequisiteRepository();
-        await repository.AddAsync(new LabPrerequisite(_labA, _labB));
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
 
-        AddPrerequisiteResult result =
-            await repository.AddAsync(new LabPrerequisite(_labA, _labB));
+        var initial = await repository.AddAsync(prerequisite);
+        Assert.That(initial.IsSuccess, Is.True);
+        Assert.That(initial.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+
+        var result = await repository.AddAsync(prerequisite);
         var saved = await repository.GetForLaboratoryAsync(_labA);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result, Is.EqualTo(AddPrerequisiteResult.Duplicate));
-            Assert.That(saved, Has.Count.EqualTo(1));
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value, Is.EqualTo(AddPrerequisiteResult.Duplicate));
+            Assert.That(saved.IsSuccess, Is.True);
+            Assert.That(saved.Value, Has.Count.EqualTo(1));
         });
     }
 
@@ -47,16 +54,23 @@ public class InMemoryPrerequisiteRepositoryTests
     public async Task AddAsync_Cycle_IsRejected()
     {
         var repository = new InMemoryPrerequisiteRepository();
-        await repository.AddAsync(new LabPrerequisite(_labA, _labB));
 
-        AddPrerequisiteResult result =
-            await repository.AddAsync(new LabPrerequisite(_labB, _labA));
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
+        var reversePrerequisite = LabPrerequisite.Create(_labB, _labA).Value!;
+
+        var initial = await repository.AddAsync(prerequisite);
+        Assert.That(initial.IsSuccess, Is.True);
+        Assert.That(initial.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+
+        var result = await repository.AddAsync(reversePrerequisite);
         var saved = await repository.GetForLaboratoryAsync(_labB);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result, Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
-            Assert.That(saved, Is.Empty);
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value, Is.EqualTo(AddPrerequisiteResult.WouldCreateCycle));
+            Assert.That(saved.IsSuccess, Is.True);
+            Assert.That(saved.Value, Is.Empty);
         });
     }
 
@@ -64,15 +78,21 @@ public class InMemoryPrerequisiteRepositoryTests
     public async Task RemoveAsync_ExistingPrerequisite_ReturnsTrue()
     {
         var repository = new InMemoryPrerequisiteRepository();
-        await repository.AddAsync(new LabPrerequisite(_labA, _labB));
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
 
-        bool removed = await repository.RemoveAsync(new LabPrerequisite(_labA, _labB));
+        var initial = await repository.AddAsync(prerequisite);
+        Assert.That(initial.IsSuccess, Is.True);
+        Assert.That(initial.Value, Is.EqualTo(AddPrerequisiteResult.Added));
+
+        var removed = await repository.RemoveAsync(prerequisite);
         var saved = await repository.GetForLaboratoryAsync(_labA);
 
         Assert.Multiple(() =>
         {
-            Assert.That(removed, Is.True);
-            Assert.That(saved, Is.Empty);
+            Assert.That(removed.IsSuccess, Is.True);
+            Assert.That(removed.Value, Is.True);
+            Assert.That(saved.IsSuccess, Is.True);
+            Assert.That(saved.Value, Is.Empty);
         });
     }
 
@@ -80,9 +100,14 @@ public class InMemoryPrerequisiteRepositoryTests
     public async Task RemoveAsync_MissingPrerequisite_ReturnsFalse()
     {
         var repository = new InMemoryPrerequisiteRepository();
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
 
-        bool removed = await repository.RemoveAsync(new LabPrerequisite(_labA, _labB));
+        var removed = await repository.RemoveAsync(prerequisite);
 
-        Assert.That(removed, Is.False);
+        Assert.Multiple(() =>
+        {
+            Assert.That(removed.IsSuccess, Is.True);
+            Assert.That(removed.Value, Is.False);
+        });
     }
 }

@@ -210,7 +210,8 @@ public sealed class LaboratoryFilterServiceTests
         var options = await _service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
         var reader = new LaboratoryService(_repository, _membership, TimeProvider.System,
             NullLogger<LaboratoryService>.Instance,
-            new Platform.LabVisibility.Infrastructure.Persistence.InMemoryLabPublicContentReader());
+            new Platform.LabVisibility.Infrastructure.Persistence.InMemoryLabPublicContentReader(),
+            new TestLabAccessAudit());
         var opened = await reader.GetAsync(lab.Id, Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>

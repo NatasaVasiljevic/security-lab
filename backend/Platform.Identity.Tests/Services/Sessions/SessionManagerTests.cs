@@ -3,7 +3,6 @@ using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using System.Security.Cryptography;
 using System.Text;
-using Platform.Api.Enums.Identity;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;

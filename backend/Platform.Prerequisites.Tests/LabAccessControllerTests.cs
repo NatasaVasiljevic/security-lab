@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -160,8 +160,7 @@ public class LabAccessControllerTests
             access,
             new FixedContentReader(content),
             new FixedMembership(role),
-            new LabCaller(identityContext, accountReader),
-            new InMemoryPrerequisiteRepository());
+            new LabCaller(identityContext, accountReader));
 
         controller.ControllerContext = new ControllerContext
         {

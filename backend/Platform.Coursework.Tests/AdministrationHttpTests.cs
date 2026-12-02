@@ -28,7 +28,7 @@ using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;

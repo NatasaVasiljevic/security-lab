@@ -5,21 +5,24 @@ namespace Platform.Prerequisites.Infrastructure;
 
 public sealed class UnavailablePrerequisiteRepository : IPrerequisiteRepository
 {
-    private static InvalidOperationException Error() =>
-        new("Prerequisite persistence is unavailable: ConnectionStrings:Authoring is not configured.");
-
-    public Task<AddPrerequisiteResult> AddAsync(
+    public Task<PrerequisiteRepositoryResult<AddPrerequisiteResult>> AddAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
-        => throw Error();
+        => Task.FromResult(
+            PrerequisiteRepositoryResult<AddPrerequisiteResult>.Failure(
+                PrerequisiteRepositoryError.StorageUnavailable));
 
-    public Task<bool> RemoveAsync(
+    public Task<PrerequisiteRepositoryResult<bool>> RemoveAsync(
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
-        => throw Error();
+        => Task.FromResult(
+            PrerequisiteRepositoryResult<bool>.Failure(
+                PrerequisiteRepositoryError.StorageUnavailable));
 
-    public Task<IReadOnlyList<LabPrerequisite>> GetForLaboratoryAsync(
+    public Task<PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>> GetForLaboratoryAsync(
         Guid laboratoryId,
         CancellationToken cancellationToken = default)
-        => throw Error();
+        => Task.FromResult(
+            PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>.Failure(
+                PrerequisiteRepositoryError.StorageUnavailable));
 }

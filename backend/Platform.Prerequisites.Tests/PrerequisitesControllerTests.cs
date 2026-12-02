@@ -4,7 +4,12 @@ using NUnit.Framework;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
-using Platform.Api.Interfaces.Identity;
+using Platform.Api.Security.LabAccess;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Prerequisites.Infrastructure;
@@ -46,7 +51,7 @@ public class PrerequisitesControllerTests
         var controller = new PrerequisitesController(
             new InMemoryPrerequisiteRepository(),
             new DenyAccessDecision(),
-            new UnauthenticatedSubjectResolver(),
+            CreateLabCaller(false),
             new InMemoryLaboratoryRepository());
 
         controller.ControllerContext = new ControllerContext
@@ -64,15 +69,6 @@ public class PrerequisitesControllerTests
         var response = (ObjectResult)result;
 
         Assert.That(response.StatusCode, Is.EqualTo(403));
-    }
-
-    private sealed class UnauthenticatedSubjectResolver
-        : IRequestSubjectResolver
-    {
-        public SubjectRef? Resolve(HttpContext context)
-        {
-            return null;
-        }
     }
 
     private sealed class DenyAccessDecision
@@ -120,7 +116,7 @@ public class PrerequisitesControllerTests
         var controller = new PrerequisitesController(
             new InMemoryPrerequisiteRepository(),
             new DenyAccessDecision(),
-            new AuthenticatedSubjectResolver(),
+            CreateLabCaller(true),
             new InMemoryLaboratoryRepository());
 
         controller.ControllerContext = new ControllerContext
@@ -131,15 +127,41 @@ public class PrerequisitesControllerTests
         return controller;
     }
 
-    private sealed class AuthenticatedSubjectResolver
-        : IRequestSubjectResolver
+    private sealed class FixedIdentityContext(
+    CallerIdentity? identity) : IIdentityContext
     {
-        public SubjectRef? Resolve(HttpContext context)
+        public CallerIdentity? Current => identity;
+    }
+
+    private sealed class FixedAccountStatusReader(
+        AccountStatus? status) : IAccountStatusReader
+    {
+        public Task<AccountSnapshot?> FindAsync(
+            Guid accountId,
+            CancellationToken cancellationToken = default)
         {
-            return new SubjectRef(
-                Guid.NewGuid().ToString(),
-                Platform.Access.Domain.Enums.AccountState.Active);
+            AccountSnapshot? snapshot = status.HasValue
+                ? new AccountSnapshot(accountId, status.Value)
+                : null;
+
+            return Task.FromResult(snapshot);
         }
+    }
+
+    private static LabCaller CreateLabCaller(bool authenticated)
+    {
+        CallerIdentity? identity = authenticated
+            ? new CallerIdentity(
+                true,
+                Guid.NewGuid(),
+                AuthLevel.Active,
+                Guid.NewGuid())
+            : null;
+
+        return new LabCaller(
+            new FixedIdentityContext(identity),
+            new FixedAccountStatusReader(
+                authenticated ? AccountStatus.Active : null));
     }
 
 
@@ -170,7 +192,7 @@ public class PrerequisitesControllerTests
         var controller = new PrerequisitesController(
             new UnavailablePrerequisiteRepository(),
             new AllowAccessDecision(),
-            new AuthenticatedSubjectResolver(),
+            CreateLabCaller(true),
             laboratories);
 
         controller.ControllerContext = new ControllerContext
@@ -205,7 +227,7 @@ public class PrerequisitesControllerTests
         var controller = new PrerequisitesController(
             new UnavailablePrerequisiteRepository(),
             new AllowAccessDecision(),
-            new AuthenticatedSubjectResolver(),
+            CreateLabCaller(true),
             new InMemoryLaboratoryRepository());
 
         controller.ControllerContext = new ControllerContext
