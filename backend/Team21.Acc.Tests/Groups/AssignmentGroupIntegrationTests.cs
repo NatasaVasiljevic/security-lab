@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
@@ -291,7 +292,7 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         }
 
         public GroupService Groups(GroupsDbContext db) =>
-            new(db, new Actor(Teacher), this, this, this, this);
+            new(db, new Actor(Teacher), this, this, this, this, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
         // ASN enrollment and start authorization (ACC-02/ASN inputs, doubles): active student of the course
         public ValueTask<bool> IsActiveStudentAsync(string studentId, string courseId, CancellationToken ct = default) =>

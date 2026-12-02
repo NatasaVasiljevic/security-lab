@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -347,6 +348,34 @@ public class GroupHttpSecurityTests(bool postgres)
             await AssertSafeBodyAsync(denied);
     }
 
+    // H11. BL-M2-01, elimination criterion E2. A technical failure inside GroupService (the target
+    // student's account status lookup, which only GroupService makes), after the real session, CSRF and
+    // Access checks passed, is a controlled 503 ProblemDetails: fixed message, no internals, no change,
+    // no success and no denial audit.
+    [Test]
+    public async Task GroupServiceDependencyFailure_Returns503WithoutChange()
+    {
+        var before = await _world.SnapshotAsync();
+
+        var response = await SendAsync(HttpMethod.Post, MembersPath(_world.CourseA, _world.GroupA),
+            GroupWorld.TeacherToken, new { userId = _world.UnreadableStudent });
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
+        var body = await response.Content.ReadAsStringAsync();
+        using (var problem = JsonDocument.Parse(body))
+        {
+            Assert.That(problem.RootElement.GetProperty("status").GetInt32(), Is.EqualTo(503));
+            Assert.That(problem.RootElement.GetProperty("detail").GetString(),
+                Is.EqualTo("Group management is temporarily unavailable."));
+        }
+        Assert.That(body, Does.Not.Contain(GroupWorld.ReaderFailureDetail));
+        await AssertSafeBodyAsync(response);
+        Assert.That(_world.FailedStatusReads, Is.EqualTo(1), "the request reached the failing lookup inside GroupService");
+        Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
+        Assert.That(_world.Audit.Snapshot(), Is.Empty, "neither a success nor a denial is recorded");
+    }
+
     // SEC-05, OPS-07: an error body names no other resource and carries no internals
     private async Task AssertSafeBodyAsync(HttpResponseMessage response)
     {
@@ -414,6 +443,8 @@ public class GroupHttpSecurityTests(bool postgres)
         }
     }
 
+    private sealed class SyntheticDbException(string message) : DbException(message);
+
     /// <summary>Thread safe: the host may run requests in parallel.</summary>
     private sealed class RecordingAuditTrail : IAuditTrail
     {
@@ -450,6 +481,9 @@ public class GroupHttpSecurityTests(bool postgres)
         public const string OutsiderToken = "synthetic-m2-08-outsider";
         public const string AssistantToken = "synthetic-l4-assistant";
         public const string ReviewingAssistantToken = "synthetic-l4-reviewing-assistant";
+        public const string ReaderFailureDetail = "Host=identity.internal;Password=synthetic-bl-m2-01";
+
+        private int _failedStatusReads;
 
         private readonly Dictionary<(Guid, Guid), CourseRole> _roles = new();
         private readonly HashSet<Guid> _reviewers = [];
@@ -459,6 +493,9 @@ public class GroupHttpSecurityTests(bool postgres)
         public Guid StudentA { get; } = Guid.NewGuid();
         public Guid StudentB { get; } = Guid.NewGuid();
         public Guid StudentC { get; } = Guid.NewGuid();
+        // Enrolled in course A, but its account status cannot be read (a failing IDN dependency)
+        public Guid UnreadableStudent { get; } = Guid.NewGuid();
+        public int FailedStatusReads => Volatile.Read(ref _failedStatusReads);
         public Guid OtherStudent { get; } = Guid.NewGuid();
         public Guid Outsider { get; } = Guid.NewGuid();
         public Guid Assistant { get; } = Guid.NewGuid();
@@ -488,6 +525,7 @@ public class GroupHttpSecurityTests(bool postgres)
                 (OtherTeacher, CourseB, CourseRole.Teacher),
                 (StudentA, CourseA, CourseRole.Student), (StudentB, CourseA, CourseRole.Student),
                 (StudentC, CourseA, CourseRole.Student), (StudentC, ArchivedCourse, CourseRole.Student),
+                (UnreadableStudent, CourseA, CourseRole.Student),
                 (OtherStudent, CourseB, CourseRole.Student),
                 (Assistant, CourseA, CourseRole.Assistant), (ReviewingAssistant, CourseA, CourseRole.Assistant)
             })
@@ -550,8 +588,14 @@ public class GroupHttpSecurityTests(bool postgres)
             return [.. groups.Concat(members).Order(StringComparer.Ordinal)];
         }
 
-        public Task<AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default) =>
-            Task.FromResult(AccountStatus.Active);
+        public Task<AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default)
+        {
+            if (accountId != UnreadableStudent)
+                return Task.FromResult(AccountStatus.Active);
+
+            Interlocked.Increment(ref _failedStatusReads);
+            return Task.FromException<AccountStatus>(new SyntheticDbException(ReaderFailureDetail));
+        }
 
         public Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default) =>
             Task.FromResult(_roles.TryGetValue((accountId, courseId), out var role)
