@@ -20,9 +20,9 @@
 | `ISessionManager` | we provide | Database-backed validation, revocation, and listing; see [contract](../../contracts/ISessionManager.md). |
 | `ISessionCreator` / `ISessionStore` | internal application-to-persistence contracts | `StoreSessionCreator` issues sessions through `SessionStore`; only SHA-256 token hashes are persisted. |
 | `IMfaService` | API uses | `MfaService` implements optional enrollment, mandatory-role enrollment, confirmation, and verification flows. |
-| `IMfaPolicy` | we use | `RoleMfaPolicy` applies the configured `Identity:Mfa:RequiredForRoles` policy during login and mandatory enrollment. |
+| `IMfaPolicy` | we use | `RoleMfaPolicy` applies the configured `Identity:Mfa:RequiredForRoles` policy during login, mandatory enrollment, and validation of existing `Active` sessions (US-32). Outside Development, the role list must be configured explicitly; an empty list is valid. |
 | `IMfaCredentialsStore` | application-to-persistence contract | `EfMfaCredentialsStore` persists protected TOTP credentials and atomic enrollment/verification updates. |
-| Audit (`ITrustedAuditWriter`, `ITransactionalAuditWriter`) | we use, owned by AUD | `IdentityAuditProducer` maps login, logout and MFA outcomes to the Audit catalog (`auth.login`, `auth.logout`, `auth.mfa.*`) in `audit.audit_events`. MFA enabled and MFA verified are written in the identity transaction: no record, no commit. No secrets are included. |
+| Audit (`ITrustedAuditWriter`, `ITransactionalAuditWriter`) | we use, owned by AUD | `IdentityAuditProducer` maps login, logout, MFA and session-revocation outcomes to the Audit catalog (`auth.login`, `auth.logout`, `auth.mfa.*`, `auth.session.revoked`) in `audit.audit_events`. MFA enabled and MFA verified are written in the identity transaction: no record, no commit. US-32 policy revocation records a service actor, the target account and `revocationCause=mfa_policy`, never a session identifier or token. |
 | Account status | we use, owned by IDN-03 | `LoginService` denies non-active accounts. IDN-03 writes the status to `identity.accounts` and revokes all sessions of a blocked or archived account in the same transaction (`EfAccountStatusStore`). |
 | Access control | we use, owned by ACC-05 | Every endpoint declares an action (`RequireAccess`); MFA uses `identity.mfa.enroll`, `identity.mfa.enroll.confirm`, the required-role enrollment actions, and `identity.mfa.verify`. |
 | Attempt limiting | we use, owned by IDN-05 | Per-account lockout runs inside `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md). |
@@ -109,6 +109,7 @@ flowchart TB
   Enrollment --> Audit
   Required --> Audit
   Verify --> Audit
+  Session --> Audit
   Audit --> AuditStore
   Pipeline --> IdentityContext
   IdentityContext --> Consumers["Other API use cases"]
@@ -129,7 +130,7 @@ flowchart LR
   Start -->|"password or OIDC login; MFA not required"| Active
   Start -->|"password or OIDC login; MFA enabled or required"| Pending
   Pending -->|"valid TOTP; revoke pending session, issue new Active session"| Active
-  Active -->|"logout, explicit revocation, account blocked/archived"| Revoked
+  Active -->|"logout, explicit revocation, account blocked/archived, US-32 MFA policy violation"| Revoked
   Pending -->|"logout, explicit revocation, account blocked/archived, MFA lockout"| Revoked
   Active -->|"absolute lifetime or inactivity timeout"| Expired
   Pending -->|"pending lifetime or inactivity timeout"| Expired
@@ -141,7 +142,7 @@ flowchart LR
 
 The middleware places a `ValidateSession` in `HttpContext.Items`; `SessionIdentityContext` maps it to `CallerIdentity`. `IsAuthenticated` is true only for `Active`. Middleware accepts a valid `MfaPending` session as a validated session and does not apply endpoint-specific MFA policy.
 
-`Program.cs` registers a single `ISessionManager`, `SessionManager`. The older `StoreSessionManager` stub (no-op list/revocation) has been deleted. `SessionManager.ValidateAsync` refuses a session whose account is not `Active`, so a blocked or archived account is refused on its very next request (IDN-03, SEC-03). It reads account status, role and `MfaEnabled` in one query. If the `Active` session's role requires MFA and MFA is disabled, it revokes the session, records `auth.session.revoked` with `revocationCause=mfa_policy`, and returns invalid; no session identifier or token enters the audit event. `MfaPending` sessions are not revoked by this check.
+`Program.cs` registers a single `ISessionManager`, `SessionManager`. The older `StoreSessionManager` stub (no-op list/revocation) has been deleted. `SessionManager.ValidateAsync` refuses a session whose account is not `Active`, so a blocked or archived account is refused on its very next request (IDN-03, SEC-03). It reads account status, role and `MfaEnabled` in one query. If the `Active` session's role requires MFA and MFA is disabled, it persists the revocation before writing `auth.session.revoked` with `revocationCause=mfa_policy`, then returns invalid. The event identifies the service actor and target account, not the session. `MfaPending` sessions are not revoked by this check.
 
 ## Data flow and trust boundary
 

@@ -11,6 +11,7 @@
 - Processes and user scenarios:
   - A user logs in with e-mail and password and receives a server-side session in `identity.sessions` (IDN-02, implemented).
   - Every protected request is checked against the session store by `SessionCheckMiddleware`; logout and revocation take effect on the next request (IDN-02, UC-05, implemented).
+  - On each validation, US-32 also checks the current role/MFA policy for `Active` sessions. If the role requires MFA but the account has none enabled, the session is revoked and an `auth.session.revoked` event is written; `MfaPending` sessions are not revoked by this policy.
   - A user with MFA enabled receives a `MfaPending` session first, replaced by a new `Active` session with a new token only after a valid TOTP code (IDN-11), and enrolls an authenticator by QR code from an `Active` session (IDN-06, US-17 and US-18, implemented). A role listed in `Identity:Mfa:RequiredForRoles` (US-19, implemented) gets a `MfaPending` session at login even without MFA, enrolls through the required-role enrollment routes, then verifies a code to become `Active`.
   - In Development only, the API applies the identity migrations and seeds four known accounts (US-09, implemented).
   - Every state-changing request that carries the session cookie, and every login, must carry a valid CSRF token (US-15, SEC-03, implemented).
@@ -74,6 +75,10 @@ flowchart LR
   P2 -->|"F10 replace with a new Active session or revoke"| D2
   P8 <-->|"F26 validate and lock the MfaPending session"| D2
   P3 <-->|"F11 lookup by token hash, update last activity"| D2
+  P3 <-->|"F27 read account status, role and MFA state"| D1
+  P3 <-->|"F27 read MFA enabled state"| D6
+  P3 -->|"F28 revoke policy-invalid Active session"| D2
+  P3 -->|"F29 auth.session.revoked audit event"| D3
   P4 <-->|"F12 revoke by token, revoke all, revoke one, list"| D2
 
   P1 & P2 & P4 & P5 & P8 -->|"F13 audit event, no secrets"| D3
@@ -118,7 +123,7 @@ Legend: circle = process, rectangle = external actor or module, cylinder = data 
 | P2 | MFA verify | `POST /api/auth/mfa/verify` (`AuthController.MfaVerify` -> `MfaService.VerifyAsync`, ACC-05 action `identity.mfa.verify`) | implemented (US-18), see [`IDN-02_TOTP_MFA.md`](./IDN-02_TOTP_MFA.md) |
 | P5 | MFA enroll | `POST /api/auth/mfa/enroll` and `.../enroll/confirm` (`MfaService.EnrollAsync`, `ConfirmEnrollAsync`, ACC-05 actions `identity.mfa.enroll`, `identity.mfa.enroll.confirm`) | implemented (US-17), see [`IDN-02_TOTP_MFA.md`](./IDN-02_TOTP_MFA.md) |
 | P8 | Required-role MFA enrollment | `POST /api/auth/mfa/enroll/required` and `.../required/confirm` (`MfaService.EnrollRequiredAsync`, `ConfirmEnrollRequiredAsync`); only a valid `MfaPending` session for a role requiring MFA and an account without MFA is accepted | implemented (US-19), see [`IDN-02_TOTP_MFA.md`](./IDN-02_TOTP_MFA.md) |
-| P3 | Session check | `SessionCheckMiddleware` on every non-anonymous endpoint, `GET /api/auth/me` (`AuthController.Me`) | implemented |
+| P3 | Session check | `SessionCheckMiddleware` on every non-anonymous endpoint; `SessionManager.ValidateAsync` validates session/account status and enforces US-32 for `Active` sessions | implemented; see F11 and F27-F29 |
 | P4 | Logout and revoke | `POST /api/auth/logout` (`LogoutService`), `ISessionManager.RevokeAllForUser`, `RevokeSession`, `ListForUser` (`SessionManager`) | logout implemented, see [`IDN-02_LOGOUT.md`](./IDN-02_LOGOUT.md). Revoke all, revoke one and list are implemented; IDN-07 exposes list and revoke one as `GET /api/auth/sessions` and `DELETE /api/auth/sessions/{handle}` |
 | P6 | Dev migrate and seed | `DevelopmentDatabase.ApplyIdentityMigrationsAsync`, `DevelopmentAccountSeeder.SeedDevelopmentAccountsAsync` at API startup | implemented, Development only, see [`DEVELOPMENT.md`](../../DEVELOPMENT.md) |
 | P7 | CSRF token and check | `GET /api/auth/csrf` (`AuthController.Csrf`), `CsrfProtectionMiddleware` right after routing, before every session check, Access and rate limiting | implemented, see [`IDN-02_CSRF.md`](./IDN-02_CSRF.md) |
@@ -131,7 +136,7 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 |-|-|-|-|
 | D1 | `identity.accounts` (`PlatformIdentityDbContext`, entity `UserAccount`) | `id`, `email` (unique, lower-case), `status` (`Active`, `Blocked`, `Archived`), `role` (`Student`, `Teacher`, `Administrator`), `password_hash` (BCrypt, nullable), `failed_login_count`, `lockout_end` (IDN-05). MFA data is in D6, not here | implemented. Read and written by login (F6, `EfCredentialStore`, the writes touch only `failed_login_count` and `lockout_end`), written by the seeder (P6) and IDN-01 registration (F20). Migrations `InitialIdentity`, `AddAccountPasswordHash`, `AddAccountRole`, `AddAccountLockout` |
 | D2 | `identity.sessions` (entity `Session`) | `id`, `user_id` (FK to D1, cascade), `token_hash` (SHA-256, unique, never the token), `session_handle` (public, unique), `auth_level` (`MfaPending` or `Active`), `created_at`, `expires_at`, `last_activity_at`, `revoked_at` (concurrency token). Revoked/expired are lifecycle outcomes, not `AuthLevel` values | implemented (migration `AddSessions`), accessed through `ISessionStore` and `SessionManager` |
-| D3 | `audit.audit_events` (Audit module, AUD-01) | event type, outcome, actor kind and id, resource, correlation ID, server UTC time, `reasonCode` and other catalog details | Login, logout and MFA refusals: `IdentityAuditProducer` through `ITrustedAuditWriter`. MFA enabled and MFA verified: `ITransactionalAuditWriter` in the same transaction as D6 and D2. IDN-03 status changes and IDN-05 unlock: `ITransactionalAuditWriter`, in the same transaction as D1 and D2 |
+| D3 | `audit.audit_events` (Audit module, AUD-01) | event type, outcome, actor kind and id, resource, correlation ID, server UTC time, `reasonCode` and other catalog details | Login, logout and MFA refusals: `IdentityAuditProducer` through `ITrustedAuditWriter`. MFA enabled and MFA verified: `ITransactionalAuditWriter` in the same transaction as D6 and D2. US-32 writes `auth.session.revoked` with service actor, account resource and `revocationCause=mfa_policy` after persisting the session revocation; no session identifier is recorded. IDN-03 status changes and IDN-05 unlock: `ITransactionalAuditWriter`, in the same transaction as D1 and D2 |
 | D4 | (removed) | `InMemoryAccountRepository` no longer exists | IDN-03 writes to D1 |
 | D6 | `identity.mfa_credentials` (entity `MfaCredentials`) | `user_id` (PK, FK to D1, cascade), `mfa_enabled`, `totp_secret_ciphertext` and `totp_secret_key_version` (Data Protection), `pending_totp_secret_ciphertext`, `pending_totp_secret_key_version`, `pending_enrollment_expires_at`, `last_totp_time_step`, `mfa_failed_attempts`, `mfa_locked_until` | implemented (US-17, US-18), accessed through `IMfaCredentialsStore` (`EfMfaCredentialsStore`) |
 
@@ -165,6 +170,9 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | F24 | E1 <-> P8 | Required-role enrollment request or confirmation using the `MfaPending` cookie. Start returns a one-time `otpauth://` URI; confirmation enables MFA but does not promote the session. A later valid code must use F2. Both requests require the session-bound CSRF token | `POST /api/auth/mfa/enroll/required`, `POST /api/auth/mfa/enroll/required/confirm` | none | implemented (US-19) |
 | F25 | P8 -> D1 | Read the account role/status and require a configured role (`Identity:Mfa:RequiredForRoles`); the MFA state is checked through F8. Reject other accounts without changing state | `IMfaPolicy`, account lookup | `identity.accounts` and validated configuration | implemented |
 | F26 | P8 <-> D2 | Require the caller's unexpired, unrevoked `MfaPending` session and recheck/lock it with the account in the enrollment transaction. It remains pending after confirmation | `IMfaUnitOfWork.TryLockActiveSessionAsync` with expected level `MfaPending` | `identity.sessions` | implemented |
+| F27 | P3 <-> D1, D6 | For a valid session, read account status, role and MFA-enabled state. Reject a non-`Active` account. For an `Active` session, apply `IMfaPolicy` to the current role and MFA state; `MfaPending` sessions are not revoked by US-32. `RequiredForRoles` is validated at startup; outside Development, configuration must be explicit (an empty list is allowed) | `SessionManager.ValidateAsync`, `IMfaPolicy` | `identity.accounts`, `identity.mfa_credentials`, validated configuration | implemented (US-32) |
+| F28 | P3 -> D2 | If an `Active` session belongs to a role that requires MFA but has no MFA enabled, persist its revocation and refuse the request with `401`. Revocation is persisted before audit is attempted | `SessionManager.ValidateAsync` | `identity.sessions` | implemented (US-32) |
+| F29 | P3 -> D3 | After F28, write `auth.session.revoked` (`Success`) with service actor, target account and `revocationCause=mfa_policy`; do not include the session id, handle, token or hash | `IdentityAuditProducer.SessionRevokedByMfaPolicyAsync` -> `ITrustedAuditWriter` | `audit.audit_events` | implemented (US-32) |
 
 ## Session states and contracts
 
@@ -179,6 +187,8 @@ The lifecycle diagram is in [the component architecture](./IDN-02_IDN-06_ARCHITE
 | `MfaPending` | Invalid code below the lockout threshold | Remains `MfaPending`; attempt is counted |
 | `Active` | Optional enrollment confirmed through F3 | Remains `Active`; later logins require MFA |
 | `Active` or `MfaPending` | Logout, explicit revocation, or account blocked/archived | Revoked; subsequent validation refuses the token |
+| `Active` | On validation, role requires MFA but account has no MFA enabled | Revoked and audited (`auth.session.revoked`, `revocationCause=mfa_policy`); request receives `401` |
+| `MfaPending` | On validation while the role requires MFA and no MFA is enabled | Not revoked by US-32; unrelated protected endpoints are still denied until authentication is completed |
 | `Active` or `MfaPending` | Absolute or inactivity deadline reached | Expired; validation refuses the token |
 
 These flows use the following contracts; raw session tokens and token hashes never cross a module boundary:
@@ -186,7 +196,7 @@ These flows use the following contracts; raw session tokens and token hashes nev
 | Contract | Purpose | Implementation / data |
 |-|-|-|
 | `IIdentityContext` | Exposes the validated caller and auth level to in-process consumers; `MfaPending` is not authenticated. `CurrentSessionHandle` is a public handle, not a token | `SessionIdentityContext`, populated by session middleware |
-| `ISessionManager` | Validate, revoke, and list sessions | `SessionManager`, `identity.sessions` |
+| `ISessionManager` | Validate, revoke, and list sessions; validation enforces the current MFA role policy for `Active` sessions | `SessionManager`, `identity.sessions` |
 | `ISessionCreator` / `ISessionStore` | Create and persist sessions; support token-hash lookup and revocation | `StoreSessionCreator` / `SessionStore`, `identity.sessions` |
 | `IMfaService` | Execute optional/required enrollment, confirmation, and verification use cases | `MfaService` |
 | `IMfaPolicy` | Decide whether a role requires MFA | `RoleMfaPolicy`, `Identity:Mfa:RequiredForRoles` |
@@ -198,7 +208,7 @@ These flows use the following contracts; raw session tokens and token hashes nev
 | ID | Boundary | Crossed by | Rule |
 |-|-|-|-|
 | TB1 | Internet / browser and server | F1 to F5, F21, F24 | Everything from E1 is untrusted and validated on the server. The cookie carries only an opaque random token. Hiding screens in the UI is not a control. |
-| TB2 | Server and database / memory / log | F6 to F13, F18 to F20, F23, F25, F26 | Only the Identity module touches `identity.accounts`, `identity.sessions` and `identity.mfa_credentials`. Other modules go through contracts (F15, F16). Secrets come from the local `.env`, user-secrets or environment, never from code. |
+| TB2 | Server and database / memory / log | F6 to F13, F18 to F20, F23, F25-F29 | Only the Identity module touches `identity.accounts`, `identity.sessions` and `identity.mfa_credentials`. Other modules go through contracts (F15, F16). Secrets come from the local `.env`, user-secrets or environment, never from code. |
 | TB3 | Identity module and other modules (logical, in-process) | F15, F16 | Contracts only. `IIdentityContext` never exposes passwords, raw tokens, token hashes or cookie values; it may expose the public session handle. `ISessionManager` does not decide who may call it, the caller checks permission first. |
 | TB4 | Development and every other environment | F17, F18 | Migrations and seeding run only when `IsDevelopment()`. Outside Development, seeding returns `NotDevelopment` and migrations return `false` without database access. The seed password is never in the repository. Without a connection string or password the seed is skipped. |
 
@@ -223,6 +233,7 @@ The phone (E2) is outside all boundaries. The TOTP secret leaves the server once
 | Cookie captured before the second factor (network, logs, shared machine) | F2, F10 | The verification revokes the `MfaPending` session and issues a new `Active` session with a new token, so the old cookie gets `401` afterwards (IDN-11) |
 | `MfaPending` cookie sent to a protected endpoint (UI bypassed) | F4 | `IsAuthenticated` is false and there is no authenticated Access subject until `Active`; ACC-05 denies unrelated protected actions and allows only the intended verification/required-enrollment actions (IDN-06 criterion) |
 | Required-MFA role logs in without an enrolled authenticator | F1, F24-F26 | Login creates a `MfaPending` session, required-role enrollment enables MFA without promoting the session, and only a subsequent valid TOTP through F2 creates an `Active` session |
+| An account's active session predates promotion to a role that requires MFA | F27-F29 | The next validation detects missing MFA, revokes the active session, writes the service-attributed `auth.session.revoked` event, and returns `401`; a later login creates a `MfaPending` session with enrollment required |
 | Wrong TOTP code | F2, F7 | `401 invalid_mfa`, session stays `MfaPending`, the attempt is counted atomically. At `Identity:Mfa:Lockout:MaxFailedAttempts` the second factor is locked for `Identity:Mfa:Lockout:LockoutMinutes` (separate from the IDN-05 password lockout) and the pending session is revoked |
 | Correct code while the second factor is locked, also after a new password login | F2, F7 | Same `401 invalid_mfa`, the code is not checked, the pending session is revoked, `auth.mfa.verified` Denied (`attempt_limit`) |
 | Replayed or older TOTP code, also the same code from two parallel requests | F2, F7 | Refused (`step <= last_totp_time_step`). In parallel only one request consumes the step; the other matches no row after the row lock and gets `401` |
@@ -263,6 +274,7 @@ Present in the repository now:
 - Identity module: `backend/Platform.Identity` with `PlatformIdentityDbContext` (`identity.accounts`, `identity.sessions`, `identity.mfa_credentials`), `AddIdentityModule(configuration)`, BCrypt `IPasswordHasher`, `ICredentialVerifier`, `ISessionStore`, `IMfaCredentialsStore`, migrations `InitialIdentity`, `AddAccountPasswordHash`, `AddSessions`, `AddAccountRole` and the MFA credentials migration.
 - US-17 and US-18 MFA: `POST /api/auth/mfa/enroll`, `.../enroll/confirm`, `.../verify` (`MfaService`). Details in [`IDN-02_TOTP_MFA.md`](./IDN-02_TOTP_MFA.md).
 - US-19 mandatory MFA: `POST /api/auth/mfa/enroll/required` and `.../required/confirm`; the session remains `MfaPending` until `POST /api/auth/mfa/verify`.
+- US-32 existing-session policy: each `Active` session validation checks the current role and MFA state; a policy violation revokes and audits the session. `MfaPending` sessions are left pending.
 - US-04 login: `POST /api/auth/login` (`AuthController`, `LoginService`), cookie `SecurityLab.Session`. Details in [`IDN-02_LOGIN.md`](./IDN-02_LOGIN.md).
 - US-03 session store: `identity.sessions`, `SessionStore`, `StoreSessionCreator`.
 - US-05 logout: `POST /api/auth/logout` (`LogoutService`). Details in [`IDN-02_LOGOUT.md`](./IDN-02_LOGOUT.md).
