@@ -39,6 +39,34 @@ public sealed class MfaPolicyOptionsTests
         Assert.That(result.FailureMessage, Does.Contain(role));
     }
 
+    [TestCase("")]
+    [TestCase(" ")]
+    public void Validate_ProductionWithBlankConfiguredRole_Fails(string role)
+    {
+        // Arrange
+        var values = new Dictionary<string, string?>
+        {
+            [$"{MfaPolicyOptions.Section}:RequiredForRoles:0"] = role
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var hostEnvironment = new Mock<IHostEnvironment>();
+        hostEnvironment.SetupGet(value => value.EnvironmentName).Returns("Production");
+        var options = new MfaPolicyOptions();
+        configuration.GetSection(MfaPolicyOptions.Section).Bind(options);
+        var validator = new MfaPolicyOptionsValidator(hostEnvironment.Object, configuration);
+
+        // Act
+        var result = validator.Validate(null, options);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(options.RequiredForRoles, Is.EqualTo(new[] { role }));
+            Assert.That(result.Failed, Is.True);
+            Assert.That(result.FailureMessage, Does.Contain("nepoznatu ulogu"));
+        });
+    }
+
     [Test]
     public void Validate_ProductionWithoutRoleList_Fails()
     {

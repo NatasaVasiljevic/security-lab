@@ -183,8 +183,9 @@ public sealed class MfaPolicySessionIntegrationTests : MfaIntegrationTestBase
         using var host = Factory.WithWebHostBuilder(builder => builder
             .UseEnvironment(Environments.Production)
             .UseSetting($"{MfaPolicyOptions.Section}:RequiredForRoles", "")
-            .ConfigureTestServices(services => services.PostConfigure<MfaPolicyOptions>(options =>
-                options.RequiredForRoles = [])));
+            // The shared MFA fixture overrides this option after binding; this test verifies configuration binding.
+            .ConfigureTestServices(services =>
+                services.RemoveAll<IPostConfigureOptions<MfaPolicyOptions>>()));
 
         // Act
         using var client = host.CreateClient();

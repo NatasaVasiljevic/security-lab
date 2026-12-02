@@ -29,7 +29,6 @@ public sealed class MfaPolicyOptionsValidator : IValidateOptions<MfaPolicyOption
         var known = Enum.GetNames<AccountRole>();
 
         var errors = options.RequiredForRoles
-            .Where(role => !string.IsNullOrWhiteSpace(role))
             .Where(role => !known.Contains(role, StringComparer.Ordinal))
             .Select(role =>
                 $"{MfaPolicyOptions.Section}:RequiredForRoles sadrži nepoznatu ulogu '{role}'. " +

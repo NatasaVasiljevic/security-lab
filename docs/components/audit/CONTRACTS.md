@@ -195,6 +195,9 @@ with `EventIdConflict` and never replaces the stored record.
 The Identity producer never accepts an MFA code, secret, TOTP secret, `otpauth://` URI, password,
 cookie, token or other credential. `correlationId` comes from `ICorrelationContext` in HTTP flows,
 as used by `SessionController` and `LogoutService`; it must not come from a caller-controlled header.
+Each session revoked by the MFA policy produces its own event. Because the event intentionally omits
+the session identifier, revocations for the same account can otherwise look identical; their request
+correlation IDs distinguish them, so they are not duplicate events.
 
 ### MFA outcome semantics
 

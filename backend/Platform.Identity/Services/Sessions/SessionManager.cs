@@ -129,6 +129,7 @@ public sealed class SessionManager(
                 return null;
             }
 
+            // Persist the security decision before auditing; audit unavailability must not preserve an MFA-invalid session.
             await audit.SessionRevokedByMfaPolicyAsync(
                 session.UserId,
                 correlation.CorrelationId ?? Guid.NewGuid().ToString("N"),

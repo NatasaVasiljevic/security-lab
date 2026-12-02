@@ -13,8 +13,6 @@ using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Federation;
-using Moq;
-using Platform.Audit.Contracts;
 
 namespace Platform.Identity.Tests;
 
