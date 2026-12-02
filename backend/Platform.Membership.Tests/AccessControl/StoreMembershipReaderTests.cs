@@ -1,4 +1,4 @@
-﻿using System.Data.Common;
+﻿using Microsoft.Extensions.Logging;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
@@ -106,16 +106,31 @@ public sealed class StoreMembershipReaderTests
     }
 
     [Test]
-    public void Unavailable_database_is_an_error_not_a_missing_membership()
+    public async Task Unavailable_database_denies_without_an_exception_and_is_logged()
     {
-        // Nedostupna baza ne sme da izgleda kao "nije upisan" (null): greska biblioteke (Npgsql/EF)
-        // ide dalje, a Access (Tim 3) i SharedMembershipAdapter (ACC-04) je pretvaraju u odbijanje.
-        // Nas kod i test nista ne bacaju (#323): gresku daje prava baza koja ne odgovara.
-        var unavailable = new StoreMembershipReader(UnreachableMembershipDatabase.Store());
+        // Ugovor IMembershipReader (Tim 3) nema "nedostupno": citac vraca null (odbijanje, fail-closed),
+        // a upozorenje u log-u razlikuje pad baze od "nije upisan". Nista se ne baca (#323).
+        var log = new RecordingLogger<StoreMembershipReader>();
+        var unavailable = new StoreMembershipReader(UnreachableMembershipDatabase.Store(), log);
 
-        var error = Assert.CatchAsync(async () => await unavailable.GetAsync(Student, Course));
+        var membership = await unavailable.GetAsync(Student, Course);
 
-        Assert.That(error is DbException || error?.InnerException is DbException, Is.True, error?.GetType().Name);
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries, Has.Count.EqualTo(1));
+        Assert.That(log.Entries[0].Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(log.Entries[0].Message, Does.Not.Contain(Student.ToString()));
+    }
+
+    [Test]
+    public async Task Not_enrolled_is_not_logged_as_a_database_failure()
+    {
+        var log = new RecordingLogger<StoreMembershipReader>();
+        var logged = new StoreMembershipReader(store, log);
+
+        var membership = await logged.GetAsync(Outsider, Course);
+
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries, Is.Empty);
     }
 
     [Test]

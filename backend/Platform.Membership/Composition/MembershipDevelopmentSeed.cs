@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure;
 using Platform.Membership.Infrastructure.Development;
@@ -50,7 +51,14 @@ public static class MembershipDevelopmentSeed
 
             foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
             {
-                if (await store.FindActiveAsync(courseId, teacherId, cancellationToken) is not null)
+                var existing = await store.FindActiveAsync(courseId, teacherId, cancellationToken);
+                if (existing.Status == ReadStatus.Unavailable)
+                {
+                    logger.LogWarning("Development memberships were not seeded: the membership database is unavailable.");
+                    return;
+                }
+
+                if (existing.IsFound)
                 {
                     continue;
                 }
@@ -73,7 +81,7 @@ public static class MembershipDevelopmentSeed
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Izuzetak biblioteke (migracija ili baza nije dostupna) se samo beleži:
+            // Izuzetak biblioteke iz migracija (MigrateAsync nema verziju sa rezultatom) se samo beleži:
             // API se lokalno pokreće i bez baze. Ovaj kod radi samo u Development-u.
             logger.LogWarning(exception, "Development memberships were not seeded. Is the database running?");
         }

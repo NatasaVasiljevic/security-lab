@@ -157,6 +157,19 @@ public async Task Unauthenticated_caller_cannot_enroll_through_service()
         Assert.That(allowed, Is.False);
     }
 
+    // #323: kad baza članstva ne radi, politika odbija (fail-closed) bez izuzetka.
+    [Test]
+    public async Task Teacher_is_denied_while_the_membership_database_is_unavailable()
+    {
+        store.Seed(CourseA, Teacher, MemberRole.Teacher);
+        store.SimulateUnavailable = true;
+
+        var allowed = await policy.EvaluateAsync(
+            Request(Teacher, CourseA));
+
+        Assert.That(allowed, Is.False);
+    }
+
     [Test]
     public async Task Teacher_who_left_course_is_denied()
     {

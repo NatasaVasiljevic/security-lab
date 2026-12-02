@@ -1,4 +1,5 @@
 using Platform.Audit.Contracts;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Application;
@@ -9,11 +10,10 @@ namespace Platform.Membership.Application;
 public interface IMembershipStore
 {
     /// <summary>
-    /// Aktivno članstvo ili null kada korisnik nije upisan. Greška baze nije null ("nije upisan"):
-    /// izuzetak biblioteke (Npgsql/EF) ide do granice pozivaoca, gde MembershipService vraća
-    /// Unavailable, a Access (Tim 3) odbija pristup.
+    /// Aktivno članstvo (Found), NotFound kada korisnik nije upisan, Unavailable kada baza ne radi.
+    /// Ne baca izuzetke (#323): pad baze je posebna vrednost, a ne "nije upisan".
     /// </summary>
-    ValueTask<CourseMember?> FindActiveAsync(
+    ValueTask<ReadResult<CourseMember>> FindActiveAsync(
         Guid courseId, Guid accountId, CancellationToken cancellationToken = default);
 
     /// <summary>

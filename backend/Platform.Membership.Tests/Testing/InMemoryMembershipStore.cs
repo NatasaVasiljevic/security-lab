@@ -1,5 +1,6 @@
 ﻿using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Tests.Testing;
@@ -20,6 +21,9 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
     /// <summary>Simulira da Audit nije mogao da sačuva zapis.</summary>
     public bool SimulateAuditFailure { get; set; }
 
+    /// <summary>Simulira nedostupnu bazu: čitanje vraća Unavailable, kao EfMembershipStore kad baza ne radi.</summary>
+    public bool SimulateUnavailable { get; set; }
+
     /// <summary>Audit podaci (akter, korelacioni ID) za svaki uspešan upis.</summary>
     public List<AuditContext> AuditContexts { get; } = [];
 
@@ -34,15 +38,23 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
         }
     }
 
-    public ValueTask<CourseMember?> FindActiveAsync(
+    public ValueTask<ReadResult<CourseMember>> FindActiveAsync(
         Guid courseId,
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
+        if (SimulateUnavailable)
+        {
+            return ValueTask.FromResult(ReadResult<CourseMember>.Unavailable);
+        }
+
         lock (gate)
         {
-            return ValueTask.FromResult(members.SingleOrDefault(m =>
-                m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active));
+            var member = members.SingleOrDefault(m =>
+                m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active);
+            return ValueTask.FromResult(member is null
+                ? ReadResult<CourseMember>.NotFound
+                : ReadResult<CourseMember>.Found(member));
         }
     }
 

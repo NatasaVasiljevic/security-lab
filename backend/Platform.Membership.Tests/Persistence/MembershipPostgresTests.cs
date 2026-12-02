@@ -108,7 +108,7 @@ public sealed class MembershipPostgresTests
         Assert.That(oldResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(newResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(await CountAsync(course, student), Is.EqualTo(2));
-        Assert.That((await store.FindActiveAsync(course, student))!.Status, Is.EqualTo(MemberStatus.Active));
+        Assert.That((await store.FindActiveAsync(course, student)).Value!.Status, Is.EqualTo(MemberStatus.Active));
     }
 
     private EfMembershipStore Store() =>

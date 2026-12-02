@@ -9,8 +9,9 @@ namespace Platform.Membership.Infrastructure.Courses;
 public sealed class UnavailableCourseReader : ICourseReader
 {
     // #323: otkazan zahtev vraća otkazan ValueTask, bez bacanja izuzetka (isto kao ACC-05).
-    public ValueTask<CourseInfo?> FindAsync(Guid courseId, CancellationToken cancellationToken = default) =>
+    // NotFound (404 course_not_found), kao i do sada; pravi izvor kurseva donosi Tim 21 (Team21CourseReader).
+    public ValueTask<ReadResult<CourseInfo>> FindAsync(Guid courseId, CancellationToken cancellationToken = default) =>
         cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<CourseInfo?>(cancellationToken)
-            : ValueTask.FromResult<CourseInfo?>(null);
+            ? ValueTask.FromCanceled<ReadResult<CourseInfo>>(cancellationToken)
+            : ValueTask.FromResult(ReadResult<CourseInfo>.NotFound);
 }

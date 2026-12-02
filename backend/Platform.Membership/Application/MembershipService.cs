@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Contracts;
@@ -20,36 +19,14 @@ public sealed class MembershipService(
     // Kao DefaultDenyAccessDecision (ACC-05): bez logger-a radi, ali tehnički neuspeh ne ostaje neprimećen.
     private readonly ILogger log = logger ?? NullLogger<MembershipService>.Instance;
 
+    // Result pattern (#323): kurs, nalog i članstvo se čitaju kao ReadResult. Pad baze je
+    // ReadStatus.Unavailable, pa servis nema try/catch i ne zna za izuzetke baze.
     public async ValueTask<EnrollmentResult> EnrollStudentAsync(
     SubjectRef? caller,
     Guid courseId,
     Guid studentAccountId,
     string correlationId,
     CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            return await EnrollAsync(caller, courseId, studentAccountId, correlationId, cancellationToken);
-        }
-        catch (Exception exception) when (IsDatabaseFailure(exception))
-        {
-            // Result pattern (#323): izuzetak biblioteke (baza kurseva, naloga ili članstva nije
-            // dostupna) postaje rezultat na granici slučaja upotrebe, bez detalja greške (503).
-            // U log ide samo tip greške i korelacioni ID, bez poruke i ID-jeva naloga.
-            // Otkazivanje (OperationCanceledException) se ne hvata.
-            log.LogWarning(
-                "Enrollment is unavailable: a data source failed ({ErrorType}). CorrelationId: {CorrelationId}",
-                exception.GetType().Name, correlationId);
-            return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
-        }
-    }
-
-    private async ValueTask<EnrollmentResult> EnrollAsync(
-    SubjectRef? caller,
-    Guid courseId,
-    Guid studentAccountId,
-    string correlationId,
-    CancellationToken cancellationToken)
     {
         // 1. Ko sme da upisuje (ACC-02-4). Provera je ovde, u servisu, pa važi za svaki
         // put do upisa, ne samo za HTTP endpoint. Bez registrovane politike: odbijanje (ACC-05).
@@ -79,27 +56,40 @@ public sealed class MembershipService(
         }
         // 3. Kurs mora da postoji i da nije arhiviran (ACC-01: arhiviranje sprečava nove upise).
         var course = await courses.FindAsync(courseId, cancellationToken);
-        if (course is null)
+        if (course.Status == ReadStatus.Unavailable)
+        {
+            return SourceUnavailable("course", correlationId);
+        }
+        if (!course.IsFound)
         {
             return EnrollmentResult.Of(EnrollmentOutcome.CourseNotFound);
         }
-        if (course.IsArchived)
+        if (course.Value.IsArchived)
         {
             return EnrollmentResult.Of(EnrollmentOutcome.CourseArchived);
         }
         // 4. Nalog mora da postoji i da bude aktivan (IDN-03).
-        var accountState = await accounts.GetStatusAsync(studentAccountId, cancellationToken);
-        if (accountState is null)
+        var account = await accounts.GetStatusAsync(studentAccountId, cancellationToken);
+        if (account.Status == ReadStatus.Unavailable)
+        {
+            return SourceUnavailable("account", correlationId);
+        }
+        if (!account.IsFound)
         {
             return EnrollmentResult.Of(EnrollmentOutcome.AccountNotFound);
         }
-        if (accountState != AccountState.Active)
+        if (account.Value != AccountState.Active)
         {
             return EnrollmentResult.Of(EnrollmentOutcome.AccountNotActive);
         }
         // 5. Nema duplog aktivnog upisa (ACC-02). Ova provera daje lepu poruku;
         // pravu zaštitu od dva istovremena zahteva daje jedinstveni indeks u bazi.
-        if (await store.FindActiveAsync(courseId, studentAccountId, cancellationToken) is not null)
+        var existing = await store.FindActiveAsync(courseId, studentAccountId, cancellationToken);
+        if (existing.Status == ReadStatus.Unavailable)
+        {
+            return SourceUnavailable("membership", correlationId);
+        }
+        if (existing.IsFound)
         {
             return EnrollmentResult.Of(EnrollmentOutcome.AlreadyEnrolled);
         }
@@ -137,7 +127,13 @@ public sealed class MembershipService(
         };
     }
 
-    private static bool IsDatabaseFailure(Exception exception) =>
-        exception is DbException or TimeoutException
-            or InvalidOperationException { InnerException: DbException or TimeoutException };
+    // Izvor podataka nije dostupan: 503 bez detalja. U log idu samo naziv izvora i korelacioni ID,
+    // bez ID-jeva naloga (kao ACC-05).
+    private EnrollmentResult SourceUnavailable(string source, string correlationId)
+    {
+        log.LogWarning(
+            "Enrollment is unavailable: the {Source} source could not be read. CorrelationId: {CorrelationId}",
+            source, correlationId);
+        return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
+    }
 }

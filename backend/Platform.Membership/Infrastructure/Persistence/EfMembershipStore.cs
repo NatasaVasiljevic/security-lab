@@ -1,9 +1,9 @@
-using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Infrastructure.Persistence;
@@ -11,21 +11,34 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// <summary>
 /// Svaka operacija otvara kratak DbContext preko fabrike (bezbedno iz singleton politika).
 /// Upis i audit zapis su jedna PostgreSQL transakcija (pravilo S11-06 Tima 12).
-/// Result pattern (#323): AddAsync ne baca; greške baze prevodi u AddMemberResult.
+/// Result pattern (#323): nijedna metoda ne baca; greške baze se prevode u
+/// ReadStatus.Unavailable i AddMemberResult.Unavailable ovde, na granici sa bazom.
 /// </summary>
 internal sealed class EfMembershipStore(
     IDbContextFactory<MembershipDbContext> contexts,
     ITransactionalAuditWriter audit) : IMembershipStore
 {
-    public async ValueTask<CourseMember?> FindActiveAsync(
+    public async ValueTask<ReadResult<CourseMember>> FindActiveAsync(
         Guid courseId, Guid accountId, CancellationToken cancellationToken = default)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.CourseMembers
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                m => m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active,
-                cancellationToken);
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            var member = await db.CourseMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    m => m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active,
+                    cancellationToken);
+
+            return member is null
+                ? ReadResult<CourseMember>.NotFound
+                : ReadResult<CourseMember>.Found(member);
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseFailure(exception))
+        {
+            // Baza ne odgovara: to nije "nije upisan". Otkazivanje (OperationCanceledException) se ne hvata.
+            return ReadResult<CourseMember>.Unavailable;
+        }
     }
 
     // Parametri mogu biti null (kao InMemoryMembershipReader.Set u ACC-05): null se odbija rezultatom.
@@ -65,7 +78,7 @@ internal sealed class EfMembershipStore(
             // Drugi zahtev je upisao istog korisnika; izlazak bez commit-a poništava transakciju.
             return AddMemberResult.AlreadyActive;
         }
-        catch (Exception exception) when (IsDatabaseFailure(exception))
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseFailure(exception))
         {
             // Izuzetak biblioteke (baza nije dostupna, commit nije potvrđen) postaje rezultat.
             // Unavailable ne dokazuje da upis nije sačuvan, pa se ne ponavlja automatski.
@@ -77,13 +90,4 @@ internal sealed class EfMembershipStore(
     private static bool IsActiveMemberConflict(DbUpdateException exception) =>
         exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
         && string.Equals(postgres.ConstraintName, CourseMemberConfiguration.ActiveMemberIndexName, StringComparison.Ordinal);
-
-    /// <summary>
-    /// Greška baze, i kada je EF umota u InvalidOperationException (prolazna greška tokom
-    /// SaveChanges postaje InvalidOperationException -> DbUpdateException -> NpgsqlException).
-    /// Isto kao IsDatabaseFailure u Identity modulu: programska greška i otkazivanje se ne skrivaju.
-    /// </summary>
-    internal static bool IsDatabaseFailure(Exception exception) =>
-        exception is DbException or DbUpdateException or TimeoutException
-            or InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException };
 }

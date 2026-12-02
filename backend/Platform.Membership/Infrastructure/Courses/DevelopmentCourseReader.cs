@@ -16,8 +16,10 @@ public sealed class DevelopmentCourseReader : ICourseReader
     };
 
     // #323: otkazan zahtev vraća otkazan ValueTask, bez bacanja izuzetka (isto kao ACC-05).
-    public ValueTask<CourseInfo?> FindAsync(Guid courseId, CancellationToken cancellationToken = default) =>
+    public ValueTask<ReadResult<CourseInfo>> FindAsync(Guid courseId, CancellationToken cancellationToken = default) =>
         cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<CourseInfo?>(cancellationToken)
-            : ValueTask.FromResult(Courses.GetValueOrDefault(courseId));
+            ? ValueTask.FromCanceled<ReadResult<CourseInfo>>(cancellationToken)
+            : ValueTask.FromResult(Courses.TryGetValue(courseId, out var course)
+                ? ReadResult<CourseInfo>.Found(course)
+                : ReadResult<CourseInfo>.NotFound);
 }

@@ -23,9 +23,9 @@ public sealed class MembershipCompositionTests
         var archived = await courses.FindAsync(DevelopmentCourses.ArchivedCourse);
 
         Assert.That(courses, Is.InstanceOf<DevelopmentCourseReader>());
-        Assert.That(active, Is.Not.Null);
-        Assert.That(active!.IsArchived, Is.False);
-        Assert.That(archived!.IsArchived, Is.True);
+        Assert.That(active.Status, Is.EqualTo(ReadStatus.Found));
+        Assert.That(active.Value!.IsArchived, Is.False);
+        Assert.That(archived.Value!.IsArchived, Is.True);
     }
 
     [Test]
@@ -37,7 +37,7 @@ public sealed class MembershipCompositionTests
         var course = await courses.FindAsync(DevelopmentCourses.SecurityLab);
 
         Assert.That(courses, Is.InstanceOf<UnavailableCourseReader>());
-        Assert.That(course, Is.Null);
+        Assert.That(course.Status, Is.EqualTo(ReadStatus.NotFound));
     }
 
     [Test]

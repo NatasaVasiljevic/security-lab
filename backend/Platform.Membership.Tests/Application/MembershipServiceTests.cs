@@ -170,6 +170,59 @@ public sealed class MembershipServiceTests
     }
 
     [Test]
+    public async Task Unavailable_course_source_is_not_reported_as_missing_course()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var unavailable = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new UnavailableSourceCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await unavailable.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Message, Does.Contain("course"));
+    }
+
+    [Test]
+    public async Task Unavailable_account_source_is_not_reported_as_missing_account()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var accounts = new FakeAccountStatusReader().With(Student, AccountState.Active);
+        accounts.SimulateUnavailable = true;
+        var unavailable = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            accounts,
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await unavailable.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Message, Does.Contain("account"));
+    }
+
+    [Test]
+    public async Task Unavailable_membership_store_is_not_reported_as_not_enrolled()
+    {
+        store.SimulateUnavailable = true;
+
+        var result = await Enroll(DevelopmentCourses.SecurityLab, Student);
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+    }
+
+    [Test]
     public async Task Enrollment_that_was_not_saved_is_logged()
     {
         var log = new RecordingLogger<MembershipService>();
