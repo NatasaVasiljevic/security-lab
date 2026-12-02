@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
@@ -55,7 +56,11 @@ public sealed class CourseService : ICourseService
             return Error.Unauthorized("Sign in first.");
         }
 
-        if (!await _authorization.CanCreateAsync(userId, cancellationToken))
+        var authorization = await _authorization.CanCreateAsync(userId, cancellationToken);
+        if (authorization.IsFailure)
+            return authorization.Error!;
+
+        if (!authorization.Value)
         {
             await RecordDenialAsync("course.create", _courseAudit is null
                 ? () => _audit.RecordAsync("course.create", Guid.Empty, AuditOutcome.Denied, cancellationToken)
@@ -117,8 +122,11 @@ public sealed class CourseService : ICourseService
         }
 
         // Same answer as a missing course, a denial must not show the course exists
-        if (!await _authorization.CanArchiveAsync(
-                userId, courseId, cancellationToken))
+        var authorization = await _authorization.CanArchiveAsync(userId, courseId, cancellationToken);
+        if (authorization.IsFailure)
+            return authorization.Error!;
+
+        if (!authorization.Value)
         {
             if (_courseAudit is not null)
                 await RecordDenialAsync("course.archive", _courseAudit.RecordArchiveDeniedAsync, cancellationToken);
@@ -266,8 +274,11 @@ public sealed class CourseService : ICourseService
         }
 
         // Same answer as a missing course, a denial must not show the course exists
-        if (!await _authorization.CanViewAsync(
-                userId, courseId, cancellationToken))
+        var authorization = await _authorization.CanViewAsync(userId, courseId, cancellationToken);
+        if (authorization.IsFailure)
+            return authorization.Error!;
+
+        if (!authorization.Value)
         {
             return Error.NotFound("Course not found.");
         }
@@ -309,8 +320,11 @@ public sealed class CourseService : ICourseService
 
         foreach (var course in courses)
         {
-            if (await _authorization.CanViewAsync(
-                    userId, course.Id, cancellationToken))
+            var authorization = await _authorization.CanViewAsync(userId, course.Id, cancellationToken);
+            if (authorization.IsFailure)
+                return authorization.Error!;
+
+            if (authorization.Value)
             {
                 visible.Add(ToDto(course));
             }
@@ -363,7 +377,8 @@ public sealed class CourseService : ICourseService
             PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.InvalidCatalogName or
             PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.TransactionResolutionUnknown or
             PostgresErrorCodes.StatementCompletionUnknown,
-        NpgsqlException or DbException { IsTransient: true } => true,
+        NpgsqlException { InnerException: IOException or SocketException } => true,
+        DbException { IsTransient: true } => true,
         DbUpdateConcurrencyException => false,
         DbUpdateException { InnerException: { } cause } => IsDependencyUnavailable(cause),
         InvalidOperationException { InnerException: DbException or TimeoutException } wrapper =>

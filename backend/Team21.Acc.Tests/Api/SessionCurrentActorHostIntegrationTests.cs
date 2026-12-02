@@ -24,6 +24,7 @@ using Platform.Identity.Persistence;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
 using Npgsql;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
@@ -332,19 +333,35 @@ public class SessionCurrentActorHostIntegrationTests
         using var scope = _factory.Services.CreateScope();
         var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
 
-        Assert.That(await authorization.CanViewAsync(_world.Teacher, _world.CourseId), Is.False);
-        Assert.That(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId), Is.False);
+        AssertDenied(await authorization.CanViewAsync(_world.Teacher, _world.CourseId));
+        AssertDenied(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId));
     }
 
     [Test]
-    public async Task AuthorizationDeniesWhenMembershipDatabaseIsUnavailable()
+    public async Task AuthorizationReportsUnavailableWhenMembershipDatabaseIsUnavailable()
     {
-        _world.MembershipUnavailable = true;
+        _world.MembershipFailure = new InvalidOperationException("Provider error.", new TimeoutException());
         using var scope = _factory.Services.CreateScope();
         var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
 
-        Assert.That(await authorization.CanViewAsync(_world.Teacher, _world.CourseId), Is.False);
-        Assert.That(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId), Is.False);
+        Assert.That((await authorization.CanViewAsync(_world.Teacher, _world.CourseId)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+        Assert.That((await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+    }
+
+    [Test]
+    public async Task MembershipQueryDefectRemainsObservableThroughCourseService()
+    {
+        var defect = new PostgresException("Invalid column.", "ERROR", "ERROR", PostgresErrorCodes.UndefinedColumn);
+        _world.MembershipFailure = defect;
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        Assert.That(Assert.ThrowsAsync<PostgresException>(() =>
+            authorization.CanViewAsync(_world.Teacher, _world.CourseId)), Is.SameAs(defect));
+        using var request = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
+        Assert.That(Assert.ThrowsAsync<PostgresException>(() => _client.SendAsync(request)), Is.SameAs(defect));
     }
 
     [Test]
@@ -359,12 +376,19 @@ public class SessionCurrentActorHostIntegrationTests
 
         using var scope = _factory.Services.CreateScope();
         var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
-        Assert.That(await authorization.CanCreateAsync(_world.Admin), Is.False);
+        AssertDenied(await authorization.CanCreateAsync(_world.Admin));
+        AssertDenied(await authorization.CanCreateAsync(Guid.NewGuid()));
 
         var ct = new CancellationToken(canceled: true);
         Assert.CatchAsync<OperationCanceledException>(() => authorization.CanCreateAsync(_world.Admin, ct));
         Assert.CatchAsync<OperationCanceledException>(() => authorization.CanViewAsync(_world.Teacher, _world.CourseId, ct));
         Assert.CatchAsync<OperationCanceledException>(() => authorization.CanArchiveAsync(_world.Teacher, _world.CourseId, ct));
+    }
+
+    private static void AssertDenied(Result<bool> result)
+    {
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value, Is.False);
     }
 
     [TestCase(SessionWorld.StudentAToken)]
@@ -634,7 +658,7 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid Assistant { get; } = Guid.NewGuid();
         public Guid Admin { get; } = Guid.NewGuid();
         public CourseMember? MembershipOverride { get; set; }
-        public bool MembershipUnavailable { get; set; }
+        public Exception? MembershipFailure { get; set; }
         public Guid CourseId { get; } = Guid.NewGuid();
         public Guid OtherCourseId { get; } = Guid.NewGuid();
         public Guid GroupId { get; } = Guid.NewGuid();
@@ -733,9 +757,8 @@ public class SessionCurrentActorHostIntegrationTests
 
         public async ValueTask<CourseMember?> FindActiveAsync(Guid courseId, Guid accountId, CancellationToken ct)
         {
-            if (MembershipUnavailable)
-                return await ValueTask.FromException<CourseMember?>(
-                    new InvalidOperationException("Database provider unavailable.", new NpgsqlException("Connection unavailable.")));
+            if (MembershipFailure is { } failure)
+                return await ValueTask.FromException<CourseMember?>(failure);
 
             if (MembershipOverride is { } membership)
                 return membership;

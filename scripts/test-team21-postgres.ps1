@@ -22,7 +22,7 @@ $profiles = [ordered]@{
             'MigrationArchiveAndConstraintsWorkOnPostgreSql'
             'ConcurrentCreationWithSameNormalizedCodeReturnsConflict'
             'AuthoritativeAuthorizationUsesCurrentIdentityAndMembership'
-            'AuthorizationDeniesWhenPostgreSqlSourcesAreUnavailable'
+            'AuthorizationReportsUnavailableWhenPostgreSqlSourcesAreUnavailable'
             'AuthoritativeMembershipAdapterReadsCurrentAcc02Membership'
             'AuthoritativeMembershipAdapterDeniesWhenAcc02DatabaseIsUnavailable'
             'CourseChangesAndAuditCommitExactlyOnce'

@@ -1,3 +1,4 @@
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 
 namespace Team21.Acc.Infrastructure.Courses.Authorization;
@@ -7,26 +8,20 @@ namespace Team21.Acc.Infrastructure.Courses.Authorization;
 /// </summary>
 public sealed class DenyAllCourseAuthorization : ICourseAuthorization
 {
-    public Task<bool> CanCreateAsync(
+    public Task<Result<bool>> CanCreateAsync(
         Guid userId,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.FromResult(false);
-    }
+        CancellationToken cancellationToken = default) => DenyAsync(cancellationToken);
 
-    public Task<bool> CanArchiveAsync(
+    public Task<Result<bool>> CanArchiveAsync(
         Guid userId,
         Guid courseId,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.FromResult(false);
-    }
+        CancellationToken cancellationToken = default) => DenyAsync(cancellationToken);
 
-    public Task<bool> CanViewAsync(
+    public Task<Result<bool>> CanViewAsync(
         Guid userId,
         Guid courseId,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.FromResult(false);
-    }
+        CancellationToken cancellationToken = default) => DenyAsync(cancellationToken);
+
+    private static Task<Result<bool>> DenyAsync(CancellationToken ct) =>
+        ct.IsCancellationRequested ? Task.FromCanceled<Result<bool>>(ct) : Task.FromResult<Result<bool>>(false);
 }

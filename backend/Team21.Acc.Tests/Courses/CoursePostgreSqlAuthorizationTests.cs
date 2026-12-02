@@ -17,6 +17,7 @@ using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
@@ -120,7 +121,9 @@ public partial class CoursePostgreSqlTests
             teacher.Status = AccountStatus.Archived;
             await identity.SaveChangesAsync(ct);
             var authorization = services.GetRequiredService<ICourseAuthorization>();
-            Assert.That(await authorization.CanCreateAsync(admin.Id, ct), Is.False);
+            var blocked = await authorization.CanCreateAsync(admin.Id, ct);
+            Assert.That(blocked.IsSuccess, Is.True);
+            Assert.That(blocked.Value, Is.False);
             await AssertStatusAsync(HttpMethod.Get, assignedPath, teacherToken, HttpStatusCode.Unauthorized);
         }
         finally
@@ -159,7 +162,7 @@ public partial class CoursePostgreSqlTests
 
     [Test]
     [Category("PostgreSql")]
-    public async Task AuthorizationDeniesWhenPostgreSqlSourcesAreUnavailable()
+    public async Task AuthorizationReportsUnavailableWhenPostgreSqlSourcesAreUnavailable()
     {
         if (ReadTestConnectionString() is not { } connectionString)
             return;
@@ -177,9 +180,12 @@ public partial class CoursePostgreSqlTests
         var accountId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
 
-        Assert.That(await authorization.CanCreateAsync(accountId, deadline.Token), Is.False);
-        Assert.That(await authorization.CanViewAsync(accountId, courseId, deadline.Token), Is.False);
-        Assert.That(await authorization.CanArchiveAsync(accountId, courseId, deadline.Token), Is.False);
+        Assert.That((await authorization.CanCreateAsync(accountId, deadline.Token)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+        Assert.That((await authorization.CanViewAsync(accountId, courseId, deadline.Token)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+        Assert.That((await authorization.CanArchiveAsync(accountId, courseId, deadline.Token)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
     }
 
     private static WebApplicationFactory<Program> CreateAuthorizationHost(string connectionString) =>

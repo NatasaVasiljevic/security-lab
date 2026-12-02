@@ -1,3 +1,5 @@
+using Team21.Acc.Core.Common;
+
 namespace Team21.Acc.Core.Courses;
 
 /// <summary>
@@ -5,16 +7,16 @@ namespace Team21.Acc.Core.Courses;
 /// </summary>
 public interface ICourseAuthorization
 {
-    Task<bool> CanCreateAsync(
+    Task<Result<bool>> CanCreateAsync(
         Guid userId,
         CancellationToken cancellationToken = default);
 
-    Task<bool> CanArchiveAsync(
+    Task<Result<bool>> CanArchiveAsync(
         Guid userId,
         Guid courseId,
         CancellationToken cancellationToken = default);
 
-    Task<bool> CanViewAsync(
+    Task<Result<bool>> CanViewAsync(
         Guid userId,
         Guid courseId,
         CancellationToken cancellationToken = default);

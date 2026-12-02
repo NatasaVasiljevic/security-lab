@@ -138,14 +138,14 @@ public partial class CoursePostgreSqlTests
         public Guid? UserId => actorId;
         public bool IsAuthenticated => true;
 
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == actorId);
+        public Task<Result<bool>> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(userId == actorId);
 
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
+        public Task<Result<bool>> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(false);
 
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
+        public Task<Result<bool>> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(false);
 
         public Task RecordAsync(string action, Guid resourceId, AuditOutcome outcome, CancellationToken ct = default) =>
             Task.CompletedTask;

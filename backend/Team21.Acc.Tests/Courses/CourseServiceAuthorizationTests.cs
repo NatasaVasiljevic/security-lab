@@ -327,13 +327,13 @@ public class CourseServiceAuthorizationTests
         public bool ArchiveAnything { get; init; }
         public HashSet<Guid> ArchivableCourses { get; } = new();
 
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(CanCreate);
+        public Task<Result<bool>> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(CanCreate);
 
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ArchiveAnything || ArchivableCourses.Contains(courseId));
+        public Task<Result<bool>> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(ArchiveAnything || ArchivableCourses.Contains(courseId));
 
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
+        public Task<Result<bool>> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(false);
     }
 }

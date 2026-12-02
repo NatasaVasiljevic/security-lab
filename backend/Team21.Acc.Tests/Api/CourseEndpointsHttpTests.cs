@@ -16,6 +16,7 @@ using Platform.Access.Domain.Models;
 using Platform.Access.Middleware;
 using Team21.Acc.Api.Access;
 using Team21.Acc.Api.Courses;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
@@ -312,6 +313,44 @@ public class CourseEndpointsHttpTests
         Assert.That(await CountCoursesAsync(), Is.EqualTo(1));
     }
 
+    [Test]
+    public async Task AuthorizationUnavailable_Returns503WithoutMutationOrDenialAudit()
+    {
+        var course = await CreateCourseAsync("AUTH-503");
+        var auditBefore = _audit.Entries.ToArray();
+        _authorization.Failure = Error.Unavailable("Course authorization is temporarily unavailable.");
+
+        using var create = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
+            new CreateCourseRequest("NEW-503", "New course", null));
+        using var archive = await SendAsync(HttpMethod.Post, $"/api/courses/{course.Id}/archive", Teacher);
+        using var read = await SendAsync(HttpMethod.Get, $"/api/courses/{course.Id}", Teacher);
+
+        foreach (var response in new[] { create, archive, read })
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(await ProblemDetailAsync(response), Is.EqualTo(_authorization.Failure.Message));
+        }
+
+        Assert.That(_audit.Entries, Is.EqualTo(auditBefore));
+        Assert.That(await CountCoursesAsync(), Is.EqualTo(1));
+        Assert.That(await CheckEnrollmentAsync(course.Id), Is.EqualTo(CourseEnrollmentDecision.Open));
+    }
+
+    [Test]
+    public async Task List_AuthorizationUnavailableAfterVisibleCourse_Returns503WithoutPartialData()
+    {
+        var visible = await CreateCourseAsync("A-AUTH-503");
+        var failing = await CreateCourseAsync("Z-AUTH-503");
+        _authorization.UnavailableViewCourse = failing.Id;
+
+        using var response = await SendAsync(HttpMethod.Get, "/api/courses", Student);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.That(content, Does.Not.Contain(visible.Id.ToString()).And.Not.Contain(visible.Code));
+        Assert.That(_authorization.ViewChecks, Is.EqualTo(new[] { visible.Id, failing.Id }));
+    }
+
     private async Task<CourseDto> CreateCourseAsync(string code)
     {
         var response = await SendAsync(HttpMethod.Post, "/api/courses", Administrator,
@@ -365,15 +404,25 @@ public class CourseEndpointsHttpTests
     private sealed class FixtureCourseAuthorization : ICourseAuthorization
     {
         public HashSet<Guid> CoursesWithMembers { get; } = [];
+        public Error? Failure { get; set; }
+        public Guid? UnavailableViewCourse { get; set; }
+        public List<Guid> ViewChecks { get; } = [];
 
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == Administrator);
+        public Task<Result<bool>> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(Failure is { } error ? error : userId == Administrator);
 
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(userId == Teacher && CoursesWithMembers.Contains(courseId));
+        public Task<Result<bool>> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(Failure is { } error ? error : userId == Teacher && CoursesWithMembers.Contains(courseId));
 
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult((userId == Teacher || userId == Student) && CoursesWithMembers.Contains(courseId));
+        public Task<Result<bool>> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default)
+        {
+            ViewChecks.Add(courseId);
+            if (Failure is { } error)
+                return Task.FromResult<Result<bool>>(error);
+            if (UnavailableViewCourse == courseId)
+                return Task.FromResult<Result<bool>>(Error.Unavailable("Course authorization is temporarily unavailable."));
+            return Task.FromResult<Result<bool>>((userId == Teacher || userId == Student) && CoursesWithMembers.Contains(courseId));
+        }
     }
 
     /// <summary>Stands in for the IDN session: the X-Test-User header with an account state.</summary>

@@ -1,3 +1,4 @@
+using Team21.Acc.Core.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Courses;
@@ -161,14 +162,14 @@ public class CourseEnrollmentPolicyTests
 
     private sealed class AllowAllAuthorization : ICourseAuthorization
     {
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<Result<bool>> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default)
+            => Task.FromResult<Result<bool>>(true);
 
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<Result<bool>> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default)
+            => Task.FromResult<Result<bool>>(true);
 
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<Result<bool>> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default)
+            => Task.FromResult<Result<bool>>(true);
     }
 
     private sealed class NoAuditTrail : Core.Interfaces.IAuditTrail

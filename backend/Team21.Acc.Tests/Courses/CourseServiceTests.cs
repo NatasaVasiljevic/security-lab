@@ -836,27 +836,27 @@ public async Task Archive_UserWithoutPermission_ReturnsNotFound()
         Guid? visibleCourseId = null)
         : ICourseAuthorization
     {
-        public Task<bool> CanCreateAsync(
+        public Task<Result<bool>> CanCreateAsync(
             Guid userId,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(allowed);
+            return Task.FromResult<Result<bool>>(allowed);
         }
 
-        public Task<bool> CanArchiveAsync(
+        public Task<Result<bool>> CanArchiveAsync(
             Guid userId,
             Guid courseId,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(allowed);
+            return Task.FromResult<Result<bool>>(allowed);
         }
 
-        public Task<bool> CanViewAsync(
+        public Task<Result<bool>> CanViewAsync(
             Guid userId,
             Guid courseId,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(
+            return Task.FromResult<Result<bool>>(
                 allowed &&
                 (visibleCourseId is null || visibleCourseId == courseId));
         }
