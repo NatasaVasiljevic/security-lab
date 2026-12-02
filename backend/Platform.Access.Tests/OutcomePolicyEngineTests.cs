@@ -311,7 +311,7 @@ public class OutcomePolicyEngineTests
     {
         var names = typeof(AccessDecision).GetProperties().Select(p => p.Name).OrderBy(n => n).ToArray();
 
-        Assert.That(names, Is.EqualTo(new[] { "CorrelationId", "DenialReason", "Outcome", "PolicyId", "PolicyVersion" }));
+        Assert.That(names, Is.EqualTo(new[] { "CorrelationId", "DenialReason", "GrantId", "Outcome", "PolicyId", "PolicyVersion" }));
         Assert.That(typeof(AccessDecision).GetProperties().Any(p => p.PropertyType == typeof(DecisionTrace)), Is.False);
     }
 

@@ -28,17 +28,21 @@ public sealed class ResultsSensitiveReadPolicyTests
         DateTimeOffset? expiresAt = null,
         Guid? scopeCourse = null,
         Guid? holder = null,
-        bool revoked = false) =>
+        bool revoked = false,
+        Guid? id = null,
+        GrantScope? scope = null) =>
         new(
-            Guid.NewGuid(),
+            id ?? Guid.NewGuid(),
             holder ?? adminId,
             Guid.NewGuid(),
             Action,
-            new GrantScope(GrantScopeKind.Course, (scopeCourse ?? courseId).ToString("D")),
+            scope ?? new GrantScope(GrantScopeKind.Course, (scopeCourse ?? courseId).ToString("D")),
             "incident review",
             Now.AddHours(-1),
             expiresAt ?? Now.AddHours(1),
             revoked);
+
+    private static GrantScope AttemptScope => new(GrantScopeKind.Resource, "attempt-9");
 
     private AccessRequest Request(string? action = null) =>
         AccessRequestBuilder.Default()
@@ -79,6 +83,102 @@ public sealed class ResultsSensitiveReadPolicyTests
         Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Permit));
         Assert.That(result.Reason, Is.EqualTo(AccessDenialReason.None));
         Assert.That(result.Trace.Steps.Select(step => step.Result), Is.All.EqualTo(TraceResult.Passed));
+    }
+
+    [Test]
+    public async Task AdministratorWithValidGrant_ReturnsItsGrantId()
+    {
+        var grant = Grant();
+
+        var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.GrantId, Is.EqualTo(grant.Id));
+    }
+
+    [Test]
+    public async Task SeveralValidGrants_AttemptGrantIsChosenOverCourseGrant()
+    {
+        var courseGrant = Grant(expiresAt: Now.AddMinutes(5));
+        var attemptGrant = Grant(scope: AttemptScope);
+
+        var forward = await PolicyFor(Snapshot(grants: [courseGrant, attemptGrant])).EvaluateOutcomeAsync(Request(), default);
+        var reversed = await PolicyFor(Snapshot(grants: [attemptGrant, courseGrant])).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(forward.GrantId, Is.EqualTo(attemptGrant.Id));
+        Assert.That(reversed.GrantId, Is.EqualTo(attemptGrant.Id));
+    }
+
+    [Test]
+    public async Task SeveralValidGrantsOfSameScope_EarliestExpiryIsChosen()
+    {
+        var later = Grant(expiresAt: Now.AddHours(2));
+        var earlier = Grant(expiresAt: Now.AddMinutes(30));
+
+        var forward = await PolicyFor(Snapshot(grants: [later, earlier])).EvaluateOutcomeAsync(Request(), default);
+        var reversed = await PolicyFor(Snapshot(grants: [earlier, later])).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(forward.GrantId, Is.EqualTo(earlier.Id));
+        Assert.That(reversed.GrantId, Is.EqualTo(earlier.Id));
+    }
+
+    [Test]
+    public async Task SeveralValidGrantsWithSameExpiry_SmallestIdIsChosen()
+    {
+        var first = Grant(id: Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        var second = Grant(id: Guid.Parse("00000000-0000-0000-0000-000000000002"));
+
+        var forward = await PolicyFor(Snapshot(grants: [second, first])).EvaluateOutcomeAsync(Request(), default);
+        var reversed = await PolicyFor(Snapshot(grants: [first, second])).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(forward.GrantId, Is.EqualTo(first.Id));
+        Assert.That(reversed.GrantId, Is.EqualTo(first.Id));
+    }
+
+    [Test]
+    public async Task InvalidGrantIsNeverChosenOverValidOne()
+    {
+        var valid = Grant(expiresAt: Now.AddHours(2));
+        var revokedAttemptGrant = Grant(scope: AttemptScope, revoked: true);
+
+        var result = await PolicyFor(Snapshot(grants: [revokedAttemptGrant, valid])).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Permit));
+        Assert.That(result.GrantId, Is.EqualTo(valid.Id));
+    }
+
+    [Test]
+    public async Task AdministratorWithGrantForAnotherAttempt_IsDenied()
+    {
+        var grant = Grant(scope: new GrantScope(GrantScopeKind.Resource, "attempt-10"));
+
+        var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task AdministratorWithGrantNotYetActive_IsDenied()
+    {
+        var grant = Grant() with { NotBefore = Now.AddMinutes(1) };
+
+        var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.Reason, Is.EqualTo(AccessDenialReason.NotPermitted));
+        Assert.That(result.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task AdministratorWithSelfIssuedGrant_IsDenied()
+    {
+        var grant = Grant() with { IssuerId = adminId };
+
+        var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
+
+        Assert.That(result.Outcome, Is.EqualTo(PolicyOutcome.Deny));
+        Assert.That(result.Reason, Is.EqualTo(AccessDenialReason.NotPermitted));
+        Assert.That(result.GrantId, Is.Null);
     }
 
     [Test]
@@ -241,6 +341,18 @@ public sealed class ResultsSensitiveReadPolicyTests
     }
 
     [Test]
+    public async Task Engine_AllowCarriesGrantIdChosenByPolicy()
+    {
+        var grant = Grant();
+        var fixture = new EngineFixture().WithPolicy(Action, PolicyFor(Snapshot(grants: grant)));
+
+        var decision = await fixture.Engine().DecideAsync(Request());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        Assert.That(decision.GrantId, Is.EqualTo(grant.Id));
+    }
+
+    [Test]
     public async Task Engine_DeniesAdministratorWithoutGrant()
     {
         var fixture = new EngineFixture().WithPolicy(Action, PolicyFor(Snapshot()));
@@ -248,6 +360,57 @@ public sealed class ResultsSensitiveReadPolicyTests
         var decision = await fixture.Engine().DecideAsync(Request());
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task Engine_DeniesInactiveAdministratorWithValidGrant()
+    {
+        var inactive = Admin with { State = AccountState.Blocked };
+        var fixture = new EngineFixture().WithPolicy(Action, PolicyFor(Snapshot(inactive, grants: Grant())));
+        var request = AccessRequestBuilder.Default()
+            .WithSubject(inactive)
+            .WithAction(Action)
+            .WithResource(attempt)
+            .Build();
+
+        var decision = await fixture.Engine().DecideAsync(request);
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.AccountNotActive));
+        Assert.That(decision.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task Engine_DropsGrantIdWhenPermitCarriesDenialReason()
+    {
+        var policy = new FixedOutcomePolicy(
+            new PolicyResult(PolicyOutcome.Permit, AccessDenialReason.NotPermitted, new DecisionTrace([]))
+            {
+                GrantId = Guid.NewGuid()
+            });
+        var fixture = new EngineFixture().WithPolicy(Action, policy);
+
+        var decision = await fixture.Engine().DecideAsync(Request());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.GrantId, Is.Null);
+    }
+
+    [Test]
+    public async Task Engine_DropsGrantIdFromDenyOutcome()
+    {
+        var policy = new FixedOutcomePolicy(
+            new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.NotPermitted, new DecisionTrace([]))
+            {
+                GrantId = Guid.NewGuid()
+            });
+        var fixture = new EngineFixture().WithPolicy(Action, policy);
+
+        var decision = await fixture.Engine().DecideAsync(Request());
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.GrantId, Is.Null);
     }
 
     [Test]
@@ -266,6 +429,19 @@ public sealed class ResultsSensitiveReadPolicyTests
     {
         public ValueTask<AccessResult<EvaluationSnapshot>> LoadAsync(AccessRequest request, CancellationToken cancellationToken) =>
             ValueTask.FromResult(AccessResult<EvaluationSnapshot>.Success(snapshot));
+    }
+
+    private sealed class FixedOutcomePolicy(PolicyResult result) : IOutcomeAccessPolicy
+    {
+        public string Id => "fixed-outcome";
+
+        public string Version => "v1";
+
+        public ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(false);
+
+        public ValueTask<PolicyResult> EvaluateOutcomeAsync(AccessRequest request, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(result);
     }
 
     private sealed class FailedSnapshotLoader : IEvaluationSnapshotLoader

@@ -72,15 +72,22 @@ public sealed class ResultsSensitiveReadPolicy(
 
         steps.Add(new TraceStep(SubjectAdministrator, TraceResult.Passed));
 
-        var hasValidGrant = snapshot.Grants.Any(grant =>
-            grantValidator.IsValid(grant, holderId, request.Action, snapshot.Resource, snapshot.Now));
-        if (!hasValidGrant)
+        var grant = snapshot.Grants
+            .Where(candidate => grantValidator.IsValid(candidate, holderId, request.Action, snapshot.Resource, snapshot.Now))
+            .OrderBy(candidate => candidate.Scope.Kind == GrantScopeKind.Resource ? 0 : 1)
+            .ThenBy(candidate => candidate.ExpiresAt)
+            .ThenBy(candidate => candidate.Id)
+            .FirstOrDefault();
+        if (grant is null)
         {
             return Deny(AccessDenialReason.NotPermitted, steps, GrantHolder);
         }
 
         steps.Add(new TraceStep(GrantHolder, TraceResult.Passed));
-        return new PolicyResult(PolicyOutcome.Permit, AccessDenialReason.None, new DecisionTrace(steps));
+        return new PolicyResult(PolicyOutcome.Permit, AccessDenialReason.None, new DecisionTrace(steps))
+        {
+            GrantId = grant.Id
+        };
     }
 
     private static PolicyResult Deny(

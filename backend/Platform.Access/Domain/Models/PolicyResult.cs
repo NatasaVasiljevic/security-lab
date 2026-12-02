@@ -5,4 +5,7 @@ namespace Platform.Access.Domain.Models;
 public sealed record PolicyResult(
     PolicyOutcome Outcome,
     AccessDenialReason Reason,
-    DecisionTrace Trace);
+    DecisionTrace Trace)
+{
+    public Guid? GrantId { get; init; }
+}
