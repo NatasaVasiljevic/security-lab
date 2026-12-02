@@ -16,8 +16,6 @@ public static class AuditServiceCollectionExtensions
 {
     public static IServiceCollection AddAudit(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
         services.AddScoped<CorrelationContext>();
         services.AddScoped<ICorrelationContext>(provider => provider.GetRequiredService<CorrelationContext>());
 
@@ -31,8 +29,6 @@ public static class AuditServiceCollectionExtensions
     public static IServiceCollection AddMfaBackupCodeAudit(
         this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
         services.AddScoped<IMfaBackupCodeAuditService, MfaBackupCodeAuditService>();
 
         return services;
@@ -47,10 +43,9 @@ public static class AuditServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
         services.AddAudit();
 
-        var connectionString = configuration.GetConnectionString("Audit");
+        var connectionString = configuration?.GetConnectionString("Audit");
         services.AddDbContext<AuditDbContext>(options =>
             options.UseNpgsql(connectionString, postgres =>
                 postgres.MigrationsHistoryTable("__EFMigrationsHistory", "audit")));
