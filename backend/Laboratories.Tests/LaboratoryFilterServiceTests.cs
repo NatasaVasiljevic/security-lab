@@ -294,13 +294,34 @@ public sealed class LaboratoryFilterServiceTests
     private Task<LabSearchResult> SearchAsync(string? query, LabSearchFilters filters) =>
         _service.SearchAsync(query, Teacher, CancellationToken.None, filters);
 
-    private async Task<Laboratory> AddAsync(string title, LaboratoryDifficulty? difficulty = null,
-        LaboratoryType type = LaboratoryType.LogAnalysis, string[]? tags = null, Caller? owner = null)
+    private async Task<Laboratory> AddAsync(
+    string title,
+    LaboratoryDifficulty? difficulty = null,
+    LaboratoryType type = LaboratoryType.LogAnalysis,
+    string[]? tags = null,
+    Caller? owner = null)
     {
-        var lab = new Laboratory(LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value);
+        var lab = new Laboratory(
+            LabSearchTestContext.CourseId,
+            title,
+            CallerId.From(owner ?? Teacher)!.Value);
+
         await _repository.AddAsync(lab);
+
         if (difficulty is not null)
-            _metadata.Items[lab.Id] = LaboratoryMetadata.Create(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []).Value!;
+        {
+            var result = LaboratoryMetadata.Restore(
+                lab.Id,
+                "Existing LAB-02 objective",
+                difficulty.Value,
+                type,
+                tags ?? []);
+
+            Assert.That(result.IsSuccess, Is.True);
+
+            _metadata.Items[lab.Id] = result.Value!;
+        }
+
         return lab;
     }
 

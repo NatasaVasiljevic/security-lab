@@ -3,12 +3,18 @@ using Microsoft.EntityFrameworkCore;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence.Entities;
 using Platform.LabMetadata;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Platform.LaboratoryPersistence.Infrastructure.Persistence;
 
-public sealed class PostgresLaboratoryStore(LaboratoryDbContext context)
+public sealed class PostgresLaboratoryStore(
+    LaboratoryDbContext context,
+    ILogger<PostgresLaboratoryStore>? logger = null)
     : ILaboratoryStore, ILaboratoryMetadataStore, ILabPrerequisiteStore
 {
+    private readonly ILogger<PostgresLaboratoryStore> _logger =
+        logger ?? NullLogger<PostgresLaboratoryStore>.Instance;
     public async Task AddAsync(StoredLaboratory lab, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(lab);
@@ -70,25 +76,64 @@ public sealed class PostgresLaboratoryStore(LaboratoryDbContext context)
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
 
-        if (r?.Goal is null || r.Difficulty is null || r.Type is null)
+        if (r is null)
             return null;
+
+        if (r.Goal is null &&
+            r.Difficulty is null &&
+            r.Type is null)
+            return null;
+
+        if (r.Goal is null ||
+            r.Difficulty is null ||
+            r.Type is null)
+        {
+            _logger.LogError(
+                "Incomplete metadata for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return null;
+        }
 
         if (!Enum.TryParse<LaboratoryDifficulty>(
-            r.Difficulty, out var difficulty))
+                r.Difficulty, out var difficulty) ||
+            !Enum.IsDefined(difficulty))
+        {
+            _logger.LogError(
+                "Invalid stored difficulty for laboratory {LaboratoryId}.",
+                laboratoryId);
+
             return null;
+        }
 
         if (!Enum.TryParse<LaboratoryType>(
-            r.Type, out var type))
-            return null;
+                r.Type, out var type) ||
+            !Enum.IsDefined(type))
+        {
+            _logger.LogError(
+                "Invalid stored type for laboratory {LaboratoryId}.",
+                laboratoryId);
 
-        var result = LaboratoryMetadata.Create(
+            return null;
+        }
+
+        var result = LaboratoryMetadata.Restore(
             r.Id,
             r.Goal,
             difficulty,
             type,
             r.Tags);
 
-        return result.IsSuccess ? result.Value : null;
+        if (!result.IsSuccess)
+        {
+            _logger.LogError(
+                "Stored metadata validation failed for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return null;
+        }
+
+        return result.Value;
     }
 
     public async Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default)

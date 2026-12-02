@@ -37,11 +37,36 @@ namespace Platform.LabMetadata
         }
 
         public static LaboratoryMetadataResult Create(
+     Guid laboratoryId,
+     string? objective,
+     LaboratoryDifficulty difficulty,
+     LaboratoryType type,
+     IEnumerable<string>? tags)
+        {
+            return Build(
+                laboratoryId, objective, difficulty,
+                type, tags, enforceTagLimits: true);
+        }
+
+        public static LaboratoryMetadataResult Restore(
             Guid laboratoryId,
             string? objective,
             LaboratoryDifficulty difficulty,
             LaboratoryType type,
             IEnumerable<string>? tags)
+        {
+            return Build(
+                laboratoryId, objective, difficulty,
+                type, tags, enforceTagLimits: false);
+        }
+
+        private static LaboratoryMetadataResult Build(
+            Guid laboratoryId,
+            string? objective,
+            LaboratoryDifficulty difficulty,
+            LaboratoryType type,
+            IEnumerable<string>? tags,
+            bool enforceTagLimits)
         {
             var tagList = tags?.ToArray();
 
@@ -53,7 +78,7 @@ namespace Platform.LabMetadata
                 difficulty,
                 type,
                 tagList,
-                enforceTagLimits: false);
+                enforceTagLimits);
 
             if (!validation.IsValid)
             {

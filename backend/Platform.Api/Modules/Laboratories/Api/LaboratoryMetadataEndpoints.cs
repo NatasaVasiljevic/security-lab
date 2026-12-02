@@ -68,25 +68,21 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
-                var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
+                var (request, error) = await ReadRequestAsync(
+                    httpContext, cancellationToken);
+
                 if (error is not null)
                     return error;
-                // Validacija metapodataka
-                var validator = new LaboratoryMetadataValidator();
 
-                var validation = validator.Validate(
-                    id,
-                    request!.Objective,
-                    request.Difficulty,
-                    request.Type,
-                    request.Tags);
-
-                if (!validation.IsValid)
-                    return Results.ValidationProblem(validation.Errors);
+                if (request is null)
+                    return Results.BadRequest(new
+                    {
+                        error = "Request body is required."
+                    });
 
                 var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request!.Objective,
+                    request.Objective,
                     request.Difficulty,
                     request.Type,
                     request.Tags);
@@ -95,7 +91,9 @@ public static class LaboratoryMetadataEndpoints
                     return Results.ValidationProblem(
                         creationResult.Validation.Errors);
 
-                var metadata = creationResult.Value!;
+                if (creationResult.Value is not { } metadata)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
                 if (!await metadataRepository.TryAddAsync(metadata, cancellationToken))
                     return Results.Conflict(new
@@ -143,36 +141,32 @@ public static class LaboratoryMetadataEndpoints
                         error = "Laboratory metadata was not found."
                     });
 
-                var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
+                var (request, error) = await ReadRequestAsync(
+                    httpContext, cancellationToken);
+
                 if (error is not null)
                     return error;
 
-                var validator = new LaboratoryMetadataValidator();
-
-                var validation = validator.Validate(
-                    id,
-                    request!.Objective,
-                    request.Difficulty,
-                    request.Type,
-                    request.Tags);
-
-                if (!validation.IsValid)
-                    return Results.ValidationProblem(validation.Errors);
+                if (request is null)
+                    return Results.BadRequest(new
+                    {
+                        error = "Request body is required."
+                    });
 
                 var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request!.Objective,
+                    request.Objective,
                     request.Difficulty,
                     request.Type,
                     request.Tags);
 
                 if (!creationResult.IsSuccess)
                     return Results.ValidationProblem(
-                        creationResult.Validation.Errors.ToDictionary(
-                            entry => entry.Key,
-                            entry => entry.Value));
+                        creationResult.Validation.Errors);
 
-                var updated = creationResult.Value!;
+                if (creationResult.Value is not { } updated)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
                 await metadataRepository.SaveAsync(
                     updated,
