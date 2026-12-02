@@ -34,4 +34,5 @@ public static class AuditEventTypes
     public const string RevisionReturned = "revision.returned";
     public const string AuditEventsViewed = "audit.events.viewed";
     public const string LabVisibilityAccessed = "lab.visibility.accessed";
+    public const string ResultsSensitiveAccessed = "results.sensitive.accessed";
 }

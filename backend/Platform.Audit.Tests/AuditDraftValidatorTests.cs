@@ -223,6 +223,121 @@ public sealed class AuditDraftValidatorTests
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
     }
 
+    [TestCase(AuditOutcome.Denied)]
+    [TestCase(AuditOutcome.Failure)]
+    public void Validate_ResultsSensitiveAccessed_RejectsNonSuccessOutcome(AuditOutcome outcome)
+    {
+        var draft = ResultsSensitiveAccessed() with { Outcome = outcome };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.OutcomeNotAllowed));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsServiceActor()
+    {
+        Assert.That(
+            _validator.Validate(ResultsSensitiveAccessed(), ServiceContext),
+            Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsAnonymousActor()
+    {
+        Assert.That(
+            _validator.Validate(ResultsSensitiveAccessed(), AnonymousContext),
+            Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingCourse()
+    {
+        var draft = ResultsSensitiveAccessed() with { CourseId = null };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.CourseRequired));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsEmptyCourse()
+    {
+        var draft = ResultsSensitiveAccessed() with { CourseId = Guid.Empty };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.CourseRequired));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsWrongResourceType()
+    {
+        var draft = ResultsSensitiveAccessed() with { Resource = TargetAccount };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingResource()
+    {
+        var draft = ResultsSensitiveAccessed() with { Resource = null };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [TestCase("not-a-uuid")]
+    [TestCase("00000000-0000-0000-0000-000000000000")]
+    public void Validate_ResultsSensitiveAccessed_RejectsInvalidAttemptId(string attemptId)
+    {
+        var draft = ResultsSensitiveAccessed() with
+        {
+            Resource = new AuditResourceRef(AuditResourceTypes.Attempt, attemptId)
+        };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [Test]
+    public void Validate_OtherEvent_RejectsAttemptResourceType()
+    {
+        var draft = StatusChange() with
+        {
+            Resource = new AuditResourceRef(AuditResourceTypes.Attempt, TargetAccountId.ToString("D"))
+        };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [TestCase("grantId")]
+    [TestCase("policyId")]
+    [TestCase("policyVersion")]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingRequiredDetails(string detailKey)
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details.Remove(detailKey);
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [TestCase("grantId", "not-a-uuid")]
+    [TestCase("grantId", "00000000-0000-0000-0000-000000000000")]
+    [TestCase("policyId", "Not a policy")]
+    [TestCase("policyVersion", "1")]
+    public void Validate_ResultsSensitiveAccessed_RejectsInvalidRequiredDetail(string detailKey, string value)
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details[detailKey] = value;
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsAdditionalDetails()
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details.Add("answerContent", "sensitive");
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
+    }
+
     // Details
 
     [Test]

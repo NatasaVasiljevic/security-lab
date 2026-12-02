@@ -290,6 +290,18 @@ public static class AuditEventCatalog
                 ("reasonCode", ReasonCode)),
             new[] { "action", "laboratoryId" }.ToFrozenSet(StringComparer.Ordinal)),
 
+        new AuditEventSchema(
+            AuditEventTypes.ResultsSensitiveAccessed,
+            Outcomes((AuditOutcome.Success, User)),
+            AuditPresence.Required,
+            AuditPresence.Required,
+            AuditResourceTypes.Attempt,
+            Fields(
+                ("grantId", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("policyId", new AuditDetailField(AuditDetailFormat.PolicyId)),
+                ("policyVersion", new AuditDetailField(AuditDetailFormat.PolicyVersion))),
+            new[] { "grantId", "policyId", "policyVersion" }.ToFrozenSet(StringComparer.Ordinal)),
+
         Revision(AuditEventTypes.RevisionSubmitted),
         Revision(AuditEventTypes.RevisionApproved),
         Revision(AuditEventTypes.RevisionReturned),
