@@ -81,6 +81,12 @@ public class IdentityModuleTests
     }
 
     [Test]
+    public void Module_ResolvesSessionManager_WithAuditDependencies()
+    {
+        Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionManager>(), Is.Not.Null);
+    }
+
+    [Test]
     public void Accounts_AreMappedToIdentitySchema()
     {
         var account = AccountEntity();
@@ -192,8 +198,8 @@ public class IdentityModuleTests
     [Test]
     public void SubjectResolver_WithoutHostEnvironment_Throws()
     {
-        using var provider = BuildProvider(connectionString: null);
-
+        using var provider = BuildProviderWithoutEnvironment();
+        
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRequestSubjectResolver>());
     }
 
@@ -212,8 +218,26 @@ public class IdentityModuleTests
 
         return new ServiceCollection()
             .AddLogging()
+            .AddSingleton(Mock.Of<IHostEnvironment>(environment =>
+                environment.EnvironmentName == Environments.Development))
             .AddSingleton(Mock.Of<ITrustedAuditWriter>())
             .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
+            .AddIdentityModule(configuration)
+            .BuildServiceProvider();
+    }
+
+    // Like BuildProvider, but with no IHostEnvironment at all: the resolver factory must then throw instead of
+    // silently choosing one of the two resolvers.
+    private static ServiceProvider BuildProviderWithoutEnvironment()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
             .AddIdentityModule(configuration)
             .BuildServiceProvider();
     }
@@ -233,6 +257,7 @@ public class IdentityModuleTests
         services.AddLogging();
         services.AddSingleton(Mock.Of<ITrustedAuditWriter>());
         services.AddSingleton(Mock.Of<ITransactionalAuditWriter>());
+        services.AddSingleton(Mock.Of<ICorrelationContext>());
         services.AddSingleton<IConfiguration>(configuration);
         services.AddIdentityModule(configuration);
         services.AddSingleton(Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));

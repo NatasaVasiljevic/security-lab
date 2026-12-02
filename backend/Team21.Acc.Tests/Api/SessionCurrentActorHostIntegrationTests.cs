@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Platform.Identity.Testing;
 using System.Net;
 using System.Net.Http.Json;
@@ -12,13 +13,19 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Platform.Audit.Contracts;
+using AuditCorrelationContext = Platform.Audit.Contracts.ICorrelationContext;
+using IdentitySessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Team21.Integration;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Audit;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
 using Team21.Acc.Core.Groups.Visibility;
@@ -28,7 +35,6 @@ using Team21.Acc.Infrastructure.Groups.Data;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
@@ -308,7 +314,18 @@ public class SessionCurrentActorHostIntegrationTests
         builder.Services.AddScoped<IIdentityContext, SessionIdentityContext>();
         builder.Services.AddScoped<ICurrentActor, SessionCurrentActor>();
         builder.Services.AddScoped(_ => new PlatformIdentityDbContext(_world.IdentityOptions));
-        builder.Services.AddScoped<ISessionManager, SessionManager>();
+        builder.Services.AddSingleton<IMfaPolicy, NeverRequireMfa>();
+        builder.Services.AddSingleton<ITrustedAuditWriter, NoOpTrustedAuditWriter>();
+        builder.Services.AddSingleton<ITransactionalAuditWriter, NoOpTransactionalAuditWriter>();
+        builder.Services.AddSingleton<AuditCorrelationContext, NoCorrelationContext>();
+        builder.Services.AddScoped<IdentityAuditProducer>();
+        builder.Services.AddScoped<ISessionManager>(provider => new SessionManager(
+            provider.GetRequiredService<PlatformIdentityDbContext>(),
+            Options.Create(new IdentitySessionOptions()),
+            provider.GetRequiredService<IMfaPolicy>(),
+            provider.GetRequiredService<IdentityAuditProducer>(),
+            provider.GetRequiredService<AuditCorrelationContext>(),
+            TimeProvider.System));
         await using var app = builder.Build();
         app.UseRouting();
         app.UseMiddleware<SessionCheckMiddleware>();
@@ -341,6 +358,35 @@ public class SessionCurrentActorHostIntegrationTests
         if (token is not null)
             request.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
         return request;
+    }
+
+    private sealed class NeverRequireMfa : IMfaPolicy
+    {
+        public bool IsRequiredFor(AccountRole role) => false;
+    }
+
+    private sealed class NoCorrelationContext : AuditCorrelationContext
+    {
+        public string? CorrelationId => null;
+    }
+
+    private sealed class NoOpTrustedAuditWriter : ITrustedAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
+    }
+
+    private sealed class NoOpTransactionalAuditWriter : ITransactionalAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            DbTransaction transaction,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
     }
 
     private sealed class SessionHostFactory(SessionWorld world) : WebApplicationFactory<Program>

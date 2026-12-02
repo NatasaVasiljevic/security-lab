@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;  
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
 using Platform.Access.Middleware;  
@@ -76,7 +76,8 @@ public static class IdentityModule
         services.AddOptions<MfaPolicyOptions>()
             .Bind(configuration.GetSection(MfaPolicyOptions.Section))
             .ValidateOnStart();
-        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
+        services.AddSingleton<IValidateOptions<MfaPolicyOptions>>(provider =>
+            new MfaPolicyOptionsValidator(provider.GetRequiredService<IHostEnvironment>(), configuration));
         services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
 
         services.TryAddSingleton(TimeProvider.System);

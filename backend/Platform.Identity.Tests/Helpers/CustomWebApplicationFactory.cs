@@ -8,6 +8,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Options.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Integration;
@@ -16,6 +18,11 @@ namespace Platform.Identity.Tests.Helpers;
 
 public class CustomWebApplicationFactory<TProgram> : WebApplicationFactory<TProgram> where TProgram : class
 {
+    private readonly string[] _requiredMfaRoles;
+
+    public CustomWebApplicationFactory(params string[] requiredMfaRoles) =>
+        _requiredMfaRoles = requiredMfaRoles;
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // #113: the Audit writer reads ConnectionStrings:Audit (not Laboratories). Point it at the Testcontainers
@@ -61,6 +68,9 @@ public class CustomWebApplicationFactory<TProgram> : WebApplicationFactory<TProg
             services.AddSingleton<IPasswordHasher>(new BCryptPasswordHasher(workFactor: 4));
             services.RemoveAll<ITrustedAuditWriter>();
             services.AddSingleton<ITrustedAuditWriter, SuccessfulAuditWriter>();
+            // Most integration tests are not about the role policy; MFA fixtures opt in through the constructor.
+            services.PostConfigure<MfaPolicyOptions>(options =>
+                options.RequiredForRoles = [.. _requiredMfaRoles]);
         });
     }
 }

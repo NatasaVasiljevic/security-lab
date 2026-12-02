@@ -131,7 +131,7 @@ For tests, `TestUsers.Create(accounts, role, status, password)` creates a user i
 
 The required-enrollment API flow is `POST /api/auth/mfa/enroll/required`, `POST /api/auth/mfa/enroll/required/confirm`, then `POST /api/auth/mfa/verify` (see `ADR-US-19-mfa-role-policy.md`). It requires the `MfaPending` session cookie returned by login. `student@example.com` is not affected unless MFA is enabled for that account.
 
-To exercise unrelated frontend screens without the required-role MFA policy, you can locally set `Identity:Mfa:RequiredForRoles` to an empty array (`[]`) in `appsettings.Development.json` and restart the API. Do not make this change in shared or deployed configuration. An environment variable cannot empty the list; an empty value prevents the API from starting.
+To exercise unrelated frontend screens without the required-role MFA policy, you can locally set `Identity:Mfa:RequiredForRoles` to an empty array (`[]`) in `appsettings.Development.json`, or remove any indexed `Identity__Mfa__RequiredForRoles__*` entries from your local `.env` and set `Identity__Mfa__RequiredForRoles=`. Then restart the API. An explicitly empty environment variable is accepted as an empty list; a missing setting outside Development prevents the API from starting. In PowerShell or `cmd`, assigning an empty value removes the environment variable, so use the JSON array setting instead. Do not disable the policy in shared or deployed configuration.
 
 ## MFA key ring (IDN-06, US-22)
 

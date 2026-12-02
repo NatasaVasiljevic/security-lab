@@ -549,6 +549,32 @@ public sealed class AuditDraftValidatorTests
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
     }
 
+    [Test]
+    public void Validate_WhenMfaPolicyRevocationIncludesSessionHandle_RejectsIt()
+    {
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthSessionRevoked,
+            AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(
+                ("revocationCause", "mfa_policy"),
+                ("revokedHandle", "11111111-1111-1111-1111-111111111111")));
+
+        Assert.That(_validator.Validate(draft, ServiceContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_WhenMfaPolicyRevocationHasUserActor_RejectsIt()
+    {
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthSessionRevoked,
+            AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(("revocationCause", "mfa_policy")));
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
     [TestCase(AuditEventTypes.AuthLogin)]
     [TestCase(AuditEventTypes.AccountStatusChanged)]
     public void Validate_WhenOtherEventUsesUnlistedReasonCode_AcceptsCode(string eventType)

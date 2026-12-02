@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NUnit.Framework;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
@@ -10,8 +12,10 @@ using Platform.Audit.Domain;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using static Platform.Audit.Tests.AuditDraftExamples;
@@ -70,7 +74,16 @@ public sealed class AuditBackupRestoreTests
         }
         await using (var identity = Identity(source))
         {
-            var sessions = new SessionManager(identity, Options.Create(new SessionOptions()), TimeProvider.System);
+            var sessions = new SessionManager(
+                identity,
+                Options.Create(new SessionOptions()),
+                new NeverRequireMfa(),
+                new IdentityAuditProducer(
+                    new NoOpTrustedAuditWriter(),
+                    new NoOpTransactionalAuditWriter(),
+                    NullLogger<IdentityAuditProducer>.Instance),
+                new NoCorrelationContext(),
+                TimeProvider.System);
             await using var work = await new EfAccountStatusStore(identity, sessions).BeginAsync();
             var account = await work.FindForUpdateAsync(TargetAccountId);
             Assert.That(await work.ApplyAsync(account!, AccountStatus.Blocked), Is.EqualTo(1));
@@ -208,5 +221,34 @@ public sealed class AuditBackupRestoreTests
         await error;
         Assert.That(process.ExitCode, Is.EqualTo(expectedExitCode), $"{arguments[0]} exit status");
         return await output;
+    }
+
+    private sealed class NeverRequireMfa : IMfaPolicy
+    {
+        public bool IsRequiredFor(AccountRole role) => false;
+    }
+
+    private sealed class NoCorrelationContext : ICorrelationContext
+    {
+        public string? CorrelationId => null;
+    }
+
+    private sealed class NoOpTrustedAuditWriter : ITrustedAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
+    }
+
+    private sealed class NoOpTransactionalAuditWriter : ITransactionalAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            DbTransaction transaction,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
     }
 }

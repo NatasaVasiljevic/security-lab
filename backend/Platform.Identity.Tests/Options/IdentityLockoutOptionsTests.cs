@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Options.Login;
+using Moq;
 
 namespace Platform.Identity.Tests.Options;
 
@@ -58,6 +60,9 @@ public sealed class IdentityLockoutOptionsTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        var environment = new Mock<IHostEnvironment>();
+        environment.SetupGet(value => value.EnvironmentName).Returns(Environments.Development);
+        services.AddSingleton(environment.Object);
         services.AddIdentityModule(configuration);
         return services.BuildServiceProvider();
     }
