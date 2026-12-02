@@ -69,12 +69,8 @@ public class AccessIntegrationTests
             Is.EqualTo(HttpStatusCode.NotFound));
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<AttemptService>();
-        if (throwDecision)
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await service.Execute(DemoStore.Ana,
-                DemoStore.DraftAttempt, new("also denied", 1), "direct-service"));
-        else
-            Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
-                new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
+        Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
+            new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
         var writes = calls.Where(c => c.Action == Kt1AccessActions.Central(AttemptPolicy.Update)).ToArray();
         Assert.That(writes, Has.Length.EqualTo(2));
         Assert.That(writes.All(c => c.Subject?.Id == DemoStore.Ana.ToString("D") &&
@@ -118,10 +114,12 @@ public class AccessIntegrationTests
         Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
     }
 
+    [TestCase("ana", HttpStatusCode.OK, AuditWriteStatus.Recorded)]
     [TestCase(null, HttpStatusCode.Unauthorized)]
     [TestCase("marko", HttpStatusCode.NotFound)]
     [TestCase("ana", HttpStatusCode.OK)]
-    public async Task DiagnosticAuditFailureDoesNotChangeKt1AccessResponse(string? persona, HttpStatusCode expectedStatus)
+    public async Task DiagnosticAuditStatusDoesNotChangeKt1AccessResponse(string? persona, HttpStatusCode expectedStatus,
+        AuditWriteStatus status = AuditWriteStatus.Unavailable)
     {
         using var warnings = new AuditWarnings();
         using var baseline = new Kt1Factory();
@@ -131,7 +129,7 @@ public class AccessIntegrationTests
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<ISecurityAudit>();
-                services.AddSingleton<ISecurityAudit>(new UnavailableSecurityAudit());
+                services.AddSingleton<ISecurityAudit>(new FixedSecurityAudit(status));
             });
         });
         using var client = factory.CreateClient();
@@ -146,7 +144,10 @@ public class AccessIntegrationTests
 
         Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
         var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
-        Assert.That(warnings.CorrelationIds, Does.Contain(correlation));
+        if (status == AuditWriteStatus.Recorded)
+            Assert.That(warnings.CorrelationIds, Does.Not.Contain(correlation));
+        else
+            Assert.That(warnings.CorrelationIds, Does.Contain(correlation));
     }
 
     [Test]
@@ -160,10 +161,10 @@ public class AccessIntegrationTests
         Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 
-    private sealed class UnavailableSecurityAudit : ISecurityAudit
+    private sealed class FixedSecurityAudit(AuditWriteStatus status) : ISecurityAudit
     {
         public ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default) =>
-            ValueTask.FromResult(AuditWriteStatus.Unavailable);
+            ValueTask.FromResult(status);
     }
 
     private sealed class AuditWarnings : ILoggerProvider
@@ -180,7 +181,7 @@ public class AccessIntegrationTests
                 Func<TState, Exception?, string> formatter)
             {
                 if (!IsEnabled(logLevel) || state is not IReadOnlyList<KeyValuePair<string, object?>> properties ||
-                    !properties.Any(item => item.Key == "AuditStatus" && Equals(item.Value, AuditWriteStatus.Unavailable)))
+                    !properties.Any(item => item.Key == "AuditStatus"))
                     return;
 
                 if (properties.FirstOrDefault(item => item.Key == "CorrelationId").Value is string correlation)

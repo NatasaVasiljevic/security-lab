@@ -190,7 +190,8 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
         {
             // The endpoint/service is not entered on denial; keep the module's
             // metadata-only audit as well as the central engine's decision audit.
-            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, Guid.Parse(subject.Id),
+            Guid? actor = Guid.TryParse(subject.Id, out var parsed) && parsed != Guid.Empty ? parsed : null;
+            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, actor,
                 requirement.Action, id, resourceType == "course" ? id : null,
                 "DENY", "ACCESS_DENIED", decision?.PolicyVersion ?? "v0"), logger);
             await Results.Json(new { code = "RESOURCE_UNAVAILABLE" }, statusCode: 404).ExecuteAsync(http);

@@ -17,8 +17,8 @@ namespace Platform.Api.Modules.Kt1;
 public static class Kt1Endpoints
 {
     public const string Scheme = "Kt1SyntheticSession";
-    public static bool Enabled(IHostEnvironment environment, IConfiguration configuration) =>
-        environment.IsDevelopment() && configuration.GetValue<bool>("Kt1Demo:Enabled");
+    public static CourseworkRegistration ReadConfiguration(IHostEnvironment environment, IConfiguration configuration) =>
+        environment.IsDevelopment() ? CourseworkRegistration.ReadFlag(configuration, "Kt1Demo:Enabled") : new(false);
     public static readonly IReadOnlyDictionary<string, Guid> Personas = new Dictionary<string, Guid>
     {
         ["ana"] = DemoStore.Ana, ["marko"] = DemoStore.Marko, ["teacher"] = DemoStore.Teacher,

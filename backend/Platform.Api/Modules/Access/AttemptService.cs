@@ -14,12 +14,13 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
         string? authorizationAction = null)
     {
         var action = update is null ? AttemptPolicy.Read : AttemptPolicy.Update;
+        var decisionAction = authorizationAction ?? action;
         Guid? course = null;
         int? before = null;
         async ValueTask<OperationResult> Finish(int status, string reason, object? value = null, int? after = null)
         {
             // Access audits the authorization decision; ATT handles required mutation audit.
-            await CourseworkDiagnosticAudit.WriteAsync(audit, new(clock.GetUtcNow(), correlation, actor, action, id, course,
+            await CourseworkDiagnosticAudit.WriteAsync(audit, new(clock.GetUtcNow(), correlation, actor, decisionAction, id, course,
                 status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, "acc04:v3", before, after), logger);
             return new(status, value);
         }
@@ -38,8 +39,17 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
             var a = snapshot.Value;
             course = a.CourseId;
             before = a.Version;
-            var decision = await decisions.DecideAsync(new(new(actor.ToString()!, AccountState.Active), authorizationAction ?? action,
-                new("attempt", id.ToString()), correlation), ct);
+            AccessDecision decision;
+            try
+            {
+                decision = await decisions.DecideAsync(new(new(actor.Value.ToString("D"), AccountState.Active), decisionAction,
+                    new("attempt", id.ToString()), correlation), ct);
+            }
+            catch (InvalidOperationException) when (!ct.IsCancellationRequested)
+            {
+                // A failed decision provider cannot authorize a read or a write.
+                return await Finish(404, "DECISION_UNAVAILABLE");
+            }
             if (decision.Outcome != AccessOutcome.Allow) return await Finish(404, "ACCESS_DENIED");
             if (boundary is not null)
             {

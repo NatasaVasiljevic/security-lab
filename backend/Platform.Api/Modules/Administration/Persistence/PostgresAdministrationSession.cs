@@ -47,6 +47,9 @@ public sealed class PostgresAdministrationSession : ICourseAdministrationStore, 
             }
         }, PortResult<PostgresAdministrationSession>.Offline);
 
+    // Set at the storage boundary only when SQL or transport failed, never on a missing grant.
+    internal bool HasStorageFailure => failed;
+
     private bool CanExecute => !completed && !disposed && !failed;
 
     private ValueTask<T> ExecuteAsync<T>(Func<ValueTask<T>> action, T unavailable)

@@ -26,6 +26,7 @@ public sealed class CourseworkStartupTests
         Assert.That(result.Error, Is.EqualTo(invalid ? $"Invalid boolean setting: {key}." : null));
     }
 
+    [TestCase("Kt1Demo:Enabled")]
     [TestCase(AttemptEndpoints.EnabledSetting)]
     [TestCase(AdministrationEndpoints.EnabledSetting)]
     public async Task InvalidFeatureFlagStopsApiWithExitCodeOne(string setting)
