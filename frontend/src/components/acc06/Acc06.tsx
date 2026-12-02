@@ -5,6 +5,7 @@ import { listCourses } from '../../api/courses'
 import type { Send } from '../../api/team21Http'
 import type { Course } from '../../types/course'
 import GroupManagement from './GroupManagement'
+import Team21ErrorBoundary from '../team21/Team21ErrorBoundary'
 import StudentMaterials from './StudentMaterials'
 import { useTeam21Action } from '../../hooks/useTeam21Action'
 
@@ -27,7 +28,12 @@ export default function Acc06() {
       {isLoading
         ? <p className="hint" role="status">Provera sesije…</p>
         : user
-          ? <Workspace key={user.userId} send={request} />
+          ? (
+            // Keyed by user too, so another user never inherits a failed workspace
+            <Team21ErrorBoundary key={user.userId}>
+              <Workspace key={user.userId} send={request} />
+            </Team21ErrorBoundary>
+          )
           : (
             <p className="notice">
               <Link to="/login">Prijavi se</Link> da bi video grupe i materijale svojih kurseva.

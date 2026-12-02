@@ -9,6 +9,7 @@ import type { Send, Team21ApiError } from '../api/team21Http'
 import CourseForm from '../components/courses/CourseForm'
 import CourseList from '../components/courses/CourseList'
 import ArchiveCourseDialog from '../components/courses/ArchiveCourseDialog'
+import Team21ErrorBoundary from '../components/team21/Team21ErrorBoundary'
 import { useTeam21Action } from '../hooks/useTeam21Action'
 import type { Course, CourseFilter, CreateCourseRequest } from '../types/course'
 
@@ -43,7 +44,12 @@ export default function CoursesPage() {
       {isLoading
         ? <p className="count" role="status">Provera sesije…</p>
         : user
-          ? <CoursesWorkspace key={user.userId} send={request} />
+          ? (
+            // Keyed by user too, so another user never inherits a failed workspace
+            <Team21ErrorBoundary key={user.userId}>
+              <CoursesWorkspace key={user.userId} send={request} />
+            </Team21ErrorBoundary>
+          )
           : (
             <section className="courses-section">
               <p className="demo-note">
@@ -63,6 +69,8 @@ function CoursesWorkspace({ send }: { send: Send }) {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [filter, setFilter] = useState<CourseFilter>('all')
   const [search, setSearch] = useState('')
+  // The list on screen is an earlier one: the last read failed without taking away access
+  const [listStale, setListStale] = useState(false)
   const { busy, run } = useTeam21Action()
 
   const list = courses ?? []
@@ -120,6 +128,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
   // in the list is dropped, one that is still there shows the server's current version.
   const applyCourses = useCallback((next: Course[]) => {
     setCourses(next)
+    setListStale(false)
 
     setDetails(current =>
       current
@@ -163,6 +172,7 @@ function CoursesWorkspace({ send }: { send: Send }) {
     }
 
     fail(outcome.error)
+    setListStale(true)
 
     return outcome.error
   }, [run, send, applyCourses, fail])
@@ -171,16 +181,18 @@ function CoursesWorkspace({ send }: { send: Send }) {
     void reload()
   }, [reload])
 
-  // After a denied or outdated change the list is read again: the server returns only what is allowed.
-  // If that reread fails too, the old list may still show the resource the server just refused, so it
-  // is dropped instead of being shown as current.
+  // After a denied, outdated or unconfirmed change the list is read again: the server returns only what
+  // is allowed, and an unconfirmed change shows up in it if it happened. The change itself is never sent
+  // again automatically. If that reread fails too, the old list may still show the resource the server
+  // just refused, so it is dropped instead of being shown as current.
   async function afterFailedChange(error: Team21ApiError) {
     fail(error)
 
     if (
       error.kind !== 'forbidden' &&
       error.kind !== 'notFound' &&
-      error.reason !== 'courseChanged'
+      error.reason !== 'courseChanged' &&
+      error.reason !== 'unconfirmed'
     ) return
 
     const rereadError = await reload()
@@ -254,6 +266,9 @@ function CoursesWorkspace({ send }: { send: Send }) {
     if (!outcome) return
 
     if (!outcome.ok) {
+      // The course may exist now: the form closes, so the same create cannot be sent again before
+      // the list has been read (and "+ Novi kurs" stays off while there is no list)
+      if (outcome.error.reason === 'unconfirmed') setFormOpen(false)
       return afterFailedChange(outcome.error)
     }
 
@@ -416,6 +431,12 @@ function CoursesWorkspace({ send }: { send: Send }) {
           <p className="count">
             Prikazano: {visible.length} / {list.length}
           </p>
+
+          {listStale && (
+            <p className="count">
+              Prikazana lista je od ranije i nije potvrđena. Klikni „Osveži listu".
+            </p>
+          )}
 
           <CourseList
             courses={visible}

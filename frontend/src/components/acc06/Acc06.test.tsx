@@ -388,3 +388,148 @@ it('shows material references honestly and drops the whole list on an ambiguous 
   expect(screen.queryByRole('list', { name: 'Vidljivi materijali' })).toBeNull()
   expect(screen.queryByText(sibling.materialId)).toBeNull()
 })
+// BL-M2-04: a malformed successful answer or a temporary outage never crashes the screen and is never
+// shown as data or as success. Without validation each of these answers broke the render.
+it.each([
+  ['an object instead of the course list', { courses: [active] }],
+  ['a list with null', [active, null]],
+])('does not crash when the course list is %s', async (_, body) => {
+  serve({ 'GET /api/courses': () => json(200, body) })
+  renderScreen()
+
+  expect(await screen.findByText('API je vratio neispravne podatke.')).toBeTruthy()
+  expect(screen.queryByRole('combobox', { name: 'Kurs' })).toBeNull()
+  expect(screen.queryByText(/neočekivane greške/)).toBeNull()
+})
+
+it('does not crash or claim success when the groups, members or materials are malformed', async () => {
+  serve({
+    [`GET /api/courses/${active.id}/groups/${groupA.id}/members`]: () => json(200, [null]),
+    [`GET /api/courses/${active.id}/materials`]: () => json(200, [null, { type: 'Assignment' }]),
+  })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+
+  expect(await screen.findByText('API je vratio neispravne podatke.')).toBeTruthy()
+  expect(screen.queryByRole('list', { name: 'Članovi grupe' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Ponovo učitaj članove' })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj vidljive materijale' }))
+  await vi.waitFor(() => expect(screen.getAllByText('API je vratio neispravne podatke.')).toHaveLength(2))
+  expect(screen.queryByRole('list', { name: 'Vidljivi materijali' })).toBeNull()
+  expect(screen.queryByText(/neočekivane greške/)).toBeNull()
+})
+
+it('shows a malformed group list as an error, not as loaded groups', async () => {
+  serve({ [`GET /api/courses/${active.id}/groups`]: () => json(200, { groups: [groupA] }) })
+  renderScreen()
+  await chooseCourse(active.id)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+
+  expect(await screen.findByText('API je vratio neispravne podatke.')).toBeTruthy()
+  expect(screen.queryByText('Grupe su učitane.')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Grupa' })).toBeNull()
+})
+
+it('shows a temporary outage safely and keeps the session', async () => {
+  serve({ [`GET /api/courses/${active.id}/groups`]: () => problem(503, 'Group management is temporarily unavailable.') })
+  renderScreen()
+  await chooseCourse(active.id)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+
+  expect(await screen.findByText('Upravljanje grupama je privremeno nedostupno. Pokušaj ponovo kasnije.')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Prijavi se' })).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Kurs' })).toBeTruthy()
+})
+
+it('reports an unconfirmed member change without success or a retry, and asks to read the members again', async () => {
+  serve({
+    [`POST /api/courses/${active.id}/groups/${groupA.id}/members`]: () =>
+      problem(503, 'The group change could not be confirmed.'),
+  })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'ID naloga studenta' }), { target: { value: newStudent } })
+  fireEvent.click(screen.getByRole('button', { name: 'Dodaj člana' }))
+
+  expect(await screen.findByText(
+    'Izmena grupe nije potvrđena. Osveži prikaz i proveri trenutno stanje pre nego što pokušaš ponovo.')).toBeTruthy()
+  expect(screen.queryByText('Član je dodat.')).toBeNull()
+  expect(apiCalls('POST')).toHaveLength(1)
+  // The shown members may be out of date: they are dropped and adding is closed until they are read again
+  expect(screen.queryByText(student)).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'ID naloga studenta' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Ponovo učitaj članove' })).toBeTruthy()
+})
+
+it('treats a malformed answer to a created group as unconfirmed, not as created', async () => {
+  serve({ [`POST /api/courses/${active.id}/groups`]: () => json(201, { id: 'g9' }) })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Naziv nove grupe' }), { target: { value: 'Grupa C' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Kreiraj grupu' }))
+
+  expect(await screen.findByText(
+    'Server nije potvrdio izmenu. Osveži prikaz i proveri trenutno stanje pre nego što pokušaš ponovo.')).toBeTruthy()
+  expect(screen.queryByText('Grupa je kreirana.')).toBeNull()
+  expect(apiCalls('POST')).toHaveLength(1)
+  // The group may exist now: the list is read again before another one can be created
+  expect(screen.queryByRole('combobox', { name: 'Grupa' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Naziv nove grupe' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Učitaj grupe' })).toBeTruthy()
+})
+
+// BL-M2-04 review: kept groups after a failed read are marked as earlier; after an unconfirmed change
+// nothing can be changed again until the members have been read successfully
+it('marks the kept groups as not verified after a failed read, until a read succeeds', async () => {
+  serve()
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+
+  routes[`GET /api/courses/${active.id}/groups`] = () => problem(503, 'Group management is temporarily unavailable.')
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+
+  expect(await screen.findByText('Prikazane grupe su od ranije i nisu potvrđene. Učitaj grupe ponovo.')).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: 'Grupa' })).toBeTruthy()
+
+  routes[`GET /api/courses/${active.id}/groups`] = () => json(200, [groupA, oldGroup])
+  fireEvent.click(screen.getByRole('button', { name: 'Učitaj grupe' }))
+
+  expect(await screen.findByText('Grupe su učitane.')).toBeTruthy()
+  expect(screen.queryByText(/od ranije i nisu potvrđene/)).toBeNull()
+})
+
+it('keeps member changes closed when the reconciliation read after an unconfirmed add fails', async () => {
+  serve({
+    [`POST /api/courses/${active.id}/groups/${groupA.id}/members`]: () => json(201, { id: 'm9' }),
+  })
+  renderScreen()
+  await chooseCourse(active.id)
+  await loadGroups()
+  await chooseGroup(groupA.id)
+  await screen.findByText(student)
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'ID naloga studenta' }), { target: { value: newStudent } })
+  fireEvent.click(screen.getByRole('button', { name: 'Dodaj člana' }))
+  await screen.findByRole('button', { name: 'Ponovo učitaj članove' })
+
+  routes[`GET /api/courses/${active.id}/groups/${groupA.id}/members`] = () => problem(503, 'Service down')
+  fireEvent.click(screen.getByRole('button', { name: 'Ponovo učitaj članove' }))
+
+  expect(await screen.findByText('Servis je privremeno nedostupan. Pokušaj ponovo kasnije.')).toBeTruthy()
+  expect(screen.queryByText('Član je dodat.')).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'ID naloga studenta' })).toBeNull()
+  expect(screen.queryByRole('button', { name: `Ukloni člana ${student}` })).toBeNull()
+  expect(apiCalls('POST')).toHaveLength(1)
+})

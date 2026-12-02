@@ -8,10 +8,10 @@ namespace Team21.Acc.Api.Groups;
 /// <see cref="IGroupMembershipReader"/>: true only for an active membership of the student in exactly
 /// that active group of exactly that course.
 /// <para>
-/// Identifiers: ASN passes strings, ACC-06 keys are GUIDs. Assumed until Team 13 confirms it: ASN
-/// stores ACC's ids in the canonical GUID text form ("D", 8-4-4-4-12 hex, exactly 36 characters).
-/// Hex digits are accepted in upper or lower case, both name the same GUID. Anything else (other GUID
-/// forms, padding, Guid.Empty) is not an ACC-06 id and is answered with false (fail closed).
+/// Identifiers: ASN passes strings, ACC-06 keys are GUIDs. Per the ASN-05 contract (IGroupMembership,
+/// Team 13) ASN stores and sends ACC's ids as lower-case canonical GUID text ("D", 8-4-4-4-12 hex,
+/// exactly 36 characters). Upper-case hex is accepted as well, as it names the same GUID. Anything else
+/// (other GUID forms, padding, Guid.Empty) is not an ACC-06 id and is answered with false (fail closed).
 /// </para>
 /// <para>
 /// Enrollment in the course is ASN's own check (ICourseEnrollmentCheck) and is not repeated here.

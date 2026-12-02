@@ -1137,3 +1137,106 @@ it('focuses the courses heading after successful archival removes the original a
 
   expect(courseCalls('POST')).toHaveLength(1)
 })
+
+// BL-M2-04: a malformed successful answer or a temporary outage never crashes the page and is never
+// shown as data or as success. Without validation an object as the list broke `list.filter`.
+it('does not crash when the course list answer is an object', async () => {
+  serve({ 'GET /api/courses': () => json(200, { courses: [oib] }) })
+  renderPage()
+
+  expect(await screen.findByText('API je vratio neispravne podatke.')).toBeTruthy()
+  expect(screen.queryByText(/Prikazano:/)).toBeNull()
+  expect(screen.queryByText(oib.name)).toBeNull()
+  expect(screen.queryByText(/neočekivane greške/)).toBeNull()
+})
+
+it('does not show course details from a malformed answer', async () => {
+  serve({ [`GET /api/courses/${oib.id}`]: () => json(200, { ...oib, status: 'Deleted' }) })
+  renderPage()
+  await screen.findByRole('heading', { name: oib.name })
+
+  fireEvent.click(within(card(oib.name)).getByRole('button', { name: /Detalji/ }))
+
+  expect(await screen.findByText('API je vratio neispravne podatke.')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Detalji kursa' })).toBeNull()
+})
+
+it('shows a temporary outage of the course list safely and keeps the session', async () => {
+  serve({ 'GET /api/courses': () => problem(503, 'Npgsql timeout at Host=db;Password=secret') })
+  renderPage()
+
+  expect(await screen.findByText('Servis je privremeno nedostupan. Pokušaj ponovo kasnije.')).toBeTruthy()
+  expect(screen.queryByText(/Password|Npgsql/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Prijavi se' })).toBeNull()
+})
+
+it.each([
+  ['an unconfirmed commit', () => problem(503, 'Course change commit could not be confirmed.'),
+    'Izmena kursa nije potvrđena. Osveži listu i proveri stanje kursa pre nego što pokušaš ponovo.'],
+  ['a malformed 201 answer', () => json(201, { id: created.id }),
+    'Server nije potvrdio izmenu. Osveži prikaz i proveri trenutno stanje pre nego što pokušaš ponovo.'],
+])('reports %s of a create without success or a retry, and shows the server list', async (_, answer, message) => {
+  serve({
+    'POST /api/courses': () => {
+      // The change did happen on the server; only its answer is missing
+      serverCourses = [...serverCourses, created]
+      return answer()
+    },
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: oib.name })
+
+  await fillAndSave(created.code, created.name)
+
+  expect(await screen.findByText(message)).toBeTruthy()
+  expect(screen.queryByText(`Kurs "${created.name}" je kreiran.`)).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
+  // The list was read again, so the course shows up if it was created
+  expect(await screen.findByRole('heading', { name: created.name })).toBeTruthy()
+  expect(courseCalls('GET').length).toBeGreaterThanOrEqual(2)
+})
+
+// BL-M2-04 review: a list kept after a failed read is marked as earlier, never shown as verified
+it.each([
+  ['a temporary outage', () => problem(503, 'Service down')],
+  ['a malformed answer', () => json(200, { courses: [] })],
+])('marks the kept list as not verified after %s, until a read succeeds', async (_, failed) => {
+  serve()
+  renderPage()
+  await screen.findByRole('heading', { name: oib.name })
+  expect(screen.queryByText(/od ranije i nije potvrđena/)).toBeNull()
+
+  routes['GET /api/courses'] = failed
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+
+  expect(await screen.findByText(/od ranije i nije potvrđena/)).toBeTruthy()
+  // 503 or a bad answer is not lost access: the list stays, the session stays
+  expect(screen.getByRole('heading', { name: oib.name })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Prijavi se' })).toBeNull()
+
+  routes['GET /api/courses'] = () => json(200, serverCourses)
+  fireEvent.click(screen.getByRole('button', { name: 'Osveži listu' }))
+
+  await vi.waitFor(() => expect(screen.queryByText(/od ranije i nije potvrđena/)).toBeNull())
+})
+
+it('closes the form after an unconfirmed create and blocks another create while the list cannot be read', async () => {
+  serve({
+    'POST /api/courses': () => {
+      routes['GET /api/courses'] = () => problem(503, 'Service down')
+      return problem(503, 'Course change commit could not be confirmed.')
+    },
+  })
+  renderPage()
+  await screen.findByRole('heading', { name: oib.name })
+
+  await fillAndSave(created.code, created.name)
+
+  expect(await screen.findByText(/Izmena kursa nije potvrđena\. .*Lista nije osvežena/)).toBeTruthy()
+  expect(screen.queryByText(/je kreiran/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sačuvaj kurs' })).toBeNull()
+  expect((screen.getByRole('button', { name: '+ Novi kurs' }) as HTMLButtonElement).disabled).toBe(true)
+  // Nothing of the earlier list stays, and the create was sent once
+  expect(screen.queryByRole('heading', { name: oib.name })).toBeNull()
+  expect(courseCalls('POST')).toHaveLength(1)
+})

@@ -438,7 +438,7 @@ public class GroupPostgreSqlTests
             : new GroupsDbContext(new DbContextOptionsBuilder<GroupsDbContext>(options).AddInterceptors(interceptor).Options);
 
     private GroupService CreateService(Guid callerId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit);
+        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, CourseRole role)
     {

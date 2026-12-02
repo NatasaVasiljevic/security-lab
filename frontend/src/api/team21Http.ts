@@ -5,9 +5,15 @@
  * the server decides every right.
  *
  * Result Pattern: every call resolves to a Team21Result, never throws for an expected failure (HTTP
- * error, unreachable API, cancelled request, unreadable body). The shape follows the shared
+ * error, unreachable API, cancelled request, unreadable or malformed body). The shape follows the shared
  * ApiResult<T> in ./http (`ok` / `data` / `error`; network failure has status 0).
+ *
+ * A JSON success body is data only after its validator accepts it (BL-M2-04). A body that does not match
+ * the contract is an `invalidResponse` failure; after a state-changing request it is also `unconfirmed`,
+ * because a 2xx said the change happened but the answer cannot confirm it.
  */
+import type { Validator } from './team21Validation'
+
 export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
 export type Team21ErrorKind =
@@ -17,6 +23,8 @@ export type Team21ErrorKind =
   | 'forbidden'
   | 'notFound'
   | 'conflict'
+  | 'unavailable'
+  | 'invalidResponse'
   | 'network'
   | 'unknown'
 
@@ -48,6 +56,8 @@ const defaultMessages: Record<Team21ErrorKind, string> = {
   forbidden: 'Nemaš dozvolu za ovu radnju.',
   notFound: 'Traženi podatak nije dostupan.',
   conflict: 'Izmena nije moguća u trenutnom stanju.',
+  unavailable: 'Servis je privremeno nedostupan. Pokušaj ponovo kasnije.',
+  invalidResponse: 'API je vratio neispravne podatke.',
   network: 'API nije dostupan. Pokušaj ponovo.',
   unknown: 'Zahtev nije uspeo. Pokušaj ponovo.',
 }
@@ -71,6 +81,7 @@ function kindOf(status: number): Team21ErrorKind {
     case 404: return 'notFound'
     case 409: return 'conflict'
     case 422: return 'validation'
+    case 503: return 'unavailable'
     default: return 'unknown'
   }
 }
@@ -125,11 +136,34 @@ export async function callNoContent(sendFn: Send, path: string, init: RequestIni
   return result.ok ? ok(undefined) : result
 }
 
-/** A request whose successful answer is JSON of type T. An unreadable body is a failure. */
-export async function callJson<T>(sendFn: Send, path: string, init: RequestInit, catalog: ErrorCatalog): Promise<Team21Result<T>> {
+/** Shown when a 2xx answer to a change cannot be read: the change may or may not have happened. */
+export const UNCONFIRMED_CHANGE_MESSAGE =
+  'Server nije potvrdio izmenu. Osveži prikaz i proveri trenutno stanje pre nego što pokušaš ponovo.'
+
+/**
+ * A 2xx answer whose body is not valid JSON or does not match the contract. Never shown, never used.
+ * After a state-changing request the outcome is unknown, so it is reported as unconfirmed, not failed.
+ */
+function invalidResponse<T>(init: RequestInit, status: number): Team21Result<T> {
+  const changing = (init.method ?? 'GET').toUpperCase() !== 'GET'
+  return changing
+    ? failure('invalidResponse', UNCONFIRMED_CHANGE_MESSAGE, 'unconfirmed', status)
+    : failure('invalidResponse', undefined, null, status)
+}
+
+/**
+ * A request whose successful answer is JSON of type T. The body is data only if `isValid` accepts it;
+ * an unreadable or malformed body is a failure with the real status, and nothing of it is shown.
+ */
+export async function callJson<T>(
+  sendFn: Send, path: string, init: RequestInit, catalog: ErrorCatalog, isValid: Validator<T>,
+): Promise<Team21Result<T>> {
   const result = await send(sendFn, path, init, catalog)
   if (!result.ok) return result
 
   const body = await readJson(result.data)
-  return body.ok ? ok(body.data as T) : body
+  if (!body.ok) return invalidResponse(init, result.data.status)
+
+  const data = body.data
+  return isValid(data) ? ok(data) : invalidResponse(init, result.data.status)
 }

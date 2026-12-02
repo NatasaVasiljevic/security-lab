@@ -30,6 +30,8 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
   const [studentId, setStudentId] = useState('')
   const [archived, setArchived] = useState(courseArchived)
   const [status, setStatus] = useState<Status>(null)
+  // The groups on screen are earlier ones: the last read of them failed without taking away access
+  const [groupsStale, setGroupsStale] = useState(false)
   const { busy, run } = useTeam21Action()
 
   const selectedGroup = groups?.find(group => group.id === groupId)
@@ -47,6 +49,13 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     }
     if (error.reason === 'memberNotFound') return
 
+    // The change may or may not have happened, so the shown members are no longer known to be current.
+    // They must be read again before the next change; nothing is sent again automatically.
+    if (error.reason === 'unconfirmed') {
+      setMembers(null)
+      return
+    }
+
     if (error.kind === 'unauthorized' || error.kind === 'forbidden' || error.kind === 'notFound') {
       setGroups(null)
       setGroupId('')
@@ -58,8 +67,12 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     setStatus(null)
     const outcome = await run(signal => listGroups(send, courseId, signal))
     if (!outcome) return
-    if (!outcome.ok) return fail(outcome.error)
+    if (!outcome.ok) {
+      setGroupsStale(true)
+      return fail(outcome.error)
+    }
 
+    setGroupsStale(false)
     setGroups(outcome.data)
     setGroupId('')
     setMembers(null)
@@ -87,7 +100,14 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
     setStatus(null)
     const outcome = await run(signal => createGroup(send, courseId, name, signal))
     if (!outcome) return
-    if (!outcome.ok) return fail(outcome.error)
+    if (!outcome.ok) {
+      // The group may exist now: the list is read again before another group can be created
+      if (outcome.error.reason === 'unconfirmed') {
+        setGroups(null)
+        setGroupId('')
+      }
+      return fail(outcome.error)
+    }
 
     setGroups([...groups, outcome.data])
     setGroupName('')
@@ -139,6 +159,10 @@ export default function GroupManagement({ send, courseId, courseArchived }: Prop
         </button>
 
         {groups?.length === 0 && <p className="hint">Kurs nema grupa.</p>}
+
+        {groupsStale && groups !== null && (
+          <p className="hint">Prikazane grupe su od ranije i nisu potvrđene. Učitaj grupe ponovo.</p>
+        )}
 
         {!archived && groups !== null && (
           <form onSubmit={event => {

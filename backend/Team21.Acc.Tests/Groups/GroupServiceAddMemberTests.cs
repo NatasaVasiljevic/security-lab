@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
@@ -310,7 +311,7 @@ public class GroupServiceAddMemberTests
         var misrouted = new MisroutedCourseMemberships(_courseMembers, _student,
             new CourseMembership(otherCourse, CourseRole.Student, Active: true, CanReview: false));
         await using var serviceDb = NewDb();
-        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit);
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
         var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
 
@@ -329,7 +330,7 @@ public class GroupServiceAddMemberTests
         var misrouted = new MisroutedCourseMemberships(_courseMembers, _teacher,
             new CourseMembership(otherCourse, CourseRole.Teacher, Active: true, CanReview: true));
         await using var serviceDb = NewDb();
-        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit);
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
         var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
 
@@ -347,7 +348,7 @@ public class GroupServiceAddMemberTests
     private GroupService CreateService(GroupsDbContext db) => CreateService(_teacher, db);
 
     private GroupService CreateService(Guid? callerId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit);
+        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, Guid courseId, CourseRole role)
     {
