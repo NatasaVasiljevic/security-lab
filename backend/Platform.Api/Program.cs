@@ -47,6 +47,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
@@ -89,7 +90,6 @@ var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
-builder.Services.AddScoped<IAccessSubjectProvider, ResolverAccessSubjectProvider>();
 
 var kt1Enabled = Kt1Endpoints.Enabled(
     builder.Environment,
@@ -102,17 +102,8 @@ if (kt1Enabled)
 // IDN-01: registracija naloga
 builder.Services.AddIdentityModule();
 
-// IDN-02: prijava, odjava i sesije
+// IDN-02: prijava, odjava i sesije; ACC-05 subjekat zahteva (IRequestSubjectResolver, IAccessSubjectProvider)
 builder.Services.AddIdentityModule(builder.Configuration);
-
-if (builder.Environment.IsDevelopment())
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, DevelopmentSubjectResolver>();
-}
-else
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, UnauthenticatedSubjectResolver>();
-}
 
 builder.Services.AddAudit(builder.Configuration);
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();

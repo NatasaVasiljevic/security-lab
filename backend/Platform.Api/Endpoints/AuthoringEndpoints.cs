@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using AuthoringAccessDecision = Platform.Access.Contracts.IAccessDecision;
 using Platform.Authoring.Application;
 using Platform.Authoring.Domain;
