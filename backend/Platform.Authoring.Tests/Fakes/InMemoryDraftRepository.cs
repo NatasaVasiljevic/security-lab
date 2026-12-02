@@ -6,6 +6,7 @@ namespace Platform.Authoring.Tests.Fakes;
 /// <summary>
 /// Test double with the same contract as a real store: it keeps and returns copies
 /// (never the caller's instance), rejects duplicate ids and rejects stale saves.
+/// Failures are returned as results, like in the real stores.
 /// </summary>
 public sealed class InMemoryDraftRepository : IDraftRepository
 {
@@ -13,25 +14,46 @@ public sealed class InMemoryDraftRepository : IDraftRepository
 
     public int Count => _store.Count;
 
-    public LabDraft? Peek(Guid id) => _store.TryGetValue(id, out var d) ? Copy(d) : null;
+    public LabDraft? Peek(Guid id) =>
+        _store.TryGetValue(id, out var d) && Copy(d) is AuthoringResult<LabDraft>.Success { value: var copy } ? copy : null;
 
-    public Task<LabDraft?> GetAsync(Guid id, CancellationToken ct = default) => Task.FromResult(Peek(id));
+    public Task<AuthoringResult<LabDraft>> GetAsync(Guid id, CancellationToken ct = default) =>
+        Task.FromResult(_store.TryGetValue(id, out var d)
+            ? Copy(d)
+            : new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.NotFound));
 
-    public Task AddAsync(LabDraft draft, CancellationToken ct = default)
+    public Task<AuthoringResult<IReadOnlyList<LabDraft>>> ListByOwnerAsync(Guid ownerId, CancellationToken ct = default)
     {
-        if (_store.ContainsKey(draft.Id)) throw new DomainRuleException(AuthoringErrorCodes.Conflict);
-        _store[draft.Id] = Copy(draft);
-        return Task.CompletedTask;
+        var copies = _store.Values.Where(draft => draft.OwnerId == ownerId).OrderBy(draft => draft.Id).Select(Copy);
+
+        return Task.FromResult(AuthoringResults.Collect(copies));
     }
 
-    public Task SaveAsync(LabDraft draft, int previousVersion, CancellationToken ct = default)
+    public Task<AuthoringResult> AddAsync(LabDraft draft, CancellationToken ct = default)
     {
-        if (!_store.TryGetValue(draft.Id, out var stored)) throw new DomainRuleException(AuthoringErrorCodes.NotFound);
-        if (stored.Version != previousVersion) throw new DomainRuleException(AuthoringErrorCodes.Conflict);
-        _store[draft.Id] = Copy(draft);
-        return Task.CompletedTask;
+        if (_store.ContainsKey(draft.Id))
+            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.Conflict));
+
+        if (Copy(draft) is not AuthoringResult<LabDraft>.Success { value: var copy })
+            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.InvalidId));
+
+        _store[draft.Id] = copy;
+        return Task.FromResult<AuthoringResult>(new AuthoringResult.Success());
     }
 
-    private static LabDraft Copy(LabDraft d) =>
-        LabDraft.Rehydrate(d.Id, d.OwnerId, d.SourceTemplateId, d.Status, d.Content, d.Version);
+    public Task<AuthoringResult> SaveAsync(LabDraft draft, int previousVersion, CancellationToken ct = default)
+    {
+        if (!_store.TryGetValue(draft.Id, out var stored))
+            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.NotFound));
+        if (stored.Version != previousVersion)
+            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.Conflict));
+        if (Copy(draft) is not AuthoringResult<LabDraft>.Success { value: var copy })
+            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.InvalidId));
+
+        _store[draft.Id] = copy;
+        return Task.FromResult<AuthoringResult>(new AuthoringResult.Success());
+    }
+
+    private static AuthoringResult<LabDraft> Copy(LabDraft d) =>
+        LabDraft.Rehydrate(d.Id, d.OwnerId, d.SourceTemplateId, d.Status, d.Content, d.Version, d.LabId);
 }
