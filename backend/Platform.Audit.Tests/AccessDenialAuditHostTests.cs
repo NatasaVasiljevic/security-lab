@@ -195,8 +195,8 @@ public sealed class AccessDenialAuditFailureTests
             return Task.FromException<AuditAppendStatus>(new NpgsqlException(FailureText));
         }
 
-        public Task<AuditEvent?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
-            Task.FromException<AuditEvent?>(new NpgsqlException(FailureText));
+        public Task<AuditEventReadResult> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromException<AuditEventReadResult>(new NpgsqlException(FailureText));
     }
 
     private sealed record CapturedLog(LogLevel Level, EventId EventId, string Message);

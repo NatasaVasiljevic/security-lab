@@ -7,9 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Integration;
 
 namespace Platform.Identity.Tests.Helpers;
@@ -22,6 +22,9 @@ public class CustomWebApplicationFactory<TProgram> : WebApplicationFactory<TProg
         // database, so a test that restores the real ITrustedAuditWriter (see ConfigureTestServices below for the
         // default fake) can read audit rows next to the identity data.
         builder.UseSetting("ConnectionStrings:Audit", TestDatabaseFixture.ConnectionString);
+        // IDN-05 (#270): the MFA tests share this host and its single client address, so they would reach the
+        // per-IP MFA limit within one fixture. They test MFA itself; the limit is tested in Platform.RateLimiting.Tests.
+        builder.UseSetting("RateLimiting:MfaVerify:PermitLimit", "1000");
 
         builder.ConfigureServices(services =>
         {

@@ -1,13 +1,15 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
 using Platform.Api.Security.RevisionAuthorization;
+using Team21.Acc.Core.Interfaces;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Api.Modules.Team21.Integration;
 using Platform.Api.Security.AccessAudit;
 using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
-
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
@@ -33,19 +35,19 @@ using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
-using Platform.Identity.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
 using Platform.Identity;
-using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -80,7 +82,9 @@ if (builder.Environment.IsDevelopment())
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
 
-var attemptsEnabled = builder.Services.AddRuntimeAttempts(builder.Configuration);
+var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
+if (attempts.Error is { } attemptError) return RejectCourseworkStartup(attemptError);
+var attemptsEnabled = attempts.Enabled;
 var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
@@ -100,8 +104,6 @@ builder.Services.AddIdentityModule();
 
 // IDN-02: prijava, odjava i sesije
 builder.Services.AddIdentityModule(builder.Configuration);
-// IDN-06: trajan i sertifikatom šifrovan key ring za TOTP tajne; van Development-a start pada bez njega.
-builder.Services.AddMfaKeyRing(builder.Configuration, builder.Environment);
 
 if (builder.Environment.IsDevelopment())
 {
@@ -125,6 +127,10 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+// AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
+var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
+if (!string.IsNullOrWhiteSpace(authoringConnectionString))
+    builder.Services.AddAuthoringPersistence(authoringConnectionString);
 builder.Services.AddLabVisibility();
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
 builder.Services.AddControllers();
@@ -156,6 +162,37 @@ builder.Services
             ActionScope.Authenticated,
             null,
             false))
+    //AUT-01: only an authenticated author can create a draft
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftEdit,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftList,
+            ActionScope.Authenticated,
+            null,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftRead,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftCreate,
+            ActionScope.Authenticated,
+            null,
+            false))
     .AddAccessAction<AuthoringAuthorPolicy>(
         new ActionDefinition(
             AuthoringActions.TemplateList,
@@ -174,20 +211,17 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
-builder.Services.AddScoped<UnlockAccount>();
-builder.Services.AddScoped<ILoginService, LoginService>();
-// IDN-08: login via an external OIDC identity
-builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
+// IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
-builder.Services.AddScoped<ILogoutService, LogoutService>();
-builder.Services.AddScoped<IMfaService, MfaService>();
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
 builder.Services.AddIdentityAuthenticationAccess();
 builder.Services.AddIdentitySessionAccess();
 builder.Services.AddSessionSecurity();
 
+// Team 21: the current actor comes from the validated session (IIdentityContext is registered by IdentityModule).
+builder.Services.Replace(
+    ServiceDescriptor.Scoped<ICurrentActor, SessionCurrentActor>());
 
 
 builder.Services.AddScoped<LabCaller>();
@@ -228,7 +262,9 @@ builder.Services.AddSingleton<
 builder.Services.AddLabLocalizationModule();
 
 // Kreiranje aplikacije
-var administrationEnabled = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+var administration = builder.Services.AddPersistentCourseAdministration(builder.Configuration);
+if (administration.Error is { } administrationError) return RejectCourseworkStartup(administrationError);
+var administrationEnabled = administration.Enabled;
 builder.Services.AddSingleton(new AccessConfigurationOptions
 {
     RequirePolicyCoverage = true,
@@ -245,34 +281,38 @@ builder.Services.AddPrg04CompetencyOperations();
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.add",
+        PrerequisiteActions.Add,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.remove",
+        PrerequisiteActions.Remove,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
     new ActionDefinition(
-        "prerequisites.read",
+        PrerequisiteActions.Read,
         ActionScope.Course,
         "laboratory",
         true));
 
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-if (kt1Enabled) builder.Services.AddKt1RequestIdentity();
-if (attemptsEnabled) builder.Services.AddAttemptResourceResolution();
+builder.Services.AddTeam21SessionAccess();
+if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before KT1.");
+if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
+    return RejectCourseworkStartup("ACC-04 requires a shared singleton resource resolver.");
 
 //AUT-06: register the resolver that identifies the caller from the validated session
 builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubjectResolver>("AuthoringSession");
 AuthoringAccessSubjectProvider.Register(builder.Services);
-if (administrationEnabled || attemptsEnabled) builder.Services.AddAdministrationRequestIdentity();
+if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
+    return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
 
 var app = builder.Build();
@@ -285,6 +325,9 @@ app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
 app.UseCorrelationContext();
+
+app.UseEvaluatorKeyNoStore();
+
 // US-15 / SEC-03: right after routing and correlation, before session checks, Access, rate limiting, audit and
 // authentication, so a refused request has no side effect (US-14: the session is not extended). The token is bound
 // to the session cookie (CsrfSessionBinding), not to HttpContext.User.
@@ -298,7 +341,8 @@ app.UseWhen(
     routes => routes.UseMiddleware<SessionCheckMiddleware>());
 // AUT-06: Authoring uses the validated session to identify the caller.
 app.UseWhen(AuthoringAccessSubjectProvider.AppliesTo, authoring => authoring.UseMiddleware<SessionCheckMiddleware>());
-
+// Team 21 (ACC-01/ACC-06) routes validate the real session before ACC-05 checks access.
+app.UseTeam21SessionBeforeAccess();
 app.UseAccessControl();
 if (administrationEnabled || attemptsEnabled) app.UseMiddleware<AdministrationBodyLimitMiddleware>();
 
@@ -358,6 +402,20 @@ if (app.Environment.IsDevelopment())
 
         await app.SeedDevelopmentAccountsAsync();
     }
+    // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
+    // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
+    // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.
+    if (!string.IsNullOrWhiteSpace(authoringConnectionString) && builder.Configuration.GetValue<bool>("Authoring:MigrateOnStartup"))
+    {
+        try
+        {
+            await AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync(authoringConnectionString);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("The authoring schema was not migrated: {Message}", ex.Message);
+        }
+    }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
     var secondDemoCourse = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
@@ -377,7 +435,8 @@ app.MapGet("/api/health", () => Results.Ok(new
 // Downstream handlers read the validated session from HttpContext.Items.
 app.UseWhen(
     context => !AuthoringAccessSubjectProvider.AppliesTo(context)
-                && !AdministrationRequestIdentity.AppliesTo(context),
+                && !AdministrationRequestIdentity.AppliesTo(context)
+                && !Team21SessionAccessExtensions.IsTeam21Endpoint(context),
     otherRoutes => otherRoutes.UseMiddleware<SessionCheckMiddleware>());
 
 app.MapControllers();
@@ -426,6 +485,12 @@ static async Task<int> RejectAccessStartupAsync(WebApplication app, AccessError 
 {
     app.Logger.LogError("Access startup validation failed ({Code}). {Message}", error.Code, error.Message);
     await app.DisposeAsync();
+    return 1;
+}
+
+static int RejectCourseworkStartup(string error)
+{
+    Console.Error.WriteLine(error);
     return 1;
 }
 

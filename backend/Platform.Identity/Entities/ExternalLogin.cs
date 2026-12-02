@@ -11,13 +11,8 @@ public sealed class ExternalLogin
 
     private ExternalLogin() { } // EF Core
 
-    public ExternalLogin(Guid id, Guid accountId, string issuer, string subject, DateTimeOffset linkedAt)
+    private ExternalLogin(Guid id, Guid accountId, string issuer, string subject, DateTimeOffset linkedAt)
     {
-        if (string.IsNullOrWhiteSpace(issuer) || issuer.Length > MaxIssuerLength)
-            throw new ArgumentException("Invalid issuer.", nameof(issuer));
-        if (string.IsNullOrWhiteSpace(subject) || subject.Length > MaxSubjectLength)
-            throw new ArgumentException("Invalid subject.", nameof(subject));
-
         Id = id;
         AccountId = accountId;
         Issuer = issuer;
@@ -25,6 +20,19 @@ public sealed class ExternalLogin
         LinkedAt = linkedAt;
         LastLoginAt = linkedAt;
     }
+
+    /// <summary>
+    /// The only way to build a link. Returns null for an invalid issuer or subject instead of throwing
+    /// (Result pattern, Platform.Identity/AGENTS.md section 7).
+    /// </summary>
+    public static ExternalLogin? TryCreate(Guid accountId, string? issuer, string? subject, DateTimeOffset linkedAt) =>
+        IsValidIssuer(issuer) && IsValidSubject(subject) && accountId != Guid.Empty
+            ? new ExternalLogin(Guid.NewGuid(), accountId, issuer!, subject!, linkedAt)
+            : null;
+
+    public static bool IsValidIssuer(string? issuer) => IsValidKey(issuer, MaxIssuerLength);
+
+    public static bool IsValidSubject(string? subject) => IsValidKey(subject, MaxSubjectLength);
 
     public Guid Id { get; private set; }
     public Guid AccountId { get; private set; }
@@ -39,4 +47,7 @@ public sealed class ExternalLogin
     public DateTimeOffset LastLoginAt { get; private set; }
 
     public void RecordLogin(DateTimeOffset now) => LastLoginAt = now;
+
+    private static bool IsValidKey(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength;
 }

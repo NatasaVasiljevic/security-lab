@@ -58,13 +58,13 @@ public class StoreAndContractTests
         var anonymous = await engine.DecideAsync(new(null, AttemptPolicy.Read, new("attempt", DemoStore.AnaAttempt.ToString()), "contract-anonymous"));
         Assert.That(anonymous.DenialReason, Is.EqualTo(AccessDenialReason.Unauthenticated));
     }
-    [Test] public void ProviderContractSupportsFoundMissingAndUnavailableWithoutAnswerInMetadata()
+    [Test] public async Task ProviderContractSupportsFoundMissingAndUnavailableWithoutAnswerInMetadata()
     {
         IAttemptStore port = Seed();
-        Assert.That(port.FindAttempt(DemoStore.AnaAttempt).Status, Is.EqualTo(PortStatus.Ok));
-        Assert.That(port.FindAttempt(DemoStore.MissingAttempt).Status, Is.EqualTo(PortStatus.NotFound));
+        Assert.That((await port.FindAttemptAsync(DemoStore.AnaAttempt)).Status, Is.EqualTo(PortStatus.Ok));
+        Assert.That((await port.FindAttemptAsync(DemoStore.MissingAttempt)).Status, Is.EqualTo(PortStatus.NotFound));
         ((DemoStore)port).AttemptsUnavailable = true;
-        Assert.That(port.FindAttempt(DemoStore.AnaAttempt).Status, Is.EqualTo(PortStatus.Unavailable));
+        Assert.That((await port.FindAttemptAsync(DemoStore.AnaAttempt)).Status, Is.EqualTo(PortStatus.Unavailable));
         Assert.That(typeof(AttemptSnapshot).GetProperty("Answer"), Is.Null);
     }
     [TestCase("attempt.read", "course")] [TestCase("course.admin.read", "attempt")]

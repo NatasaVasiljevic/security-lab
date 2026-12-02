@@ -14,9 +14,10 @@ public sealed class AdministrationService(IAccountReader accounts, ICourseAdmini
     {
         async Task<OperationResult> Finish(int status, string reason, object? value = null, int? before = null, int? after = null)
         {
-            await audit.WriteAsync(new(clock.GetUtcNow(), correlation, actor, action, value is GrantView changedGrant ? changedGrant.Id : grantId ?? course, course,
+            var recorded = await audit.WriteAsync(new(clock.GetUtcNow(), correlation, actor, action, value is GrantView changedGrant ? changedGrant.Id : grantId ?? course, course,
                 status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, "adm08:v1", before, after), ct);
-            return new(status, value);
+            return recorded == AuditWriteStatus.Recorded ? new(status, value)
+                : new(actor is null || actor == Guid.Empty ? 401 : 404);
         }
         if (actor is null || actor == Guid.Empty) return await Finish(401, "UNAUTHENTICATED");
         if (course == Guid.Empty || AdministrationPolicy.Required(action) == AdminCapability.None)
@@ -69,9 +70,8 @@ public sealed class AdministrationService(IAccountReader accounts, ICourseAdmini
                 _ => await Finish(404, "AUTHORITY_OR_TARGET_UNAVAILABLE")
             };
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception e) when (e is TimeoutException or IOException)
-        { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
+        catch (TimeoutException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
+        catch (IOException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
     }
     public static bool TryCapabilities(string[]? input, out AdminCapability value)
     {

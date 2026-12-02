@@ -3,12 +3,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Services.Identity;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
+using Platform.Identity.Enums.Mfa;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
@@ -125,6 +127,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaEnrollConfirm)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/enroll/confirm")]
     public async Task<IActionResult> MfaEnrollConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
@@ -160,6 +163,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaEnrollRequiredConfirm)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/enroll/required/confirm")]
     public async Task<IActionResult> MfaEnrollRequiredConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
@@ -176,6 +180,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaVerify)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/verify")]
     public async Task<IActionResult> MfaVerify([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
