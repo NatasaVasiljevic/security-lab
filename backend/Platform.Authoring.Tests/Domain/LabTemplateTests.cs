@@ -1,5 +1,6 @@
 using Platform.Authoring.Domain;
 using Platform.Authoring.Infrastructure;
+using Platform.Authoring.Tests.Support;
 
 namespace Platform.Authoring.Tests.Domain;
 
@@ -8,9 +9,7 @@ namespace Platform.Authoring.Tests.Domain;
 public class LabTemplateTests
 {
     private static LabTemplate NewTemplate() =>
-        LabTemplate.Create(Guid.NewGuid(), "Starter", LabContent.Create("Starter title", "Starter goal", LabType.LogAnalysis));
-
-    private static string CodeOf(TestDelegate act) => Assert.Throws<DomainRuleException>(act)!.Code;
+        LabTemplate.Create(Guid.NewGuid(), "Starter", LabContent.Create("Starter title", "Starter goal", LabType.LogAnalysis).Value()).Value();
 
     [Test]
     public void Draft_from_template_has_a_new_id_and_copies_the_content()
@@ -19,7 +18,7 @@ public class LabTemplateTests
         var draftId = Guid.NewGuid();
         var owner = Guid.NewGuid();
 
-        var draft = template.CreateDraft(draftId, owner);
+        var draft = template.CreateDraft(draftId, owner).Value();
 
         Assert.That(draft.Id, Is.EqualTo(draftId));
         Assert.That(draft.Id, Is.Not.EqualTo(template.Id));
@@ -35,9 +34,9 @@ public class LabTemplateTests
     {
         var template = NewTemplate();
         var contentBefore = template.Content;
-        var draft = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid());
+        var draft = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid()).Value();
 
-        draft.Edit(LabContent.Create("Totally different", "Changed", LabType.ThreatModel), expectedVersion: 1);
+        draft.Edit(LabContent.Create("Totally different", "Changed", LabType.ThreatModel).Value(), expectedVersion: 1).Value();
 
         Assert.That(template.Content, Is.EqualTo(contentBefore));
         Assert.That(template.Content.Title, Is.EqualTo("Starter title"));
@@ -49,10 +48,10 @@ public class LabTemplateTests
     public void Two_copies_of_one_template_are_independent()
     {
         var template = NewTemplate();
-        var first = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid());
-        var second = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid());
+        var first = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid()).Value();
+        var second = template.CreateDraft(Guid.NewGuid(), Guid.NewGuid()).Value();
 
-        first.Edit(LabContent.Create("Only the first changes", "", LabType.LogAnalysis), expectedVersion: 1);
+        first.Edit(LabContent.Create("Only the first changes", "", LabType.LogAnalysis).Value(), expectedVersion: 1).Value();
 
         Assert.That(first.Id, Is.Not.EqualTo(second.Id));
         Assert.That(second.Content.Title, Is.EqualTo("Starter title"));
@@ -64,7 +63,7 @@ public class LabTemplateTests
     {
         var template = NewTemplate();
 
-        Assert.That(CodeOf(() => template.CreateDraft(template.Id, Guid.NewGuid())), Is.EqualTo(AuthoringErrorCodes.InvalidId));
+        Assert.That(template.CreateDraft(template.Id, Guid.NewGuid()).Code(), Is.EqualTo(AuthoringErrorCodes.InvalidId));
     }
 
     [Test]
@@ -72,7 +71,7 @@ public class LabTemplateTests
     {
         var template = NewTemplate();
 
-        Assert.That(CodeOf(() => template.CreateDraft(Guid.NewGuid(), Guid.Empty)), Is.EqualTo(AuthoringErrorCodes.InvalidId));
+        Assert.That(template.CreateDraft(Guid.NewGuid(), Guid.Empty).Code(), Is.EqualTo(AuthoringErrorCodes.InvalidId));
     }
 
     [TestCase(null)]
@@ -81,17 +80,17 @@ public class LabTemplateTests
     [TestCase("bad\nname")]
     public void Template_needs_a_clean_name(string? name)
     {
-        var content = LabContent.Create("T", "", LabType.AccessControl);
+        var content = LabContent.Create("T", "", LabType.AccessControl).Value();
 
-        Assert.That(CodeOf(() => LabTemplate.Create(Guid.NewGuid(), name, content)), Is.EqualTo(AuthoringErrorCodes.InvalidName));
+        Assert.That(LabTemplate.Create(Guid.NewGuid(), name, content).Code(), Is.EqualTo(AuthoringErrorCodes.InvalidName));
     }
 
     [Test]
     public void Template_needs_an_id()
     {
-        var content = LabContent.Create("T", "", LabType.AccessControl);
+        var content = LabContent.Create("T", "", LabType.AccessControl).Value();
 
-        Assert.That(CodeOf(() => LabTemplate.Create(Guid.Empty, "Name", content)), Is.EqualTo(AuthoringErrorCodes.InvalidId));
+        Assert.That(LabTemplate.Create(Guid.Empty, "Name", content).Code(), Is.EqualTo(AuthoringErrorCodes.InvalidId));
     }
 
     [Test]
