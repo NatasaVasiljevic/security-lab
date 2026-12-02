@@ -505,9 +505,11 @@ public class GroupHttpSecurityTests(bool postgres)
                 })
                 {
                     identity.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid"));
+                    // Created a minute ago: the session counts as recently active, so the Identity
+                    // inactivity timeout does not reject it before the ACC-06 checks run
                     identity.Sessions.Add(new Session(Guid.NewGuid(), user,
                         SHA256.HashData(Encoding.UTF8.GetBytes(token)), Guid.NewGuid(),
-                        AuthLevel.Active, now.AddHours(-1), now.AddHours(1)));
+                        AuthLevel.Active, now.AddMinutes(-1), now.AddHours(1)));
                 }
                 await identity.SaveChangesAsync();
             }
