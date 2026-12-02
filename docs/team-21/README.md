@@ -154,7 +154,7 @@ Use the existing IDN login flow described in [the platform development guide](..
 curl --cookie cookies.txt "$API_BASE_URL/api/courses/21000000-0000-0000-0000-000000000001/materials"
 ```
 
-The demo ids are in `Team21.Acc.Infrastructure/Groups/Fakes/DemoIds.cs`. They describe the ACC-06 authorization fixtures, not provisioned IDN login accounts or sessions. In Development the groups demo data is seeded at startup once the groups migration is applied. The two demo courses use the same ids as the ACC-01 sample courses. A real session still needs an account and course membership recognized by the current readers; their fake/deny-all implementations have not been integrated yet. A valid login alone therefore does not guarantee a 200 response for these demo ids.
+In the Development host, Team 21 reads active course membership from the ACC-02 store. LAB keeps its own Development membership reader. The account IDs in `Team21.Acc.Infrastructure/Groups/Fakes/DemoIds.cs` describe synthetic ACC-06 fixtures. Verify actual Identity IDs before setting up group members, especially in a database with existing accounts. A valid session still requires active membership on the requested course. The Team 21 reader grants no delegated review.
 
 If your local database was seeded before the demo courses moved to the ACC-01 ids, create a new dedicated
 Team 21 development database and point `ConnectionStrings__Team21` or your Development user secret at it.
@@ -235,11 +235,11 @@ At the course service boundary, both missing and forbidden courses return the sa
 
 ACC-01 uses the same authorization rules in all environments. An active Identity administrator can create a course. An active course membership permits reading and listing, and only an active `Teacher` membership on that course permits archiving. `CreatedBy` records the creator for audit and grants no permission.
 
-Use a disposable local Development database. Point `ConnectionStrings__Team21`, `ConnectionStrings__Identity` and `ConnectionStrings__Membership` at the isolated database, set the local `Seed__DevelopmentPassword`, and apply the Courses and Groups migrations before starting the host. See [Development accounts](../DEVELOPMENT.md#development-accounts-us-09).
+Use a disposable local Development database. Point `ConnectionStrings__Team21`, `ConnectionStrings__Identity`, `ConnectionStrings__Membership` and `ConnectionStrings__Audit` at it. Set `Seed__DevelopmentPassword` locally and apply the Courses and Groups migrations before starting the host. Courses, Membership and the transactional Audit schema must be in the same physical database. Apply the M1-08 lock bootstrap for the Membership runtime role. See [Development accounts](../DEVELOPMENT.md#development-accounts-us-09).
 
-1. Start the Development API with `Team21__SeedTeacherDemo=true` in the process environment. The flag is off by default. After the existing Development seeds run, it records one explicit Teacher membership for `teacher@example.com` (`44444444-4444-4444-4444-444444444444`) on active `OIB-2026` (`21000000-0000-0000-0000-000000000001`) through the ACC-02 store and its transactional audit. Existing membership records are preserved, including revoked or suspended memberships.
-2. Sign in with the real Development account. The teacher can get and list `OIB-2026` and archive it using the session's CSRF token. The same teacher receives `404` for a different course without membership. The seeded administrator can create a course but receives `404` when reading or archiving it until granted an appropriate membership.
-3. Archiving is a persisted change. Use a fresh disposable database for a fresh scenario.
+1. Start the Development API with `Team21__DemoSeed__Enabled=true` to seed the sample courses and ACC-06 fixtures, and `Team21__SeedTeacherDemo=true` to seed one explicit Teacher membership. Both flags are off by default. M1-07 requires an active `OIB-2026` (`21000000-0000-0000-0000-000000000001`) and the matching active Identity accounts, including `teacher@example.com` (`44444444-4444-4444-4444-444444444444` on a fresh database). It uses the ACC-02 store and transactional Audit. Restart preserves existing membership records, including revoked or suspended memberships.
+2. Sign in as the teacher and complete MFA. With the active session and its CSRF token, enroll active students through `POST /api/courses/{courseId}/members` with `{"accountId":"<actual Identity ID>"}`. The Identity seed defines one active student, `student@example.com` (`22222222-2222-2222-2222-222222222222` on a fresh database). For a second student, use the normal authorized Identity account creation flow and use the returned ID. Set up ACC-06 group membership and audiences for those users after valid course enrollment. The existing synthetic group fixtures do not link those users automatically.
+3. The teacher can get, list and archive `OIB-2026` and receives `404` for a different course without membership. The seeded administrator can create a course and needs the appropriate membership to read or archive it. Archiving prevents new enrollments and group mutations and preserves membership history. Use a fresh disposable database to repeat the scenario from the start.
 
 ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture data for this Development demonstration. Production assignment and changes to existing course roles still depend on ACC-03.
 
@@ -356,7 +356,7 @@ Whoever first needs one writes the interface and its fake next to their code, re
 |---|---|---|---|
 | `X-Test-User` header | Isolated Development actor fake | IDN teams own real login/sessions | retained for module tests; Platform.Api uses the validated session adapter |
 | `FakeAccountStatusReader` | Blocked / active accounts | IDN-03 team | done, `DenyAllAccountStatusReader` outside Development |
-| `FakeCourseMembershipReader` | Enrollment and teacher assignment | ACC-02 / ACC-03 teams | done, `NoCourseMembershipReader` outside Development |
+| `Team21CourseMembershipReader` | Active course membership | ACC-02 / ACC-03 teams | Platform.Api uses the ACC-02 store in Development and the central Membership reader in other environments. ACC-03 assignment remains unavailable. |
 | `LoggingVisibilityAuditWriter` | Audit log storage | AUD team | done, writes to the application log in every environment |
 | `DemoGroupsSeeder` | Groups demo data | us | done, Development only |
 | Material catalog | Labs and assignments | LAB / ASN teams | not needed while the visibility write side is not ours |

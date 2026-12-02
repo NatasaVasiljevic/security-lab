@@ -206,7 +206,14 @@ builder.Services.Replace(
 builder.Services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization, Team21CourseAuthorization>());
 builder.Services.AddScoped<ICourseAudit, TransactionalCourseAudit>();
 
-if (!builder.Environment.IsDevelopment())
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.Replace(ServiceDescriptor.Scoped<Team21MembershipReader>(services =>
+        Team21CourseMembershipReader.ForDevelopment(
+            services.GetRequiredService<Platform.Membership.Application.IMembershipStore>(),
+            services.GetRequiredService<ILogger<Team21CourseMembershipReader>>())));
+}
+else
 {
     builder.Services.Replace(ServiceDescriptor.Scoped<Team21MembershipReader, Team21CourseMembershipReader>());
 }

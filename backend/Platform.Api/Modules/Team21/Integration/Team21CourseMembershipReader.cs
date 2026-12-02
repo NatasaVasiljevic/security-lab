@@ -1,4 +1,7 @@
+using System.Collections.Frozen;
 using Platform.Access.Contracts;
+using Platform.Membership.Application;
+using Platform.Membership.Domain;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
@@ -7,10 +10,29 @@ using MembershipStatus = Platform.Access.Domain.Enums.MembershipStatus;
 
 namespace Platform.Api.Modules.Team21.Integration;
 
-internal sealed class Team21CourseMembershipReader(
-    IMembershipReader source,
-    ILogger<Team21CourseMembershipReader> logger) : ICourseMembershipReader
+internal sealed class Team21CourseMembershipReader : ICourseMembershipReader
 {
+    private readonly Func<Guid, Guid, CancellationToken, ValueTask<AccessMembership?>> _read;
+    private readonly ILogger<Team21CourseMembershipReader> _logger;
+
+    public Team21CourseMembershipReader(
+        IMembershipReader source, ILogger<Team21CourseMembershipReader> logger)
+        : this(source.GetAsync, logger)
+    {
+    }
+
+    private Team21CourseMembershipReader(
+        Func<Guid, Guid, CancellationToken, ValueTask<AccessMembership?>> read,
+        ILogger<Team21CourseMembershipReader> logger)
+    {
+        _read = read;
+        _logger = logger;
+    }
+
+    public static Team21CourseMembershipReader ForDevelopment(
+        IMembershipStore store, ILogger<Team21CourseMembershipReader> logger) =>
+        new((accountId, courseId, ct) => ReadDevelopmentMembershipAsync(store, accountId, courseId, ct), logger);
+
     public async Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default)
     {
         if (ct.IsCancellationRequested)
@@ -22,11 +44,11 @@ internal sealed class Team21CourseMembershipReader(
         AccessMembership? membership;
         try
         {
-            membership = await source.GetAsync(accountId, courseId, ct);
+            membership = await _read(accountId, courseId, ct);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            logger.LogWarning("The Team 21 course membership source is unavailable.");
+            _logger.LogWarning("The Team 21 course membership source is unavailable.");
             membership = null;
         }
 
@@ -50,5 +72,24 @@ internal sealed class Team21CourseMembershipReader(
         return role is { } mapped
             ? new CourseMembership(courseId, mapped, Active: true, CanReview: false)
             : null;
+    }
+
+    private static async ValueTask<AccessMembership?> ReadDevelopmentMembershipAsync(
+        IMembershipStore store, Guid accountId, Guid courseId, CancellationToken ct)
+    {
+        var member = await store.FindActiveAsync(courseId, accountId, ct);
+        if (member is not { Status: MemberStatus.Active })
+            return null;
+
+        var role = member.Role switch
+        {
+            MemberRole.Student => AccessCourseRole.Student,
+            MemberRole.Assistant => AccessCourseRole.Assistant,
+            MemberRole.Teacher => AccessCourseRole.Teacher,
+            _ => AccessCourseRole.Unknown
+        };
+
+        return new AccessMembership(member.AccountId, member.CourseId, role, MembershipStatus.Active,
+            FrozenSet<string>.Empty);
     }
 }
