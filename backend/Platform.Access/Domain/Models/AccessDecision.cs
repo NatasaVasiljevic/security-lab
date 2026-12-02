@@ -13,6 +13,8 @@ public sealed record AccessDecision(
 
     public Guid? GrantId { get; init; }
 
+    public Guid? CourseId { get; init; }
+
     public static AccessDecision Deny(
         AccessDenialReason reason,
         string correlationId,

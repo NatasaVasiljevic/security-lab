@@ -86,7 +86,8 @@ public sealed class ResultsSensitiveReadPolicy(
         steps.Add(new TraceStep(GrantHolder, TraceResult.Passed));
         return new PolicyResult(PolicyOutcome.Permit, AccessDenialReason.None, new DecisionTrace(steps))
         {
-            GrantId = grant.Id
+            GrantId = grant.Id,
+            CourseId = courseId
         };
     }
 

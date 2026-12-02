@@ -93,6 +93,7 @@ public sealed class ResultsSensitiveReadPolicyTests
         var result = await PolicyFor(Snapshot(grants: grant)).EvaluateOutcomeAsync(Request(), default);
 
         Assert.That(result.GrantId, Is.EqualTo(grant.Id));
+        Assert.That(result.CourseId, Is.EqualTo(courseId));
     }
 
     [Test]
@@ -352,6 +353,7 @@ public sealed class ResultsSensitiveReadPolicyTests
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
         Assert.That(decision.GrantId, Is.EqualTo(grant.Id));
+        Assert.That(decision.CourseId, Is.EqualTo(courseId));
     }
 
     [Test]
@@ -402,7 +404,8 @@ public sealed class ResultsSensitiveReadPolicyTests
         var policy = new FixedOutcomePolicy(
             new PolicyResult(PolicyOutcome.Permit, AccessDenialReason.NotPermitted, new DecisionTrace([]))
             {
-                GrantId = Guid.NewGuid()
+                GrantId = Guid.NewGuid(),
+                CourseId = courseId
             });
         var fixture = new EngineFixture().WithPolicy(Action, policy);
 
@@ -410,6 +413,7 @@ public sealed class ResultsSensitiveReadPolicyTests
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
         Assert.That(decision.GrantId, Is.Null);
+        Assert.That(decision.CourseId, Is.Null);
     }
 
     [Test]
@@ -418,7 +422,8 @@ public sealed class ResultsSensitiveReadPolicyTests
         var policy = new FixedOutcomePolicy(
             new PolicyResult(PolicyOutcome.Deny, AccessDenialReason.NotPermitted, new DecisionTrace([]))
             {
-                GrantId = Guid.NewGuid()
+                GrantId = Guid.NewGuid(),
+                CourseId = courseId
             });
         var fixture = new EngineFixture().WithPolicy(Action, policy);
 
@@ -426,6 +431,7 @@ public sealed class ResultsSensitiveReadPolicyTests
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
         Assert.That(decision.GrantId, Is.Null);
+        Assert.That(decision.CourseId, Is.Null);
     }
 
     [Test]

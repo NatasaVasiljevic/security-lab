@@ -171,7 +171,11 @@ public sealed class DefaultDenyAccessDecision : IAccessDecision
         var decision = result.Outcome switch
         {
             PolicyOutcome.Permit => result.Reason == AccessDenialReason.None
-                ? AccessDecision.Allow(policyId, correlationId, policyVersion) with { GrantId = result.GrantId }
+                ? AccessDecision.Allow(policyId, correlationId, policyVersion) with
+                {
+                    GrantId = result.GrantId,
+                    CourseId = result.CourseId
+                }
                 : AccessDecision.Deny(AccessDenialReason.PolicyError, correlationId, policyVersion),
             PolicyOutcome.Indeterminate => AccessDecision.Deny(
                     PolicyReason(result.Reason, AccessDenialReason.MissingAttribute),

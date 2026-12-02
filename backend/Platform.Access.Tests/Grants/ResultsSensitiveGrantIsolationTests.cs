@@ -5,6 +5,7 @@ using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Grants;
+using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests.Grants;
@@ -51,7 +52,29 @@ public sealed class ResultsSensitiveGrantIsolationTests
         var decision = await Decide(provider, action);
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
         Assert.That(decision.GrantId, Is.Null);
+        Assert.That(decision.CourseId, Is.Null);
+    }
+
+    [Test]
+    public async Task ResultsGrant_DoesNotBypassAttemptReviewContextualRule()
+    {
+        await using var allowedProvider = BuildProvider(CourseRole.Teacher, "AwaitingManualReview");
+        await using var deniedProvider = BuildProvider(CourseRole.Teacher, "Submitted");
+
+        var control = await Decide(allowedProvider, AccessActions.AttemptReview);
+        var decision = await Decide(deniedProvider, AccessActions.AttemptReview);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(control.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(control.GrantId, Is.Null);
+            Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(decision.GrantId, Is.Null);
+            Assert.That(decision.CourseId, Is.Null);
+        });
     }
 
     private static ValueTask<AccessDecision> Decide(IServiceProvider provider, ActionDefinition action) =>
@@ -61,21 +84,30 @@ public sealed class ResultsSensitiveGrantIsolationTests
             new ResourceRef(action.ResourceType!, AttemptId),
             "grant-isolation"));
 
-    private static ServiceProvider BuildProvider()
+    private static ServiceProvider BuildProvider(CourseRole? courseRole = null, string status = "Submitted")
     {
         var grants = InMemoryElevatedGrantReader.Create([ResultsGrant]).Value!;
+        var descriptors = new InMemoryResourceDescriptorResolver();
+        var resource = new ResourceRef("attempt", AttemptId);
+        descriptors.SetCourse(resource, CourseId);
+        descriptors.SetOwner(resource, AdminId);
         var attempts = new FakeResourceResolver("attempt", (resource, _) =>
             ValueTask.FromResult<ResourceDescriptor?>(new ResourceDescriptor(
                 "attempt",
                 resource.Id,
                 CourseId,
                 Guid.NewGuid(),
-                "Submitted",
+                status,
                 new Dictionary<string, AttributeValue>())));
 
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IMembershipReader>(new FakeMembershipReader());
+        services.AddSingleton<IMembershipReader>(new FakeMembershipReader(
+            (accountId, courseId, _) => ValueTask.FromResult<CourseMembership?>(
+                courseRole is not null && accountId == AdminId && courseId == CourseId
+                    ? new CourseMembership(accountId, courseId, courseRole.Value, MembershipStatus.Active, new HashSet<string>())
+                    : null)));
+        services.AddSingleton<IResourceDescriptorResolver>(descriptors);
         services.AddSingleton<IResourceAttributeResolver>(attempts);
         services.AddSingleton<IElevatedGrantReader>(grants);
         services.AddSingleton<IElevatedGrantValidator, ElevatedGrantValidator>();

@@ -8,4 +8,6 @@ public sealed record PolicyResult(
     DecisionTrace Trace)
 {
     public Guid? GrantId { get; init; }
+
+    public Guid? CourseId { get; init; }
 }
