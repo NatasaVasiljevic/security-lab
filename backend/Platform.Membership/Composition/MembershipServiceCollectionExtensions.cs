@@ -14,6 +14,7 @@ using Platform.Membership.Infrastructure.Persistence;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 namespace Platform.Membership.Composition;
+using Platform.Membership.Application;
 
 public static class MembershipServiceCollectionExtensions
 {
@@ -37,6 +38,9 @@ public static class MembershipServiceCollectionExtensions
         // AUD-01: audit zapis o upisu ide u istu transakciju kao upis (javni ugovor Tima 12).
         services.TryAddSingleton<ITransactionalAuditWriter, PostgresTransactionalAuditWriter>();
         services.AddSingleton<IMembershipStore, EfMembershipStore>();
+        // ACC-07-2: skladište delegacija.
+        services.AddSingleton<IDelegationStore, EfDelegationStore>();
+
         // Platform.Api registruje pravi adapter nad nalozima; dok ga nema, ništa ne prolazi.
         services.TryAddSingleton<IAccountStatusReader, UnavailableAccountStatusReader>();
         if (environment.IsDevelopment())
