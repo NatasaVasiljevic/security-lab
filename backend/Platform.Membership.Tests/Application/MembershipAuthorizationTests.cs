@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Membership.Application;
@@ -163,7 +163,7 @@ public async Task Unauthenticated_caller_cannot_enroll_through_service()
         store.Seed(CourseA, Teacher, MemberRole.Teacher);
 
         var membership = store.All.Single();
-        membership.Leave(Teacher, DateTimeOffset.UtcNow);
+        Assert.That(membership.Leave(Teacher, DateTimeOffset.UtcNow).IsSuccess, Is.True);
 
         var allowed = await policy.EvaluateAsync(
             Request(Teacher, CourseA));

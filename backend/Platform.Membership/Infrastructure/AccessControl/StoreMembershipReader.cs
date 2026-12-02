@@ -14,6 +14,9 @@ namespace Platform.Membership.Infrastructure.AccessControl;
 /// Cita se iz baze pri svakom pozivu, bez kesa, pa ispis vazi vec na sledecem zahtevu.
 /// Ne drzi DbContext: IMembershipStore (EfMembershipStore) za svaki poziv otvara
 /// kratak kontekst preko IDbContextFactory, pa je bezbedan kao singleton.
+/// Nas kod ne baca (#323). Greska baze ostaje izuzetak biblioteke: ugovor IMembershipReader nema
+/// vrednost za "nedostupno", a null znaci "nije upisan". Access (AccessOperation), ACC-04
+/// (SharedMembershipAdapter) i LabVisibility (AccCourseMembership) je hvataju i odbijaju pristup.
 /// </summary>
 internal sealed class StoreMembershipReader(IMembershipStore store) : IMembershipReader
 {
@@ -23,25 +26,27 @@ internal sealed class StoreMembershipReader(IMembershipStore store) : IMembershi
         CancellationToken cancellationToken = default)
     {
         var member = await store.FindActiveAsync(courseId, accountId, cancellationToken);
-        if (member is null)
+
+        // Nije upisan, ispisan ili nepoznata uloga -> nema clanstva, pa Tim 3 odbija (fail-closed).
+        if (member is null || ToAccessRole(member.Role) is not { } role)
         {
-            return null; // nije upisan ili je ispisan -> Tim 3 odbija
+            return null;
         }
 
         return new CourseMembership(
             member.AccountId,
             member.CourseId,
-            ToAccessRole(member.Role),
+            role,
             AccessMembershipStatus.Active,
             // ACC-07 (Sprint 2): ovde idu delegirane radnje kojima rok nije istekao.
             FrozenSet<string>.Empty);
     }
 
-    private static AccessCourseRole ToAccessRole(MemberRole role) => role switch
+    private static AccessCourseRole? ToAccessRole(MemberRole role) => role switch
     {
         MemberRole.Student => AccessCourseRole.Student,
         MemberRole.Teacher => AccessCourseRole.Teacher,
         MemberRole.Assistant => AccessCourseRole.Assistant,
-        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown course role.")
+        _ => null
     };
 }

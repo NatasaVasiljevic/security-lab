@@ -1,3 +1,6 @@
+using System.Data.Common;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -11,14 +14,42 @@ public sealed class MembershipService(
  ICourseReader courses,
  IAccountStatusReader accounts,
  IMembershipStore store,
- TimeProvider clock) : IMembershipService
+ TimeProvider clock,
+ ILogger<MembershipService>? logger = null) : IMembershipService
 {
+    // Kao DefaultDenyAccessDecision (ACC-05): bez logger-a radi, ali tehnički neuspeh ne ostaje neprimećen.
+    private readonly ILogger log = logger ?? NullLogger<MembershipService>.Instance;
+
     public async ValueTask<EnrollmentResult> EnrollStudentAsync(
     SubjectRef? caller,
     Guid courseId,
     Guid studentAccountId,
     string correlationId,
     CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await EnrollAsync(caller, courseId, studentAccountId, correlationId, cancellationToken);
+        }
+        catch (Exception exception) when (IsDatabaseFailure(exception))
+        {
+            // Result pattern (#323): izuzetak biblioteke (baza kurseva, naloga ili članstva nije
+            // dostupna) postaje rezultat na granici slučaja upotrebe, bez detalja greške (503).
+            // U log ide samo tip greške i korelacioni ID, bez poruke i ID-jeva naloga.
+            // Otkazivanje (OperationCanceledException) se ne hvata.
+            log.LogWarning(
+                "Enrollment is unavailable: a data source failed ({ErrorType}). CorrelationId: {CorrelationId}",
+                exception.GetType().Name, correlationId);
+            return EnrollmentResult.Of(EnrollmentOutcome.Unavailable);
+        }
+    }
+
+    private async ValueTask<EnrollmentResult> EnrollAsync(
+    SubjectRef? caller,
+    Guid courseId,
+    Guid studentAccountId,
+    string correlationId,
+    CancellationToken cancellationToken)
     {
         // 1. Ko sme da upisuje (ACC-02-4). Provera je ovde, u servisu, pa važi za svaki
         // put do upisa, ne samo za HTTP endpoint. Bez registrovane politike: odbijanje (ACC-05).
@@ -72,18 +103,31 @@ public sealed class MembershipService(
         {
             return EnrollmentResult.Of(EnrollmentOutcome.AlreadyEnrolled);
         }
-        var member = CourseMember.Enroll(
+        // 6. Domen ponovo proverava ulaz i vraća grešku umesto izuzetka (#323).
+        var enrolled = CourseMember.Enroll(
         courseId,
         studentAccountId,
         MemberRole.Student,
         actorId,
         clock.GetUtcNow());
+        if (!enrolled.IsSuccess)
+        {
+            return EnrollmentResult.Of(EnrollmentOutcome.InvalidInput);
+        }
 
+        var member = enrolled.Value;
         var added = await store.AddAsync(
             member,
             // Akter i korelacioni ID dolaze sa servera (AUD-04), nikad iz tela zahteva.
             new AuditContext(AuditActor.ForUser(actorId), correlationId),
             cancellationToken);
+
+        if (added is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
+        {
+            // Skladište vraća rezultat bez alarma; ovde postoje radnja i korelacioni ID (Audit, STORAGE-RESULTS).
+            log.LogWarning(
+                "Enrollment was not saved ({Result}). CorrelationId: {CorrelationId}", added, correlationId);
+        }
 
         return added switch
         {
@@ -92,4 +136,8 @@ public sealed class MembershipService(
             _ => EnrollmentResult.Of(EnrollmentOutcome.Unavailable)
         };
     }
+
+    private static bool IsDatabaseFailure(Exception exception) =>
+        exception is DbException or TimeoutException
+            or InvalidOperationException { InnerException: DbException or TimeoutException };
 }

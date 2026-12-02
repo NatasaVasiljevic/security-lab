@@ -7,11 +7,11 @@ namespace Platform.Membership.Infrastructure.Accounts;
 /// </summary>
 public sealed class UnavailableAccountStatusReader : IAccountStatusReader
 {
+    // #323: otkazan zahtev vraća otkazan ValueTask, bez bacanja izuzetka (isto kao ACC-05).
     public ValueTask<AccountState?> GetStatusAsync(
     Guid accountId,
-    CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<AccountState?>(null);
-    }
+    CancellationToken cancellationToken = default) =>
+        cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled<AccountState?>(cancellationToken)
+            : ValueTask.FromResult<AccountState?>(null);
 }

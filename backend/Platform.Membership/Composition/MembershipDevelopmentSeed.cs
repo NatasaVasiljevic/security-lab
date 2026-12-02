@@ -50,18 +50,31 @@ public static class MembershipDevelopmentSeed
 
             foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
             {
-                if (await store.FindActiveAsync(courseId, teacherId, cancellationToken) is null)
+                if (await store.FindActiveAsync(courseId, teacherId, cancellationToken) is not null)
                 {
-                    await store.AddAsync(
-                        CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher,
-                            DevelopmentMembers.SeedActor, clock.GetUtcNow()),
-                        seedAudit,
-                        cancellationToken);
+                    continue;
+                }
+
+                // #323: upis i čuvanje vraćaju rezultat; neuspeh se samo beleži, bez izuzetka.
+                var teacher = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher,
+                    DevelopmentMembers.SeedActor, clock.GetUtcNow());
+                if (!teacher.IsSuccess)
+                {
+                    logger.LogWarning("Development membership is invalid ({Error}).", teacher.Error);
+                    continue;
+                }
+
+                var added = await store.AddAsync(teacher.Value, seedAudit, cancellationToken);
+                if (added is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
+                {
+                    logger.LogWarning("Development membership was not seeded ({Result}).", added);
                 }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // Izuzetak biblioteke (migracija ili baza nije dostupna) se samo beleži:
+            // API se lokalno pokreće i bez baze. Ovaj kod radi samo u Development-u.
             logger.LogWarning(exception, "Development memberships were not seeded. Is the database running?");
         }
     }
