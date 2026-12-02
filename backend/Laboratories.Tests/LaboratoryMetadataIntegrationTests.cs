@@ -24,7 +24,10 @@ public sealed class LaboratoryMetadataIntegrationTests
     {
         // Real application registrations and DI validation; no replacement services.
         using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.UseEnvironment(environment));
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+            });
         using var client = factory.CreateClient();
         var routes = factory.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();

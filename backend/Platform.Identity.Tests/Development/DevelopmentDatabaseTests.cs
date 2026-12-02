@@ -120,6 +120,7 @@ public sealed class DevelopmentDatabaseTests
 
         return _factory.WithWebHostBuilder(builder => builder
             .UseEnvironment(environmentName)
+            .UseSetting("Identity:Mfa:RequiredForRoles", "")
             // Not UseSetting: in Development, Program.cs adds the local .env and user secrets after it, so a
             // developer's own connection string would win. A source added here comes last and wins, even as null.
             .ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(

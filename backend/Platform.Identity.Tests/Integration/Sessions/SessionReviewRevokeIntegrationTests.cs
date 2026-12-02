@@ -96,7 +96,9 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
 
         using var host = environment == "Development"
             ? null
-            : Factory.WithWebHostBuilder(builder => builder.UseEnvironment(environment));
+            : Factory.WithWebHostBuilder(builder => builder
+                .UseEnvironment(environment)
+                .UseSetting("Identity:Mfa:RequiredForRoles", ""));
         using var ownClient = host is null ? null : NewClient(host);
         var client = ownClient ?? _http;
 

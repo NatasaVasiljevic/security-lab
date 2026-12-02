@@ -294,7 +294,8 @@ registruje samo trenutni sertifikat i ne prosleđuje prethodne u `UnprotectKeysW
 - Stari PFX zato ostaje dostupan dok god u `KeysPath` postoji ključ šifrovan njime. PFX ide u backup, ali ne na
   isto mesto kao `KeysPath` i baza: ko ima sva tri, može da pročita TOTP tajne.
 - Ako sertifikat procuri, napadaču trebaju još kopija `KeysPath`-a i baze. Bez podrške za rotaciju jedini izlaz
-  je novi sertifikat sa praznim `KeysPath`-om i ponovni enrollment svih MFA naloga; admin reset MFA je US-32.
+  je novi sertifikat sa praznim `KeysPath`-om i ponovni enrollment svih MFA naloga; oporavak pripada IDN-09,
+  a administratorski reset MFA nije deo US-32.
 
 Rotacija sertifikata bi se dodala opcionim podešavanjem, na primer
 `Identity:DataProtection:PreviousCertificatePaths`, čiji bi se sertifikati prosledili u
@@ -429,7 +430,15 @@ Step-up (#252) testovi (`MfaServiceEnrollTests`, `MfaStepUpIntegrationTests`) po
 Audit dopuna i preostala IDN-05 integracija iz #270 opisane su u
 [IDN-05 — MFA Audit ugovor](IDN-05.md#issue-270-mfa-audit-ugovor).
 
-Recovery kodovi i administratorski MFA reset nisu deo US-17. TOTP nije
+US-32 primenjuje MFA politiku i na postojeće sesije. Na svakoj proveri `Active` sesije,
+ako trenutna uloga zahteva MFA, a nalog nema uključen MFA, sesija se opoziva i zahtev dobija
+`401`. Opoziv se beleži kao `auth.session.revoked` sa servisnim akterom i
+`revocationCause=mfa_policy`, bez tokena ili identifikatora sesije. Nalog sa MFA,
+neprivilegovana uloga i `MfaPending` sesija nisu pogođeni. Van Development-a nedostajuća
+`Identity:Mfa:RequiredForRoles` konfiguracija zaustavlja pokretanje API-ja; eksplicitno prazna
+vrednost ili prazan JSON niz je dozvoljen kada nijedna uloga ne zahteva MFA.
+
+Recovery kodovi (IDN-09) i administratorski MFA reset nisu deo US-17. TOTP nije
 phishing-resistant MFA; WebAuthn/passkeys mogu biti buduće poboljšanje.
 
 HTTP rate limit (SEC-04) za `POST /api/auth/mfa/verify` i `POST /api/auth/mfa/enroll/confirm` nije uključen.
@@ -445,8 +454,9 @@ zaključan samo na MFA koraku dobija `409 account_not_locked` i čeka istek `Ide
 Skidanje MFA lockout-a pri otključavanju i test u `AccountUnlockIntegrationTests` pripadaju IDN-05.
 
 Step-up lozinkom pre enrollment-a je rešen u #252 (odeljak 3.1). Ostaje da gubitak authenticator-a nema izlaz
-dok ne postoje recovery kodovi (US-31) i administratorski MFA reset (US-32). Isključivanje MFA i ponovni
-enrollment, kada te rute budu dodate, treba da traže isti step-up. HTTP rate limit za `POST /api/auth/mfa/enroll`
+dok ne postoje recovery kodovi (IDN-09). US-32 ne dodaje administratorski reset; on primenjuje MFA politiku na
+postojeće sesije. Isključivanje MFA i ponovni enrollment, kada te rute budu dodate, treba da traže isti step-up.
+HTTP rate limit za `POST /api/auth/mfa/enroll`
 nije uključen; pokušaje ograničava lockout naloga (IDN-05).
 
 `MfaPending` sesija koristi `Session:MfaPendingTimeoutMinutes` (5 minuta podrazumevano). Kada MFA verifikacija
