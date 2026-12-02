@@ -4,7 +4,7 @@ using Microsoft.Extensions.Primitives;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Modules.Laboratories.Api;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.LabLocalization.Application;
 using Platform.LabLocalization.Domain;
 // Unutar ovog namespace-a ime LabLocalization označava namespace, ne domensku klasu.

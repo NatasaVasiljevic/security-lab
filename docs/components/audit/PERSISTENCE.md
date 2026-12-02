@@ -258,3 +258,31 @@ To include runtime permission tests, before the same test command set
 with username `securitylab_audit_runtime` and its separate local password. Remove both
 test environment variables afterward. Keep bootstrap credentials only in the admin test
 variable; do not use them to claim a runtime permission result.
+
+## Account login index (#326)
+
+Migration `20261201003131_IndexAccountLoginEvents` adds the non-unique partial B-tree
+`ix_audit_events_login_account_time_id` on `(resource_id, occurred_at DESC, id DESC)`
+where `event_type = 'auth.login' AND resource_type = 'Account'`. Existing course and
+correlation indexes, data, schema version, append-only trigger and runtime grants remain.
+Down removes only this index. Apply using the migration owner, not the runtime role.
+
+This is a normal transactional CREATE INDEX: on an existing large history it can block
+writes while building, so deployment must plan the migration window. Runtime rights are
+not widened to create it. No production connection or existing developer database is
+used by the automated checks.
+
+`AuditLoginIndexTests` migrates a fresh isolated database from the preceding migration,
+seeds 10,002 synthetic events, compares reader output before/after, checks index columns,
+sort direction and predicate, and inspects EXPLAIN for the actual parameterized reader
+command after ANALYZE (without forcing planner settings). It also downgrades/reapplies
+without losing history. This is a representative planner check, not a production latency
+benchmark or a promise that PostgreSQL always uses this index for every data distribution.
+
+The runner now requires PostgresAccountLoginEventReaderTests, AccessDenialAuditPostgresTests,
+LabVisibilityAuditPostgresTests and the index fixture. The first three were agreed in #326;
+the fourth prevents this migration test from silently skipping. Run the usual command:
+
+```powershell
+pwsh ./scripts/audit/test-postgres.ps1
+```

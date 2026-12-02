@@ -167,5 +167,130 @@ public class LaboratoryMetadataValidatorTests
         Assert.That(result.Errors, Is.Empty);
     }
 
+    [Test]
+    public void Validate_TooManyTags_ReturnsFieldError()
+    {
+        var tags = new string[LaboratoryMetadataValidator.MaxTags + 1];
+
+        for (int i = 0; i < tags.Length; i++)
+        {
+            tags[i] = $"tag{i}";
+        }
+
+        var result = _validator.Validate(
+            Guid.NewGuid(),
+            "Learn access control",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            tags
+        );
+
+        Assert.That(result.IsValid, Is.False);
+        Assert.That(result.Errors.ContainsKey("tags"), Is.True);
+    }
+
+    [Test]
+    public void Validate_OverlongTag_ReturnsFieldError()
+    {
+        var tag = new string(
+    'a',
+    LaboratoryMetadataValidator.MaxTagLength + 1
+);
+
+        var result = _validator.Validate(
+            Guid.NewGuid(),
+            "Learn access control",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            new[] { tag }
+        );
+
+        Assert.That(result.IsValid, Is.False);
+        Assert.That(result.Errors.ContainsKey("tags"), Is.True);
+    }
+
+    [Test]
+    public void Validate_MaximumNumberOfTags_IsValid()
+    {
+        var tags = new string[LaboratoryMetadataValidator.MaxTags];
+
+        for (int i = 0; i < tags.Length; i++)
+        {
+            tags[i] = $"tag{i}";
+        }
+
+        var result = _validator.Validate(
+            Guid.NewGuid(),
+            "Learn access control",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            tags
+        );
+
+        Assert.That(result.IsValid, Is.True);
+        Assert.That(result.Errors, Is.Empty);
+    }
+
+    [Test]
+    public void Validate_MaximumLengthTag_IsValid()
+    {
+        var tag = new string(
+            'a',
+            LaboratoryMetadataValidator.MaxTagLength
+        );
+
+        var result = _validator.Validate(
+            Guid.NewGuid(),
+            "Learn access control",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            new[] { tag }
+        );
+
+        Assert.That(result.IsValid, Is.True);
+        Assert.That(result.Errors, Is.Empty);
+    }
+
+    [Test]
+    public void Validate_AllInvalidFields_ReturnsAllFieldErrors()
+    {
+        var result = _validator.Validate(
+            Guid.Empty,
+            "",
+            (LaboratoryDifficulty)999,
+            (LaboratoryType)999,
+            null
+        );
+
+        Assert.That(result.IsValid, Is.False);
+        Assert.That(result.Errors.ContainsKey("laboratoryId"), Is.True);
+        Assert.That(result.Errors.ContainsKey("objective"), Is.True);
+        Assert.That(result.Errors.ContainsKey("difficulty"), Is.True);
+        Assert.That(result.Errors.ContainsKey("type"), Is.True);
+        Assert.That(result.Errors.ContainsKey("tags"), Is.True);
+        Assert.That(result.Errors.Count, Is.EqualTo(5));
+    }
+
+    [Test]
+    public void Validate_TooManyDuplicateTags_ReturnsFieldError()
+    {
+        var tags = new string[LaboratoryMetadataValidator.MaxTags + 1];
+
+        for (int i = 0; i < tags.Length; i++)
+        {
+            tags[i] = "security";
+        }
+
+        var result = _validator.Validate(
+            Guid.NewGuid(),
+            "Learn access control",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.AccessControl,
+            tags
+        );
+
+        Assert.That(result.IsValid, Is.False);
+        Assert.That(result.Errors.ContainsKey("tags"), Is.True);
+    }
 
 }

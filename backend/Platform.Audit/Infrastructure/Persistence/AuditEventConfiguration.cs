@@ -39,6 +39,10 @@ internal sealed class AuditEventConfiguration : IEntityTypeConfiguration<AuditEv
         builder.HasIndex(row => new { row.CourseId, row.OccurredAt, row.Id })
             .HasDatabaseName("ix_audit_events_course_time_id");
         builder.HasIndex(row => row.CorrelationId).HasDatabaseName("ix_audit_events_correlation_id");
+        builder.HasIndex(row => new { row.ResourceId, row.OccurredAt, row.Id })
+            .HasDatabaseName("ix_audit_events_login_account_time_id")
+            .IsDescending(false, true, true)
+            .HasFilter("event_type = 'auth.login' AND resource_type = 'Account'");
         // Historical identifiers intentionally have no cascading foreign keys to other modules.
     }
 }
