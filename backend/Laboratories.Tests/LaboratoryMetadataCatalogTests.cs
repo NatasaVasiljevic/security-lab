@@ -146,6 +146,9 @@ public sealed class LaboratoryMetadataCatalogTests
 
         var path = $"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata";
         var payload = new { objective = "Initial goal", difficulty = 0, type = 0, tags = new[] { "First" } };
+        using (var missing = await client.GetAsync(path))
+            Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound),
+                "An existing laboratory without metadata must not return fabricated default values.");
         // A valid session alone must not bypass the shared CSRF protection.
         using (var unprotectedClient = factory.CreateClient())
         {
@@ -166,12 +169,31 @@ public sealed class LaboratoryMetadataCatalogTests
                 Is.EquivalentTo(new[] { HttpStatusCode.Created, HttpStatusCode.Conflict }));
         }
         finally { foreach (var response in creates) response.Dispose(); }
+        await AssertMetadata("Initial goal", LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, "first");
         await AssertCatalog("Initial goal", "Easy", "AccessControl", "first");
 
         using var updated = await client.PatchAsJsonAsync(path,
             new { objective = "Updated goal", difficulty = 2, type = 1, tags = new[] { "Changed" } });
         Assert.That(updated.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await AssertMetadata("Updated goal", LaboratoryDifficulty.Hard, LaboratoryType.LogAnalysis, "changed");
         await AssertCatalog("Updated goal", "Hard", "LogAnalysis", "changed");
+
+        async Task AssertMetadata(string goal, LaboratoryDifficulty difficulty, LaboratoryType type, string tag)
+        {
+            using var response = await client.GetAsync(path);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
+            var result = await response.Content.ReadFromJsonAsync<LaboratoryMetadataDetailResponse>();
+            Assert.That(result, Is.Not.Null, path);
+            Assert.Multiple(() =>
+            {
+                Assert.That(result!.LaboratoryId, Is.EqualTo(MetadataTestData.LaboratoryId));
+                Assert.That(result.Title, Is.EqualTo("Catalog integration"));
+                Assert.That(result.Objective, Is.EqualTo(goal));
+                Assert.That(result.Difficulty, Is.EqualTo(difficulty));
+                Assert.That(result.Type, Is.EqualTo(type));
+                Assert.That(result.Tags, Is.EqualTo(new[] { tag }));
+            });
+        }
 
         async Task AssertCatalog(string goal, string difficulty, string type, string tag)
         {
