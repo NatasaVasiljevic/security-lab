@@ -87,10 +87,6 @@ function LoginRoute({
       setMfaError('')
       if (!isMounted.current) return
       navigate(redirectTo)
-    } catch {
-      setMfaPending(false)
-      setMfaEnrollmentRequired(false)
-      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     } finally {
       setSignInCompleting(false)
     }
