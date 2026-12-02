@@ -186,7 +186,41 @@ public sealed class CreateAccountEndpointIntegrationTests : IntegrationTestBase
         Assert.That(await UserTestData.CountByEmailAsync(Factory, email), Is.EqualTo(0));
     }
 
+        [Test]
+    public async Task CreateAccount_LimitExceeded_ShouldReturn429_AndStoreNothing()
+    {
+        // SEC-04: the limit sits on POST /api/admin/accounts; a refused request never reaches the handler.
+        // Arrange
+        var token = await AdministratorSessionAsync();
+        var refusedEmail = NewEmail();
+        using var limited = HostWithAccountCreateLimit(permitLimit: 2);
+        using var client = limited.CreateCsrfClient();
+
+        // Act
+        using var first = await PostAsync(client, new { email = NewEmail(), password = StrongPassword }, token);
+        using var second = await PostAsync(client, new { email = NewEmail(), password = StrongPassword }, token);
+        using var refused = await PostAsync(client, new { email = refusedEmail, password = StrongPassword }, token);
+
+        // Assert
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+        Assert.That(refused.Headers.RetryAfter?.Delta, Is.Not.Null);
+        Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("rate_limited"));
+        Assert.That(await UserTestData.CountByEmailAsync(Factory, refusedEmail), Is.EqualTo(0));
+    }
+
     // ---------- Helpers ----------
+
+    
+    // SEC-04: a lower limit for the rate-limit test only; the class host keeps the configured one.
+    private static WebApplicationFactory<Program> HostWithAccountCreateLimit(int permitLimit) =>
+        Factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Identity:AdminAccountIds:0", AdminId.ToString("D"));
+            builder.UseSetting("RateLimiting:AccountCreate:PermitLimit", permitLimit.ToString());
+            builder.UseSetting("RateLimiting:AccountCreate:WindowSeconds", "60");
+        });
 
     private sealed record CreatedBody(Guid Id);
 
@@ -199,11 +233,14 @@ public sealed class CreateAccountEndpointIntegrationTests : IntegrationTestBase
         return token;
     }
 
-    private async Task<HttpResponseMessage> PostAsync(object? body, string? sessionToken)
+    private Task<HttpResponseMessage> PostAsync(object? body, string? sessionToken) =>
+        PostAsync(_client, body, sessionToken);
+        
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, object? body, string? sessionToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Url) { Content = JsonContent.Create(body) };
         if (sessionToken is not null)
             request.Headers.Add("Cookie", $"{SessionCookie.Name}={sessionToken}");
-        return await _client.SendAsync(request);
+        return await client.SendAsync(request);
     }
 }
