@@ -160,8 +160,8 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         Assert.That(_world.Attempts.Started, Is.Empty);
     }
 
-    // IN07. M2-03 id assumption: an assignment whose GroupId is not an ACC-06 GUID (for example ASN's own
-    // test style "group-a") never matches a membership; it fails closed until Team 13 confirms the format.
+    // IN07. ASN-05 id contract (lower-case "D" GUIDs): an assignment whose GroupId is not an ACC-06 GUID
+    // (for example ASN's own test style "group-a") never matches a membership; it fails closed.
     [Test]
     public async Task NonGuidGroupId_FailsClosed()
     {
@@ -188,6 +188,29 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         Assert.That(_world.HiddenLog, Is.Empty, "a cancelled check is not recorded as a denial");
     }
 
+    // IN09. ASN-05 direct access by id (AssignmentLookupService) follows the same ACC-06 answer as the
+    // list: group A's assignment opens for StudentA, is the same "not found" (null) for StudentB, for an
+    // outsider and when the membership lookup fails, and closes for StudentA on the next request after
+    // the removal.
+    [Test]
+    public async Task DirectAccessById_FollowsGroupMembership()
+    {
+        Assert.That(await LookupAsync(_world.GroupAAssignment, _world.StudentA), Is.EqualTo(_world.GroupAAssignment.Id));
+        Assert.That(await LookupAsync(_world.GroupAAssignment, _world.StudentB), Is.Null);
+        Assert.That(await LookupAsync(_world.GroupAAssignment, _world.Outsider), Is.Null);
+        Assert.That(await LookupAsync(_world.GroupAAssignment, _world.StudentA,
+            new AssignmentGroupMembershipAdapter(new FailingReader())), Is.Null, "a failed lookup never opens it");
+
+        await using (var db = new GroupsDbContext(_options))
+        {
+            var removal = await _world.Groups(db).RemoveMemberAsync(_world.CourseA, _world.GroupA, _world.StudentA);
+            Assert.That(removal.IsSuccess, Is.True);
+        }
+
+        Assert.That(await LookupAsync(_world.GroupAAssignment, _world.StudentA), Is.Null);
+        Assert.That(await LookupAsync(_world.CourseWideAssignment, _world.StudentA), Is.EqualTo(_world.CourseWideAssignment.Id));
+    }
+
     // Each call is one request: a fresh context, as the scoped reader would get
     private async Task<Guid[]> VisibleToAsync(Guid student, IGroupMembership? membership = null, CancellationToken ct = default)
     {
@@ -205,6 +228,14 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         var service = new StartAttemptService(
             _world.Assignments, _world.Attempts, _world.Enrollment, membership ?? Adapter(db));
         return await service.StartAttemptAsync(assignment.Id, Id(student), Guid.NewGuid(), ct);
+    }
+
+    private async Task<Guid?> LookupAsync(Assignment assignment, Guid student, IGroupMembership? membership = null)
+    {
+        await using var db = new GroupsDbContext(_options);
+        var service = new AssignmentLookupService(
+            _world.Assignments, _world.Enrollment, membership ?? Adapter(db), _world.VisibilityLog);
+        return (await service.GetVisibleByIdAsync(assignment.Id, Id(student)))?.Id;
     }
 
     private static AssignmentGroupMembershipAdapter Adapter(GroupsDbContext db) => new(new GroupMembershipReader(db));
