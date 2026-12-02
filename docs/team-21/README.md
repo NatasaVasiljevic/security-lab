@@ -105,33 +105,36 @@ Without the connection string the api still starts. Only our endpoints fail.
 
 ## Isolated PostgreSQL tests
 
-Run from the repository root with the .NET 10 SDK and a local Docker engine for Linux containers. Use Windows PowerShell 5.1 on Windows 10 or newer with Docker Desktop. PowerShell 7.4+ on Windows still needs end-to-end verification. On Linux the runner requires PowerShell 7.4+, `/usr/bin/setsid`, `/bin/sh`, `/usr/bin/base64`, readable `/proc`, and the local Docker socket at `/var/run/docker.sock` or `/run/docker.sock`. Ubuntu Docker-host execution of the PostgreSQL profiles still needs end-to-end verification. Docker pulls the public `postgres:17-alpine` image if it is missing. The runner checks the effective endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
+Run from the repository root with a stable .NET 10 SDK and a local Docker engine for Linux containers. Use Windows PowerShell 5.1 on Windows 10 or newer with Docker Desktop. End-to-end verification on Windows PowerShell 7.4+ and on an Ubuntu Docker host is pending. Linux requires PowerShell 7.4+, `/usr/bin/setsid`, `/bin/sh`, `/usr/bin/base64`, readable `/proc`, and the local Docker socket at `/var/run/docker.sock` or `/run/docker.sock`. Have `postgres:17-alpine` available locally before running. The existing EnrollmentLock fixture also requires the Testcontainers resource reaper image. The runner checks the effective Docker endpoint, including `DOCKER_CONTEXT` and `DOCKER_HOST`, before creating resources.
 
 ```powershell
-./scripts/test-team21-postgres.ps1
-./scripts/test-team21-postgres.ps1 -Profile Course
-./scripts/test-team21-postgres.ps1 -Profile Identity
-./scripts/test-team21-postgres.ps1 -NoBuild
 $sdk = Join-Path $env:LOCALAPPDATA 'SecurityLab-tools/dotnet-10.0.404/dotnet.exe'
-./scripts/test-team21-postgres.ps1 -DotnetPath $sdk -NoBuild -TestTimeoutSeconds 180
+./scripts/test-team21-postgres.ps1 -Profile All -DotnetPath $sdk
+./scripts/test-team21-postgres.ps1 -Profile Course -DotnetPath $sdk -NoBuild
+./scripts/test-team21-postgres.ps1 -Profile EnrollmentLock -DotnetPath $sdk -NoBuild
 ```
 
-The default builds the Team 21 test project in Release and runs both profiles. Use `-NoBuild` only after a successful Release build from the same checkout. Each profile has a 180-second test timeout by default, configurable from 1 to 1800 seconds. Docker calls, readiness, discovery and the optional build also have time limits. The runner expects the baseline's file-based host configuration. An `appsettings.json` or `appsettings.Testing.json` in a checked host startup directory requires an isolation review before the runner can proceed.
+Set `$sdk` to your installed stable SDK, or omit `-DotnetPath` if it is already on `PATH`. Substitute any profile name from the table to run it individually. The default `All` builds the selected test projects in Release and runs the profiles sequentially. Use `-NoBuild` only after a successful Release build from the same checkout. Each profile has a 180-second test timeout by default, configurable with `-TestTimeoutSeconds` from 1 to 1800 seconds. Docker calls, readiness, discovery and the optional build also have time limits. If the runner rejects an `appsettings.json` or `appsettings.Testing.json`, use a clean worktree or review the local file before retrying.
 
-| Profile | Test child process variable | Disposable database and role |
-|---|---|---|
-| Course | `TEAM21_ACC_TEST_POSTGRES` | `team21_course` and `team21_course_owner` |
-| Identity | `TEAM21_IDENTITY_TEST_POSTGRES` | `team21_identity` and `team21_identity_owner` |
+| Profile | Cases | Coverage | Test process configuration |
+|---|---:|---|---|
+| Course | 12 | Courses, authorization, Membership adapter and transactional Audit | `TEAM21_ACC_TEST_POSTGRES` for `team21_course` |
+| Identity | 2 | Identity account status and existing sessions | `TEAM21_IDENTITY_TEST_POSTGRES` for `team21_identity` |
+| Acc06 | 49 | Group HTTP (16), attachment visibility HTTP (13), ASN group integration (8), attachment boundaries (6), Groups persistence (6) | `TEAM21_ACC_TEST_POSTGRES` for `team21_acc06` and its fixture databases |
+| LeastPrivilegeAudit | 2 | Mandatory Audit and restricted history access | `TEAM21_ACC_TEST_POSTGRES`, `TEAM21_ACC_TEST_AUDIT_RUNTIME`, `TEAM21_ACC_TEST_AUDIT_NO_INSERT`, `TEAM21_ACC_TEST_AUDIT_READER` for `team21_m109_audit` |
+| DevelopmentMembership | 1 | Authoritative Development Membership and revocation | `TEAM21_DEV_MEMBERSHIP_TEST_POSTGRES` for `team21_dev_membership_runner` |
+| GroupAudit | 1 | Real writer commit and rollback with a group mutation test caller | `TEAM21_GROUP_AUDIT_TEST_POSTGRES` for `team21_group_audit_runner` |
+| EnrollmentLock | 21 | Enrollment/archive concurrency, rollback, migration and permissions | Local `DOCKER_HOST` for the self-managed Membership Testcontainers fixture |
 
-Each invocation creates one labelled container with tmpfs storage and a dynamically assigned IPv4 loopback port. The separate roles own their respective databases without `SUPERUSER`, `CREATEDB` or `CREATEROLE`. The bootstrap role provisions the container's databases. Each profile runs in a separate process in `Testing` with only its own generated test connection. The runner leaves the caller's environment intact and excludes inherited database settings and Development user secrets from test startup.
+Database-backed profiles use a labelled container with tmpfs storage and a dynamically assigned IPv4 loopback port. Within that container the bootstrap role provisions separate databases and dedicated owners without superuser or role-creation privileges. Only the ACC-06 owner can create databases, for fixtures that create and drop their own per-case databases. The least-privilege Audit fixture uses migration ownership and three restricted login roles in the same physical database. The fixture grants table-level privileges, verifies that the negative runtime role lacks Audit INSERT, and verifies denial of Audit UPDATE, DELETE and TRUNCATE. The EnrollmentLock fixture provisions and cleans up its own containers. Each profile runs in a separate `Testing` process. The runner supplies the variables in the table and excludes inherited database settings and Development user secrets.
 
-A successful run requires a clean process exit and a fresh TRX with the expected fixture, distinct passing case names and no skips. Changes to the PostgreSQL discovery inventory require updating the runner expectations. Sanitized reports go to `TestResults/team21-postgres-<run-id>/`. A failure returns a nonzero exit code and reports the stage or validation failure. Raw test output and TRX can contain secrets. The runner discards process output and deletes the private scratch directory outside the checkout during cleanup.
+A successful run requires a clean process exit and a fresh TRX with the exact expected fixture and case identities, all passing. Discovery checks project, category and fixture, and `All` checks the complete declared PostgreSQL categories. Missing, unexpected or duplicate identities, inconsistent TRX, test failures and skips fail the run. Sanitized reports go to `TestResults/team21-postgres-<run-id>/`. Raw test output and TRX can contain secrets. The runner discards process output and removes its private scratch directory outside the checkout during cleanup.
 
 Windows starts each native child in a private Job Object and verifies cleanup through that job. Linux starts each workload after checking an isolated session and process group. A watchdog in the group handles cancellation and cleanup when the control pipe closes, and the launcher verifies that no live members of that group remain. This covers descendants that stay in the group, including those that outlive the direct child. A failed containment check or cleanup verification fails the runner. Processes that escape the group, machine failures and abrupt termination are outside this verification.
 
 The runner removes its container after checking the full ID and `org.securitylab.team21.pg-run` label. After a hard stop, use the same verified local Docker endpoint. Inspect the reported ID, or the reported unique name if creation was interrupted, using `docker inspect --type container --format '{{.Id}} {{json .Config.Labels}}' <id-or-name>`. Once both the full ID and ownership label match the run, use `docker rm --force --volumes <full-id>`. Remove any leftover private scratch directory for that exact run under `%LOCALAPPDATA%\Temp` on Windows or `/tmp` on Linux.
 
-The M2-02 Groups fixture is outside this baseline. It uses `TEAM21_ACC_TEST_POSTGRES` as a maintenance connection and needs a separate non-superuser `CREATEDB` role to create and drop its per-case databases. Enable it only after coordinated integration, with its own child-process profile and evidence gate. The Course and Identity runner is available locally. GitHub Actions integration is pending review.
+The 88 cases in the table describe the Member 1 corrective branch. After combining the Member 1 and Member 2 changes, compare discovered cases with the manifest and update it for reviewed changes. Run `All` and the platform lifecycle probes against that combined commit before using the reports as final evidence. GitHub Actions integration is pending review.
 
 ### Process lifecycle regression probes
 

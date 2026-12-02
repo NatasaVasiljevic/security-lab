@@ -1,7 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [ValidateSet('All', 'Course', 'Identity')]
+    [ValidateSet('All', 'Course', 'Identity', 'Acc06', 'LeastPrivilegeAudit', 'DevelopmentMembership', 'GroupAudit', 'EnrollmentLock')]
     [string]$Profile = 'All',
     [switch]$NoBuild,
     [ValidateNotNullOrEmpty()]
@@ -13,8 +13,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $windowsHost = [Environment]::OSVersion.Platform -eq 'Win32NT'
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$project = Join-Path $repository 'backend/Team21.Acc.Tests/Team21.Acc.Tests.csproj'
-$assembly = Join-Path (Split-Path $project) 'bin/Release/net10.0/Team21.Acc.Tests.dll'
 $profiles = [ordered]@{
     Course = @{
         Fixture = 'Team21.Acc.Tests.Courses.CoursePostgreSqlTests'
@@ -43,6 +41,131 @@ $profiles = [ordered]@{
         )
         Variable = 'TEAM21_IDENTITY_TEST_POSTGRES'
         Database = 'team21_identity'
+    }
+    LeastPrivilegeAudit = @{
+        Category = 'LeastPrivilegeAuditPostgreSql'
+        Fixture = 'Team21.Acc.Tests.Courses.CoursePostgreSqlTests'
+        Cases = @('CourseAuditEnforcesLeastPrivilege(True)', 'CourseAuditEnforcesLeastPrivilege(False)')
+        Variable = 'TEAM21_ACC_TEST_POSTGRES'
+        Database = 'team21_m109_audit'
+        RestrictedAudit = $true
+    }
+    DevelopmentMembership = @{
+        Project = 'Platform.Tests'
+        Fixture = 'Platform.Tests.Team21.Team21CourseMembershipReaderTests'
+        Cases = @('DevelopmentHost_ReadsPostgreSqlMembershipAndObservesRevocation')
+        Variable = 'TEAM21_DEV_MEMBERSHIP_TEST_POSTGRES'
+        Database = 'team21_dev_membership_runner'
+    }
+    GroupAudit = @{
+        Project = 'Platform.Tests'
+        Fixture = 'Platform.Tests.Team21.TransactionalGroupAuditTests'
+        Cases = @('RealWriter_PersistsGroupAndAuditOnlyWhenCallerCommits')
+        Variable = 'TEAM21_GROUP_AUDIT_TEST_POSTGRES'
+        Database = 'team21_group_audit_runner'
+    }
+    EnrollmentLock = @{
+        Project = 'Platform.Membership.Tests'
+        Category = 'Integration'
+        Fixture = 'Platform.Membership.Tests.Persistence.CourseEnrollmentLockPostgresTests'
+        Cases = @(
+            'Archive_holds_the_row_until_commit_or_waiter_cancellation(False)'
+            'Archive_holds_the_row_until_commit_or_waiter_cancellation(True)'
+            'Bootstrap_rejects_direct_course_update'
+            'Bootstrap_rejects_transitively_inherited_course_update'
+            'Bootstrap_rejects_direct_set_role_course_update'
+            'Bootstrap_rejects_update_inherited_after_transitive_set_role'
+            'Bootstrap_rejects_direct_admin_option'
+            'Bootstrap_rejects_inherited_admin_option'
+            'Bootstrap_rejects_direct_inheritance_of_membership_execute'
+            'Bootstrap_rejects_transitive_set_role_to_membership'
+            'Bootstrap_rejects_membership_admin_only_grant'
+            'Bootstrap_rejects_extra_owner_column_select'
+            'Bootstrap_rejects_extra_owner_column_update'
+            'Bootstrap_rejects_owner_column_grant_option'
+            'Bootstrap_rejects_runtime_execute_grant_option'
+            'Courses_schema_owner_can_roll_back_and_reapply_after_function_ownership_transfer'
+            'Enrollment_holds_the_row_until_membership_and_audit_finish(False)'
+            'Enrollment_holds_the_row_until_membership_and_audit_finish(True)'
+            'Missing_or_deleted_course_cannot_create_membership(False)'
+            'Missing_or_deleted_course_cannot_create_membership(True)'
+            'Only_membership_runtime_can_execute_function_without_course_update_access'
+        )
+        SelfManaged = $true
+    }
+    Acc06 = @{
+        Variable = 'TEAM21_ACC_TEST_POSTGRES'
+        Database = 'team21_acc06'
+        CreateDatabase = $true
+        Fixtures = [ordered]@{
+            'Team21.Acc.Tests.Api.AttachmentVisibilityHttpTests(True)' = @(
+                'AllowedGroupMember_OpensRestrictedAttachment'
+                'ArchivedCourse_DeniesStudentButKeepsTeacherAccess'
+                'BlockedAccount_CannotOpenOrListAttachments'
+                'CourseList_ShowsOnlyVisibleAttachments'
+                'CourseWideAttachment_IsVisibleToEveryCourseStudent("synthetic-m2-04-student-a")'
+                'CourseWideAttachment_IsVisibleToEveryCourseStudent("synthetic-m2-04-student-b")'
+                'CourseWideAttachment_IsVisibleToEveryCourseStudent("synthetic-m2-04-student-c")'
+                'CrossCourseAttachment_IsNotReachable'
+                'MembershipSourceFailure_FailsClosed'
+                'RemovingGroupMembership_RevokesAttachmentOnNextRequest'
+                'StudentOfOtherGroup_CannotOpenRestrictedAttachment'
+                'StudentWithoutGroup_CannotOpenRestrictedAttachment'
+                'UnknownAttachmentOrOtherMaterialType_IsNotFound'
+            )
+            'Team21.Acc.Tests.Api.GroupHttpSecurityTests(True)' = @(
+                'ArchivedCourseAndGroup_RejectChanges'
+                'DuplicateMembership_ReturnsConflict'
+                'GroupBStudent_CannotListOrOpenGroupARestrictedMaterial'
+                'Mutation_WithoutValidCsrfToken_ChangesNothing("forged")'
+                'Mutation_WithoutValidCsrfToken_ChangesNothing("missing")'
+                'Mutation_WithoutValidCsrfToken_ChangesNothing("other-session")'
+                'NonTeacher_CannotCreateGroupOrChangeMembers("synthetic-l4-assistant")'
+                'NonTeacher_CannotCreateGroupOrChangeMembers("synthetic-l4-reviewing-assistant")'
+                'NonTeacher_CannotCreateGroupOrChangeMembers("synthetic-m2-08-other-teacher")'
+                'NonTeacher_CannotCreateGroupOrChangeMembers("synthetic-m2-08-outsider")'
+                'NonTeacher_CannotCreateGroupOrChangeMembers("synthetic-m2-08-student-a")'
+                'RemovingMembership_RevokesAccessOnNextRequest'
+                'ReviewingAssistant_KeepsReviewVisibilityButCannotManageGroups'
+                'Teacher_CannotChangeGroupOfAnotherCourse'
+                'Teacher_CannotRemoveMemberOfAnotherGroupThroughWrongGroupPath'
+                'Teacher_ManagesGroupAndMembers_WithSessionAndCsrf'
+            )
+            'Team21.Acc.Tests.Groups.AssignmentGroupIntegrationTests(True)' = @(
+                'Cancellation_PropagatesThroughAsnServicesAndCreatesNoAttempt'
+                'CourseWideAssignment_OpenToEnrolledStudentOnly'
+                'GroupAStudent_SeesAndStartsGroupAAssignment'
+                'GroupBStudent_CannotSeeOrStartGroupAAssignment'
+                'MembershipInAnotherCoursesGroup_DoesNotGrantAssignment'
+                'MembershipLookupFailure_DeniesGroupAssignment'
+                'NonGuidGroupId_FailsClosed'
+                'RemovingMembership_RevokesVisibilityAndStartImmediately'
+            )
+            'Team21.Acc.Tests.Groups.AttachmentContentBoundaryTests(True)' = @(
+                'AllowedGroupMember_ReceivesContent'
+                'AssignmentReference_DoesNotUnlockAttachmentContent'
+                'BlockedAccount_ReceivesNoContent'
+                'MembershipSourceFailure_ReadsNoContent'
+                'RevokedGroupAccess_StopsContentOnNextRequest'
+                'StudentOfOtherGroup_ReceivesNoContent'
+            )
+            'Team21.Acc.Tests.Groups.GroupPostgreSqlTests' = @(
+                'AddMember_ConcurrentDuplicate_OneSucceedsOtherReturnsConflict'
+                'AssignmentAdapter_RealReader_DeniesRemovedMemberAndArchivedOrDeletedGroups'
+                'Migration_EmptyDatabase_CreatesGroupsSchemaKeysAndFilteredUniqueIndexes'
+                'ReAddAfterRemoval_KeepsDeletedRowAndIndexAllowsOnlyOneActiveRow'
+                'RemoveMember_LoserWaitsOnWinnersRowLock_ReturnsNotFoundAndKeepsWinnersHistory'
+                'RemoveMember_SoftDeletedRowIsHistoryOnlyAndRestrictedMaterialIsDenied'
+            )
+        }
+    }
+}
+
+foreach ($definition in $profiles.Values) {
+    if (-not $definition.Project) { $definition.Project = 'Team21.Acc.Tests' }
+    if (-not $definition.Category) { $definition.Category = 'PostgreSql' }
+    if (-not $definition.Fixtures) {
+        $definition.Fixtures = @{ $definition.Fixture = $definition.Cases }
     }
 }
 
@@ -799,15 +922,24 @@ function Remove-OwnedContainer {
     return New-RunnerFailure "Cleanup could not verify or remove container $reference (ownership label $runId)."
 }
 
-function New-TestDatabase($Definition, [string]$Password) {
+function New-TestDatabase($Definition, [hashtable]$Passwords) {
     # Names are fixed internal identifiers. Passwords are generated hexadecimal values.
     $name = $Definition.Database
     $role = "$($name)_owner"
+    $password = $Passwords[$role]
+    $create = if ($Definition.CreateDatabase) { 'CREATEDB' } else { 'NOCREATEDB' }
+    $canCreate = if ($Definition.CreateDatabase) { 'true' } else { 'false' }
     $sql = @"
-CREATE ROLE $role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '$Password';
+CREATE ROLE $role LOGIN NOSUPERUSER $create NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '$password';
 CREATE DATABASE $name OWNER $role;
-REVOKE CONNECT ON DATABASE $name FROM PUBLIC;
+REVOKE ALL ON DATABASE $name FROM PUBLIC;
 "@
+    if ($Definition.RestrictedAudit) {
+        foreach ($auditRole in $auditVariables.Keys) {
+            $sql += "`nCREATE ROLE $auditRole LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '$($Passwords[$auditRole])';"
+            $sql += "`nGRANT CONNECT ON DATABASE $name TO $auditRole;"
+        }
+    }
     $psql = @('exec', '-i', $containerId, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'team21_bootstrap', '-d', 'postgres')
     $provision = Invoke-Docker -Arguments $psql -InputText $sql -Operation "$name provisioning"
     $failure = Get-ChildFailure $provision "$name provisioning"
@@ -815,24 +947,40 @@ REVOKE CONNECT ON DATABASE $name FROM PUBLIC;
 
     $check = @"
 SELECT current_database() = '$name' AND current_user = '$role' AND
-       rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls) AND
+       rolcanlogin AND rolcreatedb = $canCreate AND NOT (rolsuper OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls) AND
        d.datdba = r.oid AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
 FROM pg_roles r JOIN pg_database d ON d.datname = current_database()
 WHERE r.rolname = current_user;
 "@
     $verify = Invoke-Docker -Arguments @('exec', '-i', '--env', 'PGPASSWORD', $containerId, 'psql', '-XAt',
         '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-U', $role, '-d', $name) -InputText $check `
-        -Environment @{ PGPASSWORD = $Password } -Operation "$name role and ownership verification"
+        -Environment @{ PGPASSWORD = $password } -Operation "$name role and ownership verification"
     $failure = Get-ChildFailure $verify "$name role and ownership verification"
     if ($failure) { return New-RunnerFailure $failure }
     if ($verify.Output -cne 't') { return New-RunnerFailure "Unexpected role privileges or database ownership for $name." }
-    return @{ Message = "Verified $name and $role (owner, NOSUPERUSER, NOCREATEDB, NOCREATEROLE)." }
+    return @{ Message = "Verified $name and $role (owner, NOSUPERUSER, $create, NOCREATEROLE)." }
 }
 
-function Get-HostSettingsFailure {
+function Get-TestProject([string]$Name) {
+    Join-Path $repository "backend/$Name/$Name.csproj"
+}
+
+function Get-TestArguments([string]$Project) {
+    @('test', (Get-TestProject $Project), '--configuration', 'Release', '--no-build', '--no-restore', '--nologo')
+}
+
+function Get-ProfileFilter($Definition, [string[]]$Fixtures) {
+    $selectors = @($Fixtures | ForEach-Object { 'FullyQualifiedName~' + $_.Split('(')[0] })
+    "TestCategory=$($Definition.Category)&($($selectors -join '|'))"
+}
+
+function Get-HostSettingsFailure([string[]]$Projects) {
     # Default or Testing JSON could silently configure another module's database during host startup.
-    $roots = @($repository, (Split-Path $project), (Split-Path $assembly),
-        (Join-Path $repository 'backend'), (Join-Path $repository 'backend/Platform.Api'))
+    $roots = @($repository, (Join-Path $repository 'backend'), (Join-Path $repository 'backend/Platform.Api'))
+    foreach ($name in $Projects) {
+        $projectRoot = Split-Path (Get-TestProject $name)
+        $roots += @($projectRoot, (Join-Path $projectRoot 'bin/Release/net10.0'))
+    }
     foreach ($root in $roots) {
         foreach ($file in 'appsettings.json', 'appsettings.Testing.json') {
             if (Test-Path -LiteralPath (Join-Path $root $file)) {
@@ -842,22 +990,63 @@ function Get-HostSettingsFailure {
     }
 }
 
-function Get-PostgresInventory {
-    $list = Invoke-Child -Executable $dotnet -Arguments ($testArguments + @('--list-tests', '--filter', 'TestCategory=PostgreSql')) `
-        -Operation 'PostgreSQL test discovery' -TimeoutSeconds 60 -IsolatedEnvironment -Environment $testEnvironment
-    $failure = Get-ChildFailure $list 'PostgreSQL test discovery'
+function Get-TestDiscovery([string]$Project) {
+    # Older NUnit adapters ignore VSTest's discovery filter. Explore the full NUnit tree instead.
+    # The adapter writes its dump next to the assembly, so discover from a private copy.
+    $stage = "$Project test discovery"
+    $output = Join-Path (Split-Path (Get-TestProject $Project)) 'bin/Release/net10.0'
+    $privateOutput = Join-Path $rawResults $Project
+    $null = New-Item -ItemType Directory -Path $privateOutput
+    Get-ChildItem -LiteralPath $output -Force | Where-Object Name -ne 'Dump' |
+        Copy-Item -Destination $privateOutput -Recurse
+    $assembly = Join-Path $privateOutput "$Project.dll"
+    $list = Invoke-Child -Executable $dotnet -Arguments @('vstest', $assembly, '/ListTests', '--',
+        'NUnit.DumpXmlTestDiscovery=true', "NUnit.WorkDirectory=$privateOutput") `
+        -Operation $stage -TimeoutSeconds 60 -IsolatedEnvironment -Environment $testEnvironment
+    $failure = Get-ChildFailure $list $stage
     if ($failure) { return New-RunnerFailure $failure }
-    $sections = $list.Output -split '(?m)^The following Tests are available:\s*$', 2
-    $expected = @($profiles.Values | ForEach-Object { $_.Cases })
-    if ($sections.Count -ne 2 -or
-        (Compare-Object -ReferenceObject $expected `
-            -DifferenceObject @($sections[-1].Trim() -split '\r?\n' | ForEach-Object { $_.Trim() }) -CaseSensitive)) {
-        return New-RunnerFailure 'The PostgreSQL test inventory differs from the approved Course and Identity cases.'
+    try {
+        $dump = Join-Path $privateOutput "Dump/D_$Project.dll.dump"
+        $settings = [Xml.XmlReaderSettings]::new()
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.MaxCharactersInDocument = 16000000
+        $reader = [Xml.XmlReader]::Create($dump, $settings)
+        try {
+            $report = [Xml.XmlDocument]::new()
+            $report.Load($reader)
+        } finally {
+            $reader.Dispose()
+        }
+        $tree = $report.SelectSingleNode('/NUnitXml/test-run/test-suite[@type="Assembly"]')
+        if (-not $tree -or $tree.GetAttribute('fullname') -ne $assembly -or -not $tree.SelectSingleNode('.//test-case')) {
+            return New-RunnerFailure "No readable discovery inventory for $Project."
+        }
+        return @{ Tree = $tree }
+    } catch {
+        return New-RunnerFailure "No readable discovery inventory for $Project."
     }
-    return @{ Message = "Discovered the $($expected.Count) mandatory PostgreSQL cases." }
 }
 
-function Read-PassingResults([string]$Path, $Definition) {
+function Test-PostgresInventory($Tree, [string]$Category, $Fixtures, [string]$Scope, [switch]$WholeCategory) {
+    $expected = @(foreach ($fixture in $Fixtures.Keys) {
+        foreach ($case in $Fixtures[$fixture]) { "${fixture}.$case" }
+    })
+    $classNames = @($Fixtures.Keys | ForEach-Object { $_.Split('(')[0] })
+    $actual = @(foreach ($case in $Tree.SelectNodes(".//test-case[ancestor-or-self::*[properties/property[@name='Category' and @value='$Category']]]")) {
+        if ($WholeCategory -or $case.GetAttribute('classname') -cin $classNames) {
+            $case.GetAttribute('fullname')
+        }
+    })
+    $differences = @(Compare-Object -ReferenceObject $Expected -DifferenceObject $actual -CaseSensitive)
+    if ($differences.Count -ne 0) {
+        $missing = @($differences | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject)
+        $extra = @($differences | Where-Object SideIndicator -eq '=>').Count
+        return New-RunnerFailure "$Scope inventory mismatch. Expected $($Expected.Count), discovered $($actual.Count). Missing: $($missing -join ', '). Unexpected or duplicate: $extra."
+    }
+    return @{ Count = $actual.Count }
+}
+
+function Read-ProfileResults([string]$Path, $ProfileDefinition, [string]$Name) {
     try {
         $settings = [Xml.XmlReaderSettings]::new()
         $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
@@ -870,7 +1059,7 @@ function Read-PassingResults([string]$Path, $Definition) {
             $reader.Dispose()
         }
     } catch {
-        return New-RunnerFailure "Missing or invalid TRX for $($Definition.Fixture)."
+        return New-RunnerFailure "Missing or invalid TRX for $Name."
     }
     $ns = [Xml.XmlNamespaceManager]::new($report.NameTable)
     $ns.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
@@ -878,54 +1067,62 @@ function Read-PassingResults([string]$Path, $Definition) {
     $counters = $report.SelectSingleNode('/t:TestRun/t:ResultSummary/t:Counters', $ns)
     $results = $report.SelectNodes('/t:TestRun/t:Results/*', $ns)
     $definitions = $report.SelectNodes('/t:TestRun/t:TestDefinitions/*', $ns)
-    $count = $Definition.Cases.Count
-    if ($summary.outcome -cne 'Completed' -or $counters.total -ne "$count" -or
-        $counters.executed -ne "$count" -or $counters.passed -ne "$count" -or
-        $counters.failed -ne '0' -or $counters.notExecuted -ne '0' -or
-        $results.Count -ne $count -or $definitions.Count -ne $count) {
-        return New-RunnerFailure "TRX does not show exactly $count passing cases for $($Definition.Fixture)."
+    $count = @($ProfileDefinition.Fixtures.Values | ForEach-Object { $_ }).Count
+    if ($summary.outcome -cnotin @('Completed', 'Failed') -or
+        $counters.total -ne "$count" -or $results.Count -ne $count -or $definitions.Count -ne $count) {
+        return New-RunnerFailure "TRX does not contain the $count expected cases for $Name (found $($results.Count))."
     }
-    $seen = @()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $outcomes = @{ Passed = 0; Failed = 0; NotExecuted = 0 }
     $entries = @()
     foreach ($result in $results) {
         $name = $result.GetAttribute('testName')
         $testId = $result.GetAttribute('testId')
         $executionId = $result.GetAttribute('executionId')
         $test = @($definitions | Where-Object { $_.GetAttribute('id') -ceq $testId })
+        $fixture = $test[0].TestMethod.className
+        $outcome = $result.outcome
         $guidPattern = '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
-        if ($result.LocalName -cne 'UnitTestResult' -or $result.outcome -cne 'Passed' -or
-            $name -cnotin $Definition.Cases -or $name -cin $seen -or $test.Count -ne 1 -or
+        if ($result.LocalName -cne 'UnitTestResult' -or $outcome -cnotin $outcomes.Keys -or
+            $fixture -cnotin $ProfileDefinition.Fixtures.Keys -or $name -cnotin $ProfileDefinition.Fixtures[$fixture] -or
+            $test.Count -ne 1 -or -not $seen.Add("${fixture}::$name") -or
             $test[0].LocalName -cne 'UnitTest' -or $test[0].name -cne $name -or
-            $test[0].TestMethod.className -cne $Definition.Fixture -or $test[0].TestMethod.name -cne $name -or
+            $test[0].TestMethod.name -cne $name -or
             $test[0].Execution.id -cne $executionId -or $testId -cnotmatch $guidPattern -or
             $executionId -cnotmatch $guidPattern) {
-            return New-RunnerFailure "TRX case identity or outcome is unexpected for $($Definition.Fixture)."
+            return New-RunnerFailure "TRX contains an unexpected or duplicate test identity or outcome for $Name."
         }
-        $seen += $name
-        $entries += @{ Name = $name; TestId = $testId; ExecutionId = $executionId }
+        $outcomes[$outcome]++
+        $entries += @{ Name = $name; Fixture = $fixture; Outcome = $outcome; TestId = $testId; ExecutionId = $executionId }
     }
-    return @{ Entries = $entries }
+    if ($counters.executed -ne ($outcomes.Passed + $outcomes.Failed) -or
+        $counters.passed -ne $outcomes.Passed -or $counters.failed -ne $outcomes.Failed -or
+        $counters.notExecuted -ne $outcomes.NotExecuted) {
+        return New-RunnerFailure "TRX counters do not match case outcomes for $Name."
+    }
+    return @{ Entries = $entries; Outcomes = $outcomes; Summary = $summary.outcome }
 }
 
-function Save-PassingResults([string]$Path, $Definition, $Entries) {
+function Save-ProfileResults([string]$Path, $Report) {
     # Project only known-safe fields. Raw output and stack traces stay outside TestResults.
     $summary = [Xml.XmlDocument]::new()
     $summary.LoadXml('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results/>' +
         '<TestDefinitions/><ResultSummary outcome="Completed"><Counters failed="0" notExecuted="0"/></ResultSummary></TestRun>')
     $root = $summary.DocumentElement
     $root.SetAttribute('id', [Guid]::NewGuid().ToString())
-    foreach ($entry in $Entries) {
+    $root['ResultSummary'].SetAttribute('outcome', $Report.Summary)
+    foreach ($entry in $Report.Entries) {
         $result = $summary.CreateElement('UnitTestResult', $root.NamespaceURI)
         $result.SetAttribute('testName', $entry.Name)
         $result.SetAttribute('testId', $entry.TestId)
         $result.SetAttribute('executionId', $entry.ExecutionId)
-        $result.SetAttribute('outcome', 'Passed')
+        $result.SetAttribute('outcome', $entry.Outcome)
         $null = $root['Results'].AppendChild($result)
         $test = $summary.CreateElement('UnitTest', $root.NamespaceURI)
         $test.SetAttribute('id', $entry.TestId)
         $test.SetAttribute('name', $entry.Name)
         $method = $summary.CreateElement('TestMethod', $root.NamespaceURI)
-        $method.SetAttribute('className', $Definition.Fixture)
+        $method.SetAttribute('className', $entry.Fixture)
         $method.SetAttribute('name', $entry.Name)
         $null = $test.AppendChild($method)
         $execution = $summary.CreateElement('Execution', $root.NamespaceURI)
@@ -933,8 +1130,12 @@ function Save-PassingResults([string]$Path, $Definition, $Entries) {
         $null = $test.AppendChild($execution)
         $null = $root['TestDefinitions'].AppendChild($test)
     }
-    foreach ($counter in 'total', 'executed', 'passed') {
-        $root['ResultSummary']['Counters'].SetAttribute($counter, [string]$Entries.Count)
+    $counts = @{
+        total = $Report.Entries.Count; executed = $Report.Outcomes.Passed + $Report.Outcomes.Failed
+        passed = $Report.Outcomes.Passed; failed = $Report.Outcomes.Failed; notExecuted = $Report.Outcomes.NotExecuted
+    }
+    foreach ($counter in $counts.Keys) {
+        $root['ResultSummary']['Counters'].SetAttribute($counter, [string]$counts[$counter])
     }
     $summary.Save($Path)
 }
@@ -948,6 +1149,13 @@ $creationAttempted = $false
 $rawResults = $null
 $exitCode = 1
 $stage = 'Configuration'
+$selected = if ($Profile -eq 'All') { @($profiles.Keys) } else { @($Profile) }
+$projects = @($selected | ForEach-Object { $profiles[$_].Project } | Select-Object -Unique)
+$auditVariables = @{
+    team21_audit_runtime = 'TEAM21_ACC_TEST_AUDIT_RUNTIME'
+    team21_audit_no_insert = 'TEAM21_ACC_TEST_AUDIT_NO_INSERT'
+    team21_audit_reader = 'TEAM21_ACC_TEST_AUDIT_READER'
+}
 
 try {
     if (-not ($windowsHost -or ($PSVersionTable.PSEdition -eq 'Core' -and $IsLinux))) {
@@ -1001,26 +1209,23 @@ try {
     if ($sdk.Output -cnotmatch '^10\.0\.\d+$') { [Console]::Error.WriteLine('A stable .NET 10 SDK is required.'); exit 1 }
     Write-Output "Verified local Linux Docker engine and .NET SDK $($sdk.Output)."
 
-    if (-not $NoBuild) {
-        $stage = 'Release build'
-        $build = Invoke-Child -Executable $dotnet -Arguments @('build', $project, '--configuration', 'Release',
-            '--nologo', '--disable-build-servers') -Operation $stage -TimeoutSeconds 600 -Environment $testEnvironment
-        $failure = Get-ChildFailure $build $stage
-        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-        Write-Output 'Release build exited with code 0.'
-    }
-    if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
-        [Console]::Error.WriteLine('Release test artifacts are missing. Build successfully before using -NoBuild.')
-        exit 1
+    foreach ($projectName in $projects) {
+        $project = Get-TestProject $projectName
+        if (-not $NoBuild) {
+            $stage = "$projectName Release build"
+            $build = Invoke-Child -Executable $dotnet -Arguments @('build', $project, '--configuration', 'Release',
+                '--nologo', '--disable-build-servers') -Operation $stage -TimeoutSeconds 600 -Environment $testEnvironment
+            $failure = Get-ChildFailure $build $stage
+            if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $project) "bin/Release/net10.0/$projectName.dll") -PathType Leaf)) {
+            [Console]::Error.WriteLine("Release artifacts are missing for $projectName. Build successfully before using -NoBuild.")
+            exit 1
+        }
     }
     $stage = 'PostgreSQL discovery and host configuration'
-    $failure = Get-HostSettingsFailure
+    $failure = Get-HostSettingsFailure $projects
     if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-    $testArguments = @('test', $project, '--configuration', 'Release', '--no-build', '--no-restore', '--nologo')
-    $inventory = Get-PostgresInventory
-    if ($inventory.Failure) { [Console]::Error.WriteLine($inventory.Failure); exit 1 }
-    Write-Output $inventory.Message
-
     $stage = 'Results directory creation'
     $temp = if ($windowsHost) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp' } else { '/tmp' }
     $privatePath = Join-Path $temp "securitylab-team21-pg-$runId"
@@ -1039,104 +1244,157 @@ try {
         $null = [IO.Directory]::CreateDirectory($privatePath, $mode)
         $rawResults = $privatePath
     }
+    $trees = @{}
+    foreach ($projectName in $projects) {
+        $discovery = Get-TestDiscovery $projectName
+        if ($discovery.Failure) { [Console]::Error.WriteLine($discovery.Failure); exit 1 }
+        $trees[$projectName] = $discovery.Tree
+    }
+    foreach ($key in $selected) {
+        $definition = $profiles[$key]
+        $inventory = Test-PostgresInventory $trees[$definition.Project] $definition.Category $definition.Fixtures $key
+        if ($inventory.Failure) { [Console]::Error.WriteLine($inventory.Failure); exit 1 }
+        Write-Output "$key discovered $($inventory.Count) expected cases."
+    }
+    if ($Profile -eq 'All') {
+        # Integration is a shared category. Other fixtures in it are outside the runner's scope.
+        foreach ($projectName in $projects) {
+            foreach ($category in 'PostgreSql', 'LeastPrivilegeAuditPostgreSql') {
+                $approved = @{}
+                foreach ($definition in $profiles.Values) {
+                    if ($definition.Project -cne $projectName -or $definition.Category -cne $category) { continue }
+                    foreach ($fixture in $definition.Fixtures.Keys) { $approved[$fixture] = $definition.Fixtures[$fixture] }
+                }
+                $inventory = Test-PostgresInventory $trees[$projectName] $category $approved "$projectName/$category" -WholeCategory
+                if ($inventory.Failure) { [Console]::Error.WriteLine($inventory.Failure); exit 1 }
+            }
+        }
+    }
     $null = New-Item -ItemType Directory -Path $results
 
-    $stage = 'Disposable container creation'
-    Write-Output "Run $runId uses $containerName with org.securitylab.team21.pg-run=$runId."
-    $creationAttempted = $true
-    $create = Invoke-Docker -Arguments @('create', '--pull=missing', '--rm', '--name', $containerName,
-        '--label', "org.securitylab.team21.pg-run=$runId", '--publish', '127.0.0.1::5432',
-        '--tmpfs', '/var/lib/postgresql/data', '--env', 'POSTGRES_USER=team21_bootstrap',
-        '--env', 'POSTGRES_DB=postgres', '--env', 'POSTGRES_PASSWORD',
-        '--env', 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust',
-        '--env', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', 'postgres:17-alpine') `
-        -Environment @{ POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N') } -Operation $stage -TimeoutSeconds 180
-    $failure = Get-ChildFailure $create $stage
-    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-    if ($create.Output -cnotmatch '^[a-f0-9]{64}$') {
-        [Console]::Error.WriteLine('Docker did not return a full container ID.')
-        exit 1
-    }
-    $containerId = $create.Output
-    Write-Output "Created disposable container $containerId."
-    $owned = Get-OwnedContainer $containerId
-    if ($owned.Failure) { [Console]::Error.WriteLine($owned.Failure); exit 1 }
-    if (-not $owned) { [Console]::Error.WriteLine("Could not verify created container $containerId."); exit 1 }
-
-    $stage = 'Disposable container startup'
-    $start = Invoke-Docker -Arguments @('start', $containerId) -Operation $stage -TimeoutSeconds 30
-    $failure = Get-ChildFailure $start $stage
-    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-    $binding = Get-OwnedPort
-    if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
-    $port = $binding.Port
-    $deadline = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $readiness = Invoke-Docker -Arguments @('exec', $containerId, 'pg_isready', '-h', '127.0.0.1',
-            '-t', '2', '-U', 'team21_bootstrap', '-d', 'postgres') -Operation 'PostgreSQL readiness' -TimeoutSeconds 5
-        if ($readiness.Failure) { [Console]::Error.WriteLine($readiness.Failure); exit 1 }
-        if ($readiness.ExitCode -eq 0) { break }
-        if ($deadline.Elapsed.TotalSeconds -ge 60) {
-            [Console]::Error.WriteLine('Disposable PostgreSQL did not become ready within 60 seconds.')
+    $databaseProfiles = @($selected | Where-Object { -not $profiles[$_].SelfManaged })
+    if ($databaseProfiles.Count -gt 0) {
+        $stage = 'Disposable container creation'
+        Write-Output "Run $runId uses $containerName with org.securitylab.team21.pg-run=$runId."
+        $creationAttempted = $true
+        $create = Invoke-Docker -Arguments @('create', '--pull=never', '--rm', '--name', $containerName,
+            '--label', "org.securitylab.team21.pg-run=$runId", '--publish', '127.0.0.1::5432',
+            '--tmpfs', '/var/lib/postgresql/data', '--env', 'POSTGRES_USER=team21_bootstrap',
+            '--env', 'POSTGRES_DB=postgres', '--env', 'POSTGRES_PASSWORD',
+            '--env', 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust',
+            '--env', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', 'postgres:17-alpine') `
+            -Environment @{ POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N') } -Operation $stage -TimeoutSeconds 180
+        $failure = Get-ChildFailure $create $stage
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+        if ($create.Output -cnotmatch '^[a-f0-9]{64}$') {
+            [Console]::Error.WriteLine('Docker did not return a full container ID.')
             exit 1
         }
-        Start-Sleep -Milliseconds 500
-    } while ($true)
-    $version = Invoke-Docker -Arguments @('exec', $containerId, 'psql', '-XAt', '-U', 'team21_bootstrap',
-        '-d', 'postgres', '-c', 'SHOW server_version_num') -Operation 'PostgreSQL version check'
-    $failure = Get-ChildFailure $version 'PostgreSQL version check'
-    if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-    if ($version.Output -cnotmatch '^17\d{4}$') {
-        [Console]::Error.WriteLine('The disposable server must be PostgreSQL 17.')
-        exit 1
-    }
-    Write-Output "Verified PostgreSQL $($version.Output) at 127.0.0.1:$port."
+        $containerId = $create.Output
+        Write-Output "Created disposable container $containerId."
+        $owned = Get-OwnedContainer $containerId
+        if ($owned.Failure) { [Console]::Error.WriteLine($owned.Failure); exit 1 }
+        if (-not $owned) { [Console]::Error.WriteLine("Could not verify created container $containerId."); exit 1 }
 
-    $selected = if ($Profile -eq 'All') { $profiles.Keys } else { $Profile }
-    $passwords = @{}
-    foreach ($key in $selected) {
-        $stage = "$key database provisioning"
-        $passwords[$key] = [Guid]::NewGuid().ToString('N')
-        $database = New-TestDatabase $profiles[$key] $passwords[$key]
-        if ($database.Failure) { [Console]::Error.WriteLine($database.Failure); exit 1 }
-        Write-Output $database.Message
+        $stage = 'Disposable container startup'
+        $start = Invoke-Docker -Arguments @('start', $containerId) -Operation $stage -TimeoutSeconds 30
+        $failure = Get-ChildFailure $start $stage
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+        $binding = Get-OwnedPort
+        if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
+        $port = $binding.Port
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $readiness = Invoke-Docker -Arguments @('exec', $containerId, 'pg_isready', '-h', '127.0.0.1',
+                '-t', '2', '-U', 'team21_bootstrap', '-d', 'postgres') -Operation 'PostgreSQL readiness' -TimeoutSeconds 5
+            if ($readiness.Failure) { [Console]::Error.WriteLine($readiness.Failure); exit 1 }
+            if ($readiness.ExitCode -eq 0) { break }
+            if ($deadline.Elapsed.TotalSeconds -ge 60) {
+                [Console]::Error.WriteLine('Disposable PostgreSQL did not become ready within 60 seconds.')
+                exit 1
+            }
+            Start-Sleep -Milliseconds 500
+        } while ($true)
+        $version = Invoke-Docker -Arguments @('exec', $containerId, 'psql', '-XAt', '-U', 'team21_bootstrap',
+            '-d', 'postgres', '-c', 'SHOW server_version_num') -Operation 'PostgreSQL version check'
+        $failure = Get-ChildFailure $version 'PostgreSQL version check'
+        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
+        if ($version.Output -cnotmatch '^17\d{4}$') {
+            [Console]::Error.WriteLine('The disposable server must be PostgreSQL 17.')
+            exit 1
+        }
+        Write-Output "Verified PostgreSQL $($version.Output) at 127.0.0.1:$port."
+
+        $passwords = @{}
+        foreach ($key in $databaseProfiles) {
+            $stage = "$key database provisioning"
+            $definition = $profiles[$key]
+            $passwords["$($definition.Database)_owner"] = [Guid]::NewGuid().ToString('N')
+            if ($definition.RestrictedAudit) {
+                foreach ($role in $auditVariables.Keys) { $passwords[$role] = [Guid]::NewGuid().ToString('N') }
+            }
+            $database = New-TestDatabase $definition $passwords
+            if ($database.Failure) { [Console]::Error.WriteLine($database.Failure); exit 1 }
+            Write-Output $database.Message
+        }
     }
+    $exitCode = 0
     foreach ($key in $selected) {
         $stage = "$key PostgreSQL test process"
         $definition = $profiles[$key]
-        $binding = Get-OwnedPort
-        if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
-        if ($binding.Port -ne $port) {
-            [Console]::Error.WriteLine("Docker port ownership changed before $key tests.")
-            exit 1
-        }
-        $name = $definition.Database
-        $connection = [Data.Common.DbConnectionStringBuilder]::new()
-        $connection['Host'] = '127.0.0.1'
-        $connection['Port'] = $port
-        $connection['Database'] = $name
-        $connection['Username'] = "$($name)_owner"
-        $connection['Password'] = $passwords[$key]
         $environment = $testEnvironment.Clone()
-        $environment[$definition.Variable] = $connection.ConnectionString
-        $fixture = ($definition.Fixture -split '\.')[-1]
+        if ($definition.SelfManaged) {
+            # Docker CLI uses four slashes. Docker.DotNet needs the same pipe as a URI with host ".".
+            $environment['DOCKER_HOST'] = $dockerEndpoint -creplace '^npipe:////\./pipe/', 'npipe://./pipe/'
+        } else {
+            $binding = Get-OwnedPort
+            if ($binding.Failure) { [Console]::Error.WriteLine($binding.Failure); exit 1 }
+            if ($binding.Port -ne $port) {
+                [Console]::Error.WriteLine("Docker port ownership changed before $key tests.")
+                exit 1
+            }
+            $name = $definition.Database
+            $connection = [Data.Common.DbConnectionStringBuilder]::new()
+            $connection['Host'] = '127.0.0.1'
+            $connection['Port'] = $port
+            $connection['Database'] = $name
+            $connection['Username'] = "$($name)_owner"
+            $connection['Password'] = $passwords["$($name)_owner"]
+            $environment[$definition.Variable] = $connection.ConnectionString
+            if ($definition.RestrictedAudit) {
+                foreach ($role in $auditVariables.Keys) {
+                    $connection['Username'] = $role
+                    $connection['Password'] = $passwords[$role]
+                    $environment[$auditVariables[$role]] = $connection.ConnectionString
+                }
+            }
+        }
         $rawTrx = Join-Path $rawResults "$key.trx"
-        $test = Invoke-Child -Executable $dotnet -Arguments ($testArguments + @('--filter',
-            "TestCategory=PostgreSql&FullyQualifiedName~$fixture", '--results-directory', $rawResults,
+        $test = Invoke-Child -Executable $dotnet -Arguments ((Get-TestArguments $definition.Project) + @('--filter',
+            (Get-ProfileFilter $definition @($definition.Fixtures.Keys)), '--results-directory', $rawResults,
             '--logger', "trx;LogFileName=$key.trx")) -Operation $stage -TimeoutSeconds $TestTimeoutSeconds `
             -IsolatedEnvironment -Environment $environment
-        $failure = Get-ChildFailure $test $stage
-        if ($failure) { [Console]::Error.WriteLine($failure); exit 1 }
-        $report = Read-PassingResults $rawTrx $definition
-        if ($report.Failure) { [Console]::Error.WriteLine($report.Failure); exit 1 }
-        $entries = $report.Entries
-        Save-PassingResults (Join-Path $results "$key.trx") $definition $entries
-        foreach ($entry in $entries) { Write-Output "$key passed $($entry.Name)." }
-        Write-Output "$key test process exited with code 0. Sanitized TRX: $results/$key.trx"
+        if ($test.Failure) { [Console]::Error.WriteLine($test.Failure); exit 1 }
+        $report = Read-ProfileResults $rawTrx $definition $key
+        if ($report.Failure) {
+            [Console]::Error.WriteLine("$($report.Failure) Test process exit code: $($test.ExitCode).")
+            $exitCode = 1
+            continue
+        }
+        Save-ProfileResults (Join-Path $results "$key.trx") $report
+        $outcome = $report.Outcomes
+        Write-Output "$key passed=$($outcome.Passed) failed=$($outcome.Failed) skipped=$($outcome.NotExecuted). Sanitized TRX: $results/$key.trx"
+        if ($test.ExitCode -ne 0 -or $report.Summary -cne 'Completed' -or $outcome.Failed -ne 0 -or $outcome.NotExecuted -ne 0) {
+            foreach ($entry in $report.Entries | Where-Object { $_.Outcome -ne 'Passed' }) {
+                Write-Output "$key $($entry.Outcome) $($entry.Fixture)::$($entry.Name)"
+            }
+            [Console]::Error.WriteLine("$key did not pass (test process exit code $($test.ExitCode)).")
+            $exitCode = 1
+        }
     }
-    $exitCode = 0
 } catch {
     Write-RunnerFailure $stage
+    $exitCode = 1
 } finally {
     if ($creationAttempted) {
         try {
