@@ -8,6 +8,7 @@ namespace Platform.Identity.Tests.Integration.Mfa;
 
 [TestFixture]
 [Category("US-19")]
+[NonParallelizable]
 public sealed class MfaPendingAccessIntegrationTests : MfaIntegrationTestBase
 {
     [TestCase("/api/auth/me")]
