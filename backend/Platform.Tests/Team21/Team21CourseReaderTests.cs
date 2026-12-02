@@ -82,7 +82,9 @@ public class Team21CourseReaderTests
         await using var courses = new CoursesDbContext(options);
         await using var enrollmentCourses = new CoursesDbContext(options);
         var actorId = Guid.NewGuid();
-        var course = new Course("OIB-TEST", "Enrollment test", null, actorId);
+        var creation = Course.Create("OIB-TEST", "Enrollment test", null, actorId);
+        Assert.That(creation.IsSuccess, Is.True, creation.Error?.Message);
+        var course = creation.Value!;
         courses.Courses.Add(course);
         await courses.SaveChangesAsync();
 
@@ -96,7 +98,7 @@ public class Team21CourseReaderTests
         var before = await enrollment.EnrollStudentAsync(caller, course.Id, studentId, "corr-test");
         Assert.That(before.Outcome, Is.EqualTo(EnrollmentOutcome.Enrolled));
 
-        course.Archive(actorId);
+        Assert.That(course.Archive(actorId).IsSuccess, Is.True);
         await courses.SaveChangesAsync();
 
         var archived = await enrollment.EnrollStudentAsync(caller, course.Id, Guid.NewGuid(), "corr-test");

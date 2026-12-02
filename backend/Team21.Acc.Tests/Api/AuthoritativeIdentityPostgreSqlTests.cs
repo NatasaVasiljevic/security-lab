@@ -17,6 +17,7 @@ using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Tests.Support;
 using IdentityAccountStatus = Platform.Identity.Enums.AccountStatus;
 using AuthLevel = Platform.Identity.Enums.AuthLevel;
 using Team21AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
@@ -71,7 +72,7 @@ public class AuthoritativeIdentityPostgreSqlTests
         }
 
         var account = new UserAccount(id, $"{id:N}@example.invalid");
-        var course = new Course(Guid.NewGuid().ToString("N"), "Identity status fixture", null, id);
+        var course = CourseFixture.Create(Guid.NewGuid().ToString("N"), "Identity status fixture", null, id);
         var membership = CourseMember.Enroll(course.Id, id, MemberRole.Student, id, DateTimeOffset.UtcNow);
         var coursePath = $"/api/courses/{course.Id}";
 

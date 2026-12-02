@@ -201,6 +201,19 @@ public class CourseServiceAuthorizationTests
     }
 
     [Test]
+    public async Task Create_MissingNameTakesPrecedenceOverOverlongCode()
+    {
+        _authorization.CanCreate = true;
+        await using var db = NewDb();
+        var service = CreateService(_manager, db);
+
+        var result = await service.CreateAsync(new CreateCourseRequest(new string('C', Course.MaxCodeLength + 1), "", null));
+
+        Assert.That(result.Error, Is.EqualTo(Error.Validation("Course name is required.")));
+        Assert.That(await StoredCoursesAsync(), Is.Empty);
+    }
+
+    [Test]
     public async Task MissingCourseAuditPreventsCourseServiceResolution()
     {
         var existing = await SeedCourseAsync("EXISTING");
@@ -278,7 +291,7 @@ public class CourseServiceAuthorizationTests
     private async Task<Course> SeedCourseAsync(string code)
     {
         await using var db = NewDb();
-        var course = new Course(code, "Course " + code, "Istorija kursa", Guid.NewGuid());
+        var course = CourseFixture.Create(code, "Course " + code, "Istorija kursa", Guid.NewGuid());
         db.Courses.Add(course);
         await db.SaveChangesAsync();
         return course;

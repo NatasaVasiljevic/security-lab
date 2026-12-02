@@ -25,12 +25,12 @@ public partial class CoursePostgreSqlTests
         await using var db = new CoursesDbContext(CreateOptions(connectionString));
         await db.Database.MigrateAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
-        var course = new Course(Guid.NewGuid().ToString("N"), "PostgreSQL OIB test", "History must survive", Guid.NewGuid());
+        var course = CourseFixture.Create(Guid.NewGuid().ToString("N"), "PostgreSQL OIB test", "History must survive", Guid.NewGuid());
         db.Courses.Add(course);
         await db.SaveChangesAsync();
         var createdAt = course.CreatedAt;
         var actor = Guid.NewGuid();
-        course.Archive(actor);
+        Assert.That(course.Archive(actor).IsSuccess, Is.True);
         await db.SaveChangesAsync();
         db.ClearChangeTracker();
 

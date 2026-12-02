@@ -21,6 +21,7 @@ using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -213,7 +214,7 @@ public partial class CoursePostgreSqlTests
     }
 
     private static Course NewCourse(Guid creatorId) =>
-        new(Guid.NewGuid().ToString("N").ToUpperInvariant(), "PostgreSQL authorization", null, creatorId);
+        CourseFixture.Create(Guid.NewGuid().ToString("N").ToUpperInvariant(), "PostgreSQL authorization", null, creatorId);
 
     private static async Task<string> IssueTokenAsync(ISessionCreator sessions, Guid userId, CancellationToken ct)
     {

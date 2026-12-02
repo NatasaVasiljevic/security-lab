@@ -53,7 +53,7 @@ public class CourseServiceTests
     public async Task GetCourse_AllowedUser_ReturnsCourse()
     {
         // Arrange
-        var course = new Course(
+        var course = CourseFixture.Create(
             "GET-TEST",
             "Networking Fundamentals",
             "Introduction to networking",
@@ -85,13 +85,13 @@ public class CourseServiceTests
     public async Task GetCourses_ReturnsSortedCoursesIncludingArchived()
     {
         // Arrange
-        var courseB = new Course(
+        var courseB = CourseFixture.Create(
             "B-COURSE", "Second Course", null, ManagerId);
 
-        var courseA = new Course(
+        var courseA = CourseFixture.Create(
             "A-COURSE", "First Course", null, ManagerId);
 
-        courseB.Archive(ManagerId);
+        Assert.That(courseB.Archive(ManagerId).IsSuccess, Is.True);
 
         _db.Courses.AddRange(courseB, courseA);
         await _db.SaveChangesAsync();
@@ -124,7 +124,7 @@ public class CourseServiceTests
     [Test]
     public async Task GetCourse_AnonymousUser_ReturnsUnauthorized()
     {
-        var course = new Course(
+        var course = CourseFixture.Create(
             "PRIVATE-101", "Private Course", null, ManagerId);
 
         _db.Courses.Add(course);
@@ -163,7 +163,7 @@ public class CourseServiceTests
     [Test]
     public async Task GetCourse_UserWithoutPermission_ReturnsNotFound()
     {
-        var course = new Course(
+        var course = CourseFixture.Create(
             "SECRET-101", "Protected Course", null, ManagerId);
 
         _db.Courses.Add(course);
@@ -180,7 +180,7 @@ public class CourseServiceTests
     [Test]
     public async Task GetCourses_UserWithoutPermission_ReturnsEmptyList()
     {
-        var course = new Course(
+        var course = CourseFixture.Create(
             "HIDDEN-101", "Hidden Course", null, ManagerId);
 
         _db.Courses.Add(course);
@@ -199,13 +199,13 @@ public class CourseServiceTests
     public async Task GetCourse_ArchivedCourse_IsStillReadable()
     {
         // Arrange
-        var course = new Course(
+        var course = CourseFixture.Create(
             "ARCHIVED-GET",
             "Archived Networking Course",
             null,
             ManagerId);
 
-        course.Archive(ManagerId);
+        Assert.That(course.Archive(ManagerId).IsSuccess, Is.True);
 
         _db.Courses.Add(course);
         await _db.SaveChangesAsync();
@@ -233,10 +233,10 @@ public class CourseServiceTests
     public async Task GetCourses_OnlyReturnsAuthorizedCourses()
     {
         // Arrange
-        var allowedCourse = new Course(
+        var allowedCourse = CourseFixture.Create(
             "ALLOWED-101", "Allowed Course", null, ManagerId);
 
-        var hiddenCourse = new Course(
+        var hiddenCourse = CourseFixture.Create(
             "HIDDEN-102", "Hidden Course", null, ManagerId);
 
         _db.Courses.AddRange(allowedCourse, hiddenCourse);
@@ -341,7 +341,7 @@ public class CourseServiceTests
     [Test]
     public async Task Archive_AuditTimeout_RollsBackTheStatusChange()
     {
-        var course = new Course("AUD-FAIL", "Test course", null, ManagerId);
+        var course = CourseFixture.Create("AUD-FAIL", "Test course", null, ManagerId);
         _db.Courses.Add(course);
         await _db.SaveChangesAsync();
         var service = CreateService(ManagerId, true, recordAudit: _ => Task.FromException(new TimeoutException()));
@@ -496,7 +496,7 @@ public class CourseServiceTests
     [Test]
     public async Task Archive_ConcurrencyConflictSurvivesDisposalFailure()
     {
-        var course = new Course("CONFLICT-CLEANUP", "Test course", null, ManagerId);
+        var course = CourseFixture.Create("CONFLICT-CLEANUP", "Test course", null, ManagerId);
         _db.Courses.Add(course);
         await _db.SaveChangesAsync();
         _command.WriteError = new DbUpdateConcurrencyException();
@@ -640,7 +640,7 @@ public class CourseServiceTests
     public async Task Create_DuplicateCode_ReturnsConflict()
     {
         _db.Courses.Add(
-            new Course("TEST", "Original Course", null, ManagerId));
+            CourseFixture.Create("TEST", "Original Course", null, ManagerId));
 
         await _db.SaveChangesAsync();
 
@@ -656,7 +656,7 @@ public class CourseServiceTests
     [Test]
     public async Task Archive_ValidRequest_ArchivesCourse()
     {
-        var course = new Course(
+        var course = CourseFixture.Create(
             "ARCHIVE-TEST",
             "Archive Test",
             null,
@@ -687,7 +687,7 @@ public class CourseServiceTests
     [Test]
 public async Task Archive_UserWithoutPermission_ReturnsNotFound()
 {
-    var course = new Course(
+    var course = CourseFixture.Create(
         "ARCHIVE-DENIED",
         "Protected Course",
         null,
@@ -875,7 +875,7 @@ public async Task Archive_NonExistingCourse_ReturnsNotFound()
 [Test]
 public async Task Archive_Twice_IsIdempotent()
 {
-    var course = new Course(
+    var course = CourseFixture.Create(
         "ARCHIVE-TWICE",
         "Idempotency Test",
         null,
