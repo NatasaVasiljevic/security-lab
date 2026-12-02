@@ -1,5 +1,11 @@
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
@@ -13,6 +19,8 @@ public class CourseServiceTests
 {
     private SqliteConnection _connection = null!;
     private CoursesDbContext _db = null!;
+    private CommandFailure _command = null!;
+    private TransactionFailure _transaction = null!;
 
     private static readonly Guid ManagerId =
         Guid.Parse("00000000-0000-0000-0000-000000000001");
@@ -22,9 +30,12 @@ public class CourseServiceTests
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
+        _command = new CommandFailure();
+        _transaction = new TransactionFailure();
 
         var options = new DbContextOptionsBuilder<CoursesDbContext>()
             .UseSqlite(_connection)
+            .AddInterceptors(_command, _transaction)
             .Options;
 
         _db = new CoursesDbContext(options);
@@ -264,14 +275,305 @@ public class CourseServiceTests
     private CourseService CreateService(
         Guid? actorId,
         bool allowed,
-        Guid? visibleCourseId = null)
+        Guid? visibleCourseId = null,
+        Func<CancellationToken, Task>? recordAudit = null,
+        ICoursesDbContext? context = null,
+        ILogger<CourseService>? logger = null)
     {
-        var audit = new TestAuditTrail();
+        var audit = new TestAuditTrail(recordAudit);
         return new CourseService(
-            _db,
+            context ?? _db,
             new TestActor(actorId),
             new TestAuthorization(allowed, visibleCourseId),
-            audit, new TestCourseAudit(audit));
+            audit, new TestCourseAudit(audit), logger);
+    }
+
+    [Test]
+    public async Task DatabaseReadFailure_ReturnsUnavailableForEachOperation()
+    {
+        var service = CreateService(ManagerId, true);
+        var courseId = Guid.NewGuid();
+        _command.ReadError = new TimeoutException();
+
+        var create = await service.CreateAsync(new("TECH-READ", "Test course", null));
+        var archive = await service.ArchiveAsync(courseId);
+        var detail = await service.GetCourseAsync(courseId);
+        var list = await service.GetCoursesAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(create.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(archive.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(detail.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(list.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+        });
+        _command.ReadError = null;
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Create_TechnicalWriteFailure_ReturnsUnavailableWithoutWriting(bool failAtBegin)
+    {
+        if (failAtBegin)
+            _transaction.Error = new TimeoutException();
+        else
+            _command.WriteError = new TimeoutException();
+
+        var auditCalls = 0;
+        var service = CreateService(ManagerId, true, recordAudit: _ =>
+        {
+            auditCalls++;
+            return Task.CompletedTask;
+        });
+        var result = await service.CreateAsync(new("TECH-WRITE", "Test course", null));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(auditCalls, Is.Zero);
+            Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+            Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        });
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [Test]
+    public async Task Archive_AuditTimeout_RollsBackTheStatusChange()
+    {
+        var course = new Course("AUD-FAIL", "Test course", null, ManagerId);
+        _db.Courses.Add(course);
+        await _db.SaveChangesAsync();
+        var service = CreateService(ManagerId, true, recordAudit: _ => Task.FromException(new TimeoutException()));
+
+        var result = await service.ArchiveAsync(course.Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+            Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        });
+        var persisted = await _db.Courses.AsNoTracking().SingleAsync();
+        Assert.That(persisted.Status, Is.EqualTo(CourseStatus.Active));
+    }
+
+    [Test]
+    public async Task Create_CancellationAfterAudit_RollsBackWithoutCommitting()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var auditCalled = false;
+        var service = CreateService(ManagerId, true, recordAudit: ct =>
+        {
+            auditCalled = true;
+            Assert.That(ct, Is.EqualTo(cancellation.Token));
+            cancellation.Cancel();
+            return Task.CompletedTask;
+        });
+
+        var error = Assert.CatchAsync<OperationCanceledException>(() =>
+            service.CreateAsync(new("CANCEL-AUD", "Test course", null), cancellation.Token));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(auditCalled, Is.True);
+            Assert.That(error?.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+            Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        });
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [Test]
+    public async Task DenialAuditTimeout_PreservesForbiddenAndNotFound()
+    {
+        var auditCalls = 0;
+        var service = CreateService(ManagerId, false, recordAudit: _ =>
+        {
+            auditCalls++;
+            return Task.FromException(new TimeoutException());
+        });
+        var create = await service.CreateAsync(new("DENIED-AUD", "Test course", null));
+        var archive = await service.ArchiveAsync(Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(create.Error?.Type, Is.EqualTo(ErrorType.Forbidden));
+            Assert.That(archive.Error?.Type, Is.EqualTo(ErrorType.NotFound));
+            Assert.That(auditCalls, Is.EqualTo(2));
+        });
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [Test]
+    public async Task Create_UnexpectedTransactionFailure_IsNotConvertedToAResult()
+    {
+        var defect = new InvalidOperationException("Unexpected transaction state.");
+        _transaction.Error = defect;
+        var service = CreateService(ManagerId, true);
+
+        Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateAsync(new("DEFECT", "Test course", null))), Is.SameAs(defect));
+        Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [Test]
+    public async Task Create_ProgrammingDefectSurvivesDisposalFailure()
+    {
+        var defect = new InvalidOperationException("Invalid Audit state.");
+        var logger = new RecordingLogger<CourseService>();
+        var service = CreateService(ManagerId, true, recordAudit: _ => Task.FromException(defect),
+            context: new CleanupFailureContext(_db), logger: logger);
+
+        Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateAsync(new("DEFECT-CLEANUP", "Test course", null))), Is.SameAs(defect));
+
+        AssertCleanupLog(logger.Entries.Single(), "transaction disposal", "not attempted");
+        Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Create_EarlyDisposalFailurePreservesDefectAndBlocksContextReuse(bool failLogging)
+    {
+        using var destination = new StreamWriter(new MemoryStream());
+        if (failLogging)
+            destination.Dispose();
+
+        var streamLogger = new StreamLogger(destination);
+        var recordingLogger = new RecordingLogger<CourseService>();
+        var context = new CleanupFailureContext(_db, failBeforeDisposal: true);
+        var defect = new InvalidOperationException("Invalid Audit state.");
+        var service = CreateService(ManagerId, true, recordAudit: _ => Task.FromException(defect),
+            context: context, logger: failLogging ? streamLogger : recordingLogger);
+        var request = new CreateCourseRequest("EARLY-DISPOSAL", "Test course", null);
+        var courseId = Guid.NewGuid();
+
+        try
+        {
+            Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(request)),
+                Is.SameAs(defect));
+            var openTransaction = _db.Database.CurrentTransaction;
+            Assert.That(openTransaction, Is.Not.Null);
+            Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+
+            var accesses = context.CourseAccesses;
+            Assert.That(accesses, Is.GreaterThan(0));
+            var create = await service.CreateAsync(request);
+            var archive = await service.ArchiveAsync(courseId);
+            var detail = await service.GetCourseAsync(courseId);
+            var list = await service.GetCoursesAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(create.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+                Assert.That(archive.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+                Assert.That(detail.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+                Assert.That(list.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+                Assert.That(context.CourseAccesses, Is.EqualTo(accesses));
+                Assert.That(_db.Database.CurrentTransaction, Is.SameAs(openTransaction));
+            });
+
+            if (failLogging)
+                Assert.That(streamLogger.Attempts, Is.EqualTo(1));
+            else
+                AssertCleanupLog(recordingLogger.Entries.Single(), "transaction disposal", "not attempted");
+        }
+        finally
+        {
+            // The test owns the real EF context and releases its retained transaction.
+            if (_db.Database.CurrentTransaction is { } transaction)
+                await transaction.DisposeAsync();
+        }
+
+        Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [Test]
+    public async Task Archive_ConcurrencyConflictSurvivesDisposalFailure()
+    {
+        var course = new Course("CONFLICT-CLEANUP", "Test course", null, ManagerId);
+        _db.Courses.Add(course);
+        await _db.SaveChangesAsync();
+        _command.WriteError = new DbUpdateConcurrencyException();
+        var logger = new RecordingLogger<CourseService>();
+        var service = CreateService(ManagerId, true,
+            context: new CleanupFailureContext(_db), logger: logger);
+
+        var result = await service.ArchiveAsync(course.Id);
+
+        Assert.That(result.Error?.Type, Is.EqualTo(ErrorType.Conflict));
+        Assert.That(result.Error?.Message, Is.EqualTo("Course was modified concurrently. Please retry."));
+        AssertCleanupLog(logger.Entries.Single(), "transaction disposal", "not attempted");
+        Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        Assert.That((await _db.Courses.AsNoTracking().SingleAsync()).Status, Is.EqualTo(CourseStatus.Active));
+    }
+
+    [Test]
+    public async Task Create_CallerCancellationSurvivesDisposalFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var logger = new RecordingLogger<CourseService>();
+        var service = CreateService(ManagerId, true, recordAudit: ct =>
+        {
+            cancellation.Cancel();
+            return Task.FromCanceled(ct);
+        }, context: new CleanupFailureContext(_db), logger: logger);
+
+        var error = Assert.CatchAsync<OperationCanceledException>(() =>
+            service.CreateAsync(new("CANCEL-CLEANUP", "Test course", null), cancellation.Token));
+
+        Assert.That(error?.CancellationToken, Is.EqualTo(cancellation.Token));
+        AssertCleanupLog(logger.Entries.Single(), "transaction disposal", "not attempted");
+        Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        Assert.That(await _db.Courses.CountAsync(), Is.Zero);
+    }
+
+    [TestCase(false, false, 1)]
+    [TestCase(true, false, 0)]
+    [TestCase(false, true, 1)]
+    public async Task Create_DisposalFailurePreservesCommitOutcome(
+        bool failBeforeCommit, bool failAfterCommit, int expectedSavedCount)
+    {
+        _transaction.FailBeforeCommit = failBeforeCommit;
+        _transaction.FailAfterCommit = failAfterCommit;
+        var priorCommitAttempts = _transaction.CommitAttempts;
+        var logger = new RecordingLogger<CourseService>();
+        var service = CreateService(ManagerId, true,
+            context: new CleanupFailureContext(_db), logger: logger);
+
+        var result = await service.CreateAsync(new("COMMIT-CLEANUP", "Test course", null));
+
+        var confirmed = !failBeforeCommit && !failAfterCommit;
+        Assert.That(result.IsSuccess, Is.EqualTo(confirmed));
+        if (!confirmed)
+        {
+            Assert.That(result.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+            Assert.That(result.Error?.Message, Is.EqualTo("Course change commit could not be confirmed."));
+            Assert.That(_db.ChangeTracker.Entries(), Is.Empty);
+        }
+        AssertCleanupLog(logger.Entries.Single(), "transaction disposal", confirmed ? "confirmed" : "unconfirmed");
+        Assert.That(_transaction.CommitAttempts - priorCommitAttempts, Is.EqualTo(1));
+        Assert.That(_db.Database.CurrentTransaction, Is.Null);
+        Assert.That(await _db.Courses.CountAsync(), Is.EqualTo(expectedSavedCount));
+    }
+
+    private static void AssertCleanupLog(RecordedLog entry, string step, string commitState)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(entry.Level, Is.EqualTo(LogLevel.Error));
+            Assert.That(entry.Fields["CleanupStep"], Is.EqualTo(step));
+            Assert.That(entry.Fields["CommitState"], Is.EqualTo(commitState));
+            Assert.That(entry.Fields["ErrorType"], Is.EqualTo(nameof(TimeoutException)));
+            Assert.That(entry.Exception, Is.Null);
+        });
     }
 
     [Test]
@@ -412,10 +714,113 @@ public async Task Archive_UserWithoutPermission_ReturnsNotFound()
     });
 }
 
-    private sealed class TestAuditTrail : IAuditTrail
+    private sealed class TestAuditTrail(Func<CancellationToken, Task>? record = null) : IAuditTrail
     {
         public Task RecordAsync(string action, Guid resourceId, AuditOutcome outcome, CancellationToken ct = default) =>
-            Task.CompletedTask;
+            record?.Invoke(ct) ?? Task.CompletedTask;
+    }
+
+    private sealed class CommandFailure : DbCommandInterceptor
+    {
+        public Exception? ReadError { get; set; }
+        public Exception? WriteError { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var error = eventData.CommandSource == CommandSource.SaveChanges ? WriteError : ReadError;
+            return error is null
+                ? ValueTask.FromResult(result)
+                : ValueTask.FromException<InterceptionResult<DbDataReader>>(error);
+        }
+    }
+
+    private sealed class TransactionFailure : DbTransactionInterceptor
+    {
+        public Exception? Error { get; set; }
+        public bool FailBeforeCommit { get; set; }
+        public bool FailAfterCommit { get; set; }
+        public int CommitAttempts { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default) =>
+            Error is { } error
+                ? ValueTask.FromException<InterceptionResult<DbTransaction>>(error)
+                : ValueTask.FromResult(result);
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            CommitAttempts++;
+            return FailBeforeCommit
+                ? ValueTask.FromException<InterceptionResult>(new TimeoutException())
+                : ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default) =>
+            FailAfterCommit ? Task.FromException(new TimeoutException()) : Task.CompletedTask;
+    }
+
+    private sealed class StreamLogger(TextWriter destination) : ILogger<CourseService>
+    {
+        public int Attempts { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Attempts++;
+            destination.WriteLine(formatter(state, exception));
+        }
+    }
+
+    private sealed class CleanupFailureContext(CoursesDbContext db, bool failBeforeDisposal = false) : ICoursesDbContext
+    {
+        public int CourseAccesses { get; private set; }
+        public ChangeTracker ChangeTracker => db.ChangeTracker;
+        public DbSet<Course> Courses
+        {
+            get
+            {
+                CourseAccesses++;
+                return db.Courses;
+            }
+        }
+
+        public void ClearChangeTracker() => db.ClearChangeTracker();
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+            db.SaveChangesAsync(cancellationToken);
+
+        public async Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default) =>
+            new DisposalFailure(await db.BeginTransactionAsync(cancellationToken), failBeforeDisposal);
+    }
+
+    private sealed class DisposalFailure(IDbContextTransaction transaction, bool failBeforeDisposal)
+        : IDbContextTransaction, IInfrastructure<DbTransaction>
+    {
+        public Guid TransactionId => transaction.TransactionId;
+        DbTransaction IInfrastructure<DbTransaction>.Instance => transaction.GetDbTransaction();
+
+        public void Commit() => transaction.Commit();
+        public Task CommitAsync(CancellationToken cancellationToken = default) => transaction.CommitAsync(cancellationToken);
+        public void Rollback() => transaction.Rollback();
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => transaction.RollbackAsync(cancellationToken);
+        public void Dispose() => transaction.Dispose();
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!failBeforeDisposal)
+                await transaction.DisposeAsync();
+
+            await ValueTask.FromException(new TimeoutException());
+        }
     }
 
     private sealed class TestActor(Guid? userId) : ICurrentActor

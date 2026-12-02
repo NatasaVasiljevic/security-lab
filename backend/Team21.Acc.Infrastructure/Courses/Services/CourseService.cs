@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
@@ -19,22 +20,31 @@ public sealed class CourseService : ICourseService
     private readonly ICourseAuthorization _authorization;
     private readonly IAuditTrail _audit;
     private readonly ICourseAudit? _courseAudit;
+    private readonly ILogger<CourseService>? _logger;
+    private bool _contextUnavailable;
 
     public CourseService(
         ICoursesDbContext context,
         ICurrentActor actor,
         ICourseAuthorization authorization,
         IAuditTrail audit,
-        ICourseAudit? courseAudit = null)
+        ICourseAudit? courseAudit = null,
+        ILogger<CourseService>? logger = null)
     {
         _context = context;
         _actor = actor;
         _authorization = authorization;
         _audit = audit;
         _courseAudit = courseAudit;
+        _logger = logger;
     }
 
-    public async Task<Result<CourseDto>> CreateAsync(
+    public Task<Result<CourseDto>> CreateAsync(
+        CreateCourseRequest request,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => CreateCoreAsync(request, cancellationToken), Result<CourseDto>.Failure, cancellationToken);
+
+    private async Task<Result<CourseDto>> CreateCoreAsync(
         CreateCourseRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -47,10 +57,9 @@ public sealed class CourseService : ICourseService
 
         if (!await _authorization.CanCreateAsync(userId, cancellationToken))
         {
-            if (_courseAudit is null)
-                await _audit.RecordAsync("course.create", Guid.Empty, AuditOutcome.Denied, cancellationToken);
-            else
-                await _courseAudit.RecordCreationDeniedAsync();
+            await RecordDenialAsync("course.create", _courseAudit is null
+                ? () => _audit.RecordAsync("course.create", Guid.Empty, AuditOutcome.Denied, cancellationToken)
+                : _courseAudit.RecordCreationDeniedAsync, cancellationToken);
             return Error.Forbidden("Not allowed to create courses.");
         }
 
@@ -84,26 +93,19 @@ public sealed class CourseService : ICourseService
 
         _context.Courses.Add(course);
 
-        try
-        {
-            var saved = await SaveChangeAsync(course, userId, CourseAuditChange.Created, cancellationToken);
-            if (saved.Error is { } error)
-                return error;
-        }
-        catch (DbUpdateException ex) when (
-            ex.InnerException is PostgresException
-            {
-                SqlState: PostgresErrorCodes.UniqueViolation,
-                ConstraintName: "IX_Courses_Code"
-            })
-        {
-            return Error.Conflict("Course code already exists.");
-        }
+        var saved = await SaveChangeAsync(course, userId, CourseAuditChange.Created, cancellationToken);
+        if (saved.Error is { } error)
+            return error;
 
         return ToDto(course);
     }
 
-    public async Task<Result> ArchiveAsync(
+    public Task<Result> ArchiveAsync(
+        Guid courseId,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => ArchiveCoreAsync(courseId, cancellationToken), Result.Failure, cancellationToken);
+
+    private async Task<Result> ArchiveCoreAsync(
         Guid courseId,
         CancellationToken cancellationToken = default)
     {
@@ -119,7 +121,7 @@ public sealed class CourseService : ICourseService
                 userId, courseId, cancellationToken))
         {
             if (_courseAudit is not null)
-                await _courseAudit.RecordArchiveDeniedAsync();
+                await RecordDenialAsync("course.archive", _courseAudit.RecordArchiveDeniedAsync, cancellationToken);
             return Error.NotFound("Course not found.");
         }
 
@@ -136,20 +138,14 @@ public sealed class CourseService : ICourseService
 
         course.Archive(userId);
 
-        try
-        {
-            return await SaveChangeAsync(course, userId, CourseAuditChange.Archived, cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Error.Conflict(
-                "Course was modified concurrently. Please retry.");
-        }
+        return await SaveChangeAsync(course, userId, CourseAuditChange.Archived, cancellationToken);
     }
 
     private async Task<Result> SaveChangeAsync(Course course, Guid actorId, CourseAuditChange change, CancellationToken ct)
     {
+        IDbContextTransaction? transaction = null;
         var committed = false;
+        var commitAttempted = false;
         try
         {
             if (ct.IsCancellationRequested)
@@ -158,34 +154,107 @@ public sealed class CourseService : ICourseService
             if (_courseAudit is null)
                 return Error.Unavailable("Course change could not be recorded.");
 
-            await using var transaction = await _context.BeginTransactionAsync(ct);
-            await _context.SaveChangesAsync(ct);
-            if (!await _courseAudit.RecordChangeAsync(change, course.Id, actorId, transaction.GetDbTransaction(), ct))
-                return Error.Unavailable("Course change could not be recorded.");
-
+            transaction = await _context.BeginTransactionAsync(ct);
             try
             {
-                await transaction.CommitAsync(ct);
+                await _context.SaveChangesAsync(ct);
             }
-            catch (Exception ex) when (ex is DbException or TimeoutException or InvalidOperationException)
+            catch (DbUpdateException ex) when (
+                change == CourseAuditChange.Created && ex.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_Courses_Code"
+                })
             {
-                if (ct.IsCancellationRequested)
-                    return await Task.FromCanceled<Result>(ct);
-
-                return Error.Unavailable("Course change commit could not be confirmed.");
+                return Error.Conflict("Course code already exists.");
+            }
+            catch (DbUpdateConcurrencyException) when (change == CourseAuditChange.Archived)
+            {
+                return Error.Conflict("Course was modified concurrently. Please retry.");
             }
 
+            var recorded = await _courseAudit.RecordChangeAsync(
+                change, course.Id, actorId, transaction.GetDbTransaction(), ct);
+            if (ct.IsCancellationRequested)
+                return await Task.FromCanceled<Result>(ct);
+
+            if (!recorded)
+                return Error.Unavailable("Course change could not be recorded.");
+
+            commitAttempted = true;
+            await transaction.CommitAsync(ct);
             committed = true;
             return Result.Success();
         }
+        catch (Exception error) when (IsDependencyUnavailable(error))
+        {
+            if (ct.IsCancellationRequested)
+                return await Task.FromCanceled<Result>(ct);
+
+            return Error.Unavailable(commitAttempted
+                ? "Course change commit could not be confirmed."
+                : "Course change could not be recorded.");
+        }
         finally
         {
+            Exception? disposalError = null;
+            Exception? trackerError = null;
+            if (transaction is not null)
+            {
+                try
+                {
+                    await transaction.DisposeAsync();
+                }
+                catch (Exception error)
+                {
+                    disposalError = error;
+                }
+            }
+
             if (!committed)
-                _context.ClearChangeTracker();
+            {
+                try
+                {
+                    _context.ClearChangeTracker();
+                }
+                catch (Exception error)
+                {
+                    trackerError = error;
+                }
+            }
+
+            if (disposalError is not null || trackerError is not null)
+            {
+                // The request scope owns the context. This service must stop using it.
+                _contextUnavailable = true;
+                var commitState = committed ? "confirmed" : commitAttempted ? "unconfirmed" : "not attempted";
+                if (disposalError is not null)
+                    LogCleanupFailure("transaction disposal", commitState, disposalError);
+                if (trackerError is not null)
+                    LogCleanupFailure("change tracker clear", commitState, trackerError);
+            }
         }
     }
 
-    public async Task<Result<CourseDto>> GetCourseAsync(
+    private void LogCleanupFailure(string step, string commitState, Exception error)
+    {
+        try
+        {
+            _logger?.LogError("ACC-01 {CleanupStep} failed. Commit state: {CommitState}. Error type: {ErrorType}.",
+                step, commitState, error.GetType().Name);
+        }
+        catch (Exception)
+        {
+            // Reporting is best effort and must preserve the primary outcome.
+        }
+    }
+
+    public Task<Result<CourseDto>> GetCourseAsync(
+        Guid courseId,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => GetCourseCoreAsync(courseId, cancellationToken), Result<CourseDto>.Failure, cancellationToken);
+
+    private async Task<Result<CourseDto>> GetCourseCoreAsync(
         Guid courseId,
         CancellationToken cancellationToken = default)
     {
@@ -215,7 +284,11 @@ public sealed class CourseService : ICourseService
         return ToDto(course);
     }
 
-    public async Task<Result<IReadOnlyList<CourseDto>>> GetCoursesAsync(
+    public Task<Result<IReadOnlyList<CourseDto>>> GetCoursesAsync(
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => GetCoursesCoreAsync(cancellationToken), Result<IReadOnlyList<CourseDto>>.Failure, cancellationToken);
+
+    private async Task<Result<IReadOnlyList<CourseDto>>> GetCoursesCoreAsync(
         CancellationToken cancellationToken = default)
     {
         if (!_actor.IsAuthenticated ||
@@ -245,6 +318,58 @@ public sealed class CourseService : ICourseService
 
         return Result<IReadOnlyList<CourseDto>>.Success(visible);
     }
+
+    private async Task<TResult> ExecuteAsync<TResult>(
+        Func<Task<TResult>> operation, Func<Error, TResult> unavailable, CancellationToken ct)
+    {
+        if (_contextUnavailable)
+            return ct.IsCancellationRequested
+                ? await Task.FromCanceled<TResult>(ct)
+                : unavailable(CourseDataUnavailable());
+
+        try
+        {
+            return await operation();
+        }
+        catch (Exception error) when (IsDependencyUnavailable(error))
+        {
+            if (ct.IsCancellationRequested)
+                return await Task.FromCanceled<TResult>(ct);
+
+            return unavailable(CourseDataUnavailable());
+        }
+    }
+
+    private static Error CourseDataUnavailable() => Error.Unavailable("Course data is temporarily unavailable.");
+
+    private async Task RecordDenialAsync(string action, Func<Task> record, CancellationToken ct)
+    {
+        try
+        {
+            await record();
+        }
+        catch (Exception error) when (IsDependencyUnavailable(error))
+        {
+            _logger?.LogWarning("ACC-01 denial Audit for {Action} could not be recorded.", action);
+            if (ct.IsCancellationRequested)
+                await Task.FromCanceled(ct);
+        }
+    }
+
+    private static bool IsDependencyUnavailable(Exception error) => error switch
+    {
+        TimeoutException => true,
+        PostgresException postgres => postgres.IsTransient || postgres.SqlState is
+            PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.InvalidCatalogName or
+            PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.TransactionResolutionUnknown or
+            PostgresErrorCodes.StatementCompletionUnknown,
+        NpgsqlException or DbException { IsTransient: true } => true,
+        DbUpdateConcurrencyException => false,
+        DbUpdateException { InnerException: { } cause } => IsDependencyUnavailable(cause),
+        InvalidOperationException { InnerException: DbException or TimeoutException } wrapper =>
+            IsDependencyUnavailable(wrapper.InnerException!),
+        _ => false
+    };
 
     private static CourseDto ToDto(Course course) =>
         new(
