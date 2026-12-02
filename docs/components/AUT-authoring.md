@@ -13,23 +13,30 @@
   - An authorized author creates, lists, reads and edits their own drafts through HTTP endpoints (AUT-01). Editing is allowed only in the Draft state and requires the expected version.
   - Part of UC-03 (teacher publishes a laboratory): this component owns the editable working copy that later validation and publication read.
 - **Contracts with other modules:**
-  - `IAccessDecision`, `IActionCatalog`, `IAccessPolicyRegistry` (Platform.Access): every endpoint asks the platform for a decision first. Actions `authoring.template.list` and `authoring.template.copy` are registered at start-up with one policy; anything unregistered is denied by default.
+  - `IAccessDecision`, `IActionCatalog`, `IAccessPolicyRegistry` (Platform.Access): every endpoint asks the platform for a decision first. The actions `authoring.template.list`, `authoring.template.copy`, `authoring.draft.create`, `authoring.draft.read`, `authoring.draft.list` and `authoring.draft.edit` are registered at start-up with one policy; anything unregistered is denied by default.
   - `IRequestSubjectResolver` (Platform.Api): who the caller is. The owner of a new draft always comes from here, never from the request.
   - `IAuthorDirectory` (this module's port): "may this account author?". Temporary configuration-backed implementation until the ACC modules publish course roles.
   - Attempts never reference a draft; they are bound to an immutable published revision (REV-03), so draft edits cannot change a started attempt.
   - Publication (REV-01/REV-02) will read draft content through this module. Not implemented here.
 - **Implementation status:**
-  - Implemented and tested: `LabContent`, `LabDraft`, `LabTemplate`, `DraftService`, `TemplateCatalogService`, built-in templates, optimistic concurrency, Access policy and registration, `GET` template list and `POST` copy-template endpoints, PostgreSQL draft repository with migration (KT2; in-memory store remains the fallback when no connection string is configured).
-  - Planned, not implemented: endpoints to read and edit a draft with an owner check (AUT-01 backend), audit events, course-role backed author check, course binding (LAB-03), structured steps (AUT-02), parameter validation (AUT-03).
+  - Implemented and tested: `LabContent`, `LabDraft`, `LabTemplate`, `DraftService`, `TemplateCatalogService`, built-in templates, optimistic concurrency, Access policy and registration, the template endpoints (list, copy) and the draft endpoints (create, list, read, edit with an owner check), a stable `LabId` for every draft, PostgreSQL draft repository with migrations (in-memory store remains the fallback when no connection string is configured), and error handling with the Result pattern instead of exceptions.
+  - Open (agreements with other teams): whether `LabId` is the laboratory id used by LAB, REV and LabVisibility, and confirmation from REV that editing a draft never touches revisions or attempts.
+  - Planned, not implemented: audit events, course-role backed author check, course binding (LAB-03), structured steps (AUT-02), parameter validation (AUT-03).
 
 ## Endpoints
 
 | Method and path | Success | Errors |
 | --- | --- | --- |
 | `GET /api/authoring/templates` | `200` `{ templates: [{ id, name, title, goal, type }], correlationId }` | `401 unauthenticated`, `403 forbidden` |
-| `POST /api/authoring/templates/{templateId}/drafts` (no body) | `201` `{ id, sourceTemplateId, ownerId, status, version, title, goal, type, correlationId }` | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `409 conflict`, `400 invalid_request` |
+| `POST /api/authoring/templates/{templateId}/drafts` (no body) | `201` draft | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `409 conflict`, `400 invalid_request` |
+| `POST /api/authoring/drafts` | `201` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `409 conflict` |
+| `GET /api/authoring/drafts` | `200` `{ drafts: [draft], correlationId }`, only the caller's drafts | `401 unauthenticated`, `403 forbidden` |
+| `GET /api/authoring/drafts/{draftId}` | `200` draft | `401 unauthenticated`, `403 forbidden`, `404 draft_not_found` |
+| `PUT /api/authoring/drafts/{draftId}` | `200` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 draft_not_found`, `409 conflict`, `409 draft_not_editable` |
 
-Errors have the shape `{ error, correlationId }` and never contain internal details. A template id that is not a GUID does not match the route (`404`).
+A draft is `{ id, labId, sourceTemplateId, ownerId, status, version, title, goal, type, correlationId }`. Requests with a body (`POST`, `PUT`) also need the session-bound CSRF token. Details, request bodies and the meaning of each status are in the section "AUT-01 HTTP API" below.
+
+Errors have the shape `{ error, correlationId }` and never contain internal details. A template or draft id that is not a GUID does not match the route (`404`).
 
 ## Component architecture
 
@@ -105,7 +112,7 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
   - Deny by default: an action that is not registered, or an account that is not active, is denied by the Access module. Only accounts on the author list pass the policy.
   - No session gives `401`; a signed-in non-author, a blocked or archived account, or a subject id that is not a GUID gives `403`.
   - Outside the Development environment no subject resolver identifies anyone yet, so every request is `401` (fails closed).
-  - Inside the use cases, only listing and copying templates are allowed, and only for authors. Creating a blank draft and editing a draft stay denied until their endpoints bring an ownership check.
+  - Inside the use cases, every action (list and copy templates, create, list, read and edit a draft) is allowed only for authors. Reading and editing also check ownership in `DraftService`: for an author, a draft that belongs to someone else and a draft that does not exist give the same `404 draft_not_found`, so ids cannot be probed. An account that is not an author is stopped earlier by the access check (`403`).
 - **Input validation and sensitive data:**
   - `LabContent` is immutable and always valid: title 1–120 characters without control characters, goal up to 2000 characters, defined lab type. Setters are private, so `with` expressions cannot bypass validation.
   - The copy endpoint takes no request body, so the owner, ID and content cannot be forged by the client.
@@ -121,7 +128,7 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
 
 | Requirement | Minimum acceptance criterion | Where it is tested |
 | --- | --- | --- |
-| AUT-01 | An unpublished draft can be changed without affecting existing attempts | `LabDraftTests`, `DraftServiceTests` |
+| AUT-01 | An unpublished draft can be changed without affecting existing attempts | `LabDraftTests`, `LabIdTests`, `DraftServiceTests`, `AuthoringHttpTests` (HTTP, owner check, stale version, non-editable draft), `PostgresDraftRepositoryTests` (storage) |
 | AUT-06 | A copy of a template has a new ID and does not modify the source template | `LabTemplateTests`, `DraftServiceTests`, `AuthoringEndpointsTests` (HTTP boundary) |
 
 ## How to try it (development)
@@ -156,9 +163,9 @@ Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-2222222222
   - Identity (`IRequestSubjectResolver`, real sessions): development subject only; a real login replaces it without changing this component.
   - ACC modules (course roles): replace `ConfigAuthorDirectory`.
   - Audit: no authoring events yet.
-  - AUT-01 backend: draft read/edit endpoints and the owner policy.
+  - AUT-01 backend: done (draft create, list, read and edit endpoints with the owner check).
   - Revisions (REV): consumer of draft content.
-- **Next steps:** agree the laboratory identifier (`LabId`) with LAB, REV and LabVisibility; return `LabId` from the draft endpoints; audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
+- **Next steps:** agree the laboratory identifier (`LabId`) with LAB, REV and LabVisibility (`LabId` is already returned by every draft endpoint); audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
 
 ## AUT-01 HTTP API update — 2026-11-29
 
