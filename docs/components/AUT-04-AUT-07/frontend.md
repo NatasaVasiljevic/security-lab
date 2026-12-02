@@ -20,7 +20,12 @@ laboratorije pripadaju odgovarajućim backend komponentama.
 studentskog prikaza ili pregleda pre objave.
 
 `StudentLabPage` proverava stanje prijave van mock režima i koristi
-`LabView` za učitavanje studentskog sadržaja.
+`LabView` za učitavanje studentskog sadržaja. Zadržan je i LAB-06
+`StudentPrerequisites` za prikaz nedostajućih preduslova.
+
+Obe komponente ponovo se kreiraju pri promeni laboratorije,
+korisnika ili sesije. Njihovi React ključevi imaju različite prefikse,
+čime se izbegava ponavljanje ključa među susednim komponentama.
 
 `LabPreviewPage` proverava stanje prijave, učitava preview odgovor
 i prikazuje traku „Pregled kao student“ i status laboratorije:
@@ -37,6 +42,7 @@ flowchart TD
     Section["LabVisibilitySection"] --> Student["StudentLabPage i LabView"]
     Section --> Preview["LabPreviewPage"]
     Student --> Content["LabContent"]
+    Student --> Prerequisites["StudentPrerequisites — LAB-06"]
     Preview --> Content
     Preview --> Form["EvaluatorKeyForm"]
     Student --> Api["API klijent"]
@@ -201,7 +207,7 @@ modula ili pozivom `resetLabMock` u testovima.
 | Fajl | Obuhvat |
 | --- | --- |
 | `api.test.ts` | Zaglavlja, API ugovori, kodiranje ID-ja, statusi i bezbedne poruke |
-| `LabPages.test.tsx` | Javni sadržaj, izostavljanje dodatnih odgovora iz prikaza, pristup i statusi |
+| `LabPages.test.tsx` | Javni sadržaj, izostavljanje dodatnih odgovora iz prikaza, pristup, statusi i zajednički prikaz LAB-06 preduslova uz prijavljenu sesiju |
 | `EvaluatorKeyForm.test.tsx` | Prazna forma, PUT, validacija, brisanje unosa i sprečavanje duplog slanja |
 | `LabFlow.test.tsx` | Povezani ekrani sa mock API-jem, simulirana objava i arhiviranje |
 
@@ -223,11 +229,22 @@ TypeScript provera i produkcijski build:
 npm --prefix frontend run build
 ```
 
-Lokalno je 30.11.2026. potvrđeno:
+Lokalno je 2.12.2026, nakon spajanja `origin/main` i rešavanja
+konflikata uz očuvanje LAB-06 prikaza, potvrđeno:
 
-- 54 uspešna testa modula u 4 fajla;
-- 353 uspešna frontend testa u 34 fajla;
-- uspešan produkcijski build nakon ispravke UTF-8 kodiranja fajla.
+- cela frontend kolekcija: 428 uspešnih testova u 40 fajlova;
+- nakon ispravke ponovljenih React ključeva, ponovljena provera
+  modula: 55 uspešnih testova u 4 fajla, bez tih upozorenja;
+- uspešna TypeScript provera i produkcijski build;
+- `git diff --cached --check origin/main` bez prijavljenih problema.
+
+Za commit `8f7607430e66a1eb5f744c58a60067e47fd42e4c` na PR-u #358
+uspešne su sve tri CI provere: frontend, backend i REV-05 domain and
+persistence. Rezultat se odnosi na taj commit.
+
+Prethodna provera od 30.11.2026. imala je 353 frontend testa,
+odnosno 54 testa modula. Gornji brojevi uključuju kasnije promene
+iz glavne grane i novi regresioni test za LAB-06.
 
 ## Ručna provera u mock režimu
 
@@ -241,28 +258,77 @@ Provereni su:
 - nastavnički preview objavljene laboratorije sa oznakom
   „Objavljena“, bez dugmeta za unos ključa.
 
+## Ručna provera sa stvarnim backendom — 2.12.2026.
+
+Frontend je pokrenut sa `npm --prefix frontend run dev`, bez mock
+režima, uz lokalni API i PostgreSQL za Identity i Audit.
+Audit migracije i ograničeni runtime nalog pripremljeni su prema
+[uputstvu za razvoj](../../DEVELOPMENT.md#local-audit-database-required-by-identity-login).
+Lozinke i konekcije ostaju u ignorisanom lokalnom `.env` fajlu.
+
+Uspešno je provereno kroz prijavu nalogom `student@example.com`:
+
+| Provera | Rezultat |
+| --- | --- |
+| Studentski prikaz objavljene laboratorije `44444444-4444-4444-4444-444444444444` | Prikazani naslov, cilj i oba zadatka; nema forme za evaluator ključ |
+| LAB-06 preduslovi iste laboratorije | Prikazana poruka da nema preduslova koje treba prvo završiti |
+| Studentski prikaz nacrta `55555555-5555-5555-5555-555555555555` | „Laboratorija nije dostupna“, bez javnog sadržaja nacrta i bez forme za ključ; preduslovi nisu dostupni |
+| Pregled pre objave istog nacrta studentskim nalogom | „Laboratorija nije dostupna“, bez sadržaja nacrta i bez forme za ključ |
+
+Pokušaj prijave nalogom `teacher@example.com` prikazuje
+„MFA setup required“. MFA upis nije dostupan kroz taj ekran.
+Dokumentovani API postupak za upis opisan je u
+[uputstvu za MFA](../../DEVELOPMENT.md#mfa-for-adminexamplecom-and-teacherexamplecom-us-19).
+Ovaj pokušaj nije uspostavio nastavničku sesiju.
+
+Dodatno je provereno nepoklapanje demo podataka:
+
+- `DevelopmentAccountSeeder` daje nalogu `teacher@example.com`
+  ID `44444444-4444-4444-4444-444444444444`;
+- `LabVisibilityDemoSeed.TeacherId` i razvojno članstvo demo kursa
+  u `Program.cs` koriste nastavnika
+  `11111111-1111-1111-1111-111111111111`;
+- taj drugi ID pripada razvojnom nalogu `admin@example.com`.
+
+Potrebno je uskladiti demo nastavnika i njegovo članstvo i obezbediti
+MFA upis pre nastavka pozitivne nastavničke provere.
+
+U ovom lokalnom pokretanju LabVisibility koristi skladište u memoriji,
+jer `ConnectionStrings:LabVisibility` nije postavljen. Uspešne
+studentske provere zato nisu dokaz PostgreSQL čuvanja evaluator ključa.
+
 ## Zavisnosti i preostala integracija
 
-Mock provere ne potvrđuju rad sa stvarnom bazom, backend auditom,
-CSRF mehanizmom i stvarnim sesijama.
+Backend zavisnosti #318 (ACC članstvo), #346 (HTTP upis ključa)
+i #371 (premeštanje `LabCaller`) spojene su u `main` i uključene
+u frontend granu. Endpoint više nije čekajuća draft zavisnost.
 
-Za završnu KT2 integracionu probu potrebno je potvrditi:
+Za završnu KT2 integracionu probu još treba potvrditi:
 
-- dostupnost PUT endpointa za evaluator ključ;
-- usklađenost demo nastavnika i članstva na kursu;
-- upis nacrta kroz stvarnu prijavljenu nastavničku sesiju;
-- odbijanje studenta i korisnika van kursa;
+- nastavnički preview i upis nacrta kroz stvarnu nastavničku sesiju,
+  uključujući CSRF zaštitu i pražnjenje polja nakon uspešnog PUT-a;
+- stvarni upis ključa u PostgreSQL i audit bez tajnih odgovora;
+- odbijanje direktnog upisa od studenta i korisnika van kursa;
 - odbijanje upisa nakon objave ili arhiviranja;
-- javni prikaz bez evaluator odgovora i audit bez tajnih vrednosti.
+- zajednički scenario stvarne objave i arhiviranja kroz backend.
 
-Povezani test sa `setMockLabState` simulira promenu stanja.
-Stvarna objava mora doći kroz odgovarajući backend tok.
+Mock tok sa `setMockLabState` potvrđuje ponašanje frontenda pri
+simuliranoj promeni stanja. Izvor stvarne objave ostaje zavisnost
+AUT-01/REV; mock helper nije backend poziv za objavu.
+
+Preostala backend ograničenja T27 (konkurentna objava i upis ključa)
+i ponašanje pri neuspehu obaveznog audita prate se u
+[modelu pretnji](threat-model.md). Ovaj frontend PR ih ne rešava.
+
+U lokalnom pokretanju zabeleženi su i nedostajuća Membership
+konekcija i neuspešan Team21 demo seed zbog nepodešene konekcije
+za kurseve. Greške drugih ekrana, poput revizija i pretrage, zahtevaju
+zasebnu proveru; nisu dokaz neuspeha ovog studentskog prikaza.
+
+PR #358 ostaje draft dok pozitivna nastavnička integraciona provera
+ne bude izvršena i dokumentovana.
 
 Ranija KT1 integraciona provera od 8.11.2026. potvrdila je
-studentski prikaz kroz stvarnu prijavu. Tada je nastavnički
-preview bio blokiran nepoklapanjem demo identiteta i članstva.
-Taj istorijski rezultat nije potvrda nove KT2 forme za upis ključa.
-
-Ako backend nije pokrenut, ostali delovi početne stranice mogu
-prijavljivati Vite proxy greške za autentikaciju, kurseve i pretragu.
-To ograničava proveru tih tokova iako lokalni mock ovog modula radi.
+studentski prikaz kroz stvarnu prijavu, uz blokiran nastavnički
+preview zbog demo identiteta i članstva. Ni taj istorijski rezultat
+ni aktuelne studentske provere nisu potvrda KT2 upisa ključa.
