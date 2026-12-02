@@ -5,7 +5,6 @@ using Moq;
 using Npgsql;
 using Platform.Identity.Enums.Login;
 using Platform.Identity.Models.Login;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -17,8 +16,9 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Federation;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Services.Federation;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Federation;
 
 /// <summary>
 /// IDN-08: validated OIDC principal -> one account ->
