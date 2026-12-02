@@ -285,7 +285,7 @@ public class CourseServiceTests
             context ?? _db,
             new TestActor(actorId),
             new TestAuthorization(allowed, visibleCourseId),
-            audit, new TestCourseAudit(audit), logger);
+            new TestCourseAudit(audit), logger);
     }
 
     [Test]

@@ -74,8 +74,8 @@ public partial class CoursePostgreSqlTests
         await using var secondDb = new CoursesDbContext(concurrentOptions);
         var creator = new CourseCreator(Guid.NewGuid());
         var audit = new TestCourseAudit(creator);
-        var first = new CourseService(firstDb, creator, creator, creator, audit);
-        var second = new CourseService(secondDb, creator, creator, creator, audit);
+        var first = new CourseService(firstDb, creator, creator, audit);
+        var second = new CourseService(secondDb, creator, creator, audit);
         var code = ("RACE-" + Guid.NewGuid().ToString("N"))[..Course.MaxCodeLength].ToUpperInvariant();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 

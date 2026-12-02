@@ -2,6 +2,8 @@ using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Team21.Acc.Api.Courses;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
@@ -163,7 +165,7 @@ public class CourseServiceAuthorizationTests
         var service = CreateService(_manager, serviceDb);
         await using var missingDb = NewDb();
         var allowedEverywhere = new CourseService(
-            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true }, _audit,
+            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true },
             new TestCourseAudit(_audit));
 
         var result = await service.ArchiveAsync(courseB.Id);
@@ -199,19 +201,25 @@ public class CourseServiceAuthorizationTests
     }
 
     [Test]
-    public async Task MissingCourseAuditRejectsMutationsWithoutSavingOrLoggingSuccess()
+    public async Task MissingCourseAuditPreventsCourseServiceResolution()
     {
         var existing = await SeedCourseAsync("EXISTING");
         _authorization.CanCreate = true;
         _authorization.ArchivableCourses.Add(existing.Id);
         await using var db = NewDb();
-        var service = new CourseService(db, new TestActor(_manager), _authorization, _audit);
+        var services = new ServiceCollection();
+        services.AddScoped<ICoursesDbContext>(_ => db);
+        services.AddScoped<ICurrentActor>(_ => new TestActor(_manager));
+        services.AddScoped<ICourseAuthorization>(_ => _authorization);
+        services.AddScoped<IAuditTrail>(_ => _audit);
+        services.AddCourses();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
 
-        var create = await service.CreateAsync(new CreateCourseRequest("NEW", "New course", null));
-        var archive = await service.ArchiveAsync(existing.Id);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            scope.ServiceProvider.GetRequiredService<ICourseService>());
 
-        Assert.That(create.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
-        Assert.That(archive.Error?.Type, Is.EqualTo(ErrorType.Unavailable));
+        Assert.That(error!.Message, Does.Contain(typeof(ICourseAudit).FullName));
         Assert.That(db.ChangeTracker.Entries(), Is.Empty);
         Assert.That(_audit.Records, Is.Empty);
         AssertStillActiveAndUnchanged((await StoredCoursesAsync()).Single(), existing);
@@ -265,7 +273,7 @@ public class CourseServiceAuthorizationTests
     private CoursesDbContext NewDb() => new(_options);
 
     private CourseService CreateService(Guid? userId, CoursesDbContext db) =>
-        new(db, new TestActor(userId), _authorization, _audit, new TestCourseAudit(_audit));
+        new(db, new TestActor(userId), _authorization, new TestCourseAudit(_audit));
 
     private async Task<Course> SeedCourseAsync(string code)
     {

@@ -19,8 +19,7 @@ public sealed class CourseService : ICourseService
     private readonly ICoursesDbContext _context;
     private readonly ICurrentActor _actor;
     private readonly ICourseAuthorization _authorization;
-    private readonly IAuditTrail _audit;
-    private readonly ICourseAudit? _courseAudit;
+    private readonly ICourseAudit _courseAudit;
     private readonly ILogger<CourseService>? _logger;
     private bool _contextUnavailable;
 
@@ -28,14 +27,12 @@ public sealed class CourseService : ICourseService
         ICoursesDbContext context,
         ICurrentActor actor,
         ICourseAuthorization authorization,
-        IAuditTrail audit,
-        ICourseAudit? courseAudit = null,
+        ICourseAudit courseAudit,
         ILogger<CourseService>? logger = null)
     {
         _context = context;
         _actor = actor;
         _authorization = authorization;
-        _audit = audit;
         _courseAudit = courseAudit;
         _logger = logger;
     }
@@ -62,9 +59,7 @@ public sealed class CourseService : ICourseService
 
         if (!authorization.Value)
         {
-            await RecordDenialAsync("course.create", _courseAudit is null
-                ? () => _audit.RecordAsync("course.create", Guid.Empty, AuditOutcome.Denied, cancellationToken)
-                : _courseAudit.RecordCreationDeniedAsync, cancellationToken);
+            await RecordDenialAsync("course.create", _courseAudit.RecordCreationDeniedAsync, cancellationToken);
             return Error.Forbidden("Not allowed to create courses.");
         }
 
@@ -128,8 +123,7 @@ public sealed class CourseService : ICourseService
 
         if (!authorization.Value)
         {
-            if (_courseAudit is not null)
-                await RecordDenialAsync("course.archive", _courseAudit.RecordArchiveDeniedAsync, cancellationToken);
+            await RecordDenialAsync("course.archive", _courseAudit.RecordArchiveDeniedAsync, cancellationToken);
             return Error.NotFound("Course not found.");
         }
 
@@ -158,9 +152,6 @@ public sealed class CourseService : ICourseService
         {
             if (ct.IsCancellationRequested)
                 return await Task.FromCanceled<Result>(ct);
-
-            if (_courseAudit is null)
-                return Error.Unavailable("Course change could not be recorded.");
 
             transaction = await _context.BeginTransactionAsync(ct);
             try

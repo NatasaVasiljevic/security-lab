@@ -105,7 +105,7 @@ public class CourseEnrollmentPolicyTests
                 db,
                 new FixedActor(ManagerId),
                 new AllowAllAuthorization(),
-                audit, new TestCourseAudit(audit));
+                new TestCourseAudit(audit));
 
             var archived = await service.ArchiveAsync(course.Id);
             Assert.That(archived.IsSuccess, Is.True);
