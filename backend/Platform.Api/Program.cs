@@ -240,8 +240,7 @@ builder.Services.AddSingleton(new AccessConfigurationOptions
     {
         AccessActions.PublicCatalogRead.Id,
         AccessActions.SystemConfigManage.Id,
-        AccessActions.ResultsSensitiveRead.Id,
-        AccessActions.EvaluationTaskProcess.Id
+        AccessActions.ResultsSensitiveRead.Id
     }
 });
 builder.Services.AddPrg04CompetencyOperations();

@@ -70,9 +70,9 @@ public class ApiEndpointCoverageTests
             AccessActions.ResultsSensitiveRead.Id,
             new ResourceRef("attempt", Guid.NewGuid().ToString("D")),
             "api-no-policy-sensitive"));
-        var evaluation = await decisionService.DecideAsync(new AccessRequest(
+        var removedEvaluationAction = await decisionService.DecideAsync(new AccessRequest(
             subject,
-            AccessActions.EvaluationTaskProcess.Id,
+            "evaluation.task.process",
             null,
             "api-no-policy-evaluation"));
 
@@ -80,8 +80,8 @@ public class ApiEndpointCoverageTests
         {
             Assert.That(sensitive.Outcome, Is.EqualTo(AccessOutcome.Deny));
             Assert.That(sensitive.DenialReason, Is.EqualTo(AccessDenialReason.NoPolicy));
-            Assert.That(evaluation.Outcome, Is.EqualTo(AccessOutcome.Deny));
-            Assert.That(evaluation.DenialReason, Is.EqualTo(AccessDenialReason.NoPolicy));
+            Assert.That(removedEvaluationAction.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(removedEvaluationAction.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
         });
     }
 }

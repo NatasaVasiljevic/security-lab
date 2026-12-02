@@ -196,11 +196,11 @@ public class DefaultDenyEngineTests
     }
 
     [Test]
-    public async Task ACC05_AdministratorCannotUseKnownServiceActionWithoutPolicy()
+    public async Task ACC05_RemovedEvaluationActionIsDeniedAsUnknownAction()
     {
         var fixture = new EngineFixture();
         var request = AccessRequestBuilder.Default()
-            .WithAction(AccessActions.EvaluationTaskProcess.Id)
+            .WithAction("evaluation.task.process")
             .WithSubject(new SubjectRef("admin", AccountState.Active, SystemRole.Administrator))
             .WithResource(null)
             .Build();
@@ -208,7 +208,7 @@ public class DefaultDenyEngineTests
         var decision = await fixture.Engine().DecideAsync(request);
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.NoPolicy));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
     }
 
     [Test]
