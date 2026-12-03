@@ -13,6 +13,7 @@ using Platform.Access.Infrastructure.Resources;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.AccessControl;
 using Platform.Membership.Infrastructure.Courses;
@@ -64,16 +65,20 @@ public sealed class DelegationAcceptancePostgresTests
         // Sat koji test pomera; isti sat koriste servis, citac i pozadinski posao.
         var clock = new MutableTimeProvider(Granted);
         var writer = new PostgresTransactionalAuditWriter(TimeProvider.System);
-        var members = new EfMembershipStore(factory, writer);
+        // Posle main-a (Tim 21, ICourseEnrollmentLock) upis bez lock-a kursa vraća Unavailable.
+        // Kurs ovde nije u bazi ACC-01, pa lock kaže da je otvoren (kao MembershipPostgresTests).
+        var members = new EfMembershipStore(factory, writer, new OpenFixtureCourse());
         var delegations = new EfDelegationStore(factory, writer);
         var teacher = Guid.NewGuid();
         var assistant = Guid.NewGuid();
         var setupAudit = new AuditContext(AuditActor.ForUser(teacher), "acc07-acceptance-setup");
 
-        await members.AddAsync(
+        var teacherAdded = await members.AddAsync(
             CourseMember.Enroll(Course, teacher, MemberRole.Teacher, teacher, Granted).Value!, setupAudit);
-        await members.AddAsync(
+        var assistantAdded = await members.AddAsync(
             CourseMember.Enroll(Course, assistant, MemberRole.Assistant, teacher, Granted).Value!, setupAudit);
+        Assert.That(teacherAdded, Is.EqualTo(AddMemberResult.Added));
+        Assert.That(assistantAdded, Is.EqualTo(AddMemberResult.Added));
 
         // 1. Nastavnik daje asistentu lab.read na jedan dan (pravi servis, prava baza).
         var grant = await new GrantDelegationService(
@@ -109,6 +114,15 @@ public sealed class DelegationAcceptancePostgresTests
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationExpired, delegation), Is.EqualTo(1));
         var stored = await delegations.FindAsync(Course, delegation.Id);
         Assert.That(stored.Value!.ExpiryRecordedAt, Is.Not.Null);
+    }
+
+    private sealed class OpenFixtureCourse : ICourseEnrollmentLock
+    {
+        public ValueTask<CourseEnrollmentLockResult> LockForEnrollmentAsync(
+            Guid courseId, System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled<CourseEnrollmentLockResult>(cancellationToken)
+                : ValueTask.FromResult(CourseEnrollmentLockResult.Open);
     }
 
     // Prava pravila Tima 3 (CourseRolePolicies) nad nasim citacem clanstva.
