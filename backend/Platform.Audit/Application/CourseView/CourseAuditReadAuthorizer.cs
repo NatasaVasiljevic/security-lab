@@ -28,9 +28,10 @@ internal sealed record CourseAuditReadAuthorization(CourseAuditReadStatus Status
     public static CourseAuditReadAuthorization Forbidden { get; } =
         new(CourseAuditReadStatus.Forbidden, Guid.Empty);
 
+    /// <summary>An allowed read needs an account: an empty one gives <see cref="Forbidden"/> (#336, no exception).</summary>
     public static CourseAuditReadAuthorization Allowed(Guid actorId) =>
         actorId == Guid.Empty
-            ? throw new ArgumentException("An allowed read needs an account.", nameof(actorId))
+            ? Forbidden
             : new(CourseAuditReadStatus.Allowed, actorId);
 
     public bool IsAllowed => Status == CourseAuditReadStatus.Allowed;
@@ -47,7 +48,7 @@ internal sealed record CourseAuditReadAuthorization(CourseAuditReadStatus Status
 /// </summary>
 internal sealed class CourseAuditReadAuthorizer(IAccessDecision decision)
 {
-    private readonly IAccessDecision _decision = decision ?? throw new ArgumentNullException(nameof(decision));
+    private readonly IAccessDecision _decision = decision;
 
     public async ValueTask<CourseAuditReadAuthorization> AuthorizeAsync(
         SubjectRef? subject,

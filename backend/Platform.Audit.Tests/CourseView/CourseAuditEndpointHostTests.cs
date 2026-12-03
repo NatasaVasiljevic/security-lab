@@ -131,7 +131,10 @@ public sealed class CourseAuditEndpointHostTests
             Assert.That(existingBody.EnumerateObject().Select(p => p.Name),
                 Is.EquivalentTo(unknownBody.EnumerateObject().Select(p => p.Name)));
             Assert.That(query.Queries, Is.Empty);
-            Assert.That(writer.Calls, Is.Zero);
+            // No view is recorded for a refused course. The writer may still receive access.denied
+            // records: with the ACC-05 central access audit (Team 3, D2) every Deny goes through it.
+            Assert.That(writer.Written.Select(entry => entry.Draft.EventType),
+                Has.None.EqualTo(AuditEventTypes.AuditEventsViewed));
         });
     }
 

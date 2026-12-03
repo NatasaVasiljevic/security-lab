@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
@@ -12,15 +13,18 @@ namespace Platform.Audit.Endpoints;
 /// </summary>
 internal sealed partial record CourseAuditFilterError
 {
+    /// <summary>Replaces a field name that is not an identifier.</summary>
+    internal const string UnknownField = "filter";
+
+    /// <summary>Replaces an error code that is not an identifier.</summary>
+    internal const string UnknownCode = "Invalid";
+
     public CourseAuditFilterError(string field, string code)
     {
         // Only identifier-like names: a rejected input value can never be passed through here.
-        Field = NamePattern().IsMatch(field ?? string.Empty)
-            ? field!
-            : throw new ArgumentException("A filter name must be an identifier.", nameof(field));
-        Code = NamePattern().IsMatch(code ?? string.Empty)
-            ? code!
-            : throw new ArgumentException("An error code must be an identifier.", nameof(code));
+        // Anything else is replaced by a fixed name instead of failing (#336, no exception).
+        Field = NamePattern().IsMatch(field ?? string.Empty) ? field! : UnknownField;
+        Code = NamePattern().IsMatch(code ?? string.Empty) ? code! : UnknownCode;
     }
 
     public string Field { get; }
@@ -46,10 +50,11 @@ internal static class CourseAuditProblemResults
 
     public static IResult InvalidFilters(IEnumerable<CourseAuditFilterError> errors, string correlationId)
     {
-        ArgumentNullException.ThrowIfNull(errors);
         var list = errors.Select(error => new { field = error.Field, code = error.Code }).ToArray();
+
+        // A 400 always names at least one refused filter: a generic one when none was given (#336).
         if (list.Length == 0)
-            throw new ArgumentException("A 400 response needs at least one refused filter.", nameof(errors));
+            list = [new { field = CourseAuditFilterError.UnknownField, code = CourseAuditFilterError.UnknownCode }];
 
         return new ProblemResult(StatusCodes.Status400BadRequest, "Bad Request", correlationId, list);
     }
@@ -57,13 +62,22 @@ internal static class CourseAuditProblemResults
     public static IResult Unavailable(string correlationId) =>
         new ProblemResult(StatusCodes.Status503ServiceUnavailable, "Service Unavailable", correlationId, null);
 
+    /// <summary>SEC-04: 429 with <c>Retry-After</c> in seconds; nothing about the limit or the account.</summary>
+    public static IResult TooManyRequests(int retryAfterSeconds, string correlationId)
+    {
+        // Retry-After is at least one second (#336: a smaller value is raised, not refused).
+        return new ProblemResult(
+            StatusCodes.Status429TooManyRequests, "Too Many Requests", correlationId, null, Math.Max(1, retryAfterSeconds));
+    }
+
     private sealed class AccessDeniedResult(bool unauthenticated, string correlationId) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext) =>
             AccessProblemDetailsWriter.WriteAsync(httpContext, unauthenticated, correlationId);
     }
 
-    private sealed class ProblemResult(int status, string title, string correlationId, object? errors) : IResult
+    private sealed class ProblemResult(
+        int status, string title, string correlationId, object? errors, int? retryAfterSeconds = null) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -76,6 +90,8 @@ internal static class CourseAuditProblemResults
             httpContext.Response.StatusCode = status;
             httpContext.Response.ContentType = "application/problem+json";
             httpContext.Response.Headers.CacheControl = "no-store";
+            if (retryAfterSeconds is { } seconds)
+                httpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
 
             await JsonSerializer.SerializeAsync(
                 httpContext.Response.Body, problem, Json, httpContext.RequestAborted);

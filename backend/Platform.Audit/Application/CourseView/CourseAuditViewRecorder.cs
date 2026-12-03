@@ -39,8 +39,8 @@ internal sealed partial class CourseAuditViewRecorder(
 
     private const string UtcFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
 
-    private readonly ITrustedAuditWriter _writer = writer ?? throw new ArgumentNullException(nameof(writer));
-    private readonly ILogger<CourseAuditViewRecorder> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ITrustedAuditWriter _writer = writer;
+    private readonly ILogger<CourseAuditViewRecorder> _logger = logger;
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant)]
     private static partial Regex CorrelationIdPattern();
@@ -49,8 +49,6 @@ internal sealed partial class CourseAuditViewRecorder(
         CourseAuditViewSummary summary,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(summary);
-
         if (!TryCreate(summary, out var draft, out var context))
         {
             Alarm("invalid_summary", nameof(AuditRejectionCode.None), summary.CorrelationId);
@@ -118,8 +116,8 @@ internal sealed partial class CourseAuditViewRecorder(
         if (summary.EventType is not null)
             details["filterType"] = summary.EventType;
 
-        if (summary.Outcome is { } filterOutcome)
-            details["filterOutcome"] = OutcomeName(filterOutcome);
+        if (summary.Outcome is { } filterOutcome && OutcomeName(filterOutcome) is { } outcomeName)
+            details["filterOutcome"] = outcomeName;
 
         var course = summary.CourseId.ToString("D");
         draft = new AuditEventDraft(
@@ -136,12 +134,13 @@ internal sealed partial class CourseAuditViewRecorder(
         value.ToUniversalTime().ToString(UtcFormat, CultureInfo.InvariantCulture);
 
     // Same lower-case names as the S-07 outcome filter and AuditDetailFormat.OutcomeName.
-    internal static string OutcomeName(AuditOutcome outcome) => outcome switch
+    // An undefined value has no name (#336, no exception); the summary then leaves the filter out.
+    internal static string? OutcomeName(AuditOutcome outcome) => outcome switch
     {
         AuditOutcome.Success => "success",
         AuditOutcome.Denied => "denied",
         AuditOutcome.Failure => "failure",
-        _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+        _ => null
     };
 
     private void Alarm(string reason, string code, string? correlationId)

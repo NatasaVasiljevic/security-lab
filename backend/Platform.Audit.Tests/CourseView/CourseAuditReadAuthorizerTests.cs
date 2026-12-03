@@ -33,8 +33,8 @@ public sealed class CourseAuditReadAuthorizerTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IMembershipReader>(memberships);
-        services.AddAccessControl();
         services.AddAudit();
+        services.AddAccessControl();
         // Only the authorizer: the full AddCourseAuditView() composition is covered by
         // CourseAuditViewCompositionTests and needs AddAuditPersistence for the S-07 reader.
         services.AddSingleton<CourseAuditReadAuthorizer>();
@@ -274,4 +274,9 @@ public sealed class CourseAuditReadAuthorizerTests
             }
         });
     }
+
+    // #336: an allowed read without an account is refused by value, not by an exception.
+    [Test]
+    public void AllowedWithoutAnAccount_IsForbidden() =>
+        Assert.That(CourseAuditReadAuthorization.Allowed(Guid.Empty), Is.EqualTo(CourseAuditReadAuthorization.Forbidden));
 }

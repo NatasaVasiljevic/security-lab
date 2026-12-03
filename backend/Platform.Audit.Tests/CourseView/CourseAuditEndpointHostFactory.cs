@@ -10,6 +10,7 @@ using Platform.Access.AspNet;
 using Platform.Access.Contracts;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Services.Identity;
+using Platform.Audit.Application.CourseView;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Audit.Tests.Authorization;
@@ -38,6 +39,9 @@ internal sealed class CourseAuditEndpointHostFactory : WebApplicationFactory<Pro
     public string ConnectionString { get; init; } = UnreachableDatabase;
     public ICourseAuditQueryService? Query { get; init; }
     public ITrustedAuditWriter? Writer { get; init; }
+
+    /// <summary>SEC-04 limit per account for this host; the production default when null.</summary>
+    public int? RateLimitPermits { get; init; }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -68,6 +72,16 @@ internal sealed class CourseAuditEndpointHostFactory : WebApplicationFactory<Pro
             {
                 services.RemoveAll<ITrustedAuditWriter>();
                 services.AddSingleton(Writer);
+            }
+
+            if (RateLimitPermits is { } permits)
+            {
+                // A long window, so no permit comes back while the test runs.
+                services.Configure<CourseAuditRateLimitOptions>(options =>
+                {
+                    options.PermitLimit = permits;
+                    options.WindowSeconds = CourseAuditRateLimitOptions.MaxWindowSeconds;
+                });
             }
         });
     }

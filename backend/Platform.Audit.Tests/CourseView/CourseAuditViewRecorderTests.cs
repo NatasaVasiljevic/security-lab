@@ -216,4 +216,12 @@ public sealed class CourseAuditViewRecorderTests
 
         Assert.CatchAsync<OperationCanceledException>(async () => await recorder.RecordAsync(Summary(), cancelled.Token));
     }
+
+    // #336: an undefined outcome has no name instead of throwing; the summary then leaves the filter out.
+    [TestCase(AuditOutcome.Success, "success")]
+    [TestCase(AuditOutcome.Denied, "denied")]
+    [TestCase(AuditOutcome.Failure, "failure")]
+    [TestCase((AuditOutcome)99, null)]
+    public void OutcomeName_NamesOnlyDefinedOutcomes(AuditOutcome outcome, string? expected) =>
+        Assert.That(CourseAuditViewRecorder.OutcomeName(outcome), Is.EqualTo(expected));
 }

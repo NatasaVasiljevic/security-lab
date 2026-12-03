@@ -43,7 +43,7 @@ Detailed documents: [contract](audit/CONTRACTS.md), [decisions and KT1 scope](au
 | `AuditEventCatalog`, `AuditEventTypes` | Audit → producers | **implemented**: 13 event types (including `revision.submitted`, `revision.approved`, `revision.returned`), schema version 1 | all producers |
 | `ICorrelationContext` + `UseCorrelationContext()` | host → Audit | **implemented**: first middleware in `Program.cs` | any module |
 | Access policy for `audit.events.read` | Audit → Access | **implemented**: registered through `AddAccessPolicy` | Access decision |
-| `ICourseAuditQueryService` | API → Audit | **partial**: implemented and tested, not registered in DI and not exposed | planned S-14 endpoint |
+| `ICourseAuditQueryService` | API → Audit | **implemented on the S-14 branch**: registered only by `AddCourseAuditView()` behind the protected endpoint ([PR #182](https://github.com/owlCoder/security-lab/pull/182), not merged) | S-14 endpoint |
 | `IAccessAuditWriter` forwarder | Access → Audit | **partial**: Access registers `ResilientAccessAuditWriter` (wrapping `FilteringAccessAuditWriter`); the host wraps it with `RevisionAuditForwarder` (REV-05, Team 4), which forwards denials of revision actions to Audit through `ITrustedAuditWriter`. A general forwarder for all decisions is planned in S-13 (PR #151). | REV-05 |
 
 Dependency rules: `Platform.Audit` references `Platform.Access` only for its policy hook. Access does
@@ -69,7 +69,7 @@ composition entry points (`AddAudit`, `AddAuditPersistence`, `MigrateAuditDataba
 | Agreements with other teams | S-11 | proposals written; none accepted with a link yet |
 | Identity producers through the Audit contract | S-12 | partial: IDN-03 status change already writes through `ITransactionalAuditWriter`; PR #113 open for the rest |
 | Access forwarder | S-13 | planned: PR #151 open; REV-05 already forwards revision denials |
-| Course endpoint, `audit.events.viewed` | S-14, S-15 | planned |
+| Course endpoint, `audit.events.viewed`, request limit (SEC-04) | S-14, S-15 | S-14: implemented, [PR #182](https://github.com/owlCoder/security-lab/pull/182) open; real callers get 401 until the session subject covers `audit.events.read`. S-15: planned |
 | Append-only rights for all write paths, SQL tests | S-16 | planned |
 
 ## Component architecture
@@ -85,7 +85,7 @@ flowchart LR
 
   subgraph Host["Platform.Api host"]
     CORRMW["CorrelationMiddleware (S-10)"]
-    API["Course audit endpoint (S-14)\nplanned, not exposed"]
+    API["Course audit endpoint (S-14)\nPR #182, not merged"]
   end
 
   subgraph Audit["Platform.Audit"]
@@ -250,7 +250,7 @@ All 118 failures are other teams' Testcontainers tests that need Docker
 |-|-|-|
 | Merge S-12 Identity producers (PR #113) | 3 | D10 |
 | Merge S-13 Access forwarder (PR #151) | 9 | D2, D13, Team 3 review |
-| Register the course query and build the endpoint (S-14) | 4 | S-07, S-08 |
+| Register the course query and build the endpoint (S-14) | 9 | S-07, S-08 (both merged); PR #182 |
 | Authorization in the query path and `audit.events.viewed` (S-15) | 5 | S-14, D5 |
 | Runtime rights or trigger for all audit writes, SQL tests, transaction or outbox evidence (S-16) | 2 | S-05, S-09, S-11 |
 | Ambient context provider so `IAuditWriter` works without explicit context | 3, 9 | D10 |

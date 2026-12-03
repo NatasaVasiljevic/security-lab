@@ -13,6 +13,7 @@ namespace Platform.Audit.Endpoints;
 /// <c>GET /api/courses/{courseId}/audit-events</c> (AUD-06, S-14). The order is fixed:
 /// <list type="number">
 /// <item>authorize the route course (second check; the middleware already decided once),</item>
+/// <item>count the request against the account's limit (SEC-04; 429 when it is used up),</item>
 /// <item>validate the filters and read one page through the S-07 query service,</item>
 /// <item>record <c>audit.events.viewed</c>,</item>
 /// <item>only then send the page.</item>
@@ -23,6 +24,7 @@ namespace Platform.Audit.Endpoints;
 internal static partial class CourseAuditEndpointHandler
 {
     internal const int QueryUnavailableEventId = 6302;
+    internal const int RateLimitedEventId = 6303;
 
     /// <summary>Query-string names accepted by the endpoint; anything else is ignored.</summary>
     internal static readonly string[] FilterNames =
@@ -40,6 +42,7 @@ internal static partial class CourseAuditEndpointHandler
         ICorrelationContext correlation,
         IAccessSubjectProvider subjects,
         CourseAuditReadAuthorizer authorizer,
+        CourseAuditRateLimiter rateLimiter,
         ICourseAuditQueryService queries,
         CourseAuditViewRecorder recorder,
         ILoggerFactory loggerFactory)
@@ -55,6 +58,15 @@ internal static partial class CourseAuditEndpointHandler
         {
             return CourseAuditProblemResults.AccessDenied(
                 authorization.Status == CourseAuditReadStatus.Unauthenticated, correlationId);
+        }
+
+        // After authorization, so a refused caller always sees the same 401/403 and cannot use up
+        // someone else's limit. Before the filters and the query, so refused filters count too.
+        var rate = rateLimiter.TryAcquire(authorization.ActorId);
+        if (!rate.Allowed)
+        {
+            LogRateLimited(Logger(loggerFactory), correlationId);
+            return CourseAuditProblemResults.TooManyRequests(rate.RetryAfterSeconds, correlationId);
         }
 
         if (!TryReadFilters(http.Request.Query, courseId, out var query, out var repeated))
@@ -183,6 +195,12 @@ internal static partial class CourseAuditEndpointHandler
         Level = LogLevel.Error,
         Message = "audit.course_view.unavailable code={Code} correlationId={CorrelationId}")]
     private static partial void LogQueryUnavailable(ILogger logger, string code, string correlationId);
+
+    [LoggerMessage(
+        EventId = RateLimitedEventId,
+        Level = LogLevel.Warning,
+        Message = "audit.course_view.rate_limited correlationId={CorrelationId}")]
+    private static partial void LogRateLimited(ILogger logger, string correlationId);
 
     /// <summary>200 with the S-07 page: allowlisted DTOs only, never cached.</summary>
     private sealed class CourseAuditPageResult(CourseAuditPage page) : IResult

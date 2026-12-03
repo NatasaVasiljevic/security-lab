@@ -26,8 +26,8 @@ public sealed class CourseAuditViewCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddAccessControl();
         services.AddAudit();
+        services.AddAccessControl();
         // Not opened at build time; no database is contacted.
         services.AddAuditPersistence("Host=127.0.0.1;Port=1;Database=unused;Username=unused");
         services.AddCourseAuditView();
@@ -82,8 +82,8 @@ public sealed class CourseAuditViewCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddAccessControl();
         services.AddAudit();
+        services.AddAccessControl();
         services.AddCourseAuditView();
 
         Assert.Catch<Exception>(() => services.BuildServiceProvider(Strict).Dispose());
@@ -117,8 +117,8 @@ public sealed class CourseAuditViewCompositionTests
         // S-07 has no authorization: without the S-14 endpoint composition it must not be resolvable.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddAccessControl();
         services.AddAudit();
+        services.AddAccessControl();
         services.AddAuditPersistence("Host=127.0.0.1;Port=1;Database=unused;Username=unused");
 
         Assert.That(services.Any(d => d.ServiceType == typeof(ICourseAuditQueryService)), Is.False);

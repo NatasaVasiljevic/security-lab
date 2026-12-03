@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
+using Platform.Access.Application.Options;
 using Platform.Access.AspNet;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
@@ -51,8 +52,12 @@ public sealed class CourseAuditRouteTests
             options.ValidateOnBuild = true;
         });
         builder.Services.AddSingleton<IMembershipReader>(memberships);
-        builder.Services.AddAccessControl();
+        // This host isolates one route and registers only the Audit policy. ACC-05 can require a
+        // policy for every catalog action at startup; that whole-catalog check belongs to the real
+        // Platform.Api host (CourseAuditEndpointHostTests), so it is switched off only here.
+        builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
         builder.Services.AddAudit();
+        builder.Services.AddAccessControl();
         builder.Services.AddScoped<IAccessSubjectProvider, HeaderTestSubjectProvider>();
 
         app = builder.Build();
