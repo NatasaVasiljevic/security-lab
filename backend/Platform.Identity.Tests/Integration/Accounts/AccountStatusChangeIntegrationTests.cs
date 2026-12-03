@@ -3,12 +3,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
@@ -20,7 +18,6 @@ using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
-using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Accounts;
@@ -182,18 +179,11 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
                 return result;
 
             // The base Factory has no interceptor, so this is an ordinary, separate request.
-            using var scope = Factory.Services.CreateScope();
-            validatedDuringTheRace = await scope.ServiceProvider.GetRequiredService<ISessionManager>()
-                .ValidateAsync(idle.RawToken, ct);
+            validatedDuringTheRace = await GetService<ISessionManager>().ValidateAsync(idle.RawToken, ct);
             return result;
         }
 
-        using var racing = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
-            services.AddDbContext<PlatformIdentityDbContext>(options =>
-                options.UseNpgsql(TestDatabaseFixture.ConnectionString).AddInterceptors(interceptor.Object));
-        }));
+        using var racing = HostWithIdentityInterceptor(interceptor.Object);
         using var client = racing.CreateCsrfClient();
 
         // Act
@@ -381,8 +371,7 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
             services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
         }));
 
-    private static WebApplicationFactory<Program> HostWithFailingStatusAudit(
-        int failurePoint, List<AuditWriteObservation> observations)
+    private static WebApplicationFactory<Program> HostWithFailingStatusAudit(int failurePoint, List<AuditWriteObservation> observations)
     {
         var writer = new Mock<ITransactionalAuditWriter>();
         writer.Setup(w => w.WriteAsync(
@@ -390,11 +379,7 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
             .Returns((AuditEventDraft draft, AuditContext context, DbTransaction transaction, CancellationToken ct) =>
                 WriteThenFailAsync(failurePoint, draft, context, transaction, observations, ct));
 
-        return Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(writer.Object);
-        }));
+        return HostWithTransactionalAudit(writer.Object);
     }
 
     // The real writer does the write, so the row really is inside the transaction when the failure comes.

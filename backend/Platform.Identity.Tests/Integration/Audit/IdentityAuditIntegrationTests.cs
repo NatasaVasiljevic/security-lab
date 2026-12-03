@@ -9,8 +9,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Interfaces.Login;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;
@@ -344,6 +344,7 @@ public sealed class IdentityAuditIntegrationTests : IntegrationTestBase
         Factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Identity:Mfa:RequiredForRoles", "");
             builder.UseSetting("RateLimiting:Login:PermitLimit", loginPermitLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting("RateLimiting:Login:WindowSeconds", "60");
             builder.UseSetting("Identity:Lockout:MaxFailedAccessAttempts", maxFailedAttempts.ToString(System.Globalization.CultureInfo.InvariantCulture));

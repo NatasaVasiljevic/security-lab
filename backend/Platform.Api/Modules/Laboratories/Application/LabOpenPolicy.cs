@@ -10,15 +10,17 @@ public static class LabOpenCodes
     public const string NoCourse = "NoCourse";
     public const string NotCourseMember = "NotCourseMember";
     public const string NotOwner = "NotOwner";
+    public const string StudentDraft = "StudentDraft";
 }
 
 public sealed record LabOpenDecision(bool Allowed, string Code);
 
 // LAB-03: ko sme da otvori laboratoriju. Kurs dolazi iz sacuvane laboratorije, nikad iz zahteva.
-// Podrazumevano odbijanje: dozvoljeni su samo student kursa i nastavnik kursa koji je autor.
+// Podrazumevano odbijanje: dozvoljeni su samo student kursa (samo objavljena laboratorija)
+// i nastavnik kursa koji je autor (i nacrt).
 public static class LabOpenPolicy
 {
-    public static LabOpenDecision DecideOpen(Guid courseId, CourseRole roleOnCourse, bool isCreator)
+    public static LabOpenDecision DecideOpen(Guid courseId, CourseRole roleOnCourse, bool isCreator, bool isPublished)
     {
         // Laboratorija bez kursa je van dozvoljenog konteksta i ne otvara se nikome.
         if (courseId == Guid.Empty)
@@ -26,9 +28,12 @@ public static class LabOpenPolicy
             return new LabOpenDecision(false, LabOpenCodes.NoCourse);
         }
 
+        // LAB-04: student kursa ne vidi nacrt.
         if (roleOnCourse == CourseRole.Student)
         {
-            return new LabOpenDecision(true, LabOpenCodes.CourseStudent);
+            return isPublished
+                ? new LabOpenDecision(true, LabOpenCodes.CourseStudent)
+                : new LabOpenDecision(false, LabOpenCodes.StudentDraft);
         }
 
         // Vlasnistvo iz LAB-01 vazi za nastavnike: nastavnik vidi samo svoje laboratorije.

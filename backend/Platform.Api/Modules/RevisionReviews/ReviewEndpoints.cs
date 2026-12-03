@@ -5,7 +5,7 @@ using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;	
 using Platform.Api.Security.RevisionAuthorization;
 
 namespace Platform.Api.Modules.RevisionReviews;

@@ -5,6 +5,8 @@ using Platform.LabLocalization.Tests.Fakes;
 
 namespace Platform.LabLocalization.Tests.Application;
 
+using LabLocalization = Platform.LabLocalization.Domain.LabLocalization;
+
 [TestFixture]
 public class AddLabLocalizationTests
 {
@@ -29,10 +31,10 @@ public class AddLabLocalizationTests
         _add = new AddLabLocalization(new FakeLocalizationAccess(TeacherId), _revisions, _localizations);
     }
 
-    private Task Add(Guid actorId, string? language = "en", string? title = "Access control", Guid? labId = null, Guid? revisionId = null) =>
+    private Task<LocalizationResult<LabLocalization>> Add(Guid actorId, string? language = "en", string? title = "Access control", Guid? labId = null, Guid? revisionId = null) =>
         _add.ExecuteAsync(actorId, labId ?? LabId, revisionId ?? RevisionId, language, title, "Description", "Instructions");
 
-    private static string CodeOf(AsyncTestDelegate act) => Assert.ThrowsAsync<DomainRuleException>(act)!.Code;
+    private static async Task<string?> CodeOf(Task<LocalizationResult<LabLocalization>> add) => (await add).Error;
 
     private async Task AssertNothingStored()
     {
@@ -43,11 +45,12 @@ public class AddLabLocalizationTests
     [Test]
     public async Task Teacher_adds_a_translation_and_it_can_be_read_on_the_same_revision_and_evaluator()
     {
-        await Add(TeacherId, "en", "Access control");
+        var added = await Add(TeacherId, "en", "Access control");
         _revisions.SetCurrent(LabId, Draft);
 
-        var content = await new GetLabContent(_revisions, _localizations).ExecuteAsync(LabId, "en");
+        var content = (await new GetLabContent(_revisions, _localizations).ExecuteAsync(LabId, "en")).Value!;
 
+        Assert.That(added.IsSuccess, Is.True);
         Assert.That(content.Title, Is.EqualTo("Access control"));
         Assert.That(content.Language, Is.EqualTo(LabLanguage.En));
         Assert.That(content.RevisionId, Is.EqualTo(RevisionId));
@@ -57,7 +60,7 @@ public class AddLabLocalizationTests
     [Test]
     public async Task Student_cannot_add_a_translation()
     {
-        Assert.That(CodeOf(() => Add(StudentId)), Is.EqualTo(LocalizationErrorCodes.Forbidden));
+        Assert.That(await CodeOf(Add(StudentId)), Is.EqualTo(LocalizationErrorCodes.Forbidden));
 
         await AssertNothingStored();
     }
@@ -65,15 +68,15 @@ public class AddLabLocalizationTests
     [Test]
     public async Task Unknown_actor_cannot_add_a_translation()
     {
-        Assert.That(CodeOf(() => Add(Guid.Empty)), Is.EqualTo(LocalizationErrorCodes.Forbidden));
+        Assert.That(await CodeOf(Add(Guid.Empty)), Is.EqualTo(LocalizationErrorCodes.Forbidden));
 
         await AssertNothingStored();
     }
 
     [Test]
-    public void Student_gets_the_same_answer_for_a_revision_that_does_not_exist()
+    public async Task Student_gets_the_same_answer_for_a_revision_that_does_not_exist()
     {
-        Assert.That(CodeOf(() => Add(StudentId, revisionId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.Forbidden));
+        Assert.That(await CodeOf(Add(StudentId, revisionId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.Forbidden));
     }
 
     [TestCase(null)]
@@ -83,7 +86,7 @@ public class AddLabLocalizationTests
     [TestCase("1")]
     public async Task Language_must_be_stated_and_supported(string? language)
     {
-        Assert.That(CodeOf(() => Add(TeacherId, language)), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
+        Assert.That(await CodeOf(Add(TeacherId, language)), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
 
         await AssertNothingStored();
     }
@@ -92,7 +95,7 @@ public class AddLabLocalizationTests
     [TestCase("SR")]
     public async Task Serbian_is_the_revision_text_and_cannot_be_added_as_a_translation(string language)
     {
-        Assert.That(CodeOf(() => Add(TeacherId, language)), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
+        Assert.That(await CodeOf(Add(TeacherId, language)), Is.EqualTo(LocalizationErrorCodes.InvalidLanguage));
 
         await AssertNothingStored();
     }
@@ -102,21 +105,21 @@ public class AddLabLocalizationTests
     {
         _revisions.SetCurrent(LabId, Draft);
 
-        Assert.That(CodeOf(() => Add(TeacherId)), Is.EqualTo(LocalizationErrorCodes.RevisionNotDraft));
+        Assert.That(await CodeOf(Add(TeacherId)), Is.EqualTo(LocalizationErrorCodes.RevisionNotDraft));
 
         await AssertNothingStored();
     }
 
     [Test]
-    public void Revision_that_does_not_exist_is_not_found()
+    public async Task Revision_that_does_not_exist_is_not_found()
     {
-        Assert.That(CodeOf(() => Add(TeacherId, revisionId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.NotFound));
+        Assert.That(await CodeOf(Add(TeacherId, revisionId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.NotFound));
     }
 
     [Test]
     public async Task Revision_of_another_laboratory_is_not_found()
     {
-        Assert.That(CodeOf(() => Add(TeacherId, labId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.NotFound));
+        Assert.That(await CodeOf(Add(TeacherId, labId: Guid.NewGuid())), Is.EqualTo(LocalizationErrorCodes.NotFound));
 
         await AssertNothingStored();
     }
@@ -124,7 +127,7 @@ public class AddLabLocalizationTests
     [Test]
     public async Task Invalid_text_is_rejected_and_nothing_is_stored()
     {
-        Assert.That(CodeOf(() => Add(TeacherId, title: "")), Is.EqualTo(LocalizationErrorCodes.InvalidTitle));
+        Assert.That(await CodeOf(Add(TeacherId, title: "")), Is.EqualTo(LocalizationErrorCodes.InvalidTitle));
 
         await AssertNothingStored();
     }
@@ -134,7 +137,7 @@ public class AddLabLocalizationTests
     {
         await Add(TeacherId, "en", "First");
 
-        Assert.That(CodeOf(() => Add(TeacherId, "en", "Second")), Is.EqualTo(LocalizationErrorCodes.Conflict));
+        Assert.That(await CodeOf(Add(TeacherId, "en", "Second")), Is.EqualTo(LocalizationErrorCodes.Conflict));
         Assert.That((await _localizations.GetAsync(RevisionId, LabLanguage.En))!.Title, Is.EqualTo("First"));
     }
 }

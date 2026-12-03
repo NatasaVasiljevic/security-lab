@@ -10,27 +10,48 @@ public class UnavailablePrerequisiteRepositoryTests
     private readonly UnavailablePrerequisiteRepository _repository = new();
 
     [Test]
-    public void AddAsync_WhenPersistenceIsUnavailable_ThrowsInvalidOperationException()
+    public async Task AddAsync_WhenPersistenceIsUnavailable_ReturnsFailure()
     {
-        var prerequisite = new LabPrerequisite(Guid.NewGuid(), Guid.NewGuid());
+        var prerequisite = LabPrerequisite.Create(
+            Guid.NewGuid(), Guid.NewGuid()).Value!;
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await _repository.AddAsync(prerequisite));
+        var result = await _repository.AddAsync(prerequisite);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
     }
 
     [Test]
-    public void RemoveAsync_WhenPersistenceIsUnavailable_ThrowsInvalidOperationException()
+    public async Task RemoveAsync_WhenPersistenceIsUnavailable_ReturnsFailure()
     {
-        var prerequisite = new LabPrerequisite(Guid.NewGuid(), Guid.NewGuid());
+        var prerequisite = LabPrerequisite.Create(
+            Guid.NewGuid(), Guid.NewGuid()).Value!;
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await _repository.RemoveAsync(prerequisite));
+        var result = await _repository.RemoveAsync(prerequisite);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
     }
 
     [Test]
-    public void GetForLaboratoryAsync_WhenPersistenceIsUnavailable_ThrowsInvalidOperationException()
+    public async Task GetForLaboratoryAsync_WhenPersistenceIsUnavailable_ReturnsFailure()
     {
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await _repository.GetForLaboratoryAsync(Guid.NewGuid()));
+        var result = await _repository.GetForLaboratoryAsync(Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
     }
 }

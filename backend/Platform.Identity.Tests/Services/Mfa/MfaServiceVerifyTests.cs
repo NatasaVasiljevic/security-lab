@@ -1,10 +1,10 @@
 using Moq;
 using OtpNet;
-using Platform.Api.Enums.Identity;
+using Platform.Identity.Enums.Mfa;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 
 namespace Platform.Identity.Tests.Services.Mfa;
 

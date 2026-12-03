@@ -12,7 +12,7 @@ interface Props {
 type Found = { items: LabSummary[]; truncated: boolean }
 type Failure = { lines: string[]; status?: number; requestId?: string }
 
-const STATUS_NAMES: Record<string, string> = { Draft: 'Nacrt', Archived: 'Arhivirana' }
+const STATUS_NAMES: Record<string, string> = { Draft: 'Nacrt', Published: 'Objavljena', Archived: 'Arhivirana' }
 const DIFFICULTY_NAMES: Record<string, string> = { Easy: 'Laka', Medium: 'Srednja', Hard: 'Teška' }
 const TYPE_NAMES: Record<string, string> = {
   AccessControl: 'Kontrola pristupa', LogAnalysis: 'Analiza logova', SecurityConfiguration: 'Bezbednosna konfiguracija',

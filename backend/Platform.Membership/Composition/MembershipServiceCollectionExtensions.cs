@@ -25,7 +25,9 @@ public static class MembershipServiceCollectionExtensions
     this IServiceCollection services,
     IHostEnvironment environment)
     {
-        ArgumentNullException.ThrowIfNull(environment);
+        // #323: null okruzenje se ne odbija izuzetkom, nego se tretira kao produkcija (fail-closed):
+        // nema probnih kurseva, a Access cita clanstvo iz baze.
+        var isDevelopment = environment?.IsDevelopment() == true;
         // Fabrika umesto direktnog DbContext-a: politike pristupa su singleton,
         // pa svaka operacija otvara kratak, sopstveni kontekst.
         services.AddDbContextFactory<MembershipDbContext>((sp, options) =>
@@ -39,7 +41,7 @@ public static class MembershipServiceCollectionExtensions
         services.AddSingleton<IMembershipStore, EfMembershipStore>();
         // Platform.Api registruje pravi adapter nad nalozima; dok ga nema, ništa ne prolazi.
         services.TryAddSingleton<IAccountStatusReader, UnavailableAccountStatusReader>();
-        if (environment.IsDevelopment())
+        if (isDevelopment)
         {
             services.AddSingleton<ICourseReader, DevelopmentCourseReader>();
         }
@@ -55,7 +57,7 @@ public static class MembershipServiceCollectionExtensions
         // Provera pristupa cita clanstvo iz nase baze samo van Development-a.
         // U Development-u ostaju lokalni demo citaci drugih modula (npr. laboratorije), kao na main-u,
         // dok se timovi ne dogovore oko zajednickih probnih podataka. Bez ijednog citaca Access odbija (ACC-05).
-        if (!environment.IsDevelopment())
+        if (!isDevelopment)
         {
             services.AddSingleton<IMembershipReader, StoreMembershipReader>();
         }

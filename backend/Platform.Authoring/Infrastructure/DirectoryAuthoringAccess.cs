@@ -18,6 +18,13 @@ public sealed class DirectoryAuthoringAccess(IAuthorDirectory authors) : IAuthor
         {
             AuthoringAction.ListTemplates => authors.IsAuthor(actorId),
             AuthoringAction.CreateDraftFromTemplate => authors.IsAuthor(actorId),
+            //AUT-01: an author may create a new draft
+            AuthoringAction.CreateDraft => authors.IsAuthor(actorId),
+            //DraftService additionally checks ownership before returning the draft
+            AuthoringAction.ReadDraft => authors.IsAuthor(actorId),
+            AuthoringAction.ListDrafts => authors.IsAuthor(actorId),
+            //DraftService checks ownership before allowing the edit
+            AuthoringAction.EditDraft => authors.IsAuthor(actorId),
             _ => false,
         };
     }

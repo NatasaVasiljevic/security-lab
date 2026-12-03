@@ -13,11 +13,10 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Endpoints.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Services.Identity;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Access;
+using Platform.Identity.Interfaces.Access;
+using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Models.Accounts;
 
 namespace Platform.Access.Tests;
 
@@ -57,6 +56,8 @@ public sealed class AccountEndpointAccessTests
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
             Assert.That(registration.Commands, Has.Count.EqualTo(1));
             Assert.That(registration.Commands.Single().Email, Is.EqualTo("new-user@example.test"));
+            // IDN-01: the Audit actor is the subject Access allowed, never a value from the body.
+            Assert.That(registration.Commands.Single().AdministratorId, Is.EqualTo(administratorId));
         }
     }
 

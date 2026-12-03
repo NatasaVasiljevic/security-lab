@@ -23,42 +23,46 @@ public sealed record LabLocalization
 
     /// <summary>
     /// Text is stored as written (no HTML cleaning); clients must render it as text, not as HTML.
+    /// A failure carries INVALID_REVISION_ID, INVALID_LANGUAGE, INVALID_TITLE, INVALID_DESCRIPTION or INVALID_INSTRUCTIONS.
     /// </summary>
-    /// <exception cref="DomainRuleException">
-    /// INVALID_REVISION_ID, INVALID_LANGUAGE, INVALID_TITLE, INVALID_DESCRIPTION or INVALID_INSTRUCTIONS.
-    /// </exception>
-    public static LabLocalization Create(
+    public static LocalizationResult<LabLocalization> Create(
         Guid revisionId, LabLanguage language, string? title, string? description, string? instructions)
     {
         if (revisionId == Guid.Empty)
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidRevisionId);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidRevisionId);
 
         if (!Enum.IsDefined(language))
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidLanguage);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidLanguage);
 
         var cleanTitle = title?.Trim() ?? "";
         if (cleanTitle.Length == 0 || cleanTitle.Length > MaxTitleLength || cleanTitle.Any(char.IsControl))
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidTitle);
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidTitle);
 
-        var cleanDescription = CleanMultiline(description, MaxDescriptionLength, LocalizationErrorCodes.InvalidDescription);
-        var cleanInstructions = CleanMultiline(instructions, MaxInstructionsLength, LocalizationErrorCodes.InvalidInstructions);
+        if (CleanMultiline(description, MaxDescriptionLength) is not { } cleanDescription)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidDescription);
 
-        return new LabLocalization
+        if (CleanMultiline(instructions, MaxInstructionsLength) is not { } cleanInstructions)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidInstructions);
+
+        return LocalizationResult<LabLocalization>.Success(new LabLocalization
         {
             RevisionId = revisionId,
             Language = language,
             Title = cleanTitle,
             Description = cleanDescription,
             Instructions = cleanInstructions
-        };
+        });
     }
 
-    /// <summary>Line breaks and tabs are allowed; other control characters (e.g. \0) are not.</summary>
-    private static string CleanMultiline(string? text, int maxLength, string errorCode)
+    /// <summary>
+    /// Line breaks and tabs are allowed; other control characters (e.g. \0) are not.
+    /// Returns null when the text is too long or contains a forbidden character.
+    /// </summary>
+    private static string? CleanMultiline(string? text, int maxLength)
     {
         var clean = text?.Trim() ?? "";
         if (clean.Length > maxLength || clean.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')))
-            throw new DomainRuleException(errorCode);
+            return null;
 
         return clean;
     }

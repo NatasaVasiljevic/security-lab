@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Team21.Acc.Infrastructure.Common;
@@ -7,6 +8,17 @@ public static class TeamDbContextRegistration
 {
     /// <summary>Key of our connection string, read as ConnectionStrings:Team21.</summary>
     public const string ConnectionStringName = "Team21";
+
+    /// <summary>Shared database target for EF tooling and the host.</summary>
+    public static string? ResolveConnectionString(bool isDevelopment)
+    {
+        using var configuration = new ConfigurationManager();
+        if (isDevelopment)
+            configuration.AddUserSecrets(typeof(TeamDbContextRegistration).Assembly, optional: true);
+
+        configuration.AddEnvironmentVariables();
+        return configuration.GetConnectionString(ConnectionStringName);
+    }
 
     /// <summary>
     /// Registers a context on our connection string with its migration history in its own schema.

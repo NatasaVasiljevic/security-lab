@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import TestUserPicker, { TEST_USERS } from './TestUserPicker'
 import CreateLabForm from './CreateLabForm'
+import RenameLabForm from './RenameLabForm'
 import LabView from './LabView'
+import TranslationForm from './TranslationForm'
 import LabSearch from './LabSearch'
 import './labs.css'
 
-// LAB-07 frontend (tim 14): kreiranje laboratorije, prikaz po jeziku i prikaz grešaka.
-// Frontend samo pomaže korisniku; sva prava proverava server.
+// LAB-01 + LAB-07 (tim 14): sekcija samo slaže panele; svaki panel radi jednu stvar
+// i zove server preko svog API modula. Sva prava i validaciju proverava server.
 export default function LabsSection() {
   const [userKey, setUserKey] = useState('none')
   const user = TEST_USERS.find(u => u.value === userKey)?.user ?? null
@@ -18,7 +20,7 @@ export default function LabsSection() {
           <p className="eyebrow">LAB-01 + LAB-07 · tim 14</p>
           <h2 id="labs-heading">Laboratorije i jezičke verzije</h2>
         </div>
-        <span className="labs-badge">KT1</span>
+        <span className="labs-badge">KT2</span>
       </div>
       <p className="labs-notice">
         Frontend samo pomaže korisniku: sva prava i validaciju proverava server. Delovi označeni
@@ -27,7 +29,9 @@ export default function LabsSection() {
       {import.meta.env.DEV && <TestUserPicker value={userKey} onChange={setUserKey} />}
       <div className="labs-grid">
         <div className="labs-panel"><CreateLabForm user={user} /></div>
+        <div className="labs-panel"><RenameLabForm user={user} /></div>
         <div className="labs-panel"><LabView user={user} /></div>
+        <div className="labs-panel"><TranslationForm /></div>
         <div className="labs-panel labs-panel-wide"><LabSearch user={user} /></div>
       </div>
     </section>

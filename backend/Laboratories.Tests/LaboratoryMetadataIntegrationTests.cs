@@ -24,7 +24,10 @@ public sealed class LaboratoryMetadataIntegrationTests
     {
         // Real application registrations and DI validation; no replacement services.
         using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.UseEnvironment(environment));
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+            });
         using var client = factory.CreateClient();
         var routes = factory.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();
@@ -56,7 +59,7 @@ public sealed class LaboratoryMetadataIntegrationTests
             factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>());
         await factory.Services.GetRequiredService<ILaboratoryRepository>().AddAsync(
             Laboratory.Rehydrate(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
-                "Concurrent metadata", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+                "Concurrent metadata", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.TeacherId.ToString());
 
         Task<HttpResponseMessage> Post(string objective) => client.PostAsJsonAsync(

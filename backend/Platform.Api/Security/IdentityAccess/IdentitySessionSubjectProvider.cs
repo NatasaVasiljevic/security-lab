@@ -7,6 +7,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.Membership.Application;
 
 namespace Platform.Api.Security.IdentityAccess;
 
@@ -49,8 +50,14 @@ public sealed class IdentitySessionSubjectProvider(IAccessSubjectProvider inner,
         var session = httpContext.Items[SessionCheckMiddleware.SessionItemKey] as ValidateSession
             ?? await sessions.ValidateAsync(token, cancellationToken);
 
-        return session is { Level: AuthLevel.Active } && session.UserId != Guid.Empty
-            ? new SubjectRef(session.UserId.ToString("D"), AccountState.Active)
-            : null;
+        if (session is not { Level: AuthLevel.Active } || session.UserId == Guid.Empty)
+            return null;
+
+        // ACC-02 consumes the same validated session after the central Access middleware.
+        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action
+            == MembershipActions.EnrollMember)
+            httpContext.Items[SessionCheckMiddleware.SessionItemKey] = session;
+
+        return new SubjectRef(session.UserId.ToString("D"), AccountState.Active);
     }
 }
