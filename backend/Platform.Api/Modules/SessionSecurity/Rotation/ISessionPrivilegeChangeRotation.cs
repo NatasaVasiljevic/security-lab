@@ -12,10 +12,13 @@ namespace Platform.Api.Modules.SessionSecurity.Rotation;
 /// affects the current session (<see cref="RotationTrigger.RoleChanged"/>).
 /// </summary>
 /// <remarks>
-/// MFA completion (IDN-06) does not go through this hook: as of the 2026-11-26 fix in
-/// <c>MfaService.VerifyAsync</c>, the Identity module replaces the <c>MfaPending</c> session
-/// with a new <c>Active</c> one itself, outside Platform.SessionSecurity. This hook stays
-/// available for the triggers above and for MFA if that design changes.
+/// The hook trusts its caller: the caller must have checked the re-authentication or the role
+/// change before calling it. It refuses an <c>MfaPending</c> session and the
+/// <see cref="RotationTrigger.MfaCompleted"/> and <see cref="RotationTrigger.Login"/> triggers, so it
+/// cannot be used to skip the second factor. MFA completion (IDN-06) does not go through this hook:
+/// <c>MfaService.VerifyAsync</c> replaces the <c>MfaPending</c> session with a new <c>Active</c> one
+/// itself, together with the TOTP step and the MFA audit. Login goes through
+/// <see cref="IPreviousSessionRetirement"/>.
 /// </remarks>
 internal interface ISessionPrivilegeChangeRotation
 {

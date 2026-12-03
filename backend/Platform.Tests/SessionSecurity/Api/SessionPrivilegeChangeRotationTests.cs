@@ -67,6 +67,66 @@ public sealed class SessionPrivilegeChangeRotationTests
     }
 
     [Test]
+    public async Task RotateCurrentSessionAsync_WithAnMfaPendingSession_ReturnsInvalidRequestWithoutCallingTheUseCase()
+    {
+        // Arrange: the second factor is not done yet, so this session must not be elevated here (IDN-06).
+        var useCase = new RecordingRotateSessionUseCase();
+        var rotation = new SessionPrivilegeChangeRotation(
+            useCase, FixedIdentity(UserId, AuthLevel.MfaPending), new FixedAntiforgery());
+        var httpContext = RequestWithCookie(CurrentToken);
+
+        // Act
+        var result = await rotation.RotateCurrentSessionAsync(
+            httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Rotated, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.InvalidRequest));
+            Assert.That(useCase.Calls, Is.Empty);
+        });
+    }
+
+    [TestCase(RotationTrigger.MfaCompleted)]
+    [TestCase(RotationTrigger.Login)]
+    public async Task RotateCurrentSessionAsync_WithATriggerThatIsNotAPrivilegeChange_ReturnsInvalidRequestWithoutCallingTheUseCase(
+        RotationTrigger trigger)
+    {
+        // Arrange: MFA completion and login rotate the session in their own flows, never through this hook.
+        var useCase = new RecordingRotateSessionUseCase();
+        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(UserId), new FixedAntiforgery());
+        var httpContext = RequestWithCookie(CurrentToken);
+
+        // Act
+        var result = await rotation.RotateCurrentSessionAsync(
+            httpContext, trigger, SessionPrivilegeLevel.Authenticated);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Rotated, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.InvalidRequest));
+            Assert.That(useCase.Calls, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task RotateCurrentSessionAsync_WithARoleChange_CallsTheUseCase()
+    {
+        // Arrange
+        var useCase = new RecordingRotateSessionUseCase();
+        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(UserId), new FixedAntiforgery());
+        var httpContext = RequestWithCookie(CurrentToken);
+
+        // Act
+        await rotation.RotateCurrentSessionAsync(httpContext, RotationTrigger.RoleChanged, SessionPrivilegeLevel.Authenticated);
+
+        // Assert
+        Assert.That(useCase.Calls.Single()?.Trigger, Is.EqualTo(RotationTrigger.RoleChanged));
+    }
+
+    [Test]
     public async Task RotateCurrentSessionAsync_WithACookie_SendsTheSubjectOfTheIdentityContext()
     {
         // Arrange
@@ -163,9 +223,9 @@ public sealed class SessionPrivilegeChangeRotationTests
         });
     }
 
-    private static FixedIdentityContext FixedIdentity(Guid? current) =>
+    private static FixedIdentityContext FixedIdentity(Guid? current, AuthLevel level = AuthLevel.Active) =>
         new(current is { } userId
-            ? new CallerIdentity(IsAuthenticated: true, userId, AuthLevel.Active, CurrentSessionHandle: null)
+            ? new CallerIdentity(IsAuthenticated: level == AuthLevel.Active, userId, level, CurrentSessionHandle: null)
             : null);
 
     private static DefaultHttpContext RequestWithCookie(string token)

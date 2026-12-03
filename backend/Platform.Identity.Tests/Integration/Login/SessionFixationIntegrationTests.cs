@@ -11,6 +11,7 @@ using Platform.Api.Modules.SessionSecurity.Rotation;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
@@ -40,6 +41,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     private static HttpClient _http = null!;
     private static WebApplicationFactory<Program> _audited = null!;
     private static HttpClient _auditedHttp = null!;
+    private static WebApplicationFactory<Program> _failingAudit = null!;
+    private static HttpClient _failingAuditHttp = null!;
 
     [OneTimeSetUp]
     public void CreateClients()
@@ -47,6 +50,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         _http = NoCookieClient(Factory);
         _audited = HostWithRealAudit();
         _auditedHttp = NoCookieClient(_audited);
+        _failingAudit = HostWithFailingRotationAudit();
+        _failingAuditHttp = NoCookieClient(_failingAudit);
     }
 
     [OneTimeTearDown]
@@ -54,7 +59,9 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     {
         _http.Dispose();
         _auditedHttp.Dispose();
+        _failingAuditHttp.Dispose();
         await _audited.DisposeAsync();
+        await _failingAudit.DisposeAsync();
     }
 
     [Test]
@@ -99,6 +106,40 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
             Assert.That(secondToken, Is.Not.EqualTo(firstToken));
             Assert.That(firstAfterLogin.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(secondAfterLogin.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task LoginWithMfa_WithPlantedCookie_ShouldRejectThePlantedAndPendingCookies_AndAcceptTheActiveOne()
+    {
+        // Arrange: the victim has MFA enabled, so the login gives an MfaPending session that
+        // POST /api/auth/mfa/verify replaces with an Active one.
+        var attacker = await UserTestData.AddAsync(Factory, "attacker-k@example.com", Password);
+        var plantedToken = SessionCookieValue(await LoginAsync(_http, attacker.Email, cookie: null));
+        var victim = await UserTestData.AddAsync(Factory, "victim-k@example.com", Password);
+        var secret = TotpHelpers.GenerateSecret();
+        await MfaTestData.AddEnabledAsync(Factory, victim.Id, secret);
+
+        // Act
+        var login = await LoginAsync(_http, victim.Email, plantedToken);
+        var pendingToken = SessionCookieValue(login);
+        var verify = await SendAsync(
+            HttpMethod.Post, "/api/auth/mfa/verify", pendingToken, new { Code = MfaTestData.CurrentCode(secret) });
+        var activeToken = SessionCookieValue(verify);
+        var plantedAfterVerify = await SendAsync(HttpMethod.Get, MeUrl, plantedToken);
+        var pendingAfterVerify = await SendAsync(HttpMethod.Get, MeUrl, pendingToken);
+        var activeAfterVerify = await SendAsync(HttpMethod.Get, MeUrl, activeToken);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(activeToken, Is.Not.Null.And.Not.EqualTo(pendingToken).And.Not.EqualTo(plantedToken));
+            Assert.That(plantedAfterVerify.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(pendingAfterVerify.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(activeAfterVerify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });
     }
 
@@ -151,11 +192,9 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         var attacker = await UserTestData.AddAsync(Factory, "attacker-e@example.com", Password);
         var plantedToken = SessionCookieValue(await LoginAsync(_http, attacker.Email, cookie: null));
         var victim = await UserTestData.AddAsync(Factory, "victim-e@example.com", Password);
-        await using var failing = HostWithFailingRotationAudit();
-        using var failingClient = NoCookieClient(failing);
 
         // Act
-        var login = await LoginAsync(failingClient, victim.Email, plantedToken);
+        var login = await LoginAsync(_failingAuditHttp, victim.Email, plantedToken);
         var plantedAfterLogin = await SendAsync(HttpMethod.Get, MeUrl, plantedToken);
         var victimSessions = await SessionTestData.GetForUserAsync(Factory, victim.Id);
 
@@ -174,7 +213,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-f@example.com", Password);
-        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.Active);
 
         // Act
         var (result, newToken) = await RotateAsync(Factory, oldToken, user.Id, oldSession.SessionHandle);
@@ -200,7 +239,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         var admin = await UserTestData.AddAdministratorAsync(Factory, adminId, "admin-a@example.com");
         var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
         var user = await UserTestData.AddAsync(Factory, "victim-g@example.com", Password);
-        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.Active);
         var (_, newToken) = await RotateAsync(Factory, oldToken, user.Id, oldSession.SessionHandle);
 
         // Act
@@ -223,7 +262,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-h@example.com", Password);
-        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.Active);
         var (_, newToken) = await RotateAsync(Factory, oldToken, user.Id, oldSession.SessionHandle);
 
         // Act
@@ -244,7 +283,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-i@example.com", Password);
         var (oldToken, oldSession) = await SessionTestData.CreateAsync(
-            Factory, user.Id, AuthLevel.MfaPending, TimeSpan.FromHours(3));
+            Factory, user.Id, AuthLevel.Active, TimeSpan.FromHours(3));
 
         // Act
         var (_, newToken) = await RotateAsync(Factory, oldToken, user.Id, oldSession.SessionHandle);
@@ -259,7 +298,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-j@example.com", Password);
-        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        var (oldToken, oldSession) = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.Active);
 
         // Act
         var (result, newToken) = await RotateAsync(_audited, oldToken, user.Id, oldSession.SessionHandle);
@@ -276,8 +315,9 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     }
 
     // There is no HTTP endpoint that calls the privilege-change hook yet (MFA replaces its session itself,
-    // see ISessionPrivilegeChangeRotation), so the hook is called with the HttpContext a controller would pass:
-    // the cookie of the session and the validated session SessionCheckMiddleware would have stored.
+    // see ISessionPrivilegeChangeRotation), so the hook is called with the HttpContext a controller would pass
+    // after re-authentication (IDN-18): the cookie of an Active session and the validated session
+    // SessionCheckMiddleware would have stored.
     private static async Task<(PrivilegeRotationResult Result, string NewToken)> RotateAsync(
         WebApplicationFactory<Program> host, string token, Guid userId, Guid sessionHandle)
     {
@@ -286,11 +326,11 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         var services = scope.ServiceProvider;
         var httpContext = new DefaultHttpContext { RequestServices = services };
         httpContext.Request.Headers.Append("Cookie", $"{SessionCookie.Name}={token}");
-        httpContext.Items[SessionHttpContextItems.Session] = new ValidateSession(sessionHandle, userId, AuthLevel.MfaPending);
+        httpContext.Items[SessionHttpContextItems.Session] = new ValidateSession(sessionHandle, userId, AuthLevel.Active);
         services.GetRequiredService<IHttpContextAccessor>().HttpContext = httpContext;
 
         var result = await services.GetRequiredService<ISessionPrivilegeChangeRotation>().RotateCurrentSessionAsync(
-            httpContext, RotationTrigger.MfaCompleted, SessionPrivilegeLevel.Authenticated);
+            httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
         var newToken = SetCookieHeaderValue.ParseList(httpContext.Response.Headers.SetCookie.OfType<string>().ToList())
             .Single(cookie => cookie.Name == SessionCookie.Name).Value.ToString();
         return (result, newToken);

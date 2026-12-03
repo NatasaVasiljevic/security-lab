@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;
 using Platform.SessionSecurity.Contracts;
@@ -11,7 +12,9 @@ namespace Platform.Api.Modules.SessionSecurity.Rotation;
 /// <summary>
 /// IDN-11: default <see cref="ISessionPrivilegeChangeRotation"/>. Reads the token from the
 /// request cookie and the subject from <see cref="IIdentityContext"/>, never from the request
-/// body, and asks <see cref="IRotateSessionUseCase"/> to replace the session. A successful
+/// body. It refuses a session that is not <c>Active</c> and any trigger other than
+/// <see cref="RotationTrigger.ReauthenticatedForSensitiveChange"/> and <see cref="RotationTrigger.RoleChanged"/>,
+/// and asks <see cref="IRotateSessionUseCase"/> to replace the session. A successful
 /// rotation gets a fresh cookie with the absolute expiry of the old session (D6) and a CSRF token
 /// bound to the new session (US-15); a refused one gets its cookie deleted, so the caller can
 /// answer with a generic <c>401 session_invalid</c>. Its own failures are results (#323).
@@ -27,8 +30,13 @@ internal sealed class SessionPrivilegeChangeRotation(
         SessionPrivilegeLevel newLevel,
         CancellationToken cancellationToken = default)
     {
+        // Only a fully signed-in session is elevated here, and only for the triggers this hook is for:
+        // an MfaPending session or an MfaCompleted trigger would let a caller skip the second factor,
+        // which MfaService.VerifyAsync checks itself (IDN-06).
         var token = httpContext.Request.Cookies[SessionCookie.Name];
-        if (string.IsNullOrWhiteSpace(token) || identityContext.Current?.UserId is not { } userId)
+        if (string.IsNullOrWhiteSpace(token)
+            || trigger is not (RotationTrigger.ReauthenticatedForSensitiveChange or RotationTrigger.RoleChanged)
+            || identityContext.Current is not { Level: AuthLevel.Active, UserId: { } userId })
         {
             return new PrivilegeRotationResult(false, SessionRotationCodes.InvalidRequest);
         }
