@@ -76,8 +76,9 @@ flowchart LR
 
 - `GET /api/revisions/pending-reviews?courseId=<guid>` vraća samo autorizovane revizije na pregledu. Filter kursa je opcioni i ne dodeljuje pristup.
 - `GET /api/revisions/mine` i `GET /api/revisions/{id}` podržavaju postojeći prikaz liste i detalja. Bez dozvole za detalj vraća se `404`.
-- `POST /api/revisions/{id}/submit|approve|return` koristi `Idempotency-Key` (1–128 ASCII slova, cifara, crtica ili donjih crta), `rowVersion` kao decimalni string i `contentHash` kao 64 mala heksadecimalna znaka. `return` zahteva komentar do 1000 znakova nakon trimovanja.
+- `POST /api/revisions/{id}/submit|approve|return` koristi `Idempotency-Key` (1–128 ASCII slova, cifara, crtica ili donjih crta), `rowVersion` kao decimalni string i `contentHash` kao 64 mala heksadecimalna znaka. `return` zahteva komentar do 1000 znakova nakon trimovanja. `approve` prima opciono obrazloženje do 1000 znakova; prazan ili samo razmaci se čuva kao da komentara nema. `submit` ne prima komentar.
 - `409 revision_changed` označava zastarelu verziju ili drugi hash. `409 idempotency_key_reused` označava ponavljanje ključa sa promenjenim zahtevom. `422 validation_failed` vraća greške validatora. `503 publication_unavailable` označava da nema pouzdanog sadržaja za objavu.
+- Autor revizije i akter svake odluke u istoriji prikazuju se e-mailom naloga iz Identity modula (`IAccountEmailReader`, jedan upit po zahtevu). Ako nalog ne postoji, `displayName` ostaje ID naloga.
 - Ponovljeni uspešan zahtev istog aktera za istu reviziju vraća stanje i istoriju do originalne operacije, uz trenutno izračunate dozvole. Provera pristupa važi i pri ponavljanju. Ključ, verzija, odluka, komentar i rezultat ostaju upisani posle restarta.
 
 `FOR UPDATE` zaključava red revizije, `FOR SHARE` štiti politiku tokom odluke, a EF proverava `RowVersion`. Pri objavi se SHA-256 računa nad kopijom tačnih validiranih bajtova. Zaključavanje po ID-u laboratorije i jedinstveni indeks sprečavaju dodelu istog broja dvema objavama. Brojevi počinju od 1 u ovom skladištu. U slučaju zajedničkog REV-01 skladišta treba usaglasiti jedan izvor brojeva. Transakcija upisuje stanje, odluku i potvrdu zajedno.
@@ -115,7 +116,8 @@ Ovaj ugovor validira konfiguraciju pre objave. Izvršavanje evaluacije nad stude
 
 | Zahtev | Preduslov i akcija | Očekivano | Dokaz |
 | --- | --- | --- | --- |
-| REV-05 | Vraćanje bez komentara ili nevažeća verzija | Zahtev se odbija | `ReviewCommandTests` |
+| REV-05 | Vraćanje bez komentara, komentar uz predaju, komentar duži od 1000 znakova ili nevažeća verzija | Zahtev se odbija | `ReviewCommandTests` |
+| REV-05 | Odobrenje sa obrazloženjem ili bez njega | Obrazloženje se trimuje, prazno postaje „bez komentara“ | `Parse_KeepsOptionalApproveJustification`, `Parse_TreatsMissingOrBlankApproveJustificationAsNone` |
 | REV-05 / SEC-01 | Pravi PostgreSQL adapter, laboratorija iz kursa A, zahtev ili pravo za kurs B, tuđi autor ili nepoznat kurs | Dozvoljeno samo poklapanje sa stvarnim kursom; odbijeni zahtevi ne stvaraju reviziju ni definiciju | `CreateRevision_UsesPersistedLaboratoryCourse`, `CreateRevision_UnavailableLaboratoryStore_DoesNotWriteRevisionOrDefinition` |
 | ADM-02 / LAB-03 | Baza pre migracije, stari podaci i ponovna primena migracije | Stari podaci sačuvani, nepoznat kurs ostaje NULL; prazan GUID se odbija | `LaboratoryCourseMigration_PreservesLegacyRowsAndRejectsEmptyCourse` |
 | SEC-01 | Anonimni pozivalac ili pozivalac bez registrovane politike pozove approve | 401 ili 403 pre pristupa bazi | `ReviewAuthorizationTests` |
