@@ -10,7 +10,10 @@ public enum RepositoryStatus
     Ok,
     InvalidInput,
     NotFound,
-    DuplicateId
+    DuplicateId,
+
+    // Skladiste nije podeseno (npr. nema baze van Development okruzenja); nista nije procitano ni upisano.
+    Unavailable
 }
 
 // Ishod operacije koja ne vraca podatak (cuvanje, izmena).
@@ -26,6 +29,7 @@ public sealed record RepositoryResult
     public static readonly RepositoryResult InvalidInput = new(RepositoryStatus.InvalidInput);
     public static readonly RepositoryResult NotFound = new(RepositoryStatus.NotFound);
     public static readonly RepositoryResult DuplicateId = new(RepositoryStatus.DuplicateId);
+    public static readonly RepositoryResult Unavailable = new(RepositoryStatus.Unavailable);
 }
 
 // Ishod operacije koja pri uspehu vraca podatak (npr. reviziju ili listu revizija).
@@ -48,4 +52,5 @@ public sealed record RepositoryResult<T>
 
     public static readonly RepositoryResult<T> InvalidInput = new(RepositoryStatus.InvalidInput, default);
     public static readonly RepositoryResult<T> NotFound = new(RepositoryStatus.NotFound, default);
+    public static readonly RepositoryResult<T> Unavailable = new(RepositoryStatus.Unavailable, default);
 }

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
@@ -206,7 +207,7 @@ public class GroupServiceReadAuthorizationTests
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, new DiscardingAuditTrail());
+        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, new RecordingGroupMutationAudit(), new RecordingGroupDenialAudit(), new DiscardingAuditTrail(), new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, Guid courseId, CourseRole role)
     {

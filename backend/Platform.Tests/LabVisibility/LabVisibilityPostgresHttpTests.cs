@@ -141,8 +141,9 @@ public class LabVisibilityPostgresHttpTests
     // pa njegov tekst sme da se pojavi samo ako je ključ procureo.
     private async Task<Guid> CreateLabWithSecretKeyAsync(LabVisibilityState state)
     {
+        // Ključ se upisuje dok je laboratorija Draft (T27), a objavljena se objavi tek posle upisa.
         var content = LabPublicContent.Create(
-            Guid.NewGuid(), CourseId, Guid.Parse(Teacher), state,
+            Guid.NewGuid(), CourseId, Guid.Parse(Teacher), LabVisibilityState.Draft,
             "Zadatak iz baze", "Provera prikaza nad PostgreSQL-om",
             [new PublicTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
 
@@ -173,7 +174,17 @@ public class LabVisibilityPostgresHttpTests
 
         var store = factory.Services.GetRequiredService<IEvaluatorKeyStore>();
         Assert.That(store, Is.InstanceOf<EfEvaluatorKeyStore>(), "API mora da koristi EF store nad test bazom.");
-        await store.SaveAsync(EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+        var saved = await store.SaveAsync(EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+        Assert.That(saved, Is.EqualTo(LabVisibilityResult.Ok));
+
+        if (state != LabVisibilityState.Draft)
+        {
+            var stateValue = state.ToString();
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.PublicContents
+                .Where(x => x.LabId == content.LabId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.State, stateValue));
+        }
 
         return content.LabId;
     }

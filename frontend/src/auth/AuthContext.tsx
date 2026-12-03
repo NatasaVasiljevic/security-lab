@@ -1,18 +1,35 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { apiFetch } from './apiClient'
-import { ApiError, NetworkError } from '../models/ApiErrors'
+import type { ApiError, ApiResult } from '../api/http'
 import type { AuthUser } from '../models/AuthUser'
 import { getCurrentUser, login as loginRequest, logout as logoutRequest } from './authApi'
 import { readCsrfCookie, refreshCsrfToken } from './csrf'
-import type { AuthContextValue, AuthProviderProps } from '../types/auth'
+import type { AuthActionResult, AuthContextValue, AuthProviderProps } from '../types/auth'
 
-const AuthContext = createContext<AuthContextValue | null>(null)
+const unavailableError: ApiError = {
+  status: 0,
+  code: 'auth_context_unavailable',
+  message: 'Authentication is unavailable outside the application provider.'
+}
 
-function sessionErrorMessage(error: unknown): string {
-  if (error instanceof NetworkError) {
+const unauthenticatedContext: AuthContextValue = {
+  user: null,
+  isLoading: false,
+  isAuthenticated: false,
+  initializationError: null,
+  refreshUser: async () => ({ ok: false, error: unavailableError }),
+  login: async () => ({ ok: false, error: unavailableError }),
+  logout: async () => ({ ok: false, error: unavailableError }),
+  request: async () => new Response(null, { status: 401 })
+}
+
+const AuthContext = createContext<AuthContextValue>(unauthenticatedContext)
+
+function sessionErrorMessage(error: ApiError): string {
+  if (error.status === 0) {
     return 'Session check failed because the API is unavailable.'
   }
-  if (error instanceof ApiError && error.status >= 500) {
+  if (error.status >= 500) {
     return 'Session check failed because the authentication service is unavailable.'
   }
   return 'Session check failed. Please try again.'
@@ -28,16 +45,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // US-15: get the CSRF cookies before the first form is sent, so login does not start with a 403 and a retry.
     if (!readCsrfCookie()) void refreshCsrfToken()
     void getCurrentUser()
-      .then(currentUser => {
+      .then(result => {
         if (active) {
-          setUser(currentUser)
-          setInitializationError(null)
-        }
-      })
-      .catch(error => {
-        if (active) {
-          setUser(null)
-          setInitializationError(sessionErrorMessage(error))
+          if (result.ok) {
+            setUser(result.data)
+            setInitializationError(null)
+          } else {
+            setUser(null)
+            setInitializationError(sessionErrorMessage(result.error))
+          }
         }
       })
       .finally(() => {
@@ -49,23 +65,38 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const handleUnauthorized = useCallback(() => setUser(null), [])
 
-  const refreshUser = useCallback(async () => {
-    const currentUser = await getCurrentUser()
-    if (!currentUser) throw new Error('Login did not create an active session')
-    setUser(currentUser)
+  const refreshUser = useCallback(async (): Promise<ApiResult<AuthUser>> => {
+    const result = await getCurrentUser()
+    if (!result.ok) return result
+    if (!result.data) {
+      return {
+        ok: false,
+        error: {
+          status: 401,
+          code: 'session_not_active',
+          message: 'Login did not create an active session.'
+        }
+      }
+    }
+    setUser(result.data)
     setInitializationError(null)
+    return { ok: true, data: result.data }
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
-    await loginRequest(email, password)
-    await refreshUser()
+  const login = useCallback(async (email: string, password: string): Promise<AuthActionResult> => {
+    const result = await loginRequest(email, password)
+    if (!result.ok) return result
+    const refreshed = await refreshUser()
+    return refreshed.ok ? { ok: true } : refreshed
   }, [refreshUser])
 
-  const logout = useCallback(async () => {
-    await logoutRequest()
+  const logout = useCallback(async (): Promise<AuthActionResult> => {
+    const result = await logoutRequest()
+    if (!result.ok) return result
     setUser(null)
     // US-15: logout removes the CSRF cookies of the ended session; get a new pair for the next login.
     void refreshCsrfToken()
+    return { ok: true }
   }, [])
 
   const request = useCallback(
@@ -88,7 +119,5 @@ export function AuthProvider({ children }: AuthProviderProps) {
 }
 
 export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext)
-  if (!context) throw new Error('useAuth must be used inside AuthProvider')
-  return context
+  return useContext(AuthContext)
 }

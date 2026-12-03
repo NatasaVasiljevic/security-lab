@@ -39,6 +39,7 @@ public static class AdministrationEndpoints
         services.AddSingleton<ITrustedCourseDirectory, CatalogCourseDirectory>();
         services.AddSingleton<PersistentAdministrationPolicy>(sp => new(
             sp.GetRequiredService<AdministrationDatabase>(), sp.GetRequiredService<IdentityAdministrationAccounts>(),
+            sp.GetRequiredService<ILogger<PersistentAdministrationPolicy>>(),
             sp.GetRequiredService<ITrustedCourseDirectory>()));
         foreach (var action in new[] { AdministrationPolicy.Read, AdministrationPolicy.Rename, AdministrationPolicy.Delegate, AdministrationPolicy.Revoke })
             services.AddAccessAction<PersistentAdministrationPolicy>(new(action, ActionScope.Course, "course", true));

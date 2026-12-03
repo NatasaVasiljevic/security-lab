@@ -1,5 +1,6 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.LabLocalization;
+using Platform.Membership.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.Api.Security.RevisionAuthorization;
 
@@ -77,6 +78,7 @@ public static class IdentityAccessActions
             AccountStatusChange,
             AccountUnlock,
             CreateAccountPolicy.ActionId,
+            MembershipActions.EnrollMember,
             SessionRead,
             SessionList,
             SessionRevoke,
@@ -91,5 +93,7 @@ public static class IdentityAccessActions
             PrerequisiteActions.Remove,
             PrerequisiteActions.Read,
             Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
+            // AUD-06 (S-14): GET /api/courses/{courseId}/audit-events; subjekat je nalog iz prave sesije.
+            Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
         };
 }

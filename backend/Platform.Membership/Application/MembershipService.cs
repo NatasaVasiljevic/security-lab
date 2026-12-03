@@ -29,6 +29,9 @@ public sealed class MembershipService(
     string correlationId,
     CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+            return await ValueTask.FromCanceled<EnrollmentResult>(cancellationToken);
+
         // 1. Ko sme da upisuje (ACC-02-4). Provera je ovde, u servisu, pa važi za svaki
         // put do upisa, ne samo za HTTP endpoint. Bez registrovane politike: odbijanje (ACC-05).
         var decision = await accessDecision.DecideAsync(
@@ -117,13 +120,15 @@ public sealed class MembershipService(
         {
             // Skladište vraća rezultat bez alarma; ovde postoje radnja i korelacioni ID (Audit, STORAGE-RESULTS).
             log.LogWarning(
-                "Enrollment was not saved ({Result}). CorrelationId: {CorrelationId}", added, correlationId);
+                "Enrollment was not confirmed ({Result}). CorrelationId: {CorrelationId}", added, correlationId);
         }
 
         return added switch
         {
             AddMemberResult.Added => EnrollmentResult.Enrolled(member),
             AddMemberResult.AlreadyActive => EnrollmentResult.Of(EnrollmentOutcome.AlreadyEnrolled),
+            AddMemberResult.CourseNotFound => EnrollmentResult.Of(EnrollmentOutcome.CourseNotFound),
+            AddMemberResult.CourseArchived => EnrollmentResult.Of(EnrollmentOutcome.CourseArchived),
             AddMemberResult.Failed => EnrollmentResult.Of(EnrollmentOutcome.Failed),
             _ => EnrollmentResult.Of(EnrollmentOutcome.Unavailable)
         };

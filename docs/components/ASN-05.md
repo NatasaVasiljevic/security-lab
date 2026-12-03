@@ -425,18 +425,28 @@ Run the Assignments tests: `dotnet test backend/Platform.Tests/Platform.Tests.cs
 3. `VisibleAssignmentsService` with `CourseMembershipEnrollmentCheck` (asks the central `IMembershipReader`: active `Student` of exactly that course), `IGroupMembership` and `LoggingAssignmentVisibilityLog`.
 4. Response: allowed assignments only (`id`, `courseId`, `publishedLabRevisionId`, `scope`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `status`), `no-store`. If the store is unavailable, `503 assignments_unavailable`.
 
+### Direct open by ID: `GET /api/assignments/{id}`
+
+Added so the acceptance criterion also holds for a direct call: a student of another group who knows the assignment ID cannot open it.
+
+- Central ACC-05 action `assignment.read.visible` (Authenticated scope, policy `AssignmentReadPolicy`); subject from the server-side session, as for the list.
+- `AssignmentLookupService.GetVisibleByIdAsync` decides visibility with the same `AssignmentGroupPolicy`; the group always comes from the stored assignment.
+- A malformed ID, a missing assignment and a hidden one (another group, not enrolled, teacher, foreign course) all return the same `404 {"code":"not_found"}`; no session returns `401`; `no-store`; `GroupId` is never returned. The hidden reason goes to the server log and the Audit exactly as for the list.
+- Tests (`AssignmentsHttpTests`): `GetById_GroupMember_OpensOwnGroupAssignment`, `GetById_StudentOfAnotherGroup_GetsSameAnswerAsForMissingAssignment`, `GetById_HiddenAssignment_ReasonIsOnlyInServerLog`, `GetById_CourseAssignment_OpensForEnrolledStudent`, `GetById_NotEnrolledStudentOrTeacher_Gets404`, `GetById_AssignmentOfForeignCourse_Gets404`, `GetById_WithoutValidSession_Returns401`, `GetById_WithMalformedId_Gets404`.
+- The start-attempt route is not part of this change (Igor).
+
 ### Known limitations
 
 - Group membership (`InMemoryGroupMembership`) and the assignment store (`InMemoryAssignmentRepository`) exist only in Development and are lost on restart. Outside Development, `DenyAllGroupMembership` and `UnavailableAssignmentRepository` are registered: group assignments stay hidden, and the list answers `503` until a persistent store is provided (membership/storage owners).
 - Course enrollment comes from the central `IMembershipReader`; it needs real memberships in that source.
 - `SessionCheckMiddleware` does not cover `/api/assignments`; the route relies on `ISessionManager.ValidateAsync`, which itself refuses sessions of blocked and archived accounts.
-- The reason code is only logged (`ILogger`); writing it to the Audit module is not done.
+- The reason code is written to the server log and to the central Audit as `access.denied` (`AuditAssignmentVisibilityLog`: action `assignment.list.visible`, `policyId=asn05.<code>`, course ID; no student answers or group IDs). One event is written per hidden assignment per list request, so a busy list produces many events; a failed audit write is only a technical warning and never changes the list.
 
 ### Next steps
 
 - Done: DI registration (`AddAssignments`), the log adapter, the enrollment adapter on `IMembershipReader`, the route and its HTTP tests.
 - Persistent assignment store and persistent group membership (membership/storage owners), then replace the in-memory and deny-all registrations.
-- Writing the hidden-assignment reason to the Audit module as well as the server log.
+- Done: hidden-assignment reason is written to the Audit module (`AuditAssignmentVisibilityLogTests`, 11 tests incl. the real Audit catalog).
 - A frontend list for students.
 
 ### Files
@@ -449,3 +459,4 @@ Run the Assignments tests: `dotnet test backend/Platform.Tests/Platform.Tests.cs
 - `backend/Platform.Api/Modules/Assignments/AssignmentsModule.cs`, `AssignmentAccess.cs`, `AssignmentContracts.cs` (new)
 - `backend/Platform.Api/Program.cs` (three lines: `AddAssignments`, `MapAssignments`, a using) and `Platform.Api.csproj` (project reference)
 - `backend/Platform.Tests/Assignments/LoggingAssignmentVisibilityLogTests.cs`, `AssignmentsHttpTests.cs` (new)
+- `backend/Platform.Api/Modules/Assignments/AuditAssignmentVisibilityLog.cs`, `backend/Platform.Tests/Assignments/AuditAssignmentVisibilityLogTests.cs` (new)

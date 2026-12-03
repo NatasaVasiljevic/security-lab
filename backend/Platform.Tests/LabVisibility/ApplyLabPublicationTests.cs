@@ -274,7 +274,7 @@ public sealed class ApplyLabPublicationTests
         return content;
     }
 
-    private ValueTask SaveKeyAsync(LabPublicContent content) =>
+    private ValueTask<LabVisibilityResult> SaveKeyAsync(LabPublicContent content) =>
         provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
             EvaluatorKey.Create(content, content.Tasks.Select(task => new TaskAnswerKey(task.TaskId, Secret)).ToArray()));
 

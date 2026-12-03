@@ -1,14 +1,18 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Team21.Acc.Api;
+using Team21.Acc.Api.Services;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
+using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Services;
 using Team21.Acc.Infrastructure.Groups.Defaults;
 using Team21.Acc.Infrastructure.Groups.Fakes;
 using Team21.Acc.Infrastructure.Groups.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -17,7 +21,7 @@ public class Team21EnvironmentCompositionTests
     [TestCase("Development", true)]
     [TestCase("Testing", false)]
     [TestCase("Production", false)]
-    public async Task ModuleDefaultsRemainExplicitAndNonDevelopmentDeniesKnownDemoUser(
+    public async Task ModuleDefaultsDenyHeaderIdentityAndKeepEnvironmentSpecificMembership(
         string environment, bool development)
     {
         // Inspect module composition without starting Program, hosted seeders or a database.
@@ -28,8 +32,8 @@ public class Team21EnvironmentCompositionTests
         builder.AddTeam21Acc();
         var services = builder.Services;
 
-        AssertRegistration(typeof(IAccountStatusReader), development
-            ? typeof(FakeAccountStatusReader) : typeof(DenyAllAccountStatusReader));
+        AssertRegistration(typeof(ICurrentActor), typeof(AnonymousCurrentActor));
+        AssertRegistration(typeof(IAccountStatusReader), typeof(DenyAllAccountStatusReader));
         AssertRegistration(typeof(ICourseMembershipReader), development
             ? typeof(FakeCourseMembershipReader) : typeof(NoCourseMembershipReader));
         AssertRegistration(typeof(ICourseStateReader), typeof(CourseStateReader));
@@ -38,11 +42,31 @@ public class Team21EnvironmentCompositionTests
 
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        var priorContext = accessor.HttpContext;
+        var requestContext = new DefaultHttpContext();
+        requestContext.Request.Headers[TestHeaderCurrentActor.HeaderName] = DemoIds.Teacher.ToString("D");
+        accessor.HttpContext = requestContext;
+        try
+        {
+            var actor = scope.ServiceProvider.GetRequiredService<ICurrentActor>();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(actor.IsAuthenticated, Is.False);
+                Assert.That(actor.UserId, Is.Null);
+            }
+        }
+        finally
+        {
+            accessor.HttpContext = priorContext;
+        }
+
         var accounts = scope.ServiceProvider.GetRequiredService<IAccountStatusReader>();
-        Assert.That(await accounts.GetStatusAsync(DemoIds.Teacher),
-            Is.EqualTo(development ? AccountStatus.Active : AccountStatus.Inactive));
+        Assert.That(await accounts.GetStatusAsync(DemoIds.Teacher), Is.EqualTo(AccountStatus.Inactive));
         var permissions = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
-        Assert.That(await permissions.CanViewAsync(DemoIds.Teacher, DemoIds.Course), Is.EqualTo(development));
+        var decision = await permissions.CanViewAsync(DemoIds.Teacher, DemoIds.Course);
+        Assert.That(decision.IsSuccess, Is.True);
+        Assert.That(decision.Value, Is.False);
 
         void AssertRegistration(Type contract, Type implementation)
         {
