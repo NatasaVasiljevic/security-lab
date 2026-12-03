@@ -128,7 +128,8 @@ internal sealed class EfMembershipStore(
     }
 
     // Nedostupnost je očekivana i ne beleži se ovde (servis je beleži sa korelacionim ID-jem).
-    // Ostala greška baze je defekt: beleži se sa izuzetkom (SqlState, poruka), da ostane vidljiva.
+    // Ostala greška baze je defekt: beleži se tip greške, bez poruke i SQL detalja (review #441),
+    // kao Team21CourseReader. Ceo trag ostaje u PostgreSQL log-u servera.
     private bool IsUnavailable(Exception exception, string operation)
     {
         if (DatabaseFailures.IsUnavailable(exception))
@@ -136,7 +137,10 @@ internal sealed class EfMembershipStore(
             return true;
         }
 
-        log.LogError(exception, "Membership database error that is not an outage ({Operation}).", operation);
+        log.LogError(
+            "Membership database error that is not an outage ({Operation}, {ErrorType}).",
+            operation,
+            exception.GetType().Name);
         return false;
     }
 

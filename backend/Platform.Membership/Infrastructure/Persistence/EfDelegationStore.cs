@@ -18,8 +18,8 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// (RevokedAt i ExpiryRecordedAt), pa od opoziva i isteka iste delegacije uspeva tačno jedan.
 /// Dodela se pod advisory lock-om proverava protiv već aktivne delegacije iste radnje.
 /// Result pattern (#323, kao EfMembershipStore): nijedna metoda ne baca. Svaka greška baze se ovde,
-/// na granici sa bazom, prevodi u rezultat: Unavailable za nedostupnost, Failed (uz grešku u log-u)
-/// za ostalo. Otkazivanje (OperationCanceledException) se ne hvata.
+/// na granici sa bazom, prevodi u rezultat: Unavailable za nedostupnost, Failed (u log ide samo tip
+/// greške, bez poruke i SQL detalja) za ostalo. Otkazivanje (OperationCanceledException) se ne hvata.
 /// </summary>
 internal sealed class EfDelegationStore(
     IDbContextFactory<MembershipDbContext> contexts,
@@ -333,7 +333,7 @@ internal sealed class EfDelegationStore(
     }
 
     // Nedostupnost je očekivana i ne beleži se ovde (servis i pozadinski posao je beleže sa svojim kontekstom).
-    // Ostala greška baze je defekt: beleži se sa izuzetkom (SqlState, poruka), da ostane vidljiva (kao EfMembershipStore).
+    // Ostala greška baze je defekt: beleži se tip greške, bez poruke i SQL detalja (review #441), kao Team21CourseReader.
     private bool IsUnavailable(Exception exception, string operation)
     {
         if (DatabaseFailures.IsUnavailable(exception))
@@ -341,7 +341,10 @@ internal sealed class EfDelegationStore(
             return true;
         }
 
-        log.LogError(exception, "Delegation database error that is not an outage ({Operation}).", operation);
+        log.LogError(
+            "Delegation database error that is not an outage ({Operation}, {ErrorType}).",
+            operation,
+            exception.GetType().Name);
         return false;
     }
 
