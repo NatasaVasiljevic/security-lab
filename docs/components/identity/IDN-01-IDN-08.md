@@ -88,7 +88,7 @@ Završne izmene (PR #370 za IDN-08 i PR #372 za IDN-01, oba spojena merge commit
 
 Audit odbijanja je best-effort; pristup odbijen u ACC-05 ne stiže do servisa registracije. Ugovor `account.created` je predložen za potvrdu Tima 12 u [CONTRACTS.md](../audit/CONTRACTS.md).
 
-`DbException`, `DbUpdateException` i `InvalidOperationException` sa neposrednim unutrašnjim DB izuzetkom obrađuju se selektivno. Samo `UniqueViolation` za `ux_accounts_email` predstavlja zauzet identifikator; ostala narušavanja ograničenja vraćaju `Unavailable`. Otkazivanje se propagira, a neočekivane programerske greške se ne prikrivaju. `DisposeAsync` oslobađa transakciju i čisti praćene entitete kada commit nije potvrđen. `ChangeTracker.Clear()` nije rollback baze.
+Servis ne zna za EF Core ni Npgsql. EfAccountRegistrationStore prepoznaje samo UniqueViolation za ux_accounts_email i vraća AccountInsertOutcome.EmailTaken; ostala narušavanja ograničenja i greške baze baca dalje. Servis ih prepoznaje preko IDatabaseFailureDetector (EfDatabaseFailureDetector: DbException, DbUpdateException i InvalidOperationException sa neposrednim unutrašnjim DB izuzetkom) i vraća Unavailable. Otkazivanje se propagira, a neočekivane programerske greške se ne prikrivaju. `DisposeAsync` oslobađa transakciju i čisti praćene entitete kada commit nije potvrđen. `ChangeTracker.Clear()` nije rollback baze.
 
 Pri 503 frontend prikazuje: „Servis trenutno nije dostupan. Proverite da li je nalog kreiran, pa pokušajte ponovo.“ Lozinka se briše iz stanja forme posle slanja; correlation ID se prikazuje ako je dostupan.
 
@@ -199,6 +199,7 @@ flowchart LR
 | `IAccessSubjectProvider` | `ResolverAccessSubjectProvider` | Platform.Identity (`Interfaces/Access`, `Services/Access`) | Pozivalac iz session kolačića, nikad iz zahteva |
 | `IAccountRegistration` | `AccountRegistrationService` | Platform.Identity (IDN-01) | Validacija, heširanje, koordinacija transakcije i audita |
 | `IAccountRegistrationStore` | `EfAccountRegistrationStore` | Platform.Identity | Provera emaila, upis i upravljanje transakcijom |
+| `IDatabaseFailureDetector` | `EfDatabaseFailureDetector` | Platform.Identity (`Interfaces/Failures`, `Persistence/Failures`) | Prepoznavanje očekivanih grešaka baze za IDN-01 i IDN-08, bez zavisnosti servisa od EF Core-a i Npgsql-a |
 | `ITransactionalAuditWriter` | Audit modul | AUD-01 | Upis `account.created` u prosleđenu transakciju |
 | `IPasswordHasher` | `BCryptPasswordHasher` | Platform.Identity (IDN-02) | Isti heš pri kreiranju naloga (IDN-01) i proveri lozinke pri prijavi |
 | `IFederatedLoginService` | `FederatedLoginService` | Platform.Identity (IDN-08) | Validiran principal → nalog → MFA → sesija i audit |
@@ -417,7 +418,7 @@ Ovaj rezultat ne predstavlja potvrdu kompletnog solution build-a, svih Identity 
 
 ### Eliminacioni kriterijumi IDN-01
 
-Servis koordinira operaciju preko namenskih interfejsa (`IPasswordPolicy`, `IPasswordHasher`, `IAccountRegistrationStore`, `ITransactionalAuditWriter`); persistence adapter upravlja transakcijom, a Audit modul validira i upisuje događaj. Očekivani poslovni ishodi koriste Result pattern. Logovi servisa ne primaju kompletan objekat izuzetka, email, lozinku ni heš; koriste tip greške, stabilan kod i correlation ID. NUnit/Moq i PostgreSQL Testcontainers pokrivaju pozitivne, negativne i konkurentne scenarije. Konačna potvrda kriterijuma zahteva regresione testove, pokretanje iz čistog klona i samostalno obrazlaganje individualnog doprinosa kroz Git istoriju.
+Servis koordinira operaciju preko namenskih interfejsa (IPasswordPolicy, IPasswordHasher, IAccountRegistrationStore, ITransactionalAuditWriter, IDatabaseFailureDetector) i nema zavisnost od EF Core-a ni Npgsql-a (DIP, tačka 8.2 specifikacije); persistence adapter upravlja transakcijom i prepoznaje unique konflikt, a Audit modul validira i upisuje događaj. Očekivani poslovni ishodi koriste Result pattern. Logovi servisa ne primaju kompletan objekat izuzetka, email, lozinku ni heš; koriste tip greške, stabilan kod i correlation ID. NUnit/Moq i PostgreSQL Testcontainers pokrivaju pozitivne, negativne i konkurentne scenarije. Konačna potvrda kriterijuma zahteva regresione testove, pokretanje iz čistog klona i samostalno obrazlaganje individualnog doprinosa kroz Git istoriju.
 
 ### Dodatni testovi obrade grešaka i bezbednosti IDN-08
 
@@ -533,7 +534,7 @@ Postojeći persistence adapter koristi EF Core kontekst, a audit se izvršava pr
 
 - Očekivani poslovni ishodi predstavljaju se kroz `FederatedLoginResult`, `FederatedLoginOutcome` i `LoginResult`.
 - Nevalidan spoljni identitet odbija se kontrolisanim rezultatom.
-- Očekivane DB greške pri povezivanju identiteta, čitanju MFA stanja i kreiranju sesije dovode do rezultata `Unavailable`. Filter prepoznaje `DbException`, `DbUpdateException` i `InvalidOperationException` sa neposrednim unutrašnjim DB izuzetkom tih tipova.
+- Očekivane DB greške pri povezivanju identiteta, čitanju MFA stanja i kreiranju sesije dovode do rezultata `Unavailable`. FederatedLoginService i OidcLoginEvents koriste isti IDatabaseFailureDetector kao IDN-01, pa pravilo postoji na jednom mestu: DbException, DbUpdateException i InvalidOperationException sa neposrednim unutrašnjim DB izuzetkom tih tipova.
 - Isti oblik greške obrađuje se pri opozivu sesije i na granici OIDC callback-a. Greške auditovanja obrađuju se bez izdavanja tokena pri neuspešnom evidentiranju uspeha.
 - Nepovezane programerske greške i otkazivanje nisu neselektivno obuhvaćeni filterom; ne tvrdi se da callback nikada ne može vratiti HTTP 500.
 - Neuspešan opoziv sesije obrađuje se bez vraćanja tokena korisniku.
@@ -646,8 +647,8 @@ Pored vrednosti iz `.env.example` potrebno je podesiti:
 KEYCLOAK_ADMIN_PASSWORD=<izmisli>
 OIDC_TEST_USER_PASSWORD=<izmisli>
 Oidc__Enabled=true
-Identity__AdminAccountIds__0=11111111-1111-1111-1111-111111111111
 ```
+Administrator za IDN-01 (Identity:AdminAccountIds, nalog admin@example.com) već je podešen u backend/Platform.Api/appsettings.Development.json, pa ga ne treba dodavati u .env.
 
 U `frontend/.env.local`:
 

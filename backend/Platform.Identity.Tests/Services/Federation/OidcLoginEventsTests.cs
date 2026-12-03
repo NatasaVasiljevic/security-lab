@@ -14,6 +14,7 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Persistence.Failures;
 
 namespace Platform.Identity.Tests.Services.Federation;
 
@@ -77,6 +78,7 @@ public sealed class OidcLoginEventsTests
             options,
             _login.Object,
             producer,
+            new EfDatabaseFailureDetector(),
             NullLogger<OidcLoginEvents>.Instance);
     }
 

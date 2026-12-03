@@ -11,6 +11,7 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Interfaces.Failures;
 using Platform.Identity.Interfaces.Login;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
@@ -19,6 +20,7 @@ using Platform.Identity.Options.Mfa;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Credentials;
+using Platform.Identity.Persistence.Failures;
 using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
@@ -91,6 +93,8 @@ public static class IdentityModule
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+        // IDN-01 / IDN-08: services recognize database failures without referencing EF Core or Npgsql.
+     services.AddSingleton<IDatabaseFailureDetector, EfDatabaseFailureDetector>();
 
         // IDN-08: validated OIDC principal -> account -> MFA -> session and Audit.
         services.AddScoped<IFederatedLoginService, FederatedLoginService>();
