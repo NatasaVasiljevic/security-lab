@@ -11,6 +11,16 @@ public sealed class AuditDraftValidatorTests
 {
     private readonly AuditDraftValidator _validator = new();
 
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public void Validate_WhenInputIsNull_RejectsContext(bool nullDraft, bool nullContext)
+    {
+        var result = _validator.Validate(nullDraft ? null : StatusChange(), nullContext ? null : UserContext);
+
+        Assert.That(result, Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
     [TestCase("policy_denied")]
     [TestCase("policy_error")]
     public void Validate_AccessDenial_AcceptsExpectedRejectionAndEvaluationError(string reason)

@@ -182,7 +182,7 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private sealed class SearchRepository : ILaboratoryRepository
     {
-        public Laboratory Laboratory { get; } = new(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value);
+        public Laboratory Laboratory { get; } = Laboratory.Create(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value).Laboratory!;
         public int ListCalls { get; private set; }
 
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default)

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import LoginForm from '../components/LoginForm'
 import MfaVerificationForm from '../components/MfaVerificationForm'
 import { OidcFailureNotice, OidcLoginButton } from '../components/OidcLogin'
@@ -39,12 +40,18 @@ export default function LoginPage({
   mfaError,
   onMfaErrorChange
 }: Props) {
+  const enrollmentHeading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    if (mfaEnrollmentRequired) enrollmentHeading.current?.focus()
+  }, [mfaEnrollmentRequired])
+
   return <section className="login-page">
     <h2>Log in</h2>
     {mfaEnrollmentRequired
       ? <>
           <div role="group" aria-labelledby="mfa-enrollment-required-title">
-            <h3 id="mfa-enrollment-required-title">MFA setup required</h3>
+            <h3 id="mfa-enrollment-required-title" ref={enrollmentHeading} tabIndex={-1}>MFA setup required</h3>
             <p role="status">Your account must be enrolled in an authenticator before you can sign in. MFA enrollment through this screen is not available yet.</p>
           </div>
           {signInError && <p className="login-error" role="alert">{signInError}</p>}
@@ -54,7 +61,7 @@ export default function LoginPage({
         </>
       : mfaPending
       ? <>
-          <div aria-labelledby="mfa-pending-title">
+          <div role="group" aria-labelledby="mfa-pending-title">
             <h3 id="mfa-pending-title">Additional verification required</h3>
             <p role="status">Enter the code from your authenticator app to finish signing in.</p>
           </div>

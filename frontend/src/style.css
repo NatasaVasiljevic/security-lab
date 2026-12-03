@@ -49,6 +49,7 @@ form { display: grid; gap: 8px; max-width: 420px; }
 label { font-weight: 600; margin-top: 8px; }
 input { padding: 10px 12px; border: 1px solid #c5cfdb; border-radius: 8px; font: inherit; }
 input:focus-visible, button:focus-visible { outline: 2px solid #315d8a; outline-offset: 2px; }
+.login-page h3[tabindex="-1"]:focus, .mfa-page h2[tabindex="-1"]:focus, .mfa-page [role="status"][tabindex="-1"]:focus { outline: 2px solid #315d8a; outline-offset: 4px; }
 button { margin-top: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #315d8a; color: white; font: inherit; font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .6; cursor: not-allowed; }
 .hint { margin: 0; font-size: .875rem; color: #5b6b7f; }

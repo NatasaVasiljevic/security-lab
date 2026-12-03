@@ -389,7 +389,7 @@ public sealed class CompetencyEndpointsTests
             "Lab", "Goal", []);
         if (scenario == "archived-laboratory")
             await factory.Laboratories.UpdateAsync(Laboratory.Rehydrate(
-                LabId, Course, "Archived lab", LabStatus.Archived, Teacher, DateTimeOffset.UtcNow));
+                LabId, Course, "Archived lab", LabStatus.Archived, Teacher, DateTimeOffset.UtcNow).Laboratory!);
         using var client = factory.CreateCsrfClient();
         using var response = await Send(client, "GET", Links(LabId), "student");
         using var missing = await Send(client, "GET", Links(MissingLabId), "student");
@@ -610,10 +610,10 @@ public sealed class CompetencyEndpointsTests
             _hideManagePolicy = hideManagePolicy;
             _hideEntryPolicy = hideEntryPolicy;
             var now = DateTimeOffset.UtcNow;
-            Laboratories.AddAsync(Laboratory.Rehydrate(LabId, Course, "Own lab", LabStatus.Draft, Teacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(OtherLabId, Course, "Other author's lab", LabStatus.Draft, OtherTeacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(ForeignLabId, ForeignCourse, "Foreign course lab", LabStatus.Draft, ForeignTeacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(LegacyLabId, "No course", LabStatus.Draft, Teacher, now)).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(LabId, Course, "Own lab", LabStatus.Draft, Teacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(OtherLabId, Course, "Other author's lab", LabStatus.Draft, OtherTeacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(ForeignLabId, ForeignCourse, "Foreign course lab", LabStatus.Draft, ForeignTeacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(LegacyLabId, "No course", LabStatus.Draft, Teacher, now).Laboratory!).GetAwaiter().GetResult();
             Membership.Set(Course, Teacher, CourseRole.Teacher);
             Membership.Set(Course, Student, CourseRole.Student);
             Membership.Set(Course, OtherTeacher, CourseRole.Teacher);
