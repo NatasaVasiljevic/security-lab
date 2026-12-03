@@ -73,9 +73,10 @@ Lokalni sirovi izvjestaji (git-ignored TestResults):
 | REV-05 | Autor ima approve/read, kurs zahtijeva nezavisnost | Autor predaje pa pokuša da odobri sopstvenu reviziju | 403; revizija ostaje InReview, bez odluke, objave ili approve audit događaja | `RevisionTwoStepApprovalHttpTests.AuthorSelfApproval_WhenPolicyRequiresIndependence_IsRejected_AndLeavesRevisionInReview` |
 | REV-05 / ACC-05 | Administrator ima aktivnu sesiju i eksplicitne approve/read grantove za kurs | Administrator odobrava tuđu reviziju | 200; Published, administrator je reviewer i actor u audit-u | `RevisionTwoStepApprovalHttpTests.AdministratorWithExplicitCourseGrant_CanApproveRevision` |
 | REV-05 / SEC-08 | Revizija je InReview, recenzent ima pravo, ali šalje drugi SHA-256 | HTTP approve sa izmenjenim contentHash | 409 `revision_changed`; stanje, istorija i operacije ostaju nepromenjeni | `RevisionTwoStepApprovalHttpTests.Approve_WithModifiedContentHash_IsRejected_WithoutChangingRevision` |
+| REV-05 / ACC-05 | Administrator je u `Stub:AdminIds` i ima `AccountRole.Administrator`, ali nema grantove za kurs | HTTP approve tuđe revizije | 403; stanje ostaje `InReview`, nema odluke ni `revision.approved` događaja | `RevisionTwoStepApprovalHttpTests.AdministratorWithoutCourseGrant_CannotApproveRevision` |
 | REV-05 | Revizija je već InReview | Autor šalje novu predaju sa aktuelnom verzijom i novim ključem | 409 `invalid_state`; nema druge operacije ni audit događaja | `RevisionTwoStepApprovalHttpTests.Submit_WhenRevisionIsAlreadyInReview_IsRejectedAsInvalidTransition` |
-| REV-05 / OPS-01 | Predaja je već potvrđena, klijent nije siguran da li je dobio odgovor | Ponovi identičan submit sa istim Idempotency-Key | 200 idempotentni odgovor; jedna ReviewOperation i jedan audit događaj | `RevisionTwoStepApprovalHttpTests.Submit_RetriedWithSameIdempotencyKey_CreatesOnlyOneOperationAndAuditEvent` |
-| REV-05 / OPS-01 | Ključ predaje je već vezan za prethodni zahtev | Ponovi submit sa istim ključem, ali izmenjenim payload-om | 409 `idempotency_key_reused`; nema dodatne operacije ni audit događaja | `RevisionTwoStepApprovalHttpTests.Submit_ReusingIdempotencyKeyWithDifferentPayload_IsRejected` |
+| REV-05 | Predaja je već potvrđena, klijent nije siguran da li je dobio odgovor | Ponovi identičan submit sa istim Idempotency-Key | 200; replay vraća isto telo kao prvi odgovor, jedna ReviewOperation i jedan audit događaj | `RevisionTwoStepApprovalHttpTests.Submit_RetriedWithSameIdempotencyKey_CreatesOnlyOneOperationAndAuditEvent` |
+| REV-05 | Ključ predaje je već vezan za prethodni zahtev | Ponovi submit sa istim ključem, ali izmenjenim payload-om | 409 `idempotency_key_reused`; nema dodatne operacije ni audit događaja | `RevisionTwoStepApprovalHttpTests.Submit_ReusingIdempotencyKeyWithDifferentPayload_IsRejected` |
 | REV-05 | Autor ima approve/read, kurs ne zahtijeva nezavisnost | HTTP samoodobravanje | 200, trajna objava i audit | RevisionHttpWorkflowTests.SelfApprovalHttp_FollowsPersistedCoursePolicy(false, OK) |
 | REV-05 / ACC-05 | Popustena politika, ali nedostaje approve pravo | Provjera politike | Deny | RevisionApprovalPolicyTests.RelaxedPolicy_DoesNotGrantMissingApprovalPermission |
 | ACC-03 / ACC-05 | Read grant se opoziva | Sljedeci HTTP read | 404 bez sadrzaja, jedan trajni access.denied sa akterom i korelacijom odgovora | RevisionHttpWorkflowTests.RevokedCourseGrant_DeniesNextHttpRead_AndPersistsDenial |
@@ -169,16 +170,20 @@ operacije i audit tabelu; ne menjaju produkcioni tok niti šemu baze.
 
 - Samoodobravanje: postojeći negativni test dodatno ostaje dokaz da odbijanje ne
   menja status/verziju i ne kreira odluku ili događaj `revision.approved`.
-- Administrator: administratorski nalog iz test konfiguracije može da odobri
-  reviziju samo uz eksplicitne `revision.approve` i `revision.read` grantove za
-  konkretan kurs. Globalna administratorska uloga sama po sebi ne zaobilazi
+- Administrator sa eksplicitnim grantovima: pozitivan slučaj daje `approve` i
+  `read` grantove samo u tom testu i dokazuje da se odobravanje sa tim grantovima
+  izvršava.
+- Administrator bez kursnih grantova: negativni slučaj koristi nalog iz
+  `Stub:AdminIds` sa `AccountRole.Administrator`, bez ikakvih kursnih grantova;
+  očekuje 403, stanje `InReview`, bez odluke i bez `revision.approved` događaja.
+  Time je direktno testirano da globalna administratorska uloga ne zaobilazi
   kursnu autorizaciju.
 - Izmenjen hash: approve sa drugim SHA-256 vraća `409 revision_changed`.
 - Nedozvoljen prelaz: druga predaja dok je revizija već `InReview`, uz aktuelnu
   verziju i novi ključ, vraća `409 invalid_state`.
-- Dupla predaja: identičan retry sa istim ključem daje jedan poslovni upis i
-  jedan audit događaj; ponovna upotreba ključa sa promenjenim payload-om vraća
-  `409 idempotency_key_reused`.
+- Dupla predaja: identičan retry sa istim ključem vraća isto telo odgovora kao
+  prvi zahtev i ostavlja jedan poslovni upis i jedan audit događaj; ponovna
+  upotreba ključa sa promenjenim payload-om vraća `409 idempotency_key_reused`.
 
 Pokretanje ciljane provere:
 
@@ -187,6 +192,18 @@ dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories
   --configuration Release --filter FullyQualifiedName~RevisionTwoStepApprovalHttpTests
 ```
 
-Izvršavanje nije potvrđeno u ovom okruženju jer .NET SDK (`dotnet`) nije
-instaliran. Rezultat testa zato nije označen kao prolazan; potrebno ga je
-pokrenuti u okruženju sa .NET SDK-om i Docker-om.
+### CI dokaz i stanje nakon pregleda
+
+GitHub Actions [REV-05 checks, run #1100](https://github.com/owlCoder/security-lab/actions/runs/47176456766)
+za PR #447 završio se uspešno (`success`) na commitu
+`9a661bca8ce074a8d03105bbe698d0a7d2acdca6`. Job `REV-05 domain and persistence`
+izvršio je 62/62 domain testa i 117/117 PostgreSQL integracionih testova; nijedan
+nije pao niti bio preskočen. U tom CI commitu klasa
+`RevisionTwoStepApprovalHttpTests` imala je 13 test slučajeva.
+
+Naknadna korekcija po pregledu dodaje još jedan test slučaj
+`AdministratorWithoutCourseGrant_CannotApproveRevision` (ukupno 14 slučajeva) i
+pooštrava postojeći idempotentni retry proverom jednakosti tela odgovora. Run #1100
+je dokaz za prethodnih 13 slučajeva, ali ne izvršava ove naknadne izmene; za njih
+je potrebno novo CI pokretanje. Lokalno izvršavanje nije moguće u ovom okruženju
+jer .NET SDK (`dotnet`) nije instaliran.

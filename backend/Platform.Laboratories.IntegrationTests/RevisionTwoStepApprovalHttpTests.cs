@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Platform.Api.Modules.Laboratories.Application;
+using Platform.Api.Interfaces.Identity;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Api.Services.Identity;
@@ -116,8 +117,10 @@ public sealed class RevisionTwoStepApprovalHttpTests
             CoursePublishPolicy.Create(course, true)).Value);
         await revisions.SaveChangesAsync();
         var security = scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>();
-        // I autor i recenzent imaju SVA prava, ukljucujuci approve: jedino politika nezavisnosti ih razlikuje.
-        foreach (var user in new[] { author, reviewer, administrator })
+        // Autor i recenzent imaju kursne grantove potrebne za svoje tokove.
+        // Administrator se namerno NE dodaje: testovi eksplicitno proveravaju da
+        // globalna administratorska uloga ne zaobilazi kursnu autorizaciju.
+        foreach (var user in new[] { author, reviewer })
             foreach (var action in new[] { RevisionActions.Create, RevisionActions.Read, RevisionActions.Mine,
                          RevisionActions.PendingReviews, RevisionActions.Submit, RevisionActions.Approve, RevisionActions.Return })
                 security.Permissions.Add(new RevisionCoursePermission
@@ -227,8 +230,9 @@ public sealed class RevisionTwoStepApprovalHttpTests
         var (id, hash) = await CreateDraft();
         await Post(authorClient, id, hash, "submit", 1, "admin-submit-1", HttpStatusCode.OK);
 
-        // Global administrator status does not bypass course authorization; this account
-        // also has the explicit approve/read grants seeded for the revision's course.
+        // Grantovi se dodaju samo u ovom pozitivnom testu; Seed ne daje administratoru
+        // nikakva kursna prava.
+        await GrantAdministratorCoursePermissions();
         await Post(administratorClient, id, hash, "approve", 2, "admin-approve-1", HttpStatusCode.OK);
 
         using var scope = host.Services.CreateScope();
@@ -244,6 +248,39 @@ public sealed class RevisionTwoStepApprovalHttpTests
         });
         Assert.That((await AuditEvents(id)).Single(value => value.Type == AuditEventTypes.RevisionApproved).Actor,
             Is.EqualTo(administrator));
+    }
+
+    [Test]
+    public async Task AdministratorWithoutCourseGrant_CannotApproveRevision()
+    {
+        var (id, hash) = await CreateDraft();
+        await Post(authorClient, id, hash, "submit", 1, "admin-no-grant-submit", HttpStatusCode.OK);
+
+        // Potvrdi preduslove testa: nalog je globalni administrator po Stub:AdminIds
+        // i AccountRole.Administrator, ali nema nijedan kursni grant.
+        using (var scope = host.Services.CreateScope())
+        {
+            var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+            var account = await identity.Accounts.AsNoTracking().SingleAsync(value => value.Id == administrator);
+            var adminDirectory = scope.ServiceProvider.GetRequiredService<IAdminDirectory>();
+            var security = scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>();
+            Assert.Multiple(() =>
+            {
+                Assert.That(account.Role, Is.EqualTo(AccountRole.Administrator));
+                Assert.That(adminDirectory.IsAdministrator(administrator), Is.True);
+                Assert.That(security.Permissions.AsNoTracking().Any(value =>
+                    value.UserId == administrator && value.CourseId == course), Is.False);
+            });
+        }
+
+        var denied = await Post(administratorClient, id, hash, "approve", 2,
+            "admin-no-grant-approve", HttpStatusCode.Forbidden);
+
+        Assert.That(denied.Body, Does.Contain("forbidden"));
+        await AssertStillInReview(id);
+        Assert.That(await Decisions(id), Is.Empty, "Administrator bez kursnog granta ne sme kreirati odluku.");
+        Assert.That(await Operations(id), Is.EqualTo(new[] { "submit" }));
+        Assert.That((await AuditEvents(id)).Where(value => value.Type == AuditEventTypes.RevisionApproved), Is.Empty);
     }
 
     [Test]
@@ -282,10 +319,11 @@ public sealed class RevisionTwoStepApprovalHttpTests
     public async Task Submit_RetriedWithSameIdempotencyKey_CreatesOnlyOneOperationAndAuditEvent()
     {
         var (id, hash) = await CreateDraft();
-        await Post(authorClient, id, hash, "submit", 1, "duplicate-submit-key", HttpStatusCode.OK);
+        var first = await Post(authorClient, id, hash, "submit", 1, "duplicate-submit-key", HttpStatusCode.OK);
+        var replay = await Post(authorClient, id, hash, "submit", 1, "duplicate-submit-key", HttpStatusCode.OK);
 
-        await Post(authorClient, id, hash, "submit", 1, "duplicate-submit-key", HttpStatusCode.OK);
-
+        Assert.That(replay.Body, Is.EqualTo(first.Body),
+            "Idempotentni retry mora vratiti isto telo odgovora kao originalni zahtev.");
         await AssertStillInReview(id);
         Assert.That(await Operations(id), Is.EqualTo(new[] { "submit" }));
         Assert.That((await AuditEvents(id)).Select(value => value.Type), Is.EqualTo(new[] { "revision.submitted" }));
@@ -410,6 +448,16 @@ public sealed class RevisionTwoStepApprovalHttpTests
         var db = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();
         return await db.ReviewOperations.AsNoTracking().Where(value => value.RevisionId == id)
             .Select(value => value.Action).ToListAsync();
+    }
+
+    private async Task GrantAdministratorCoursePermissions()
+    {
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>();
+        foreach (var action in new[] { RevisionActions.Read, RevisionActions.Approve })
+            db.Permissions.Add(new RevisionCoursePermission
+                { UserId = administrator, CourseId = course, Action = action, IsActive = true });
+        await db.SaveChangesAsync();
     }
 
     private Task SetIndependence(bool independent) =>
