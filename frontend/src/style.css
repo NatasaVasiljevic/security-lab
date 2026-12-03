@@ -104,6 +104,10 @@ button.link { background: none; border: none; color: #315d8a; padding: 0; text-d
 .timeline-item { border-left: 3px solid #c6cfdb; padding: 4px 0 14px 14px; }
 .timeline-approved { border-left-color: #3a9a5b; } .timeline-returned { border-left-color: #c98a00; }
 .timeline-head { display: flex; gap: 8px; align-items: center; }
+.decision-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
+.decision-meta dt { color: #5c6b80; } .decision-meta dd { margin: 0; }
+.decision-reason { margin-top: 6px; }
+.decision-form h3 { margin: 0 0 8px; }
 .comment { white-space: pre-wrap; background: #f7f9fc; border: 1px solid #e1e6ed; border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }
 
 /* ACC-04 / ADM-08 simulator styles are scoped to avoid changing other teams' forms. */

@@ -1,4 +1,4 @@
-import { Navigate, useLocation, useNavigate, Routes, Route } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams, Routes, Route } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { apiRequest } from './api/http'
@@ -182,32 +182,31 @@ function HealthStatus() {
   return <section className="card"><h2>Status razvoja</h2><p>{health}</p></section>
 }
 
-type RevisionView = { tab: 'pending' | 'mine'; revisionId?: string }
+type RevisionTab = 'pending' | 'mine'
 
 // REV-05 revision review screens; the session cookie authenticates their API calls.
+// Svaka revizija ima svoju stranicu /revisions/:revisionId, pa se odluka donosi direktno sa nje.
 function RevisionsSection() {
-  const [view, setView] = useState<RevisionView>({ tab: 'pending' })
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const tab: RevisionTab = params.get('tab') === 'mine' ? 'mine' : 'pending'
+  const open = (id: string) =>
+    navigate(`/revisions/${encodeURIComponent(id)}`, { state: { from: `/access-demo?tab=${tab}` } })
 
   return <>
     <nav className="tabs" aria-label="Revizije">
-      <button className={view.tab === 'pending' ? 'tab active' : 'tab'} onClick={() => setView({ tab: 'pending' })}>Na čekanju</button>
-      <button className={view.tab === 'mine' ? 'tab active' : 'tab'} onClick={() => setView({ tab: 'mine' })}>Moje revizije</button>
+      <button className={tab === 'pending' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'pending' })}>Na čekanju</button>
+      <button className={tab === 'mine' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'mine' })}>Moje revizije</button>
     </nav>
 
-    {view.revisionId
-      ? <RevisionDetailPage
-          key={view.revisionId}
-          revisionId={view.revisionId}
-          onBack={() => setView({ tab: view.tab })}
-        />
-      : view.tab === 'pending'
+    {tab === 'pending'
         ? <RevisionListPage
             key="pending"
             title="Revizije na čekanju"
             description="Revizije predate na pregled u kursevima u kojima imate pravo pregleda. Sopstvenu reviziju ne možete sami da odobrite kada politika kursa zahteva drugog odobravaoca."
             emptyText="Nema revizija koje čekaju pregled."
             load={getPendingReviews}
-            onOpen={id => setView({ tab: 'pending', revisionId: id })}
+            onOpen={open}
           />
         : <RevisionListPage
             key="mine"
@@ -215,9 +214,20 @@ function RevisionsSection() {
             description="Nacrti i revizije koje ste predali na pregled."
             emptyText="Nemate nacrta ni revizija na pregledu."
             load={getMyRevisions}
-            onOpen={id => setView({ tab: 'mine', revisionId: id })}
+            onOpen={open}
           />}
   </>
+}
+
+// REV-05: stranica jedne revizije. "Nazad" vodi na listu sa koje je otvorena (samo lokalne putanje).
+function RevisionRoute() {
+  const { revisionId = '' } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const from: unknown = location.state?.from
+  const back = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo'
+
+  return <RevisionDetailPage key={revisionId} revisionId={revisionId} onBack={() => navigate(back)} />
 }
 
 export default function App() {
@@ -273,6 +283,7 @@ export default function App() {
           <Route path="account/sessions" element={<SessionsPage />} />
           <Route path="account/mfa" element={<MfaEnrollmentPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
+          <Route path="revisions/:revisionId" element={<RevisionRoute />} />
           <Route path="catalog" element={<LabCatalog />} />
           <Route path="login-history" element={<LoginHistoryPage />} />
           {/*
