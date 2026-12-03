@@ -29,6 +29,7 @@ flowchart LR
   E1["E1 User - browser, React SPA"]
   E2["E2 Authenticator app - user's phone"]
   E4["E4 Developer - local .env or user-secrets"]
+  E5["E5 IDN-05 HTTP rate limiter"]
 
   subgraph APP["Application zone: server enforces every check - TB1 is its outer edge"]
     subgraph IDM["Identity module - IDN-02 and IDN-06 - TB3"]
@@ -44,11 +45,12 @@ flowchart LR
     OM["E3 Other modules: IDN-03 status change, IDN-01 registration - in-process, via contracts"]
   end
 
-  subgraph DATA["Data zone: PostgreSQL, memory and log - TB2 is its outer edge"]
+  subgraph DATA["Data zone: PostgreSQL, protected key files, memory and log - TB2 is its outer edge"]
     D1[("D1 identity.accounts: email, status, role, password_hash, failed_login_count, lockout_end")]
     D2[("D2 identity.sessions: token_hash, auth_level, expiry, revoked_at")]
     D3[("D3 audit.audit_events - Audit module (AUD-01)")]
     D6[("D6 identity.mfa_credentials: protected TOTP secret, pending enrollment, last step, MFA attempts, MFA lockout")]
+    D7[("D7 Data Protection key ring: Identity:DataProtection:KeysPath, encrypted with certificate at Identity:DataProtection:CertificatePath")]
   end
 
   E1 <-->|"F1 email, password / session cookie or generic error"| P1
@@ -62,7 +64,12 @@ flowchart LR
   P7 -->|"F22"| P3
   P7 -->|"F22"| P2
   P7 -->|"F22"| P5
+  P7 -->|"F22"| P8
   E1 -.-|"F14 QR scan and typed code, out-of-band"| E2
+  E1 <-->|"F31 over per-client MFA quota: 429"| E5
+  E5 -.->|"F31 applies before this handler"| P2
+  E5 -.->|"F31 applies to confirmation"| P5
+  E5 -.->|"F31 applies to confirmation"| P8
 
   P1 <-->|"F6 reserve attempt atomically, read hash and status, write failed_login_count and lockout_end, reset on success - no password sent, hash stays in P1"| D1
   P1 -->|"F23 read mfa_enabled"| D6
@@ -80,6 +87,7 @@ flowchart LR
   P3 -->|"F28 revoke policy-invalid Active session"| D2
   P3 -->|"F29 auth.session.revoked audit event"| D3
   P4 <-->|"F12 revoke by token, revoke all, revoke one, list"| D2
+  P2 & P5 & P8 & P7 <-->|"F30 Data Protection protect/unprotect"| D7
 
   P1 & P2 & P4 & P5 & P8 -->|"F13 audit event, no secrets"| D3
 
@@ -98,8 +106,8 @@ flowchart LR
   classDef stub fill:#fff3cd,color:#000;
   classDef implemented fill:#d4edda,color:#000;
   classDef neighbour fill:#e2e3f3,color:#000;
-  class P1,P2,P3,P4,P5,P6,P7,P8,D1,D2,D6 implemented;
-  class OM,D3 neighbour;
+  class P1,P2,P3,P4,P5,P6,P7,P8,D1,D2,D6,D7 implemented;
+  class OM,D3,E5 neighbour;
 ```
 
 Legend: circle = process, rectangle = external actor or module, cylinder = data store, double-headed arrow = request and response of one named flow, dotted line = out-of-band channel or planned flow. Dashed grey = planned, not implemented yet. Green = implemented. Blue-grey = owned by another module, shown because it touches our data or contracts (D3 is owned by the Audit module).
@@ -114,6 +122,7 @@ Legend: circle = process, rectangle = external actor or module, cylinder = data 
 | E2 | Authenticator app | On the user's phone. Receives the TOTP secret from the QR code, shows a 6-digit code. Outside our control. Used by IDN-06 (US-17, US-18). |
 | E3 | Other modules | In-process consumers: IDN-03 `ChangeAccountStatus` and `AdminAccountsController`, IDN-01 `AccountEndpoints` and `AccountRegistrationService`. They should use only our contracts. |
 | E4 | Developer | Provides `ConnectionStrings__Identity` and `Seed__DevelopmentPassword` through the git-ignored `.env` or user-secrets. Exists only in Development. |
+| E5 | IDN-05 HTTP rate limiter | Per-client `identity-mfa-verify` policy at the API boundary, applied to MFA verification and the two enrollment-confirmation routes. Owned by IDN-05, not an Identity process. Over-quota requests receive `429` before reaching the MFA service. |
 
 ### Processes
 
@@ -139,14 +148,15 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | D3 | `audit.audit_events` (Audit module, AUD-01) | event type, outcome, actor kind and id, resource, correlation ID, server UTC time, `reasonCode` and other catalog details | Login, logout and MFA refusals: `IdentityAuditProducer` through `ITrustedAuditWriter`. MFA enabled and MFA verified: `ITransactionalAuditWriter` in the same transaction as D6 and D2. US-32 writes `auth.session.revoked` with service actor, account resource and `revocationCause=mfa_policy` after persisting the session revocation; no session identifier is recorded. IDN-03 status changes and IDN-05 unlock: `ITransactionalAuditWriter`, in the same transaction as D1 and D2 |
 | D4 | (removed) | `InMemoryAccountRepository` no longer exists | IDN-03 writes to D1 |
 | D6 | `identity.mfa_credentials` (entity `MfaCredentials`) | `user_id` (PK, FK to D1, cascade), `mfa_enabled`, `totp_secret_ciphertext` and `totp_secret_key_version` (Data Protection), `pending_totp_secret_ciphertext`, `pending_totp_secret_key_version`, `pending_enrollment_expires_at`, `last_totp_time_step`, `mfa_failed_attempts`, `mfa_locked_until` | implemented (US-17, US-18), accessed through `IMfaCredentialsStore` (`EfMfaCredentialsStore`) |
+| D7 | Protected local filesystem (`Identity:DataProtection:KeysPath`) | ASP.NET Core Data Protection key ring, encrypted at rest with the certificate at `Identity:DataProtection:CertificatePath`; outside the repository and backed up with the database | implemented (US-22); used by MFA secret protection and antiforgery |
 
 ## Data flows
 
 | Flow | Direction | Data | Endpoint or contract | Store / table | Status |
 |-|-|-|-|-|-|
 | F1 | E1 <-> P1 | E-mail and password in, with `X-CSRF-TOKEN` (US-15, `403 csrf_invalid` without it). Session cookie `SecurityLab.Session` (`HttpOnly`, `Secure`, `SameSite=Strict`) and `{ userId, mfaRequired, mfaEnrollmentRequired }` (`mfaRequired` is true for a `MfaPending` session; `mfaEnrollmentRequired` is true when the role requires enrollment), and a CSRF token for the new session (F21), or one generic `401 invalid_credentials`. `400 invalid_request`, `503 login_unavailable`. The token is never in the body. `Cache-Control: no-store` | `POST /api/auth/login` | none | implemented |
-| F2 | E1 <-> P2 | 6-digit TOTP code in, requires a `MfaPending` cookie and its `X-CSRF-TOKEN` (F22). `200` (a new cookie with the token of a new `Active` session; the `MfaPending` cookie is rejected afterwards, and a CSRF token for the new session (F21); the token of the `MfaPending` session gets `403 csrf_invalid` afterwards), one generic `401 invalid_mfa` (wrong, replayed or expired code, locked second factor, invalid session), `400 invalid_request`, `503 mfa_unavailable`. `Cache-Control: no-store` | `POST /api/auth/mfa/verify` | none | implemented |
-| F3 | E1 <-> P5 | Enroll request from an `Active` session with the current password (step-up, #252; checked through `ICredentialVerifier`, charged to the IDN-05 lockout, never logged or returned). `otpauth://` URI shown once. Confirmation code. `409` when MFA is already enabled or an enrollment is pending | `POST /api/auth/mfa/enroll`, `.../enroll/confirm` | none | implemented |
+| F2 | E1 <-> P2 | 6-digit TOTP code in, requires a `MfaPending` cookie and its `X-CSRF-TOKEN` (F22). `200` (a new cookie with the token of a new `Active` session; the `MfaPending` cookie is rejected afterwards, and a CSRF token for the new session (F21); the token of the `MfaPending` session gets `403 csrf_invalid` afterwards), one generic `401 invalid_mfa` (wrong, replayed or expired code, locked second factor, invalid session), `400 invalid_request`, `429` when the IDN-05 per-client quota is exceeded (F31), `503 mfa_unavailable`. `Cache-Control: no-store` | `POST /api/auth/mfa/verify` | none | implemented |
+| F3 | E1 <-> P5 | Enroll request from an `Active` session with the current password (step-up, #252; checked through `ICredentialVerifier`, charged to the IDN-05 lockout, never logged or returned). `otpauth://` URI shown once. Confirmation code. `409` when MFA is already enabled or an enrollment is pending; `429` on the confirmation route when the IDN-05 per-client quota is exceeded (F31). The enrollment-start route is not covered by this policy | `POST /api/auth/mfa/enroll`, `.../enroll/confirm` | none | implemented |
 | F4 | E1 <-> P3 | Cookie on every request. `401` without reason, or the normal response. Endpoints with `[AllowAnonymous]` skip the check. A state-changing request also needs `X-CSRF-TOKEN` (F21, F22), `SameSite=Strict` is a second layer | any protected endpoint, e.g. `GET /api/auth/me`, `PUT /api/admin/accounts/{id}/status`, `POST /api/admin/accounts` | none | implemented |
 | F5 | E1 <-> P4 | Logout request with the cookie. `204` and the cleared cookie. Always the same answer. No CSRF token needed (documented exception, US-15) | `POST /api/auth/logout` (`[AllowAnonymous]`) | none | implemented |
 | F6 | P1 <-> D1 | E-mail normalized. In order: (1) `ReserveAttemptAsync` charges the attempt in one atomic `UPDATE` before the hash check, and an attempt that finds the limit already charged writes `lockout_end` and restarts `failed_login_count`. (2) `FindByEmailAsync` reads id, status, `password_hash`, `failed_login_count` and `lockout_end`. (3) The hash is checked with BCrypt inside P1 (also for unknown e-mails and locked accounts, dummy hash when there is none). (4) A correct password on an unlocked account calls `TryClearFailuresAsync`, one atomic `UPDATE` that resets `failed_login_count`, clears `lockout_end` and refuses the login if the account locked during the hash. (5) Every other attempt calls `LockIfLimitReachedAsync`, which writes `lockout_end` and restarts the counter at the limit, then reads `lockout_end` back. Locked accounts and unknown e-mails change no row. The reset in (4) also runs for blocked and archived accounts, but `LoginService` lets only `Active` continue, so it gives no access (accepted by the IDN-02 owner). No secrets leave: only the normalized e-mail, the account id and the counter and lockout values go to D1, the password never does, and the hash is read but never written, returned or logged. The counter and `lockout_end` are never returned to E1, a locked account gets the same `401` as in F1 | `ICredentialVerifier`, `ICredentialStore` (`EfCredentialStore`: `ReserveAttemptAsync`, `FindByEmailAsync`, `TryClearFailuresAsync`, `LockIfLimitReachedAsync`), `IPasswordHasher` | `identity.accounts` | implemented for password, status and lockout. MFA state is read from D6 (F23) |
@@ -154,7 +164,7 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | F8 | P5, P8 <-> D6 | MFA state read, protected pending secret written (10 minutes). Optional enrollment locks an `Active` session; required-role enrollment locks a `MfaPending` session. Confirmation moves the pending secret to the active secret in one conditional `UPDATE` (MFA still disabled, same unexpired pending enrollment). An enabled secret is never overwritten; required-role confirmation leaves the session `MfaPending` until a later verification | `IMfaUnitOfWork` (`TryLockActiveSessionAsync`, `TryCreatePendingAsync`, `TryConfirmEnrollmentAsync`) | `identity.mfa_credentials` | implemented |
 | F9 | P1 -> D2 | New session with a fresh random token and handle (session fixation protection). `Active` sessions use `Session:AbsoluteLifetimeMinutes` (default 480 minutes); `MfaPending` sessions use `Session:MfaPendingTimeoutMinutes` (default 5 minutes). Values are validated at startup. | `ISessionCreator` -> `StoreSessionCreator` -> `ISessionStore.CreateForActiveAccountAsync` | `identity.sessions` | implemented |
 | F10 | P2 -> D2 | In the same transaction as F7 and the F13 record, the `MfaPending` session (only one that is not revoked or expired) is revoked and a new `Active` session with a new token and handle is stored with the configured Active absolute lifetime (IDN-11, session fixation protection), or the pending session is revoked at the threshold or while the second factor is locked | `IMfaUnitOfWork.TryReplaceWithActiveSessionAsync`, `ISessionStore.RevokeByTokenAsync` | `identity.sessions` | implemented |
-| F11 | P3 <-> D2 | Lookup by token hash on every request. Missing, unknown, revoked, expired, inactive (configured activity timeout; 45 minutes by default, 5 for `MfaPending`) or an account that is not `Active` means `401`; an inactive session is revoked. `last_activity_at` is updated | `ISessionManager.ValidateAsync` (`SessionManager`) | `identity.sessions` | implemented |
+| F11 | P3 <-> D2 | Lookup by token hash on every request. Missing, unknown, revoked, expired, inactive (configured activity timeout; 45 minutes by default, 5 for `MfaPending`) or an account that is not `Active` means `401`. An inactivity timeout detected before absolute expiry is lazily revoked; absolute expiry leaves `revoked_at` unset. For `MfaPending`, both deadlines are five minutes by default, so absolute expiry takes precedence. `last_activity_at` is updated for a valid session | `ISessionManager.ValidateAsync` (`SessionManager`) | `identity.sessions` | implemented |
 | F12 | P4 <-> D2 | Logout revokes the session of the cookie. Revoke all and revoke one set `revoked_at`. List returns public handles of `Active` sessions only that are within the activity timeout (an `MfaPending` session gives no access; an inactive one is left out but not revoked) | `ISessionStore.RevokeByTokenAsync` (logout), `ISessionManager.RevokeAllForUser`, `RevokeSession`, `ListForUser` | `identity.sessions` | implemented; list and revoke one also over HTTP (IDN-07, `SessionController`) |
 | F13 | P1, P2, P4, P5, P8 -> D3 | `auth.login` (Success, Failure with `reasonCode`), `auth.logout`, `auth.mfa.enrollment.started` (Success, Failure with `invalid_password` or `account_locked`), `auth.mfa.enabled` (Success, Failure with `reasonCode`) and `auth.mfa.verified` (Success, Failure with `reasonCode`, Denied with `attempt_limit`). Never e-mail, password, hash, token, TOTP secret, URI or code. Correlation ID from the server (`CorrelationMiddleware`, also in `HttpContext.TraceIdentifier`) | `IdentityAuditProducer` -> `ITrustedAuditWriter`; MFA enabled and verified through `ITransactionalAuditWriter` (no record, no commit, `503`) | `audit.audit_events` | implemented. Logout of an unknown or already revoked session writes no event. A login whose record fails revokes the new session and answers `503` |
 | F14 | E1 - E2 | QR code scanned with the phone, 6-digit code typed back. Outside the server | none | none | not a server flow |
@@ -164,15 +174,17 @@ Process numbers follow the team work plan (P5 is listed after P2 only for layout
 | F18 | P6 -> D1 | Pending migrations applied. Four accounts upserted (administrator, student, teacher, blocked student), BCrypt hash set only if missing | `ApplyIdentityMigrationsAsync`, `SeedDevelopmentAccountsAsync` | `identity.accounts`, creates `identity.sessions` | implemented. Outside Development, seeding returns `NotDevelopment` and migrations return `false`; neither touches the database |
 | F19 | E3 <-> D1, D2, D3 | IDN-03 locks the account row, writes the new status, revokes all sessions (Blocked, Archived) and writes the `account.status.changed` Audit record in one transaction. Rolled back as a whole if any step fails | `ChangeAccountStatus`, `IAccountStatusStore` (`EfAccountStatusStore`), `ITransactionalAuditWriter` | `identity.accounts`, `identity.sessions`, `audit.audit_events` | implemented. Login and the session check read the same status |
 | F20 | E3 -> D1 | IDN-01 creates an account for the administrator-only endpoint | `POST /api/admin/accounts`, `IAccountRegistration` | `identity.accounts` | implemented by IDN-01. Stores normalized email, BCrypt password hash, status `Active` and role `Student`. |
-| F21 | E1 <-> P7 | Token request. Out: HttpOnly cookie `__Host-SecurityLab.Csrf` (only when missing), readable cookie `__Host-SecurityLab.CsrfToken` and `{ token }`, `no-store`. The request token is bound to the session cookie sent with it (SHA-256 inside the encrypted token); login sets a new readable token for the new session, logout removes both cookies. In, on every state-changing request: header `X-CSRF-TOKEN` and the HttpOnly cookie | `GET /api/auth/csrf`, `IAntiforgery` | none (Data Protection key ring) | implemented |
-| F22 | P7 -> P1, P3 and every other endpoint | A state-changing request with a valid session, or a login, passes only with a valid token for that session. Otherwise `403 csrf_invalid` before any session check, Access decision, rate limit or audit, so nothing changes, not even `last_activity_at`. Whether the session is valid is read without recording activity. `GET`, logout, the OIDC callback and requests without a valid session are not checked; an invalid session still gets `401` from P3 | `CsrfProtectionMiddleware` | none | implemented |
+| F21 | E1 <-> P7 | Token request. Out: HttpOnly cookie `__Host-SecurityLab.Csrf` (only when missing), readable cookie `__Host-SecurityLab.CsrfToken` and `{ token }`, `no-store`. The request token is bound to the session cookie sent with it (SHA-256 inside the encrypted token); login sets a new readable token for the new session, logout removes both cookies. In, on every state-changing request: header `X-CSRF-TOKEN` and the HttpOnly cookie | `GET /api/auth/csrf`, `IAntiforgery` | D7 (Data Protection key ring) | implemented |
+| F22 | P7 -> P1, P2, P3, P5, P8 and every other endpoint | A state-changing request with a valid session, or a login, passes only with a valid token for that session. Otherwise `403 csrf_invalid` before any session check, Access decision, rate limit or audit, so nothing changes, not even `last_activity_at`. Whether the session is valid is read without recording activity. `GET`, logout, the OIDC callback and requests without a valid session are not checked; an invalid session still gets `401` from P3 | `CsrfProtectionMiddleware` | none | implemented |
 | F23 | P1 -> D6 | After successful password or OIDC authentication for an `Active` account: is MFA enabled? Together with the account role and `IMfaPolicy` (`Identity:Mfa:RequiredForRoles`), decides the level in F9 and `mfaRequired` / `mfaEnrollmentRequired` in F1. Nothing is written. A database error gives `503 login_unavailable` and no session (`auth.login` Failure, `mfa_unavailable`) | `IMfaCredentialsStore.GetAsync`, `IMfaPolicy` | `identity.mfa_credentials` and validated configuration | implemented |
-| F24 | E1 <-> P8 | Required-role enrollment request or confirmation using the `MfaPending` cookie. Start returns a one-time `otpauth://` URI; confirmation enables MFA but does not promote the session. A later valid code must use F2. Both requests require the session-bound CSRF token | `POST /api/auth/mfa/enroll/required`, `POST /api/auth/mfa/enroll/required/confirm` | none | implemented (US-19) |
+| F24 | E1 <-> P8 | Required-role enrollment request or confirmation using the `MfaPending` cookie. Start returns a one-time `otpauth://` URI; confirmation enables MFA but does not promote the session. A later valid code must use F2. Both requests require the session-bound CSRF token; confirmation returns `429` when the IDN-05 per-client quota is exceeded (F31). The enrollment-start route is not covered by this policy | `POST /api/auth/mfa/enroll/required`, `POST /api/auth/mfa/enroll/required/confirm` | none | implemented (US-19) |
 | F25 | P8 -> D1 | Read the account role/status and require a configured role (`Identity:Mfa:RequiredForRoles`); the MFA state is checked through F8. Reject other accounts without changing state | `IMfaPolicy`, account lookup | `identity.accounts` and validated configuration | implemented |
 | F26 | P8 <-> D2 | Require the caller's unexpired, unrevoked `MfaPending` session and recheck/lock it with the account in the enrollment transaction. It remains pending after confirmation | `IMfaUnitOfWork.TryLockActiveSessionAsync` with expected level `MfaPending` | `identity.sessions` | implemented |
-| F27 | P3 <-> D1, D6 | For a valid session, read account status, role and MFA-enabled state. Reject a non-`Active` account. For an `Active` session, apply `IMfaPolicy` to the current role and MFA state; `MfaPending` sessions are not revoked by US-32. `RequiredForRoles` is validated at startup; outside Development, configuration must be explicit (an empty list is allowed) | `SessionManager.ValidateAsync`, `IMfaPolicy` | `identity.accounts`, `identity.mfa_credentials`, validated configuration | implemented (US-32) |
+| F27 | P3 <-> D1, D6 | For a valid session, read account status, role and MFA-enabled state. Reject a non-`Active` account. For an `Active` session, apply `IMfaPolicy` to the current role and MFA state; `MfaPending` sessions are not revoked by US-32. Outside Development, configure `RequiredForRoles` explicitly; an empty list is valid as `Identity__Mfa__RequiredForRoles=` or `[]`. An indexed empty entry such as `Identity__Mfa__RequiredForRoles__0=` is rejected as an unknown role (see [ADR-US-19](./ADR-US-19-mfa-role-policy.md)) | `SessionManager.ValidateAsync`, `IMfaPolicy` | `identity.accounts`, `identity.mfa_credentials`, validated configuration | implemented (US-32) |
 | F28 | P3 -> D2 | If an `Active` session belongs to a role that requires MFA but has no MFA enabled, persist its revocation and refuse the request with `401`. Revocation is persisted before audit is attempted | `SessionManager.ValidateAsync` | `identity.sessions` | implemented (US-32) |
 | F29 | P3 -> D3 | After F28, write `auth.session.revoked` (`Success`) with service actor, target account and `revocationCause=mfa_policy`; do not include the session id, handle, token or hash | `IdentityAuditProducer.SessionRevokedByMfaPolicyAsync` -> `ITrustedAuditWriter` | `audit.audit_events` | implemented (US-32) |
+| F30 | P2, P5, P8, P7 <-> D7 | ASP.NET Core Data Protection uses the local key ring to protect and unprotect TOTP secrets and antiforgery tokens. Key material is encrypted at rest with the configured certificate; outside Development, startup requires both paths (US-22) | `ITotpSecretProtector`, ASP.NET Core Data Protection / `IAntiforgery` | `Identity:DataProtection:KeysPath`, certificate at `Identity:DataProtection:CertificatePath` | implemented |
+| F31 | E1 <-> E5; E5 -> P2, P5, P8 | IDN-05's `identity-mfa-verify` per-client policy covers `mfa/verify`, `mfa/enroll/confirm` and `mfa/enroll/required/confirm`. Requests within quota reach the handlers; over-quota requests receive `429` before `MfaService` and do not increment the per-account MFA failure counter | `[EnableRateLimiting(RateLimitPolicies.MfaVerify)]` on `AuthController` actions | none | implemented; owned by IDN-05 |
 
 ## Session states and contracts
 
@@ -189,7 +201,9 @@ The lifecycle diagram is in [the component architecture](./IDN-02_IDN-06_ARCHITE
 | `Active` or `MfaPending` | Logout, explicit revocation, or account blocked/archived | Revoked; subsequent validation refuses the token |
 | `Active` | On validation, role requires MFA but account has no MFA enabled | Revoked and audited (`auth.session.revoked`, `revocationCause=mfa_policy`); request receives `401` |
 | `MfaPending` | On validation while the role requires MFA and no MFA is enabled | Not revoked by US-32; unrelated protected endpoints are still denied until authentication is completed |
-| `Active` or `MfaPending` | Absolute or inactivity deadline reached | Expired; validation refuses the token |
+| `Active` | Absolute lifetime reached | Expired; `revoked_at` remains unset and validation refuses the token |
+| `MfaPending` | 5-minute absolute pending lifetime reached | Expired; `revoked_at` remains unset and validation refuses the token |
+| `Active` | Inactivity timeout detected before absolute expiry on validation | Revoked lazily by setting `revoked_at`; validation refuses the token |
 
 These flows use the following contracts; raw session tokens and token hashes never cross a module boundary:
 
@@ -207,8 +221,8 @@ These flows use the following contracts; raw session tokens and token hashes nev
 
 | ID | Boundary | Crossed by | Rule |
 |-|-|-|-|
-| TB1 | Internet / browser and server | F1 to F5, F21, F24 | Everything from E1 is untrusted and validated on the server. The cookie carries only an opaque random token. Hiding screens in the UI is not a control. |
-| TB2 | Server and database / memory / log | F6 to F13, F18 to F20, F23, F25-F29 | Only the Identity module touches `identity.accounts`, `identity.sessions` and `identity.mfa_credentials`. Other modules go through contracts (F15, F16). Secrets come from the local `.env`, user-secrets or environment, never from code. |
+| TB1 | Internet / browser and server | F1 to F5, F21, F24, F31 | Everything from E1 is untrusted and validated on the server. The cookie carries only an opaque random token. Hiding screens in the UI is not a control; the IDN-05 rate limit is an API-boundary control. |
+| TB2 | Server and persistent stores / memory / log | F6 to F13, F18 to F20, F23, F25-F30 | Only the Identity module touches `identity.accounts`, `identity.sessions` and `identity.mfa_credentials`. Other modules go through contracts (F15, F16). Data Protection keys are stored in the configured protected local key-ring directory. Secrets come from the local `.env`, user-secrets or environment, never from code. |
 | TB3 | Identity module and other modules (logical, in-process) | F15, F16 | Contracts only. `IIdentityContext` never exposes passwords, raw tokens, token hashes or cookie values; it may expose the public session handle. `ISessionManager` does not decide who may call it, the caller checks permission first. |
 | TB4 | Development and every other environment | F17, F18 | Migrations and seeding run only when `IsDevelopment()`. Outside Development, seeding returns `NotDevelopment` and migrations return `false` without database access. The seed password is never in the repository. Without a connection string or password the seed is skipped. |
 
@@ -218,6 +232,7 @@ The phone (E2) is outside all boundaries. The TOTP secret leaves the server once
 
 | Scenario | Flow | Expected result |
 |-|-|-|
+| MFA verification or enrollment confirmation exceeds the per-client quota | F2, F3, F24, F31 | IDN-05 `identity-mfa-verify` returns `429` for `mfa/verify`, `mfa/enroll/confirm` or `mfa/enroll/required/confirm` before `MfaService`; the per-account MFA failure counter is not incremented |
 | Wrong password, unknown account, account without password | F1 | Same `401 invalid_credentials`, no session, `auth.login` Failure (`invalid_credentials`) |
 | Blocked or archived account in `identity.accounts` | F1, F6 | Same `401`, no session, `auth.login` Failure with the real reason (`account_blocked`, `account_archived`). A correct password still resets the counter in F6, which gives no access |
 | Locked account, also with the correct password | F1, F6 | Same `401`, no session, `auth.login` Failure (`account_locked`). The attempt changes no row, so it does not extend the lockout |
@@ -254,7 +269,8 @@ The phone (E2) is outside all boundaries. The TOTP secret leaves the server once
 | `failed_login_count`, `lockout_end` | D1, F6 | Not secret, but they reveal account state. Never returned to E1 and never put in an audit event, which carries only the account id and the detail `account locked` |
 | TOTP secret | F3 or F24 once per enrollment, D6 | Shown once at enrollment (in the `otpauth://` URI), stored protected with ASP.NET Core Data Protection (`SecurityLab / Identity / MfaTotpSecret / v1`, only through `ITotpSecretProtector`), never logged, audited or returned again. The keys are kept in `Identity:DataProtection:KeysPath` (outside the repository, backed up with the database), encrypted at rest with the certificate from `Identity:DataProtection:CertificatePath`; outside Development the API does not start without both (US-22, IDN-02_TOTP_MFA.md, "Ključevi") |
 | TOTP code | F2, F3, F24 | Never logged or audited. Each step is accepted once; wrong codes are limited by the MFA lockout |
-| CSRF token pair | F21, F22 | Made and checked by ASP.NET Core antiforgery (Data Protection), no custom cryptography. Bound to the session by the SHA-256 of the session cookie, inside the encrypted token. Cookies `__Host-`, `Secure`, `SameSite=Strict`; the cookie token is `HttpOnly`. Never logged |
+| Data Protection key ring and certificate | D7, F30 | Key ring is outside the repository at `Identity:DataProtection:KeysPath`, encrypted at rest with the certificate at `Identity:DataProtection:CertificatePath`, and backed up with the database. Both paths are required outside Development |
+| CSRF token pair | F21, F22, D7 | Made and checked by ASP.NET Core antiforgery (Data Protection), no custom cryptography. Bound to the session by the SHA-256 of the session cookie, inside the encrypted token. Cookies `__Host-`, `Secure`, `SameSite=Strict`; the cookie token is `HttpOnly`. Never logged |
 
 ## Security requirements
 
