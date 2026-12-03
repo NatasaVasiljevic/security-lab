@@ -4,7 +4,10 @@ namespace Platform.Audit.Contracts;
 /// What one event type allows. The allowed outcomes are the keys of
 /// <see cref="ActorsByOutcome"/>; each outcome lists the actor kinds allowed with it.
 /// </summary>
-/// <param name="ResourceType">Required resource type, or null for any of <see cref="AuditResourceTypes"/>.</param>
+/// <param name="ResourceType">
+/// Required resource type, or null for generally accepted resource types. <see cref="AuditResourceTypes.Attempt"/>
+/// is reserved for <see cref="AuditEventTypes.ResultsSensitiveAccessed"/>.
+/// </param>
 public sealed record AuditEventSchema(
     string EventType,
     IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> ActorsByOutcome,

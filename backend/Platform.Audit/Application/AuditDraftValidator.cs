@@ -87,13 +87,22 @@ internal sealed partial class AuditDraftValidator
         if (schema.Resource == AuditPresence.Forbidden)
             return false;
 
+        if (resource.Type == AuditResourceTypes.Attempt
+            && schema.EventType != AuditEventTypes.ResultsSensitiveAccessed)
+            return false;
+
         var typeAllowed = schema.ResourceType is null
             ? resource.Type is AuditResourceTypes.Account or AuditResourceTypes.Course or AuditResourceTypes.Delegation or AuditResourceTypes.Revision
             : string.Equals(resource.Type, schema.ResourceType, StringComparison.Ordinal);
 
-        return typeAllowed
-            && resource.Id is not null
-            && ResourceIdPattern().IsMatch(resource.Id);
+        if (!typeAllowed || resource.Id is null)
+            return false;
+
+        return schema.ResourceType == AuditResourceTypes.Attempt
+            ? resource.Id.Length == 36
+                && Guid.TryParseExact(resource.Id, "D", out var attemptId)
+                && attemptId != Guid.Empty
+            : ResourceIdPattern().IsMatch(resource.Id);
     }
 
     private static AuditRejectionCode CheckDetails(

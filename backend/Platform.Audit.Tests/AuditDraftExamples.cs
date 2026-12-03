@@ -142,6 +142,8 @@ internal static class AuditDraftExamples
                 Details: Details(("action", "lab.key.read"), ("laboratoryId", TargetAccountId.ToString()))),
             ServiceContext);
 
+        yield return (ResultsSensitiveAccessed(), UserContext);
+
         yield return (
             new AuditEventDraft(
                 AuditEventTypes.AuditEventsViewed,
@@ -156,6 +158,17 @@ internal static class AuditDraftExamples
                     ("resultCount", "3"))),
             UserContext);
     }
+
+    public static AuditEventDraft ResultsSensitiveAccessed() =>
+        new(
+            AuditEventTypes.ResultsSensitiveAccessed,
+            AuditOutcome.Success,
+            CourseId,
+            new AuditResourceRef(AuditResourceTypes.Attempt, TargetAccountId.ToString("D")),
+            Details(
+                ("grantId", DelegationId.ToString("D")),
+                ("policyId", "elevated-grant.results.sensitive.read"),
+                ("policyVersion", "v1")));
 
     public static AuditEventDraft StatusChange(
         AuditOutcome outcome = AuditOutcome.Success,
