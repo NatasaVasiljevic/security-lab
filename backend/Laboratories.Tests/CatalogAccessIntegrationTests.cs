@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -143,7 +144,7 @@ public sealed class CatalogAccessIntegrationTests
             await laboratories.AddAsync(lab);
             await metadata.SaveAsync(new(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
                 LaboratoryType.AccessControl, ["test"]));
-            content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []));
+            content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []).RequireSuccess());
             return lab.Id;
         }
 

@@ -22,7 +22,9 @@ public sealed class GetStudentLabView(IAccessDecision accessDecision, ILabPublic
 
             if (content is not null && content.State == LabVisibilityState.Published)
             {
-                view = StudentViewProjector.Project(content);
+                view = StudentViewProjector.Project(content).Match<StudentLabView?>(
+                    projected => projected,
+                    _ => null);
             }
         }
 

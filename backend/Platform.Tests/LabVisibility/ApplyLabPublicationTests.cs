@@ -9,6 +9,7 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Publication;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -261,14 +262,14 @@ public sealed class ApplyLabPublicationTests
 
     private LabPublicContent SaveContent(LabVisibilityState state, params string[] taskIds)
     {
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             labId,
             CourseId,
             Guid.Parse(TeacherId),
             state,
             "Objava: analiza dnevnika",
             "Pronađi povezane događaje",
-            taskIds.Select((id, index) => new PublicTask(id, index + 1, $"Pitanje {id}?", ["A", "B"])).ToArray());
+            taskIds.Select((id, index) => TestLabs.NewTask(id, index + 1, $"Pitanje {id}?", ["A", "B"])).ToArray());
 
         provider.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         return content;
@@ -276,7 +277,7 @@ public sealed class ApplyLabPublicationTests
 
     private ValueTask<LabVisibilityResult> SaveKeyAsync(LabPublicContent content) =>
         provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, content.Tasks.Select(task => new TaskAnswerKey(task.TaskId, Secret)).ToArray()));
+            TestLabs.NewKey(content, content.Tasks.Select(task => TestLabs.NewAnswer(task.TaskId, Secret)).ToArray()));
 
     private void SetSource(LabPublicationStatus status) =>
         provider.GetRequiredService<StubLabPublicationSource>()
