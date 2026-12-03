@@ -1,5 +1,7 @@
+using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Tests.Support;
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
 
 namespace Platform.AssignmentOverview.Tests;
@@ -30,7 +32,7 @@ public sealed class MyAssignmentsServiceTests
         _courses.Enroll("ana", "oib", "mreze");
         _assignments.Add(oib, mreze);
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(
             result.Select(v => v.AssignmentId),
@@ -44,7 +46,7 @@ public sealed class MyAssignmentsServiceTests
         _courses.Enroll("ana", "oib");
         _assignments.Add(NewAssignment("baze"));
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(result, Is.Empty);
     }
@@ -58,7 +60,7 @@ public sealed class MyAssignmentsServiceTests
         _assignments.Add(own, NewAssignment("baze"));
         _assignments.ReturnAllCourses = true;
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(
             result.Select(v => v.AssignmentId),
@@ -67,11 +69,74 @@ public sealed class MyAssignmentsServiceTests
 
     // Negativan: prazan ID studenta se odbija.
     [Test]
-    public void EmptyStudentId_IsRejected()
+    public async Task EmptyStudentId_IsRejected()
     {
-        Assert.That(
-            async () => await _service.GetForStudentAsync(""),
-            Throws.TypeOf<ArgumentException>());
+        var result = await _service.GetForStudentAsync("");
+
+        Assert.That(result.Status, Is.EqualTo(OverviewStatus.InvalidStudent));
+        Assert.That(result.Value, Is.Null);
+    }
+
+    // ASN-10: dostupnost računa server po pravilu tima 15, u jednom serverskom trenutku.
+    private static readonly DateTimeOffset Now = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+
+    private async Task<AssignmentAvailability> AvailabilityAtNowAsync(Assignment assignment)
+    {
+        _courses.Enroll("ana", assignment.CourseId);
+        _assignments.Add(assignment);
+        var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now));
+
+        var result = (await service.GetForStudentAsync("ana")).Value!;
+
+        return result.Single().Availability;
+    }
+
+    [Test]
+    public async Task Availability_IsAvailable_BetweenStartAndDeadline()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", Now.AddDays(-1), Now.AddDays(1), 3, AssignmentScope.Course);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
+    }
+
+    [Test]
+    public async Task Availability_IsNotStarted_BeforeAvailableFrom()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", Now.AddMinutes(1), Now.AddDays(1), 3, AssignmentScope.Course);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.NotStarted));
+    }
+
+    [Test]
+    public async Task Availability_IsExpired_AfterDeadline()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddMinutes(-1), 3, AssignmentScope.Course);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Expired));
+    }
+
+    // Pravilo tima 15: dodela koja dozvoljava start posle roka ostaje dostupna.
+    [Test]
+    public async Task Availability_FollowsAllowStartAfterDeadline()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddMinutes(-1), 3, AssignmentScope.Course,
+            allowStartAfterDeadline: true);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
+    }
+
+    [Test]
+    public async Task Availability_IsArchived_ForArchivedAssignment()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddDays(1), 3, AssignmentScope.Course,
+            status: AssignmentStatus.Archived);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Archived));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private static Assignment NewAssignment(string courseId)
@@ -81,5 +146,6 @@ public sealed class MyAssignmentsServiceTests
             "rev-1",
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(7),
-            3);
+            3,
+            Platform.Assignments.Domain.Enums.AssignmentScope.Course);
 }

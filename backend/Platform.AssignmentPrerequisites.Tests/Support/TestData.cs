@@ -36,7 +36,7 @@ internal static class TestData
         new(Guid.NewGuid(), assignment, student, state, evaluationStatus, outcome);
 
     public static Assignment AssignmentIn(Guid id, string course) =>
-        new(id, course, "rev-test-1", null, Now.AddDays(30), 3);
+        new(id, course, "rev-test-1", null, Now.AddDays(30), 3, Platform.Assignments.Domain.Enums.AssignmentScope.Course);
 }
 
 internal sealed class FakeAssignmentRepository : IAssignmentRepository

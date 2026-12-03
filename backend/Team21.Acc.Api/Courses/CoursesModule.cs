@@ -1,0 +1,30 @@
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Team21.Acc.Core.Courses;
+using Team21.Acc.Infrastructure.Courses.Authorization;
+using Team21.Acc.Infrastructure.Courses.Services;
+
+namespace Team21.Acc.Api.Courses;
+
+public static class CoursesModule
+{
+    public static IServiceCollection AddCourses(
+        this IServiceCollection services)
+    {
+        services.AddScoped<ICourseService, CourseService>();
+        services.AddScoped<ICourseEnrollmentPolicy, CourseEnrollmentPolicy>();
+
+        services.TryAddScoped<ICourseAuthorization, DenyAllCourseAuthorization>();
+
+        return services;
+    }
+
+    public static IEndpointRouteBuilder MapCourses(
+        this IEndpointRouteBuilder app)
+    {
+        app.MapCourseEndpoints();
+
+        return app;
+    }
+}

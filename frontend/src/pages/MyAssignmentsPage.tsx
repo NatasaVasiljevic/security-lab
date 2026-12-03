@@ -1,10 +1,39 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiError, ApiResult } from '../api/http'
 import { formatUtcForDisplay, getMyAssignments, type MyAssignment } from '../api/myAssignments'
 
 type Props = {
   load?: () => Promise<ApiResult<MyAssignment[]>>
+}
+
+// ASN-10: the server decides availability and its basic reason; the page only translates it.
+// Anything else, including a value added later, is shown as unavailable and never as available.
+const AVAILABILITY_TEXT: Record<string, string> = {
+  available: 'Dostupno',
+  notYetAvailable: 'Još nije dostupno',
+  deadlinePassed: 'Rok je istekao',
+  locked: 'Zaključano',
+  archived: 'Arhivirano',
+}
+
+// ASN-07: a missing prerequisite is named only when it is an assignment already in this list,
+// so the page never reveals anything the student cannot see.
+function AvailabilityStatus({ assignment, byId }: { assignment: MyAssignment; byId: Map<string, MyAssignment> }) {
+  const text = Object.hasOwn(AVAILABILITY_TEXT, assignment.availability)
+    ? AVAILABILITY_TEXT[assignment.availability]
+    : 'Nije dostupno'
+  if (assignment.availability !== 'locked') return <>{text}</>
+  const missing = assignment.missingAssignmentIds
+    .map(id => byId.get(id))
+    .filter((a): a is MyAssignment => a !== undefined)
+  return <>
+    {text}
+    {missing.length > 0 && <>
+      <br />
+      <span className="muted">Prvo uradite: {missing.map(a => a.publishedLabRevisionId).join(', ')}</span>
+    </>}
+  </>
 }
 
 // ASN-02 (team 16): "Moji zadaci". Shows exactly what the server returned for the session's student.
@@ -27,6 +56,8 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
   }, [load])
 
   useEffect(() => { void refresh() }, [refresh])
+
+  const byId = useMemo(() => new Map((items ?? []).map(a => [a.assignmentId, a])), [items])
 
   return (
     <section className="card" aria-labelledby="my-assignments-title">
@@ -56,6 +87,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
               <th scope="col">Dostupno od</th>
               <th scope="col">Rok</th>
               <th scope="col">Najviše pokušaja</th>
+              <th scope="col">Status</th>
             </tr>
           </thead>
           <tbody>
@@ -66,6 +98,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
                 <td>{a.availableFromUtc ? formatUtcForDisplay(a.availableFromUtc) : 'Odmah'}</td>
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>
                 <td>{a.maxAttempts}</td>
+                <td><AvailabilityStatus assignment={a} byId={byId} /></td>
               </tr>
             ))}
           </tbody>

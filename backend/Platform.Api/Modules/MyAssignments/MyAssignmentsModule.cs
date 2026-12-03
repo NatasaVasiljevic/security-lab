@@ -1,6 +1,7 @@
 using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Infrastructure;
+using Platform.AssignmentPrerequisites.Contracts;
 using Platform.Assignments.Contracts;
 
 namespace Platform.Api.Modules.MyAssignments;
@@ -8,24 +9,27 @@ namespace Platform.Api.Modules.MyAssignments;
 public static class MyAssignmentsModule
 {
     /// <summary>
-    /// ASN-02: servis za listu dodela i njegove zavisnosti. Dok moduli za upise i dodele nemaju
-    /// implementaciju, Development koristi privremene podatke, a ostala okruzenja fail-closed varijante.
+    /// ASN-02/ASN-07: lista dodela i zaključanost. Development koristi privremene podatke; ostala okruženja
+    /// dobijaju servise koji vraćaju ishod "nedostupno" dok se ne povežu pravi moduli drugih timova.
     /// </summary>
     public static IServiceCollection AddMyAssignments(
         this IServiceCollection services,
         IHostEnvironment environment)
     {
-        services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
-
         if (environment.IsDevelopment())
         {
+            services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
+            services.AddScoped<IAssignmentLockService, AssignmentLockService>();
+
             services.AddSingleton<IStudentCourseReader, DevelopmentStudentCourseReader>();
             services.AddSingleton<IAssignmentRepository, DevelopmentAssignmentRepository>();
+            services.AddSingleton<IAssignmentPrerequisiteStore>(_ => DevelopmentLockData.CreatePrerequisiteStore());
+            services.AddSingleton<IAttemptOutcomeReader, DevelopmentAttemptOutcomeReader>();
         }
         else
         {
-            services.AddSingleton<IStudentCourseReader, UnavailableStudentCourseReader>();
-            services.AddSingleton<IAssignmentRepository, UnavailableAssignmentRepository>();
+            services.AddScoped<IMyAssignmentsService, UnavailableMyAssignmentsService>();
+            services.AddScoped<IAssignmentLockService, UnavailableAssignmentLockService>();
         }
 
         return services;

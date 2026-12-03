@@ -4,12 +4,14 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
+using Platform.Api.Endpoints;
+using Platform.Assignments.Domain.Enums;
 
 namespace Platform.MyAssignments.Tests;
 
@@ -65,10 +67,10 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task LoggedInStudent_GetsOwnAssignmentsAsJson()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
         var assignmentId = Guid.NewGuid();
         var due = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
-        _service.Returns(new StudentAssignmentView(assignmentId, "course-1", "rev-1", null, due, 3));
+        _service.Returns(new StudentAssignmentView(assignmentId, "course-1", "rev-1", null, due, 3, AssignmentAvailability.Available));
 
         var response = await _client.SendAsync(Get(Route));
         var body = await response.Content.ReadAsStringAsync();
@@ -88,7 +90,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task StudentWithoutAssignments_GetsEmptyList()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
 
         var response = await _client.SendAsync(Get(Route));
 
@@ -118,7 +120,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task SessionWithPendingMfa_Returns401_AndServiceIsNotCalled()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.MfaPending);
+        _sessions.Accept(Token, StudentId, AuthLevel.MfaPending);
 
         var response = await _client.SendAsync(Get(Route));
 
@@ -130,7 +132,7 @@ public class MyAssignmentsEndpointTests
     [TestCase("?userId=66666666-6666-6666-6666-666666666666")]
     public async Task ClientCannotChooseTheStudent_SessionAlwaysWins(string query)
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
 
         var response = await _client.SendAsync(Get(Route + query));
 
@@ -142,9 +144,9 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task ResponseContainsOnlyStudentVisibleFields()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
         _service.Returns(new StudentAssignmentView(
-            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2));
+            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2, AssignmentAvailability.Available));
 
         var response = await _client.SendAsync(Get(Route));
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -154,15 +156,62 @@ public class MyAssignmentsEndpointTests
         Assert.That(names, Is.EquivalentTo(new[]
         {
             "assignmentId", "courseId", "publishedLabRevisionId",
-            "availableFromUtc", "dueAtUtc", "maxAttempts"
+            "availableFromUtc", "dueAtUtc", "maxAttempts",
+            "isLocked", "missingAssignmentIds", "availability"
         }));
+    }
+
+    // ASN-10: frontend (ASN-02) zavisi od ovih tačnih vrednosti; promena mora da ide i u frontend.
+    [TestCase(AssignmentAvailability.Available, false, "available")]
+    [TestCase(AssignmentAvailability.Available, true, "locked")]
+    [TestCase(AssignmentAvailability.NotStarted, false, "notYetAvailable")]
+    [TestCase(AssignmentAvailability.NotStarted, true, "notYetAvailable")]
+    [TestCase(AssignmentAvailability.Expired, false, "deadlinePassed")]
+    [TestCase(AssignmentAvailability.Expired, true, "deadlinePassed")]
+    [TestCase(AssignmentAvailability.Archived, false, "archived")]
+    public void Availability_IsMappedToStableValues(AssignmentAvailability availability, bool isLocked, string expected)
+    {
+        Assert.That(MyAssignmentAvailability.From(availability, isLocked), Is.EqualTo(expected));
+    }
+
+    // Nepoznata vrednost se nikad ne prikazuje kao dostupna.
+    [Test]
+    public void UnknownAvailability_FailsClosed()
+    {
+        Assert.That(MyAssignmentAvailability.From((AssignmentAvailability)999, false), Is.EqualTo("unavailable"));
+    }
+
+    [Test]
+    public async Task Response_ContainsServerComputedAvailability()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+        _service.Returns(new StudentAssignmentView(
+            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(-1), 2, AssignmentAvailability.Expired));
+
+        var response = await _client.SendAsync(Get(Route));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = json.RootElement.GetProperty("assignments").EnumerateArray().Single();
+
+        Assert.That(item.GetProperty("availability").GetString(), Is.EqualTo("deadlinePassed"));
+    }
+
+    [Test]
+    public async Task CorrelationIdInBody_MatchesResponseHeader()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+
+        var response = await _client.SendAsync(Get(Route));
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var header = response.Headers.GetValues("X-Correlation-ID").Single();
+        Assert.That(json.RootElement.GetProperty("correlationId").GetString(), Is.EqualTo(header));
     }
 
     private sealed class StubSessions : ISessionManager
     {
         private readonly Dictionary<string, ValidateSession> _accepted = new();
 
-        public void Accept(string token, Guid userId, AuthenticationLevel level)
+        public void Accept(string token, Guid userId, AuthLevel level)
             => _accepted[token] = new ValidateSession(Guid.NewGuid(), userId, level);
 
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default)
@@ -186,11 +235,12 @@ public class MyAssignmentsEndpointTests
 
         public void Returns(params StudentAssignmentView[] items) => _result.AddRange(items);
 
-        public ValueTask<IReadOnlyList<StudentAssignmentView>> GetForStudentAsync(
+        public ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
             string studentId, CancellationToken cancellationToken = default)
         {
             Calls.Add(studentId);
-            return ValueTask.FromResult<IReadOnlyList<StudentAssignmentView>>(_result.ToList());
+            return ValueTask.FromResult(
+                OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(_result.ToList()));
         }
     }
 }

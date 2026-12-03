@@ -14,6 +14,9 @@ const oib: MyAssignment = {
   availableFromUtc: null,
   dueAtUtc: '2027-01-31T22:59:00+00:00',
   maxAttempts: 3,
+  isLocked: false,
+  missingAssignmentIds: [],
+  availability: 'available',
 }
 const security: MyAssignment = {
   ...oib,
@@ -22,6 +25,15 @@ const security: MyAssignment = {
   publishedLabRevisionId: 'rev-xss-1',
   availableFromUtc: '2026-11-01T08:00:00+00:00',
   maxAttempts: 2,
+}
+// ASN-07: locked until the OIB assignment above is done.
+const lockedOib: MyAssignment = {
+  ...oib,
+  assignmentId: 'a0000000-0000-0000-0000-000000000004',
+  publishedLabRevisionId: 'rev-sql-injection-2',
+  isLocked: true,
+  missingAssignmentIds: [oib.assignmentId],
+  availability: 'locked',
 }
 
 type Call = { url: string; init?: RequestInit }
@@ -69,6 +81,21 @@ describe('getMyAssignments (API contract)', () => {
     expect(r.ok).toBe(false)
     expect(!r.ok && r.error.code).toBe('invalid_response')
   })
+
+  it('rejects a response without a valid lock status', async () => {
+    for (const bad of [
+      { ...oib, isLocked: 'false' },
+      { ...oib, isLocked: undefined },
+      { ...oib, missingAssignmentIds: 'a1' },
+      { ...oib, missingAssignmentIds: [1] },
+      { ...oib, availability: undefined },
+      { ...oib, availability: 1 },
+    ]) {
+      ok([bad])
+      const r = await getMyAssignments()
+      expect(r.ok).toBe(false)
+    }
+  })
 })
 
 describe('MyAssignmentsPage', () => {
@@ -104,6 +131,14 @@ describe('MyAssignmentsPage', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
+  it('503 shows an error and no data', async () => {
+    server(503, { error: 'service_unavailable', correlationId: 'c1' })
+    await renderPage()
+    expect(screen.getByRole('alert').textContent).toContain('Došlo je do greške.')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByText('Trenutno nemate dodeljenih zadataka.')).toBeNull()
+  })
+
   it('network failure shows an error instead of an empty list', async () => {
     setFetcher(async () => { throw new TypeError('offline') })
     await renderPage()
@@ -118,6 +153,71 @@ describe('MyAssignmentsPage', () => {
     expect(screen.getByText(payload)).toBeTruthy()
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('script')).toBeNull()
+  })
+
+  it('shows the lock status computed by the server (ASN-07)', async () => {
+    ok([oib, lockedOib])
+    await renderPage()
+    const [, openRow, lockedRow] = screen.getAllByRole('row')
+    expect(openRow.textContent).toContain('Dostupno')
+    expect(lockedRow.textContent).toContain('Zaključano')
+    expect(lockedRow.textContent).toContain('Prvo uradite: rev-sql-injection-1')
+  })
+
+  it('shows the basic reason computed by the server (ASN-10)', async () => {
+    ok([
+      { ...oib, assignmentId: 'a1', availability: 'notYetAvailable' },
+      { ...oib, assignmentId: 'a2', availability: 'deadlinePassed' },
+      { ...oib, assignmentId: 'a3', availability: 'archived' },
+    ])
+    await renderPage()
+    const [, notYet, passed, archived] = screen.getAllByRole('row')
+    expect(notYet.textContent).toContain('Još nije dostupno')
+    expect(passed.textContent).toContain('Rok je istekao')
+    expect(archived.textContent).toContain('Arhivirano')
+  })
+
+  it('shows an unknown availability as unavailable, never as available', async () => {
+    ok([{ ...oib, availability: 'somethingNew' }, { ...oib, assignmentId: 'a2', availability: 'toString' }])
+    await renderPage()
+    const [, first, second] = screen.getAllByRole('row')
+    for (const row of [first, second]) {
+      expect(row.textContent).toContain('Nije dostupno')
+      expect(row.textContent).not.toContain('Dostupno')
+    }
+  })
+
+  it('takes availability from the server, not from the browser clock (OPS-09)', async () => {
+    ok([{ ...oib, dueAtUtc: '2000-01-01T00:00:00+00:00', availability: 'available' }])
+    await renderPage()
+    const [, row] = screen.getAllByRole('row')
+    expect(row.textContent).toContain('Dostupno')
+    expect(row.textContent).not.toContain('Rok je istekao')
+  })
+
+  it('names prerequisites only when the server says the assignment is locked', async () => {
+    ok([oib, { ...lockedOib, availability: 'deadlinePassed' }])
+    await renderPage()
+    const [, , row] = screen.getAllByRole('row')
+    expect(row.textContent).toContain('Rok je istekao')
+    expect(row.textContent).not.toContain('Prvo uradite')
+  })
+
+  it('never shows a prerequisite that is not in the student list', async () => {
+    const hiddenId = 'a0000000-0000-0000-0000-0000000000ff'
+    ok([{ ...lockedOib, missingAssignmentIds: [hiddenId] }])
+    const { container } = await renderPage()
+    expect(screen.getByText('Zaključano')).toBeTruthy()
+    expect(container.textContent).not.toContain(hiddenId)
+    expect(container.textContent).not.toContain('Prvo uradite')
+  })
+
+  it('renders prerequisite names as plain text, never as HTML (SEC-05)', async () => {
+    const payload = '<img src=x onerror="alert(1)">'
+    ok([{ ...oib, publishedLabRevisionId: payload }, lockedOib])
+    const { container } = await renderPage()
+    expect(screen.getByText(`Prvo uradite: ${payload}`)).toBeTruthy()
+    expect(container.querySelector('img')).toBeNull()
   })
 
   it('shows the deadline with a time zone label', async () => {

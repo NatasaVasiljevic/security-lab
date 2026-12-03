@@ -1,14 +1,21 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Access.Middleware;
+using Platform.Access.Composition;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.LabMetadata;
+using Platform.LaboratoryPersistence.Application;
 
 namespace Platform.Api.Modules.Laboratories;
 
 public static class LaboratoriesModule
 {
    // Registracija servisa modula
-    public static IServiceCollection AddLaboratories(this IServiceCollection services, IHostEnvironment environment)
+    public static IServiceCollection AddLaboratories(this IServiceCollection services, IHostEnvironment environment,
+        IConfiguration? configuration = null)
     {
         services.AddHttpContextAccessor();
 
@@ -18,6 +25,30 @@ public static class LaboratoriesModule
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
         services.AddScoped<LaboratoryService>();
+        // LAB-03 (KT2): odbijanja u centralni audit; IAuditWriter registruje AddAudit u Program.cs.
+        services.AddScoped<ILabAccessAudit, AuditLabAccessAudit>();
+        services.AddScoped<ILaboratoryMutationAudit, AuditLaboratoryMutationAudit>();
+        services.AddScoped<LaboratorySearchService>();
+
+        if (environment.IsDevelopment())
+        {
+            // Metadata routes use the central course-role policy. Bridge only the local demo
+            // membership/resource sources; production keeps its configured central providers.
+            services.TryAddSingleton<Platform.Access.Contracts.IMembershipReader, DevelopmentLaboratoryMembershipReader>();
+            services.TryAddSingleton<Platform.Access.Contracts.IResourceDescriptorResolver, DevelopmentLaboratoryResourceDescriptorResolver>();
+        }
+
+        if (!string.IsNullOrWhiteSpace(configuration?.GetConnectionString("Authoring")))
+        {
+            services.TryAddScoped<ILaboratoryMetadataRepository, PersistentMetadataRepository>();
+        }
+        else if (environment.IsDevelopment())
+        {
+            services.TryAddSingleton<
+                ILaboratoryMetadataRepository,
+                InMemoryLaboratoryMetadataRepository>();
+            services.TryAddScoped<ILaboratoryMetadataStore, MetadataCatalogStore>();
+        }
 
         if (environment.IsDevelopment())
         {
@@ -34,12 +65,51 @@ public static class LaboratoriesModule
             services.AddSingleton<IAccessDecision, DenyAllAccessDecision>();
         }
 
+        AddLaboratoryAccess(services);
+
         return services;
     }
+
+    // #185: radnje i politika za centralni ACC-05 middleware. Mora pre AddAccessControl()
+    // (na grani ACC-05 se AddLaboratories poziva pre njega; main tu registraciju jos ne proverava).
+    private static void AddLaboratoryAccess(IServiceCollection services)
+    {
+        foreach (string action in LabActions.All)
+        {
+            services.AddAccessAction<LaboratoryAccessPolicy>(
+                new ActionDefinition(action, ActionScope.Authenticated, null, false));
+        }
+
+        // Dekorator oko trenutno registrovanog provajdera subjekta (ili anonimnog, ako ga jos nema).
+        ServiceDescriptor? original = services.LastOrDefault(d => d.ServiceType == typeof(IAccessSubjectProvider));
+        if (original is not null)
+        {
+            services.Remove(original);
+        }
+
+        services.AddScoped<IAccessSubjectProvider>(sp =>
+            new LaboratorySubjectProvider(
+                CreateInnerSubjectProvider(sp, original),
+                sp.GetRequiredService<IHostEnvironment>()));
+    }
+
+    private static IAccessSubjectProvider CreateInnerSubjectProvider(IServiceProvider sp, ServiceDescriptor? original) =>
+        original switch
+        {
+            null => new AnonymousAccessSubjectProvider(),
+            { ImplementationInstance: IAccessSubjectProvider instance } => instance,
+            { ImplementationFactory: { } factory } => (IAccessSubjectProvider)factory(sp),
+            _ => (IAccessSubjectProvider)ActivatorUtilities.CreateInstance(sp, original.ImplementationType!),
+        };
 
     public static IEndpointRouteBuilder MapLaboratories(this IEndpointRouteBuilder app)
     {
         app.MapLaboratoriesEndpoints();
+
+        app.MapLaboratoryMetadataEndpoints();
+
         return app;
     }
+
+
 }

@@ -1,0 +1,129 @@
+using Platform.Api.Modules.SessionSecurity.LoginHistory;
+using Platform.Audit.Contracts;
+using Platform.SessionSecurity.Domain;
+using Platform.Tests.SessionSecurity.TestDoubles;
+
+// IDN-22 TIM 09
+namespace Platform.Tests.SessionSecurity.Api;
+
+[TestFixture]
+public sealed class AuditLoginHistorySourceTests
+{
+    private const string SubjectA = "a1a1a1a1-0000-0000-0000-000000000001";
+    private const string SourceAddress = "203.0.113.42";
+
+    private static readonly DateTimeOffset Now = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
+
+    [TestCase(LoginOutcomeFilter.Succeeded, AuditOutcome.Success)]
+    [TestCase(LoginOutcomeFilter.Failed, AuditOutcome.Failure)]
+    [TestCase(null, null)]
+    public async Task FindAsync_MapsOutcomeFilterToAuditOutcome(LoginOutcomeFilter? filter, AuditOutcome? expected)
+    {
+        var reader = new RecordingAccountLoginEventReader();
+        var source = new AuditLoginHistorySource(reader);
+
+        await source.FindAsync(SubjectA, Now.AddDays(-1), Now, filter, 0, 20);
+
+        Assert.That(reader.LastOutcome, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task FindAsync_PassesAccountRangeSkipAndTakeToTheReader()
+    {
+        var reader = new RecordingAccountLoginEventReader();
+        var source = new AuditLoginHistorySource(reader);
+
+        await source.FindAsync(SubjectA, Now.AddDays(-30), Now, null, 40, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.CallCount, Is.EqualTo(1));
+            Assert.That(reader.LastAccountId, Is.EqualTo(Guid.Parse(SubjectA)));
+            Assert.That(reader.LastFromUtc, Is.EqualTo(Now.AddDays(-30)));
+            Assert.That(reader.LastToUtc, Is.EqualTo(Now));
+            Assert.That(reader.LastSkip, Is.EqualTo(40));
+            Assert.That(reader.LastTake, Is.EqualTo(20));
+        });
+    }
+
+    [Test]
+    public async Task FindAsync_MapsEventsInReaderOrder()
+    {
+        var reader = new RecordingAccountLoginEventReader(
+            new AccountLoginEvent(Now, AuditOutcome.Success, SourceAddress),
+            new AccountLoginEvent(Now.AddMinutes(-1), AuditOutcome.Failure, null));
+        var source = new AuditLoginHistorySource(reader);
+
+        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(events, Has.Count.EqualTo(2));
+            Assert.That(events[0].SubjectId, Is.EqualTo(SubjectA));
+            Assert.That(events[0].OccurredAt, Is.EqualTo(Now));
+            Assert.That(events[0].Succeeded, Is.True);
+            Assert.That(events[0].SourceAddress, Is.EqualTo(SourceAddress));
+            Assert.That(events[1].Succeeded, Is.False);
+            Assert.That(events[1].SourceAddress, Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task FindAsync_WhenAuditOutcomeIsDenied_MapsToNotSucceeded()
+    {
+        var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Denied, null));
+        var source = new AuditLoginHistorySource(reader);
+
+        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.That(events.Single().Succeeded, Is.False);
+    }
+
+    [Test]
+    public async Task FindAsync_WhenReaderReturnsInvalid_ReturnsEmpty()
+    {
+        var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null))
+        {
+            FixedResult = AccountLoginEventReadResult.Invalid,
+        };
+        var source = new AuditLoginHistorySource(reader);
+
+        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(events, Is.Empty);
+            Assert.That(reader.CallCount, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task FindAsync_WhenOutcomeFilterIsUnknown_ReturnsEmptyAndDoesNotReadAudit()
+    {
+        var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
+        var source = new AuditLoginHistorySource(reader);
+
+        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, (LoginOutcomeFilter)99, 0, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(events, Is.Empty);
+            Assert.That(reader.CallCount, Is.Zero);
+        });
+    }
+
+    [TestCase("user-a")]
+    [TestCase("not-a-guid")]
+    [TestCase("00000000-0000-0000-0000-000000000000")]
+    [TestCase("' OR 1=1 --")]
+    public async Task FindAsync_WhenSubjectIsNotAGuid_ReturnsEmptyAndDoesNotReadAudit(string subjectId)
+    {
+        var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
+        var source = new AuditLoginHistorySource(reader);
+
+        var events = await source.FindAsync(subjectId, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.That(events, Is.Empty);
+        Assert.That(reader.CallCount, Is.Zero);
+    }
+}

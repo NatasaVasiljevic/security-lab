@@ -13,6 +13,11 @@ export type MyAssignment = {
   availableFromUtc: string | null
   dueAtUtc: string
   maxAttempts: number
+  // ASN-07: computed by the server. Missing prerequisites are limited to assignments the student already sees.
+  isLocked: boolean
+  missingAssignmentIds: string[]
+  // ASN-10: basic reason computed by the server. Values the client does not know are shown as unavailable.
+  availability: string
 }
 
 type MyAssignmentsResponse = {
@@ -29,6 +34,10 @@ function isMyAssignment(value: unknown): value is MyAssignment {
     && (a.availableFromUtc === null || typeof a.availableFromUtc === 'string')
     && typeof a.dueAtUtc === 'string'
     && typeof a.maxAttempts === 'number'
+    && typeof a.isLocked === 'boolean'
+    && Array.isArray(a.missingAssignmentIds)
+    && a.missingAssignmentIds.every(id => typeof id === 'string')
+    && typeof a.availability === 'string'
 }
 
 // Only the documented fields are kept, so anything extra the server might add is never rendered.
@@ -40,6 +49,9 @@ function toMyAssignment(a: MyAssignment): MyAssignment {
     availableFromUtc: a.availableFromUtc,
     dueAtUtc: a.dueAtUtc,
     maxAttempts: a.maxAttempts,
+    isLocked: a.isLocked,
+    missingAssignmentIds: [...a.missingAssignmentIds],
+    availability: a.availability,
   }
 }
 

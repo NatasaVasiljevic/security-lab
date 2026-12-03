@@ -13,23 +13,26 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
 {
     private readonly IStudentCourseReader _courses;
     private readonly IAssignmentRepository _assignments;
+    private readonly TimeProvider _clock;
 
     public MyAssignmentsService(
         IStudentCourseReader courses,
-        IAssignmentRepository assignments)
+        IAssignmentRepository assignments,
+        TimeProvider? clock = null)
     {
         _courses = courses;
         _assignments = assignments;
+        _clock = clock ?? TimeProvider.System;
     }
 
-    public async ValueTask<IReadOnlyList<StudentAssignmentView>> GetForStudentAsync(
+    public async ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
         string studentId,
         CancellationToken cancellationToken = default)
     {
         // 1. Prazan ID studenta se odbija.
         if (string.IsNullOrWhiteSpace(studentId))
         {
-            throw new ArgumentException("Student ID is required.", nameof(studentId));
+            return OverviewResult<IReadOnlyList<StudentAssignmentView>>.InvalidStudent();
         }
 
         // 2. Kursevi na kojima je student aktivno upisan.
@@ -39,7 +42,7 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
         // 3. Nije upisan nigde: prazna lista.
         if (courseIds.Count == 0)
         {
-            return Array.Empty<StudentAssignmentView>();
+            return OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(Array.Empty<StudentAssignmentView>());
         }
 
         var allowedCourses = new HashSet<string>(courseIds);
@@ -49,6 +52,9 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
             await _assignments.GetForCoursesAsync(allowedCourses, cancellationToken);
 
         var result = new List<StudentAssignmentView>();
+
+        // ASN-10: jedan serverski trenutak za celu listu; sat pregledača se ne koristi (OPS-09).
+        DateTimeOffset now = _clock.GetUtcNow();
 
         foreach (Assignment assignment in assignments)
         {
@@ -65,9 +71,11 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
                 assignment.PublishedLabRevisionId,
                 assignment.AvailableFromUtc,
                 assignment.DueAtUtc,
-                assignment.MaxAttempts));
+                assignment.MaxAttempts,
+                // ASN-10: pravilo tima 15. Individualni rok (ASN-06) još nije povezan, pa se šalje null.
+                assignment.GetAvailability(now, null)));
         }
 
-        return result;
+        return OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(result);
     }
 }
