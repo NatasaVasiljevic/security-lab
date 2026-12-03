@@ -2,6 +2,37 @@
 
 For the final candidate, see [M1 startup and submission evidence](M1-SUBMISSION.md).
 
+## Final submission (2026-12-03)
+
+Branch `feature/team21-final-submission` combines the published work with merge commits only, without rebase, squash or force-push:
+
+| Source | Branch | SHA |
+|---|---|---|
+| M1 | `feature/team21-final-candidate-acc02` | `1e644f46b2950cfd6995ae0872479262d524a2b2` (code candidate `ed8a6c5c`, ACC-02 fix `f90204c0`) |
+| M2 | `fix/team21-m2-final-docs` | `3045aa800f1ba5fea13bd29845321dd76912de67` (focus test fix `38326717`, M2 documentation) |
+| Upstream | `main` | `118ea89541f4f3cde44fa84aa7a38350127e0b13` |
+
+The M2 merge had no conflicts. The `main` merge had one conflict in `backend/Platform.Audit/Contracts/AuditEventCatalog.cs`: both sides had added independent private schema helpers (Team 21 `CourseChange` and `GroupMemberChange`, upstream `LaboratoryMutation`). The merge keeps both sides unchanged.
+
+Verification on the integrated tree (Windows 11, .NET SDK 10.0.403, Node 24, Docker with `postgres:17-alpine`; executed sequentially):
+
+| Check | Result |
+|---|---|
+| Release solution build | 0 errors, 19 warnings |
+| `Team21.Acc.Tests` | 594 passed, 0 failed, 81 skipped (PostgreSQL cases run in the runner below) |
+| `scripts/test-team21-postgres.ps1 -Profile All` | 104/104 in seven profiles |
+| `Platform.Tests` | Team21 filter: 88 passed, 2 skipped; complete project: 940 passed, 0 failed, 18 skipped |
+| `Platform.Membership.Tests` / `Platform.Access.Tests` | 100/100 / 240/240 |
+| `Platform.Identity.Tests` | 1142/1142 |
+| `Platform.Audit.Tests` | 505 passed, 0 failed, 71 skipped (they need an isolated Audit PostgreSQL or backup/restore environment) |
+| Frontend `npm run build` and `vitest run` | build passed; 660/660 in 51 files |
+
+An isolated smoke test on a fresh PostgreSQL database used separate deployment and runtime roles, the five-column `GroupMembers` grant below and HTTPS. A Development run with the opt-in seed confirmed MFA, CSRF (403 without a token), enrollment (201), group member add (201), duplicate (409) and logical removal (204 with `DeletedAt` and `DeletedBy`). It also confirmed one persistent Audit record per mutation, one `access.denied` record for the denied group creation, Student A/B material isolation, and rejection (401) of a pre-login session cookie replayed after a new login (upstream IDN-11). A Production restart against the same database, with seeding off, confirmed health, authentication with MFA, group add and remove, and CSRF enforcement. Runtime roles have no table-wide `UPDATE`, `DELETE` or `TRUNCATE` on `GroupMembers` or on Audit history, and no superuser, database-creation or role-creation rights.
+
+Remaining before submission: Ubuntu CI on the final pull request, review by a member of another team, the Tapiz Boards link, and each member's personal AI disclosure. Known external finding B6b (cross-tab session display in the Identity frontend, owned by Team 1) and the deferred items BL-M1-04, D7, the material denial Audit and the Visibility Audit are described in [M2 handoff](kt2-member2/HANDOFF.md) and [M1 submission](M1-SUBMISSION.md).
+
+> **Historical:** the note below describes an earlier review branch and is kept for traceability.
+
 > This copy describes **local review branch `feature/acc-integration-review-v2`**, integration `00b3c47` plus parent `fe6507f` and the approved Access/IDN patch. Production and test sources match `TestResults/t21-refresh-fe6507f-9e35c7`; the test/build results below are reused evidence, not new executions on review-v2. The original branch and old review merge remain untouched. KT1 design approval is preserved; completing the local merge commit requires separate final authorization. Publication and deployment remain blocked. See [candidate evidence and transfer blockers](acc-integration/MERGE_CANDIDATE.md).
 
 Our two requirements from the specification:
@@ -122,11 +153,13 @@ Set `$sdk` to your installed stable SDK, or omit `-DotnetPath` if it is already 
 |---|---:|---|---|
 | Course | 12 | Courses, authorization, Membership adapter and transactional Audit | `TEAM21_ACC_TEST_POSTGRES` for `team21_course` |
 | Identity | 2 | Identity account status and existing sessions | `TEAM21_IDENTITY_TEST_POSTGRES` for `team21_identity` |
-| Acc06 | 49 | Group HTTP (16), attachment visibility HTTP (13), ASN group integration (8), attachment boundaries (6), Groups persistence (6) | `TEAM21_ACC_TEST_POSTGRES` for `team21_acc06` and its fixture databases |
-| LeastPrivilegeAudit | 2 | Mandatory Audit and restricted history access | `TEAM21_ACC_TEST_POSTGRES`, `TEAM21_ACC_TEST_AUDIT_RUNTIME`, `TEAM21_ACC_TEST_AUDIT_NO_INSERT`, `TEAM21_ACC_TEST_AUDIT_READER` for `team21_m109_audit` |
+| Acc06 | 63 | Group HTTP (22), attachment visibility HTTP (13), ASN group integration (9), Groups dependency failures (7), attachment boundaries (6), Groups persistence (6) | `TEAM21_ACC_TEST_POSTGRES` for `team21_acc06` and its fixture databases |
+| LeastPrivilegeAudit | 4 | Mandatory Audit and restricted history access for groups (2) and courses (2) | `TEAM21_ACC_TEST_POSTGRES`, `TEAM21_ACC_TEST_AUDIT_RUNTIME`, `TEAM21_ACC_TEST_AUDIT_NO_INSERT`, `TEAM21_ACC_TEST_AUDIT_READER` for `team21_m109_audit` |
 | DevelopmentMembership | 1 | Authoritative Development Membership and revocation | `TEAM21_DEV_MEMBERSHIP_TEST_POSTGRES` for `team21_dev_membership_runner` |
 | GroupAudit | 1 | Real writer commit and rollback with a group mutation test caller | `TEAM21_GROUP_AUDIT_TEST_POSTGRES` for `team21_group_audit_runner` |
 | EnrollmentLock | 21 | Enrollment/archive concurrency, rollback, migration and permissions | Local `DOCKER_HOST` for the self-managed Membership Testcontainers fixture |
+
+Profile `All` runs 104 cases.
 
 Database-backed profiles use a labelled container with tmpfs storage and a dynamically assigned IPv4 loopback port. Within that container the bootstrap role provisions separate databases and dedicated owners without superuser or role-creation privileges. Only the ACC-06 owner can create databases, for fixtures that create and drop their own per-case databases. The least-privilege Audit fixture uses migration ownership and three restricted login roles in the same physical database. The fixture grants table-level privileges, verifies that the negative runtime role lacks Audit INSERT, and verifies denial of Audit UPDATE, DELETE and TRUNCATE. The EnrollmentLock fixture provisions and cleans up its own containers. Each profile runs in a separate `Testing` process. The runner supplies the variables in the table and excludes inherited database settings and Development user secrets.
 

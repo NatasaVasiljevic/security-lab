@@ -2,6 +2,8 @@
 
 Pripremio: Team 21 Član 2, 2026-12-01 (INT-PREP-01 do INT-PREP-04). Dokument opisuje konsolidovanu M2 isporuku Članu 1, pre interne M1 + M2 integracije i pre spajanja sa `main`-om.
 
+**Dopuna 2026-12-03:** završna integracija je na `feature/team21-final-submission`; vidi [README, Final submission](README.md#final-submission-2026-12-03).
+
 **Dopuna 2026-12-02 (BL-DOC-01):** sekcije 1–13 ostaju istorijski snimak od 2026-12-01, uz ispravke označene „Stanje 2026-12-02“.
 - **Trenutno stanje:**
   - Član 1 je spojio M2 isporuku u `feature/team21-final-integration` (`6d97bdcd`).
@@ -77,7 +79,7 @@ Napomene:
 | cherry-pick | `702254ec` | `docs/team-21/ACC-01-COURSE-MODEL.md` (autor donovina, izvor `12a08a23`) |
 | dokumentacija | sledeći commit | ovaj dokument; dopuna u `acc01-frontend/PROJECT_COMPONENT.md` (§4.3); ažurni brojevi u `kt2-member2/*` |
 
-Oba PR-a ciljaju `feature/acc-m2-final-fixes`, imaju 0 zajedničkih fajlova i spajaju se bez konflikta. PR #367 i #369 su na GitHub-u i dalje **otvoreni, bez odobrenog review-a** (POTVRĐENO na stranicama PR-ova). Uspešan GitHub Actions za oba je **PRIJAVLJENO** od vođe integracije; statusi provera nisu mogli da se pročitaju sa stranica.
+Oba PR-a ciljaju `feature/acc-m2-final-fixes`, imaju 0 zajedničkih fajlova i spajaju se bez konflikta. Na dan 2026-12-01 PR #367 i #369 bili su otvoreni, bez odobrenog review-a. **Stanje 2026-12-03:** oba su spojena u `feature/acc-m2-final-fixes` (#367 2026-12-01 u 18:26 UTC, #369 u 18:34 UTC; spojio `Invincible-pedkeee`), POTVRĐENO preko GitHub API-ja. Uspešan GitHub Actions za oba je **PRIJAVLJENO** od vođe integracije; statusi provera nisu mogli da se pročitaju sa stranica.
 
 ### 4.2 Pregled doprinosa (POTVRĐENO u diff-u)
 
