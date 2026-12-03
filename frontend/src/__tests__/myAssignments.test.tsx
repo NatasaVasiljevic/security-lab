@@ -16,6 +16,7 @@ const oib: MyAssignment = {
   maxAttempts: 3,
   isLocked: false,
   missingAssignmentIds: [],
+  availability: 'available',
 }
 const security: MyAssignment = {
   ...oib,
@@ -32,6 +33,7 @@ const lockedOib: MyAssignment = {
   publishedLabRevisionId: 'rev-sql-injection-2',
   isLocked: true,
   missingAssignmentIds: [oib.assignmentId],
+  availability: 'locked',
 }
 
 type Call = { url: string; init?: RequestInit }
@@ -86,6 +88,8 @@ describe('getMyAssignments (API contract)', () => {
       { ...oib, isLocked: undefined },
       { ...oib, missingAssignmentIds: 'a1' },
       { ...oib, missingAssignmentIds: [1] },
+      { ...oib, availability: undefined },
+      { ...oib, availability: 1 },
     ]) {
       ok([bad])
       const r = await getMyAssignments()
@@ -158,6 +162,45 @@ describe('MyAssignmentsPage', () => {
     expect(openRow.textContent).toContain('Dostupno')
     expect(lockedRow.textContent).toContain('Zaključano')
     expect(lockedRow.textContent).toContain('Prvo uradite: rev-sql-injection-1')
+  })
+
+  it('shows the basic reason computed by the server (ASN-10)', async () => {
+    ok([
+      { ...oib, assignmentId: 'a1', availability: 'notYetAvailable' },
+      { ...oib, assignmentId: 'a2', availability: 'deadlinePassed' },
+      { ...oib, assignmentId: 'a3', availability: 'archived' },
+    ])
+    await renderPage()
+    const [, notYet, passed, archived] = screen.getAllByRole('row')
+    expect(notYet.textContent).toContain('Još nije dostupno')
+    expect(passed.textContent).toContain('Rok je istekao')
+    expect(archived.textContent).toContain('Arhivirano')
+  })
+
+  it('shows an unknown availability as unavailable, never as available', async () => {
+    ok([{ ...oib, availability: 'somethingNew' }, { ...oib, assignmentId: 'a2', availability: 'toString' }])
+    await renderPage()
+    const [, first, second] = screen.getAllByRole('row')
+    for (const row of [first, second]) {
+      expect(row.textContent).toContain('Nije dostupno')
+      expect(row.textContent).not.toContain('Dostupno')
+    }
+  })
+
+  it('takes availability from the server, not from the browser clock (OPS-09)', async () => {
+    ok([{ ...oib, dueAtUtc: '2000-01-01T00:00:00+00:00', availability: 'available' }])
+    await renderPage()
+    const [, row] = screen.getAllByRole('row')
+    expect(row.textContent).toContain('Dostupno')
+    expect(row.textContent).not.toContain('Rok je istekao')
+  })
+
+  it('names prerequisites only when the server says the assignment is locked', async () => {
+    ok([oib, { ...lockedOib, availability: 'deadlinePassed' }])
+    await renderPage()
+    const [, , row] = screen.getAllByRole('row')
+    expect(row.textContent).toContain('Rok je istekao')
+    expect(row.textContent).not.toContain('Prvo uradite')
   })
 
   it('never shows a prerequisite that is not in the student list', async () => {

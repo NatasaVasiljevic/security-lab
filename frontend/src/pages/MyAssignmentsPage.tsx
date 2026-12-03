@@ -7,15 +7,28 @@ type Props = {
   load?: () => Promise<ApiResult<MyAssignment[]>>
 }
 
-// ASN-07: the server decides whether an assignment is locked. A missing prerequisite is named only
-// when it is an assignment already in this list, so the page never reveals anything the student cannot see.
-function LockStatus({ assignment, byId }: { assignment: MyAssignment; byId: Map<string, MyAssignment> }) {
-  if (!assignment.isLocked) return <>Dostupno</>
+// ASN-10: the server decides availability and its basic reason; the page only translates it.
+// Anything else, including a value added later, is shown as unavailable and never as available.
+const AVAILABILITY_TEXT: Record<string, string> = {
+  available: 'Dostupno',
+  notYetAvailable: 'Još nije dostupno',
+  deadlinePassed: 'Rok je istekao',
+  locked: 'Zaključano',
+  archived: 'Arhivirano',
+}
+
+// ASN-07: a missing prerequisite is named only when it is an assignment already in this list,
+// so the page never reveals anything the student cannot see.
+function AvailabilityStatus({ assignment, byId }: { assignment: MyAssignment; byId: Map<string, MyAssignment> }) {
+  const text = Object.hasOwn(AVAILABILITY_TEXT, assignment.availability)
+    ? AVAILABILITY_TEXT[assignment.availability]
+    : 'Nije dostupno'
+  if (assignment.availability !== 'locked') return <>{text}</>
   const missing = assignment.missingAssignmentIds
     .map(id => byId.get(id))
     .filter((a): a is MyAssignment => a !== undefined)
   return <>
-    Zaključano
+    {text}
     {missing.length > 0 && <>
       <br />
       <span className="muted">Prvo uradite: {missing.map(a => a.publishedLabRevisionId).join(', ')}</span>
@@ -85,7 +98,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
                 <td>{a.availableFromUtc ? formatUtcForDisplay(a.availableFromUtc) : 'Odmah'}</td>
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>
                 <td>{a.maxAttempts}</td>
-                <td><LockStatus assignment={a} byId={byId} /></td>
+                <td><AvailabilityStatus assignment={a} byId={byId} /></td>
               </tr>
             ))}
           </tbody>
