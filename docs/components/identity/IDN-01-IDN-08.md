@@ -73,7 +73,7 @@ Završne izmene (PR #370 za IDN-08 i PR #372 za IDN-01, oba spojena merge commit
 | 400 | `{ error: "invalid_input", errors[], correlationId }` | Nevalidan email ili lozinka |
 | 401 / 403 | problem details sa `correlationId` | Pozivalac nije prijavljen / nije administrator |
 | 409 | `{ error: "identifier_taken", correlationId }` | Email već postoji (i kad se razlikuje samo po velikim slovima ili razmaku) |
-| 429 | `{ code: "rate_limited", message }` i zaglavlje `Retry-After` | SEC-04: previše zahteva za kreiranje naloga sa iste adrese (politika `identity-account-create`, podrazumevano 20 / 60 s, `RateLimiting__AccountCreate__*`); zahtev ne stiže do servisa, forma prikazuje koliko sekundi treba sačekati |
+| 429 | `{ code: "rate_limited", message }` i zaglavlje `Retry-After` | SEC-04: previše zahteva za kreiranje naloga sa iste adrese (politika `identity-account-create`, podrazumevano 20 / 60 s, `RateLimiting__AccountCreate__*`); zahtev ne stiže do servisa, forma prikazuje koliko sekundi treba sačekati. Kvota je po IP adresi klijenta, kao kod ostalih Identity politika; iza reverse proxy-ja mora biti podešen `RateLimiting__KnownProxies` (ili `KnownNetworks`), inače svi administratori iza proxy-ja dele istu kvotu. Odbijanje ove politike ne piše audit događaj (`auth.login.throttled` i `auth.mfa.throttled` pripadaju svojim rutama). |
 | 503 | Odgovor o nedostupnosti sa `correlationId` kada je dostupan | Kreiranje nije potvrđeno; kod prekida tokom commit-a ishod može biti nepoznat |
 
 #### Audit i obrada grešaka (IDN-01)
