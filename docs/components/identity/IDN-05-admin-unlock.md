@@ -158,3 +158,16 @@ Rules:
 - **Next steps:**
   - An administrator form in the frontend.
   - REV-05 (`KT2-STATUS.md`, "Stvarna operacija otključavanja") can now point to this endpoint. That row belongs to the REV-05 owner.
+
+
+## MFA-pending administrator: HTTP regression (#285)
+
+An administrator role does not complete MFA. A real MfaPending session must not reach the unlock handler. PendingAdminUnlockIntegrationTests uses IntegrationTestBase, the shared PostgreSQL fixture and existing UserTestData, SessionTestData and AuditTestData helpers. It creates a recognised administrator and a locked student, then sends POST /api/admin/accounts/{id}/unlock with the pending session cookie.
+
+The current host returns 401 application/problem+json with title Unauthorized, status 401, a correlationId and Cache-Control: no-store. This is the Access ProblemDetails response, not the session_invalid response for a missing or invalid session. The test also verifies the unchanged lockout end, failed counter and account status, that the session remains MfaPending, and that no account.unlocked record exists.
+
+This regression adds no production behavior, configuration, exception handling or MFA-unlock implementation. It covers #285 independently of the remaining MFA lockout-clearing work in #270. Existing CSRF test-client support supplies the request protection; no authorization or unlock service is replaced.
+
+Run from the repository root with Docker running:
+
+    dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter FullyQualifiedName~PendingAdminUnlockIntegrationTests
