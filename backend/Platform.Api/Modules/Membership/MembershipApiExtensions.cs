@@ -57,6 +57,14 @@ public static class MembershipApiExtensions
                 DelegationActions.CourseResourceType,
                 IsPrivileged: false));
 
+        // ACC-07, samo Development i samo uz Membership__Development__SeedDelegationDemo=true: probni nastavnik
+        // i saradnik na kursu WEB-2026 dok ACC-03 nema vlasnika. AddMembership() se u Program.cs poziva posle
+        // AddTeam21Acc(), pa ovaj seed radi posle seed-a kurseva Tima 21.
+        if (environment is not null && environment.IsDevelopment())
+        {
+            services.AddHostedService<DelegationDevelopmentDemoSeed>();
+        }
+
         return services;
     }
 

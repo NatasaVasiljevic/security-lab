@@ -123,6 +123,44 @@ bazi, upis i dodela vraćaju `Unavailable` ili `Failed` (nema delimičnog upisa 
   `IMembershipReader`, pa mu ovaj refaktor ne menja ugovor. Fajlovi delegacija više nisu identični
   onima iz #409: kad se ACC-07 i ACC-08 sretnu u `main`-u, u tim fajlovima važi verzija iz ACC-07.
 
+## Lokalna demonstracija (Development, privremeno dok ACC-03 nema vlasnika)
+
+ACC-03 (dodela nastavnika i saradnika) nije dodeljen nijednom timu, a ACC-02 upisuje samo studente, pa
+asistent ne može da se doda kroz API. Za lokalni prikaz dodele, pregleda i opoziva delegacije postoji
+probni seed `DelegationDevelopmentDemoSeed` (samo Development, podrazumevano isključen):
+
+| Šta | Vrednost |
+| --- | --- |
+| Kurs | `WEB-2026` (`21000000-0000-0000-0000-000000000002`), iz probnih kurseva Tima 21 |
+| Nastavnik | `teacher@example.com` (`44444444-4444-4444-4444-444444444444`) |
+| Saradnik (asistent) | `student@example.com` (`22222222-2222-2222-2222-222222222222`) |
+
+Uloga važi po kursu: isti nalog ostaje student za demo upisa u `OIB-2026` (Tim 21, M1-07), pa se ta dva
+prikaza ne sudaraju. Za poseban nalog `assistant@example.com` trebalo bi menjati `DevelopmentAccountSeeder`
+i testove Identity tima (OPS-01), pa je izabran postojeći nalog.
+
+Uključivanje, uz podešavanje iz README-a Tima 21 (ista baza za Courses, Membership i Audit, M1-08 lock):
+
+```
+Team21__DemoSeed__Enabled=true
+Membership__Development__SeedDelegationDemo=true
+```
+
+Seed upisuje kroz pravi ACC-02 store (lock kursa i audit u istoj transakciji). Postojeće članstvo se ne
+menja, a opozvano se ne vraća. Ako nalog, kurs, connection string ili baza nedostaju, ostaje samo
+upozorenje u log-u i API se normalno pokreće.
+
+Prikaz: prijava kao `teacher@example.com` (sa MFA), pa sa sesijom i CSRF tokenom, kao za ACC-02:
+
+1. `POST /api/courses/21000000-0000-0000-0000-000000000002/delegations` sa
+   `{"granteeId":"22222222-2222-2222-2222-222222222222","action":"lab.read","expiresAt":"<za 7 dana, UTC>"}` daje `201`.
+2. Isti zahtev još jednom daje `409 delegation_already_active`.
+3. `GET /api/courses/21000000-0000-0000-0000-000000000002/delegations` prikazuje delegaciju.
+4. `POST .../delegations/{delegationId}/revoke` daje `204`, a lista je prikazuje kao opozvanu.
+
+Delegirana radnja još ne otvara rute LAB/ACC-04 (tačka 3 review-a #441, zavisi od tih timova).
+Kad ACC-03 dobije vlasnika, seed i njegova registracija u `MembershipApiExtensions` se brišu.
+
 ## Provera
 
 - `CourseDelegationTests`, `DelegationFoundationTests`: greške domena kao kodovi; odbijena promena ne menja zapis.
@@ -137,6 +175,8 @@ bazi, upis i dodela vraćaju `Unavailable` ili `Failed` (nema delimičnog upisa 
   otkazani krug staje bez izuzetka; bez connection string-a posao se ne pokreće i ne dira bazu;
   servis se i dalje čisto zaustavlja.
 - `DelegationPostgresTests`, `DelegationAcceptancePostgresTests`: novi tipovi rezultata na pravoj bazi.
+- `DelegationDevelopmentDemoSeedTests`: probni seed postoji samo u Development-u, bez zastavice ne radi ništa,
+  koristi prave probne naloge, otkazivanje prosleđuje, a pad baze i nedostajući connection string samo beleži.
 
 ```
 dotnet build backend/SecurityLab.slnx
