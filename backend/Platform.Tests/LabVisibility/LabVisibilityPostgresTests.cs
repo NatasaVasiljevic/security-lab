@@ -129,7 +129,7 @@ public class LabVisibilityPostgresTests
         await SeedAsync(dbFactory, content, answers: null);
         var store = new EfEvaluatorKeyStore(dbFactory);
 
-        await store.SaveAsync(EvaluatorKey.Create(content, Answers()));
+        await store.SaveAsync(EvaluatorKey.Create(content, Answers()).RequireSuccess());
         var key = await store.GetAsync(content.LabId);
 
         Assert.That(key, Is.Not.Null);
@@ -146,7 +146,7 @@ public class LabVisibilityPostgresTests
         await SeedAsync(dbFactory, content, Answers());
 
         await new EfEvaluatorKeyStore(dbFactory).SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", "NEW-1"), new TaskAnswerKey("t2", "NEW-2")]));
+            EvaluatorKey.Create(content, [TaskAnswerKey.Create("t1", "NEW-1").RequireSuccess(), TaskAnswerKey.Create("t2", "NEW-2").RequireSuccess()]).RequireSuccess());
 
         await using var db = dbFactory.CreateDbContext();
         var rows = await db.EvaluatorKeys.Where(x => x.LabId == content.LabId).ToListAsync();
@@ -166,8 +166,8 @@ public class LabVisibilityPostgresTests
 
         var notInDatabase = LabPublicContent.Create(
             content.LabId, CourseId, TeacherId, LabVisibilityState.Draft, "Druga verzija", "Cilj",
-            [new PublicTask("t3", 1, "Zadatak koji nije u bazi?", ["X"])]);
-        var badKey = EvaluatorKey.Create(notInDatabase, [new TaskAnswerKey("t3", "X")]);
+            [PublicTask.Create("t3", 1, "Zadatak koji nije u bazi?", ["X"]).RequireSuccess()]).RequireSuccess();
+        var badKey = EvaluatorKey.Create(notInDatabase, [TaskAnswerKey.Create("t3", "X").RequireSuccess()]).RequireSuccess();
 
         Assert.ThrowsAsync<DbUpdateException>(async () =>
             await new EfEvaluatorKeyStore(dbFactory).SaveAsync(badKey));
@@ -182,7 +182,7 @@ public class LabVisibilityPostgresTests
     {
         var dbFactory = new PostgresDbFactory();
         var content = PublishedLab();
-        await SeedAsync(dbFactory, content, [new TaskAnswerKey("t1", SecretAnswer)]);
+        await SeedAsync(dbFactory, content, [TaskAnswerKey.Create("t1", SecretAnswer).RequireSuccess()]);
 
         Assert.ThrowsAsync<ArgumentException>(async () =>
             await new EfEvaluatorKeyStore(dbFactory).GetAsync(content.LabId));
@@ -198,7 +198,7 @@ public class LabVisibilityPostgresTests
 
         await using (var db = dbFactory.CreateDbContext())
         {
-            LabVisibilityDemoSeed.AddLabWithKey(db, content, EvaluatorKey.Create(content, Answers()));
+            LabVisibilityDemoSeed.AddLabWithKey(db, content, EvaluatorKey.Create(content, Answers()).RequireSuccess());
             await db.SaveChangesAsync();
         }
 
@@ -216,8 +216,8 @@ public class LabVisibilityPostgresTests
         var content = PublishedLab();
         var otherVersion = LabPublicContent.Create(
             content.LabId, CourseId, TeacherId, LabVisibilityState.Draft, "Druga verzija", "Cilj",
-            [new PublicTask("t3", 1, "Zadatak koji sadržaj nema?", ["X"])]);
-        var keyForOtherVersion = EvaluatorKey.Create(otherVersion, [new TaskAnswerKey("t3", "X")]);
+            [PublicTask.Create("t3", 1, "Zadatak koji sadržaj nema?", ["X"]).RequireSuccess()]).RequireSuccess();
+        var keyForOtherVersion = EvaluatorKey.Create(otherVersion, [TaskAnswerKey.Create("t3", "X").RequireSuccess()]).RequireSuccess();
 
         await using (var db = dbFactory.CreateDbContext())
         {
@@ -242,13 +242,13 @@ public class LabVisibilityPostgresTests
             labId, CourseId, TeacherId, LabVisibilityState.Published,
             "Analiza dnevnika", "Pronađi povezane događaje",
             [
-                new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"]),
-                new PublicTask("t2", 2, "Koji je izvor?", ["C", "D"])
-            ]);
+                PublicTask.Create("t1", 1, "Koji događaj je prvi?", ["A", "B"]).RequireSuccess(),
+                PublicTask.Create("t2", 2, "Koji je izvor?", ["C", "D"]).RequireSuccess()
+            ]).RequireSuccess();
     }
 
     private static TaskAnswerKey[] Answers() =>
-        [new TaskAnswerKey("t1", SecretAnswer), new TaskAnswerKey("t2", "C")];
+        [TaskAnswerKey.Create("t1", SecretAnswer).RequireSuccess(), TaskAnswerKey.Create("t2", "C").RequireSuccess()];
 
     // Upis direktno kroz redove, da i nepotpun ključ može da se postavi u bazu.
     private static async Task SeedAsync(

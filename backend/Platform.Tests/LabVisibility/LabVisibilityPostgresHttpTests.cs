@@ -15,6 +15,7 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -141,10 +142,10 @@ public class LabVisibilityPostgresHttpTests
     // pa njegov tekst sme da se pojavi samo ako je ključ procureo.
     private async Task<Guid> CreateLabWithSecretKeyAsync(LabVisibilityState state)
     {
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             Guid.NewGuid(), CourseId, Guid.Parse(Teacher), state,
             "Zadatak iz baze", "Provera prikaza nad PostgreSQL-om",
-            [new PublicTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
+            [TestLabs.NewTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
 
         await using (var db = await DbFactory.CreateDbContextAsync())
         {
@@ -173,7 +174,7 @@ public class LabVisibilityPostgresHttpTests
 
         var store = factory.Services.GetRequiredService<IEvaluatorKeyStore>();
         Assert.That(store, Is.InstanceOf<EfEvaluatorKeyStore>(), "API mora da koristi EF store nad test bazom.");
-        await store.SaveAsync(EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+        await store.SaveAsync(TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
 
         return content.LabId;
     }

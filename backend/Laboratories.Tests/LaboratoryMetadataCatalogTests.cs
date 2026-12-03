@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -142,7 +143,7 @@ public sealed class LaboratoryMetadataCatalogTests
                     "Catalog integration", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         }
         content.Save(LabPublicContent.Create(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
-            MetadataTestData.TeacherId, LabVisibilityState.Draft, "Catalog integration", "Public goal", []));
+            MetadataTestData.TeacherId, LabVisibilityState.Draft, "Catalog integration", "Public goal", []).RequireSuccess());
 
         var path = $"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata";
         var payload = new { objective = "Initial goal", difficulty = 0, type = 0, tags = new[] { "First" } };

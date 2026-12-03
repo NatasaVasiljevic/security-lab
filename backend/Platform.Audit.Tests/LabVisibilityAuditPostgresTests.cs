@@ -13,6 +13,7 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
@@ -66,17 +67,17 @@ public sealed class LabVisibilityAuditPostgresTests
                 Is.InstanceOf<AuditWriterLabVisibilityAudit>(),
                 "the host must use the durable audit adapter, not the log fallback");
 
-            var content = LabPublicContent.Create(
+            var content = TestLabs.NewLab(
                 labId,
                 courseId,
                 teacherId,
                 LabVisibilityState.Published,
                 "Analiza dnevnika",
                 "Pronađi povezane događaje",
-                [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+                [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
             services.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
             await services.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-                EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+                TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
 
             var membership = services.GetRequiredService<InMemoryCourseMembership>();
             membership.Set(courseId, teacherId, LabVisibilityCourseRole.Teacher);

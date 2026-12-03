@@ -17,7 +17,12 @@ public static class LabVisibilityDemoSeed
     // Prolazi kroz domensku validaciju kao i svaki drugi sadržaj.
     public static IReadOnlyList<(LabPublicContent Content, EvaluatorKey Key)> Create()
     {
-        var published = LabPublicContent.Create(
+        static T RequireValidSeed<T>(LabVisibilityResult<T> result) =>
+            result.Match<T>(
+                value => value,
+                code => throw new InvalidOperationException($"Neispravni demo podaci laboratorije: {code}"));
+
+        var published = RequireValidSeed(LabPublicContent.Create(
             PublishedLabId,
             DemoCourseId,
             TeacherId,
@@ -25,11 +30,11 @@ public static class LabVisibilityDemoSeed
             "Analiza sumnjivih prijava",
             "Prepoznaj napad pogađanja lozinke u dnevniku prijava.",
             [
-                new PublicTask("t1", 1, "Posle koliko neuspešnih pokušaja je nalog student@example.com zaključan?", ["3", "5", "10"]),
-                new PublicTask("t2", 2, "Koja mera najviše usporava napad pogađanja lozinke?", ["Ograničenje broja pokušaja", "Duža sesija", "Duža lozinka za administratora"])
-            ]);
+                RequireValidSeed(PublicTask.Create("t1", 1, "Posle koliko neuspešnih pokušaja je nalog student@example.com zaključan?", ["3", "5", "10"])),
+                RequireValidSeed(PublicTask.Create("t2", 2, "Koja mera najviše usporava napad pogađanja lozinke?", ["Ograničenje broja pokušaja", "Duža sesija", "Duža lozinka za administratora"]))
+            ]));
 
-        var draft = LabPublicContent.Create(
+        var draft = RequireValidSeed(LabPublicContent.Create(
             DraftLabId,
             DemoCourseId,
             TeacherId,
@@ -37,14 +42,21 @@ public static class LabVisibilityDemoSeed
             "Provera integriteta preuzetog fajla",
             "Uporedi heš preuzetog fajla sa objavljenom vrednošću.",
             [
-                new PublicTask("t1", 1, "Koji algoritam je pogodan za proveru integriteta?", ["MD5", "SHA-256", "Base64"])
-            ]);
+                RequireValidSeed(PublicTask.Create("t1", 1, "Koji algoritam je pogodan za proveru integriteta?", ["MD5", "SHA-256", "Base64"]))
+            ]));
 
-        return
+        var publishedKey = RequireValidSeed(EvaluatorKey.Create(published,
         [
-            (published, EvaluatorKey.Create(published, [new TaskAnswerKey("t1", "5"), new TaskAnswerKey("t2", "Ograničenje broja pokušaja")])),
-            (draft, EvaluatorKey.Create(draft, [new TaskAnswerKey("t1", "SHA-256")]))
-        ];
+            RequireValidSeed(TaskAnswerKey.Create("t1", "5")),
+            RequireValidSeed(TaskAnswerKey.Create("t2", "Ograničenje broja pokušaja"))
+        ]));
+
+        var draftKey = RequireValidSeed(EvaluatorKey.Create(draft,
+        [
+            RequireValidSeed(TaskAnswerKey.Create("t1", "SHA-256"))
+        ]));
+
+        return [(published, publishedKey), (draft, draftKey)];
     }
 
     // Dodaje sadržaj i ključ nove laboratorije u ISTI DbContext. Upis se dešava tek na SaveChanges,

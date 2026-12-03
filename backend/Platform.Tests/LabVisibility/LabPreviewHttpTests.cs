@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
@@ -37,14 +38,14 @@ public sealed class LabPreviewHttpTests
         var services = factory.Services;
 
         // Nacrt na demo kursu: student ga ne vidi, a nastavnik kursa ga pregleda.
-        services.GetRequiredService<InMemoryLabPublicContentReader>().Save(LabPublicContent.Create(
+        services.GetRequiredService<InMemoryLabPublicContentReader>().Save(TestLabs.NewLab(
             DraftLab,
             DemoCourse,
             Guid.Parse(Teacher),
             LabVisibilityState.Draft,
             "Nacrt: analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]));
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]));
 
         // Nastavnik drugog kursa: aktivan nalog, ali nije na kursu ove laboratorije.
         services.GetRequiredService<InMemoryCourseMembership>()

@@ -20,6 +20,7 @@ using System.Net.Http.Json;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -135,7 +136,7 @@ public class LabAccessHttpTests
         var membership = scope.ServiceProvider
             .GetRequiredService<InMemoryCourseMembership>();
 
-        contentReader.Save(LabPublicContent.Create(
+        contentReader.Save(TestLabs.NewLab(
             laboratoryId,
             courseId,
             Guid.NewGuid(),
@@ -201,7 +202,7 @@ public class LabAccessHttpTests
         var contentReader = factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>();
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             laboratoryId,
             courseId,
             authorId,

@@ -13,6 +13,7 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 using LabCourseRole = Platform.LabVisibility.Contracts.CourseRole;
@@ -212,17 +213,17 @@ public class AccCourseMembershipTests
 
     private static async Task SeedLabAsync(IServiceProvider provider)
     {
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             LabId,
             CourseId,
             TeacherId,
             LabVisibilityState.Draft,
             "Analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
         provider.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         await provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
     }
 
     private sealed class FakeMembershipReader : IMembershipReader

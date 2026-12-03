@@ -35,6 +35,10 @@ public sealed class InMemoryLabPublicContentReader : ILabPublicContentReader, IL
             current.Goal,
             current.Tasks);
 
-        return ValueTask.FromResult(labs.TryUpdate(labId, changed, current));
+        var updated = changed.Match(
+            content => labs.TryUpdate(labId, content, current),
+            _ => false);
+
+        return ValueTask.FromResult(updated);
     }
 }

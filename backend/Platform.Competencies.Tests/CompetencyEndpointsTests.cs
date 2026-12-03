@@ -34,6 +34,7 @@ using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Competencies.Tests;
 
@@ -381,7 +382,7 @@ public sealed class CompetencyEndpointsTests
     {
         using var factory = new Prg04Factory();
         factory.Store.Seed(LabId, CompetencyId);
-        factory.PublicContent.Content = scenario == "missing" ? null : LabPublicContent.Create(
+        factory.PublicContent.Content = scenario == "missing" ? null : TestLabs.NewLab(
             scenario == "wrong-laboratory" ? OtherLabId : LabId,
             scenario == "foreign-course" ? ForeignCourse : Course, Teacher,
             scenario == "draft" ? LabVisibilityState.Draft :
@@ -726,7 +727,7 @@ public sealed class CompetencyEndpointsTests
     private sealed class TestPublicContentReader : ILabPublicContentReader
     {
         public int ReadCalls { get; private set; }
-        public LabPublicContent? Content { get; set; } = LabPublicContent.Create(
+        public LabPublicContent? Content { get; set; } = TestLabs.NewLab(
             LabId, Course, Teacher, LabVisibilityState.Published, "Published lab", "Goal", []);
 
         public ValueTask<LabPublicContent?> GetAsync(Guid labId, CancellationToken cancellationToken = default)
