@@ -67,6 +67,7 @@ it('a correct code enables MFA, and the secret never leaves the screen', async (
     openPage()
     await startSetup()
     const qr = await screen.findByRole('img', { name: 'QR code for your authenticator app' })
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '1. Add the account to your app' }))
     const expected = render(<QRCodeSVG value={URI} size={208} marginSize={4} />).container
     expect(qrPaths(qr)).toEqual(qrPaths(expected))
     const stored = () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state,
@@ -76,7 +77,8 @@ it('a correct code enables MFA, and the secret never leaves the screen', async (
     type('6-digit code', '123456')
     press('Enable')
 
-    await screen.findByText(MFA_MESSAGES.enabled)
+    const enabledMessage = await screen.findByText(MFA_MESSAGES.enabled)
+    expect(document.activeElement).toBe(enabledMessage)
     expect(api.bodies(ENROLL)).toEqual([{ password: 'my password' }])
     expect(api.bodies(CONFIRM)).toEqual([{ code: '123456' }])
     expect(screen.queryByText(KEY)).toBeNull()
@@ -136,7 +138,7 @@ it.each([
     [ENROLL, 503, 'mfa_unavailable', MFA_MESSAGES.unavailable],
     [CONFIRM, 503, 'mfa_unavailable', MFA_MESSAGES.unavailable],
 ])('%s answering %i %s shows the matching message', async (path, status, code, message) => {
-    fakeApi({ [path]: () => json(status, { code }) })
+    fakeApi({ [path]: () => json(status, { code, message: '<img src=x onerror="alert(1)">' }) })
     openPage()
     await (path === ENROLL ? startSetup() : submitCode())
 
@@ -156,7 +158,8 @@ it('starting again during a pending setup says that it is still in progress', as
     fakeApi({ [ENROLL]: pending })
     openPage()
     await startSetup()
-    await screen.findByText(MFA_MESSAGES.pending)
+    const pendingMessage = await screen.findByText(MFA_MESSAGES.pending)
+    expect(document.activeElement).toBe(pendingMessage)
 
     await startSetup('Start again')
 
