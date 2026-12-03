@@ -70,6 +70,12 @@ Lokalni sirovi izvjestaji (git-ignored TestResults):
 |---|---|---|---|---|
 | REV-05 / REV-01 / REV-02 | Stvarne sesije, trajni grantovi i validna definicija | HTTP create, read, mine, submit, pending, return, submit, approve i isti retry | 201/200, Published, jedan broj i snapshot, cetiri poslovne operacije i cetiri audit zapisa | RevisionHttpWorkflowTests.AuthorizedHttpFlow_CreatesReadsSubmitsReturnsAndPublishes_WithDurableAudit |
 | REV-05 | Autor ima approve/read, kurs zahtijeva nezavisnost | HTTP samoodobravanje | 403, bez odobrene objave | RevisionHttpWorkflowTests.SelfApprovalHttp_FollowsPersistedCoursePolicy(true, Forbidden) |
+| REV-05 | Autor ima approve/read, kurs zahtijeva nezavisnost | Autor predaje pa pokuša da odobri sopstvenu reviziju | 403; revizija ostaje InReview, bez odluke, objave ili approve audit događaja | `RevisionTwoStepApprovalHttpTests.AuthorSelfApproval_WhenPolicyRequiresIndependence_IsRejected_AndLeavesRevisionInReview` |
+| REV-05 / ACC-05 | Administrator ima aktivnu sesiju i eksplicitne approve/read grantove za kurs | Administrator odobrava tuđu reviziju | 200; Published, administrator je reviewer i actor u audit-u | `RevisionTwoStepApprovalHttpTests.AdministratorWithExplicitCourseGrant_CanApproveRevision` |
+| REV-05 / SEC-08 | Revizija je InReview, recenzent ima pravo, ali šalje drugi SHA-256 | HTTP approve sa izmenjenim contentHash | 409 `revision_changed`; stanje, istorija i operacije ostaju nepromenjeni | `RevisionTwoStepApprovalHttpTests.Approve_WithModifiedContentHash_IsRejected_WithoutChangingRevision` |
+| REV-05 | Revizija je već InReview | Autor šalje novu predaju sa aktuelnom verzijom i novim ključem | 409 `invalid_state`; nema druge operacije ni audit događaja | `RevisionTwoStepApprovalHttpTests.Submit_WhenRevisionIsAlreadyInReview_IsRejectedAsInvalidTransition` |
+| REV-05 / OPS-01 | Predaja je već potvrđena, klijent nije siguran da li je dobio odgovor | Ponovi identičan submit sa istim Idempotency-Key | 200 idempotentni odgovor; jedna ReviewOperation i jedan audit događaj | `RevisionTwoStepApprovalHttpTests.Submit_RetriedWithSameIdempotencyKey_CreatesOnlyOneOperationAndAuditEvent` |
+| REV-05 / OPS-01 | Ključ predaje je već vezan za prethodni zahtev | Ponovi submit sa istim ključem, ali izmenjenim payload-om | 409 `idempotency_key_reused`; nema dodatne operacije ni audit događaja | `RevisionTwoStepApprovalHttpTests.Submit_ReusingIdempotencyKeyWithDifferentPayload_IsRejected` |
 | REV-05 | Autor ima approve/read, kurs ne zahtijeva nezavisnost | HTTP samoodobravanje | 200, trajna objava i audit | RevisionHttpWorkflowTests.SelfApprovalHttp_FollowsPersistedCoursePolicy(false, OK) |
 | REV-05 / ACC-05 | Popustena politika, ali nedostaje approve pravo | Provjera politike | Deny | RevisionApprovalPolicyTests.RelaxedPolicy_DoesNotGrantMissingApprovalPermission |
 | ACC-03 / ACC-05 | Read grant se opoziva | Sljedeci HTTP read | 404 bez sadrzaja, jedan trajni access.denied sa akterom i korelacijom odgovora | RevisionHttpWorkflowTests.RevokedCourseGrant_DeniesNextHttpRead_AndPersistsDenial |
@@ -153,3 +159,34 @@ Puna lokalna CI provjera nakon ove dopune:
 - LaboratoriesDbContext: nema pending model changes.
 
 Sirovi izvjestaji pune kampanje: TestResults/audit-s09-ee75a87cd4c44e1999af4b0963f7ef4d/*.trx.
+
+
+## Dopuna negativnih REV-05 testova (2026-12-03)
+
+Dodata je HTTP/PostgreSQL provera traženih slučajeva iz formata 8.1. Testovi koriste
+stvarne sesije, trajne kursne grantove, politiku kursa, `ReviewService`, PostgreSQL
+operacije i audit tabelu; ne menjaju produkcioni tok niti šemu baze.
+
+- Samoodobravanje: postojeći negativni test dodatno ostaje dokaz da odbijanje ne
+  menja status/verziju i ne kreira odluku ili događaj `revision.approved`.
+- Administrator: administratorski nalog iz test konfiguracije može da odobri
+  reviziju samo uz eksplicitne `revision.approve` i `revision.read` grantove za
+  konkretan kurs. Globalna administratorska uloga sama po sebi ne zaobilazi
+  kursnu autorizaciju.
+- Izmenjen hash: approve sa drugim SHA-256 vraća `409 revision_changed`.
+- Nedozvoljen prelaz: druga predaja dok je revizija već `InReview`, uz aktuelnu
+  verziju i novi ključ, vraća `409 invalid_state`.
+- Dupla predaja: identičan retry sa istim ključem daje jedan poslovni upis i
+  jedan audit događaj; ponovna upotreba ključa sa promenjenim payload-om vraća
+  `409 idempotency_key_reused`.
+
+Pokretanje ciljane provere:
+
+```sh
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj \
+  --configuration Release --filter FullyQualifiedName~RevisionTwoStepApprovalHttpTests
+```
+
+Izvršavanje nije potvrđeno u ovom okruženju jer .NET SDK (`dotnet`) nije
+instaliran. Rezultat testa zato nije označen kao prolazan; potrebno ga je
+pokrenuti u okruženju sa .NET SDK-om i Docker-om.
