@@ -17,6 +17,7 @@ using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Options.Login;
 using Platform.Identity.Options.Mfa;
+using Platform.Identity.Options.Federation;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Credentials;
@@ -106,6 +107,13 @@ public static class IdentityModule
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
+        // IDN-08: the first link of a non-Student account needs an identity approved in advance;
+        // an invalid or ambiguous approved link stops the start.
+        services.AddOptions<FederatedLinkApprovalOptions>()
+            .Bind(configuration.GetSection(FederatedLinkApprovalOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<FederatedLinkApprovalOptions>, FederatedLinkApprovalOptionsValidator>();
+        services.AddSingleton<IFederatedLinkApproval, ConfiguredFederatedLinkApproval>();
         // IDN-01 / IDN-08: services recognize database failures without referencing EF Core or Npgsql.
         services.AddSingleton<IDatabaseFailureDetector, EfDatabaseFailureDetector>();
 
