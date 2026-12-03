@@ -63,9 +63,11 @@ aplikaciju, što #323 dozvoljava za neispravnu konfiguraciju.
 | Tačka review-a | Izmena | Test |
 |---|---|---|
 | 1. Validna sesija ne prolazi na ACC-07 rutama | `course.member.delegation.grant/revoke/read` su u `IdentityAccessActions.SessionBound`; `IdentitySessionSubjectProvider` čuva potvrđenu sesiju za radnje iz `HandlerReadsSession`, a `DelegationEndpoints` čita pozivaoca iz `IIdentityContext` (isto kao ACC-02 na `main`-u). Access i handler vide isti identitet u svim okruženjima. | `DelegationEndpointTests` (prava sesija + CSRF, Development i Production; MFA na čekanju → 401) |
-| 2. Dodela van Development-a vraća 404 | Rešeno na `main`-u: `Program.cs` koristi `Team21CourseReader` nad `ICourseEnrollmentPolicy` (ACC-01). | `DelegationEndpointTests` zamenjuje čitač kursa fiksnim, jer test proverava ACC-07 |
+| 2. Dodela van Development-a vraća 404 | Rešeno na `main`-u: `Program.cs` koristi `Team21CourseReader` nad `ICourseEnrollmentPolicy` (ACC-01). | `DelegationEndpointTests.Grant_follows_the_ACC01_course_state`: kroz pravi `Team21CourseReader` aktivan kurs → 201, arhiviran → 409, nepostojeći → 404, nedostupan izvor → 503 |
 | 4. Opoziv i istek oba u auditu | Opoziv traži `ExpiryRecordedAt IS NULL` (kao što zapis isteka traži `RevokedAt IS NULL`); u domenu je upisan istek konačan (`StateAt`). Provera pristupa ima donju granicu `GrantedAt <= now` (`GrantsAccessAt`, `ActiveActionsAsync`). | `DelegationPostgresTests`: kasni opoziv posle upisanog isteka, istovremeni opoziv i istek (tačno jedan audit događaj), pristup od `GrantedAt`; `DelegationFoundationTests` |
 | Log bez sirovog izuzetka | `EfDelegationStore` i `EfMembershipStore` beleže samo operaciju i tip greške (kao `Team21CourseReader`). | — |
+| HTTP ishod bez connection string-a | `EfDelegationStore` bez `ConnectionStrings:Membership` vraća `Unavailable` pre pristupa bazi (kao `EfMembershipStore`), bez izuzetka iz Npgsql-a. | `DelegationUnavailableDatabaseTests` (svih 7 operacija); `DelegationEndpointTests`: 503 posle autorizacije, 403 tokom nje |
+| 403 / 503 / 500 i ista baza | Odeljci „HTTP odgovori kad baza ne radi" i „Deployment: jedna baza" ispod. | — |
 
 Dodatno (nije u review-u): ista radnja ne može dvaput da bude aktivna za istog asistenta u kursu, jer
 opoziv jedne inače ne bi ukinuo pristup. `EfDelegationStore.AddAsync` proverava to pod
@@ -75,6 +77,42 @@ opoziv jedne inače ne bi ukinuo pristup. `EfDelegationStore.AddAsync` proverava
 
 Tačka 3 (koje radnje smeju da se delegiraju i provera vlasništva u `AttemptPolicy`) traži dogovor sa
 vlasnicima LAB i ACC-04/ATT i nije deo ove izmene.
+
+## HTTP odgovori kad baza ne radi
+
+Isti izvor greške daje različit odgovor, zavisno od toga **kada** se desi:
+
+| Kada baza ne radi | Ko odgovara | HTTP | Zašto |
+|---|---|---|---|
+| Tokom provere prava (politika čita članstvo: `ManageCourseDelegationsPolicy`, `EnrollCourseMemberPolicy`) | Access middleware (ACC-05) | **403**, generički | Politika vraća `bool`, bez vrednosti „nedostupno". Odbijanje je fail-closed i ne otkriva da li je razlog nedostatak prava ili pad baze. Upozorenje u log-u ih razlikuje. |
+| Posle provere prava (servis čita kurs, članstvo, nalog ili delegacije) | `DelegationEndpoints` / `MembershipEndpoints` | **503** `unavailable` | Pozivalac ima pravo, a izvor trenutno ne odgovara; zahtev može da se ponovi. |
+| Greška baze koja nije nedostupnost (npr. 42703, nepostojeća kolona) | isto | **500** `unexpected` | Defekt, ne ispad. U log ide operacija i tip greške, bez poruke i SQL-a. |
+| Bez `ConnectionStrings:Membership` | isto kao gore | 403 tokom provere prava, 503 posle | Skladišta vraćaju `Unavailable` pre pristupa bazi, bez izuzetka. |
+
+Odgovori dodele, opoziva i pregleda delegacija:
+
+| Ishod | HTTP | `error` |
+|---|---|---|
+| Nema prijavljene sesije (ili MFA na čekanju) | 401 | Access (`ProblemDetails`) |
+| Nema prava ili baza ne radi tokom provere prava | 403 | Access (`ProblemDetails`) |
+| Neispravan ulaz (radnja koja se ne delegira, rok u prošlosti ili predug, delegacija sebi) | 400 | `invalid_input` |
+| Kurs ili delegacija ne postoji | 404 | `not_found` |
+| Kurs je arhiviran | 409 | `course_archived` |
+| Delegacija više nije aktivna (opozvana ili istekla) | 409 | `delegation_not_active` |
+| Ista radnja je istom asistentu već aktivna | 409 | `delegation_already_active` |
+| Primalac nije aktivan asistent kursa | 422 | `grantee_not_eligible` |
+| Izvor ne odgovara posle provere prava | 503 | `unavailable` |
+| Greška baze koja nije nedostupnost | 500 | `unexpected` |
+
+Svaki odgovor greške ima `correlationId` (isti kao u zaglavlju `X-Correlation-ID`), bez detalja iz baze.
+
+## Deployment: jedna baza
+
+Upis i promena prava idu u istu PostgreSQL transakciju sa audit zapisom (S11-06 Tima 12), pa
+**šema `membership` i audit šema moraju biti u istoj bazi**, na koju pokazuje `ConnectionStrings:Membership`.
+Upis studenta (ACC-02) u istoj transakciji zaključava kurs funkcijom Tima 21
+`courses.lock_course_for_enrollment`, pa je i **šema `courses` u toj istoj bazi**. Ako je neka šema u drugoj
+bazi, upis i dodela vraćaju `Unavailable` ili `Failed` (nema delimičnog upisa bez audita).
 
 ## Uticaj na druge timove
 
