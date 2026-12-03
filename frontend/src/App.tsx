@@ -80,17 +80,20 @@ function LoginRoute({
     if (isMounted.current) setSignInError('')
     setSignInCompleting(true)
     try {
-      await refreshUser()
+      const result = await refreshUser()
+      if (!result.ok) {
+        setMfaPending(false)
+        setMfaEnrollmentRequired(false)
+        setMfaError('')
+        setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+        return
+      }
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
       setMfaEnrolled(false)
       setMfaError('')
       if (!isMounted.current) return
       navigate(redirectTo)
-    } catch {
-      setMfaPending(false)
-      setMfaEnrollmentRequired(false)
-      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     } finally {
       setSignInCompleting(false)
     }
@@ -148,9 +151,10 @@ function LoginRoute({
         setMfaError('')
         setMfaEnrolled(false)
         try {
-          await logout()
-        } catch {
-          setSignInError('Could not end the previous sign-in. Please try again.')
+          const result = await logout()
+          if (!result.ok) {
+            setSignInError('Could not end the previous sign-in. Please try again.')
+          }
         } finally {
           setMfaPending(false)
           setMfaEnrollmentRequired(false)
