@@ -282,6 +282,8 @@ public sealed class AuditDraftValidatorTests
 
     [TestCase("not-a-uuid")]
     [TestCase("00000000-0000-0000-0000-000000000000")]
+    [TestCase(" 00000000-0000-0000-0000-000000000001")]
+    [TestCase("00000000-0000-0000-0000-000000000001 ")]
     public void Validate_ResultsSensitiveAccessed_RejectsInvalidAttemptId(string attemptId)
     {
         var draft = ResultsSensitiveAccessed() with
@@ -317,6 +319,8 @@ public sealed class AuditDraftValidatorTests
 
     [TestCase("grantId", "not-a-uuid")]
     [TestCase("grantId", "00000000-0000-0000-0000-000000000000")]
+    [TestCase("grantId", " 00000000-0000-0000-0000-000000000001")]
+    [TestCase("grantId", "00000000-0000-0000-0000-000000000001 ")]
     [TestCase("policyId", "Not a policy")]
     [TestCase("policyVersion", "1")]
     public void Validate_ResultsSensitiveAccessed_RejectsInvalidRequiredDetail(string detailKey, string value)

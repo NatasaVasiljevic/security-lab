@@ -99,7 +99,9 @@ internal sealed partial class AuditDraftValidator
             return false;
 
         return schema.ResourceType == AuditResourceTypes.Attempt
-            ? Guid.TryParseExact(resource.Id, "D", out var attemptId) && attemptId != Guid.Empty
+            ? resource.Id.Length == 36
+                && Guid.TryParseExact(resource.Id, "D", out var attemptId)
+                && attemptId != Guid.Empty
             : ResourceIdPattern().IsMatch(resource.Id);
     }
 
