@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http.Features;
 
 namespace Platform.Api.Modules.Administration.Api;
 
@@ -18,10 +17,8 @@ public sealed class AdministrationResponseMiddleware(RequestDelegate next)
             http.Response.Headers["X-Correlation-ID"] = http.TraceIdentifier;
             return Task.CompletedTask;
         });
-        if (http.Request.ContentLength > 16 * 1024)
+        if (http.Request.ContentLength > AdministrationBodyLimitMiddleware.MaximumBytes)
         { http.Response.StatusCode = 413; return; }
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
-            size.MaxRequestBodySize = 16 * 1024;
 
         // These four endpoints return bounded JSON DTOs, never streamed files or content.
         var original = http.Response.Body;

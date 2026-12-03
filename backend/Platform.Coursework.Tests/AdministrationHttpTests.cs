@@ -367,10 +367,8 @@ public sealed partial class AdministrationHttpTests
     {
         var (root, _) = await Login(DemoStore.Admin);
         await Sql("""
-            CREATE FUNCTION coursework_admin.reject_audit() RETURNS trigger LANGUAGE plpgsql AS
-              $$ BEGIN RAISE EXCEPTION 'injected producer audit failure'; END $$;
-            CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox
-              FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
+            ALTER TABLE coursework_admin.outbox
+            ADD CONSTRAINT reject_test_audit CHECK (false) NOT VALID;
             """);
         Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("rolled back", 1))).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
@@ -493,10 +491,10 @@ public sealed partial class AdministrationHttpTests
         private sealed class ReadProbeStream(Stream inner, Action onRead) : Stream
         {
             public override bool CanRead => inner.CanRead;
-            public override bool CanSeek => false;
-            public override bool CanWrite => false;
-            public override long Length => throw new NotSupportedException();
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override bool CanSeek => inner.CanSeek;
+            public override bool CanWrite => inner.CanWrite;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => inner.Position = value; }
             public override int Read(byte[] buffer, int offset, int count) { onRead(); return inner.Read(buffer, offset, count); }
             public override int Read(Span<byte> buffer) { onRead(); return inner.Read(buffer); }
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -505,10 +503,10 @@ public sealed partial class AdministrationHttpTests
             { onRead(); return inner.ReadAsync(buffer, cancellationToken); }
             public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
             { onRead(); return inner.CopyToAsync(destination, bufferSize, cancellationToken); }
-            public override void Flush() { }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush() => inner.Flush();
+            public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+            public override void SetLength(long value) => inner.SetLength(value);
+            public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
         }
         private sealed class ObservedDecision(IAccessDecision inner, AdministrationFactory owner) : IAccessDecision
         {

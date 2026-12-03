@@ -14,7 +14,7 @@ try {
     Get-Command dotnet -ErrorAction Stop | Out-Null
     if ($UseExistingServer) {
         if ([string]::IsNullOrWhiteSpace($savedConnection)) {
-            throw 'Set COURSEWORK_TEST_POSTGRES to a dedicated TEST server with CREATE DATABASE permission.'
+            [Console]::Error.WriteLine('Set COURSEWORK_TEST_POSTGRES to a dedicated TEST server with CREATE DATABASE permission.'); exit 1
         }
     }
     else {
@@ -28,21 +28,21 @@ try {
             --env POSTGRES_USER=coursework_test --env POSTGRES_DB=postgres --env POSTGRES_PASSWORD `
             --health-cmd 'pg_isready -h 127.0.0.1 -U coursework_test -d postgres' `
             --health-interval 1s --health-timeout 3s --health-retries 30 postgres:17-alpine | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not start the isolated PostgreSQL test container.' }
+        if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine('Could not start the isolated PostgreSQL test container.'); exit 1 }
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
         do {
             $health = docker inspect --format '{{.State.Health.Status}}' $container
-            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect PostgreSQL.' }
+            if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine('Could not inspect PostgreSQL.'); exit 1 }
             if ($health -eq 'healthy') { break }
             if ($health -eq 'unhealthy' -or [DateTime]::UtcNow -ge $deadline) {
-                throw 'The PostgreSQL test container did not become healthy.'
+                [Console]::Error.WriteLine('The PostgreSQL test container did not become healthy.'); exit 1
             }
             Start-Sleep -Seconds 1
         } while ($true)
         $binding = @(docker port $container 5432/tcp)
         $portMatch = if ($binding.Count -eq 1) { [regex]::Match($binding[0], '^127\.0\.0\.1:(\d+)$') } else { $null }
         if ($LASTEXITCODE -ne 0 -or $null -eq $portMatch -or -not $portMatch.Success) {
-            throw 'Could not resolve the isolated PostgreSQL port.'
+            [Console]::Error.WriteLine('Could not resolve the isolated PostgreSQL port.'); exit 1
         }
         $connection = New-Object System.Data.Common.DbConnectionStringBuilder
         $connection['Host'] = '127.0.0.1'
@@ -56,20 +56,20 @@ try {
     dotnet test backend/Platform.Coursework.Tests/Platform.Coursework.Tests.csproj --configuration Release `
         -m:1 -p:UseSharedCompilation=false --disable-build-servers `
         --logger 'trx;LogFileName=administration-postgres.trx' --results-directory $results
-    if ($LASTEXITCODE -ne 0) { throw 'ADM-08 PostgreSQL tests failed.' }
+    if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine('ADM-08 PostgreSQL tests failed.'); exit 1 }
 
     $report = Join-Path $results 'administration-postgres.trx'
-    if (-not (Test-Path -LiteralPath $report)) { throw 'The test runner did not produce TRX evidence.' }
+    if (-not (Test-Path -LiteralPath $report)) { [Console]::Error.WriteLine('The test runner did not produce TRX evidence.'); exit 1 }
     [xml]$trx = Get-Content -LiteralPath $report -Raw
     $counters = $trx.TestRun.ResultSummary.Counters
     if ([int]$counters.total -lt 1 -or [int]$counters.passed -ne [int]$counters.total) {
-        throw 'Some PostgreSQL tests were not executed successfully (including skipped cases).'
+        [Console]::Error.WriteLine('Some PostgreSQL tests were not executed successfully (including skipped cases).'); exit 1
     }
     foreach ($fixture in @('Platform.Coursework.Tests.AdministrationPostgresTests', 'Platform.Coursework.Tests.AdministrationHttpTests', 'Platform.Coursework.Tests.AttemptProviderAdapterTests')) {
         $discovered = @($trx.TestRun.TestDefinitions.UnitTest | Where-Object {
             ($_.TestMethod.className -split ',', 2)[0] -eq $fixture
         })
-        if ($discovered.Count -eq 0) { throw "Required integration fixture was not discovered: $fixture" }
+        if ($discovered.Count -eq 0) { [Console]::Error.WriteLine("Required integration fixture was not discovered: $fixture"); exit 1 }
     }
     Write-Host "Coursework PostgreSQL/HTTP/adapter PASS: $($counters.passed)/$($counters.total). Results: $report"
     if ($Demonstrate) {
@@ -78,7 +78,7 @@ try {
         dotnet test backend/Platform.Coursework.Tests/Platform.Coursework.Tests.csproj --configuration Release --no-build `
             --filter 'FullyQualifiedName~RealLoginDelegationSettingsRevocationRejectsTheExactPreviouslyIssuedCookie|FullyQualifiedName~Acc04RealSessionUsesSharedMembershipAndAttContractForOwnerReadAndCasWrite' `
             --logger 'console;verbosity=detailed'
-        if ($LASTEXITCODE -ne 0) { throw 'The real-session HTTP demonstration failed.' }
+        if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine('The real-session HTTP demonstration failed.'); exit 1 }
     }
 
 }

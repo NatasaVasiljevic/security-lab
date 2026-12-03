@@ -24,12 +24,8 @@ public static class AdministrationEndpoints
         var identity = configuration.GetConnectionString("Identity");
         if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(identity))
             return new(false, "ADM-08 requires configured Identity and CourseworkAdministration connections.");
-        try
-        {
-            _ = new NpgsqlConnectionStringBuilder(connection);
-            _ = new NpgsqlConnectionStringBuilder(identity);
-        }
-        catch (ArgumentException)
+        if (CourseworkDependency.Read(() => new NpgsqlConnectionStringBuilder(connection)).IsFailed ||
+            CourseworkDependency.Read(() => new NpgsqlConnectionStringBuilder(identity)).IsFailed)
         {
             return new(false, "ADM-08 has an invalid PostgreSQL connection setting.");
         }

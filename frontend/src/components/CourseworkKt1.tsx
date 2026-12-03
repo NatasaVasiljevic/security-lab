@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ResultAsync } from 'neverthrow'
 import { csrfFetch } from '../auth/csrf'
 const id = (group: number, number: number) => `${group}0000000-0000-0000-0000-${String(number).padStart(12, '0')}`
 type Attempt = { id: string; answer: string; version: number }
@@ -21,52 +22,65 @@ export default function CourseworkKt1() {
   const [canRename, setCanRename] = useState(true)
   const [revokeId, setRevokeId] = useState('')
   const [revokeVersion, setRevokeVersion] = useState(1)
-  function clearPrivateState() { setAttempt(null); setAnswer(''); setCourse(null); setTitle(''); setGrant(null) }
-  async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T | null> {
+  function clearPrivateState() { setAttempt(null); setAnswer(''); setCourse(null); setTitle(''); setGrant(null); setRevokeId(''); setRevokeVersion(1); setResult('') }
+  async function request<T>(path: string, method = 'GET', body?: unknown) {
     setBusy(true)
-    try {
-      const response = await csrfFetch(`/api/kt1${path}`, {
+    const response = await ResultAsync.fromPromise((async () => {
+      const reply = await csrfFetch(`/api/kt1${path}`, {
         method, credentials: 'same-origin', cache: 'no-store',
         headers: method === 'GET' ? {} : { 'X-Kt1-Demo': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
-      const text = await response.text()
-      setResult(`HTTP ${response.status}\n${text ? JSON.stringify(JSON.parse(text), null, 2) : 'Session cleared.'}`)
-      return response.ok && text ? JSON.parse(text) as T : null
-    } catch { setResult('API unavailable. Start the AccessKt1 backend profile.'); return null }
-    finally { setBusy(false) }
+      const text = await reply.text()
+      const data = text ? JSON.parse(text) as T : null
+      return { status: reply.status, data, ok: reply.ok }
+    })(), () => 'API unavailable or returned an invalid response. Check the AccessKt1 backend.')
+    setBusy(false)
+    if (response.isErr()) { setResult(response.error); return { status: null, value: null } }
+
+    const { status, data, ok } = response.value
+    setResult(`HTTP ${status}${data === null ? '' : '\n' + JSON.stringify(data, null, 2)}`)
+    return { status, value: ok ? data : null }
   }
-  async function login() { clearPrivateState(); setSession('Anonymous'); if (await request(`/session/${persona}`, 'POST')) setSession(persona) }
-  async function logout() { await request('/logout', 'POST'); clearPrivateState(); setSession('Anonymous') }
+  async function login() {
+    clearPrivateState()
+    const reply = await request<{ persona: string }>(`/session/${persona}`, 'POST')
+    setSession(reply.status === 200 && reply.value?.persona === persona ? persona : 'Sign-in not confirmed')
+  }
+  async function logout() {
+    clearPrivateState()
+    const reply = await request('/logout', 'POST')
+    setSession(reply.status === 204 ? 'Anonymous' : 'Sign-out not confirmed')
+  }
   async function loadAttempt() {
     setAttempt(null); setAnswer('')
-    const value = await request<Attempt>(`/attempts/${attemptId}`)
+    const { value } = await request<Attempt>(`/attempts/${attemptId}`)
     if (value) { setAttempt(value); setAnswer(value.answer) }
   }
   async function saveDraft() {
     if (!attempt) return
-    const value = await request<Attempt>(`/attempts/${attemptId}/answer`, 'PUT', { answer, expectedVersion: attempt.version })
+    const { value } = await request<Attempt>(`/attempts/${attemptId}/answer`, 'PUT', { answer, expectedVersion: attempt.version })
     setAttempt(value); if (value) setAnswer(value.answer); else setAnswer('')
   }
   async function loadCourse() {
     setCourse(null); setTitle('')
-    const value = await request<Course>(`/courses/${courseId}/administration`)
+    const { value } = await request<Course>(`/courses/${courseId}/administration`)
     if (value) { setCourse(value); setTitle(value.displayName) }
   }
   async function rename() {
     if (!course) return
-    const value = await request<Course>(`/courses/${courseId}/settings`, 'PUT', { displayName: title, expectedVersion: course.version })
+    const { value } = await request<Course>(`/courses/${courseId}/settings`, 'PUT', { displayName: title, expectedVersion: course.version })
     setCourse(value); if (!value) setTitle('')
   }
   async function delegate() {
-    const value = await request<Grant>(`/courses/${courseId}/delegations`, 'POST', {
+    const { value } = await request<Grant>(`/courses/${courseId}/delegations`, 'POST', {
       granteeId: id(1, 9), capabilities: canRename ? ['ViewAdministration', 'ManageSettings'] : ['ViewAdministration'],
     })
     setGrant(value); if (value) { setRevokeId(value.id); setRevokeVersion(value.version) }
   }
   async function revoke() {
     if (!revokeId) return
-    const value = await request<Grant>(`/courses/${courseId}/delegations/${revokeId}/revoke`, 'POST', { expectedVersion: revokeVersion })
+    const { value } = await request<Grant>(`/courses/${courseId}/delegations/${revokeId}/revoke`, 'POST', { expectedVersion: revokeVersion })
     setGrant(value); if (value) setRevokeVersion(value.version)
   }
   return <section className="kt1" aria-labelledby="kt1-title">

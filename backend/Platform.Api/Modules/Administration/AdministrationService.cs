@@ -33,45 +33,42 @@ public sealed class AdministrationService(IAccountReader accounts, ICourseAdmini
         }
         if (action == AdministrationPolicy.Revoke && (grantId is null || grantId == Guid.Empty || revoke is null || revoke.ExpectedVersion < 1))
             return await Finish(400, "INVALID_REVOCATION");
-        try
+        var account = await accounts.FindAccountAsync(actor.Value, ct);
+        if (account.Status != PortStatus.Ok || account.Value is not { IsActive: true } || account.Value.Id != actor)
+            return await Finish(404, account.Status == PortStatus.Unavailable ? "IDENTITY_UNAVAILABLE" : "ACCOUNT_INACTIVE");
+        var authority = await store.FindAuthorityAsync(actor.Value, course, ct);
+        if (authority.Status != PortStatus.Ok || authority.Value is null)
+            return await Finish(404, authority.Status == PortStatus.Unavailable ? "ADMIN_STORE_UNAVAILABLE" : "NO_COURSE_AUTHORITY");
+        var request = new AccessRequest(new(actor.Value.ToString("D"), AccountState.Active), action,
+            new("course", course.ToString()), correlation);
+        var authorization = await CourseworkDependency.ReadAsync(() => decisions.DecideAsync(request, ct));
+        if (ct.IsCancellationRequested || authorization.ValueOrDefault is not { Outcome: AccessOutcome.Allow })
+            return await Finish(404, "ACCESS_DENIED");
+        // Adapter binds the final read/write to this exact active authority under its lock.
+        if (action == AdministrationPolicy.Read)
         {
-            var account = await accounts.FindAccountAsync(actor.Value, ct);
-            if (account.Status != PortStatus.Ok || account.Value is not { IsActive: true } || account.Value.Id != actor)
-                return await Finish(404, account.Status == PortStatus.Unavailable ? "IDENTITY_UNAVAILABLE" : "ACCOUNT_INACTIVE");
-            var authority = await store.FindAuthorityAsync(actor.Value, course, ct);
-            if (authority.Status != PortStatus.Ok || authority.Value is null)
-                return await Finish(404, authority.Status == PortStatus.Unavailable ? "ADMIN_STORE_UNAVAILABLE" : "NO_COURSE_AUTHORITY");
-            var decision = await decisions.DecideAsync(new(new(actor.ToString()!, AccountState.Active), action,
-                new("course", course.ToString()), correlation), ct);
-            if (decision.Outcome != AccessOutcome.Allow) return await Finish(404, "ACCESS_DENIED");
-            // Adapter binds the final read/write to this exact active authority under its lock.
-            if (action == AdministrationPolicy.Read)
-            {
-                var view = await store.ReadAdministrationAsync(authority.Value, ct);
-                return view.Status == PortStatus.Ok && view.Value is not null ? await Finish(200, "ADMIN_VIEW", view.Value) : await Finish(404, "AUTHORITY_CHANGED");
-            }
-            if (delegation is not null)
-            {
-                var target = await accounts.FindAccountAsync(delegation.GranteeId, ct);
-                if (target.Status != PortStatus.Ok || target.Value is not { IsActive: true } || target.Value.Id != delegation.GranteeId)
-                    return await Finish(404, "DELEGATION_TARGET_UNAVAILABLE");
-            }
-            var result = action switch
-            {
-                AdministrationPolicy.Rename => await store.RenameAsync(authority.Value, rename!, ct),
-                AdministrationPolicy.Delegate => await store.DelegateAsync(authority.Value, delegation!.GranteeId, delegatedCaps, ct),
-                AdministrationPolicy.Revoke => await store.RevokeAsync(authority.Value, grantId!.Value, revoke!.ExpectedVersion, ct),
-                _ => new AdminWriteResult(WriteStatus.Denied)
-            };
-            return result.Status switch
-            {
-                WriteStatus.Updated => await Finish(200, "ADMIN_CHANGE", result.Value, result.Before, result.After),
-                WriteStatus.Conflict => await Finish(409, "VERSION_OR_ACTIVE_GRANT_CONFLICT"),
-                _ => await Finish(404, "AUTHORITY_OR_TARGET_UNAVAILABLE")
-            };
+            var view = await store.ReadAdministrationAsync(authority.Value, ct);
+            return view.Status == PortStatus.Ok && view.Value is not null ? await Finish(200, "ADMIN_VIEW", view.Value) : await Finish(404, "AUTHORITY_CHANGED");
         }
-        catch (TimeoutException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
-        catch (IOException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
+        if (delegation is not null)
+        {
+            var target = await accounts.FindAccountAsync(delegation.GranteeId, ct);
+            if (target.Status != PortStatus.Ok || target.Value is not { IsActive: true } || target.Value.Id != delegation.GranteeId)
+                return await Finish(404, "DELEGATION_TARGET_UNAVAILABLE");
+        }
+        var result = action switch
+        {
+            AdministrationPolicy.Rename => await store.RenameAsync(authority.Value, rename!, ct),
+            AdministrationPolicy.Delegate => await store.DelegateAsync(authority.Value, delegation!.GranteeId, delegatedCaps, ct),
+            AdministrationPolicy.Revoke => await store.RevokeAsync(authority.Value, grantId!.Value, revoke!.ExpectedVersion, ct),
+            _ => new AdminWriteResult(WriteStatus.Denied)
+        };
+        return result.Status switch
+        {
+            WriteStatus.Updated => await Finish(200, "ADMIN_CHANGE", result.Value, result.Before, result.After),
+            WriteStatus.Conflict => await Finish(409, "VERSION_OR_ACTIVE_GRANT_CONFLICT"),
+            _ => await Finish(404, "AUTHORITY_OR_TARGET_UNAVAILABLE")
+        };
     }
     public static bool TryCapabilities(string[]? input, out AdminCapability value)
     {

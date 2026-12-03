@@ -1,7 +1,9 @@
 using System.Text.Json;
+using FluentResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using Npgsql;
 using NUnit.Framework;
 using Platform.Access.Composition;
@@ -105,7 +107,7 @@ public sealed class AdministrationPostgresTests
     public async Task StorageQueryFailureIsDistinguishableFromNormalPolicyDecisions()
     {
         var diagnostic = new PolicyWarnings();
-        var policy = new PersistentAdministrationPolicy(new(connectionString), accounts, diagnostic);
+        var policy = new PersistentAdministrationPolicy(new(connectionString), accounts, diagnostic.Logger);
         AccessRequest Request(Guid actor, string correlation) => new(new(actor.ToString("D"), AccountState.Active),
             AdministrationPolicy.Read, new("course", DemoStore.Course.ToString("D")), correlation);
         Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "allowed")), Is.True);
@@ -116,20 +118,6 @@ public sealed class AdministrationPostgresTests
         await Sql("ALTER TABLE coursework_admin.grants RENAME TO unavailable_grants");
         Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "sql-down")), Is.False);
         Assert.That(diagnostic.Correlations, Is.EqualTo(new[] { "sql-down" }));
-    }
-
-    private sealed class PolicyWarnings : ILogger<PersistentAdministrationPolicy>
-    {
-        public List<string> Correlations { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level == LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level) && state is IEnumerable<KeyValuePair<string, object?>> fields &&
-                fields.FirstOrDefault(field => field.Key == "CorrelationId").Value is string id)
-                Correlations.Add(id);
-        }
     }
 
     private async Task<GrantView> Delegate(string[]? caps = null)
@@ -210,16 +198,14 @@ public sealed class AdministrationPostgresTests
     public async Task AuditInsertFailureRollsBackSettingsAndGrantChanges(bool delegation)
     {
         await Sql("""
-            CREATE FUNCTION coursework_admin.reject_audit() RETURNS trigger LANGUAGE plpgsql AS
-              $$ BEGIN RAISE EXCEPTION 'test injected audit failure'; END $$;
-            CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox
-              FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
+            ALTER TABLE coursework_admin.outbox
+            ADD CONSTRAINT reject_test_audit CHECK (false) NOT VALID;
             """);
         var result = delegation
             ? await Run(DemoStore.Admin, AdministrationPolicy.Delegate, delegation: new(DemoStore.DelegateUser, ["ViewAdministration"]))
             : await Run(DemoStore.Admin, AdministrationPolicy.Rename, rename: new("must roll back", 1));
         Assert.That(result.Status, Is.EqualTo(404));
-        // A NEW connection verifies the persisted result, not an exception or an EF cache.
+        // A fresh connection verifies the persisted state.
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.grants"), Is.EqualTo(2L));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));
@@ -361,11 +347,11 @@ public sealed class AdministrationPostgresTests
             service = NewService(provider.GetRequiredService<IAccessDecision>());
             await Delegate();
             Assert.That((await Run(DemoStore.DelegateUser, AdministrationPolicy.Rename, rename: new("runtime label", 1))).Status, Is.EqualTo(200));
-            Assert.ThrowsAsync<PostgresException>(() => Sql("DELETE FROM coursework_admin.outbox"));
-            Assert.ThrowsAsync<PostgresException>(() => Sql("UPDATE coursework_admin.grants SET is_root = true"));
-            Assert.ThrowsAsync<PostgresException>(() => Sql("UPDATE coursework_admin.grants SET capabilities = 7"));
-            Assert.ThrowsAsync<PostgresException>(() => Sql("TRUNCATE coursework_admin.outbox"));
-            Assert.ThrowsAsync<PostgresException>(() => Sql("CREATE TABLE coursework_admin.forbidden(id int)"));
+            Assert.That((await Result.Try<object?>(() => Sql("DELETE FROM coursework_admin.outbox"))).IsFailed, Is.True);
+            Assert.That((await Result.Try<object?>(() => Sql("UPDATE coursework_admin.grants SET is_root = true"))).IsFailed, Is.True);
+            Assert.That((await Result.Try<object?>(() => Sql("UPDATE coursework_admin.grants SET capabilities = 7"))).IsFailed, Is.True);
+            Assert.That((await Result.Try<object?>(() => Sql("TRUNCATE coursework_admin.outbox"))).IsFailed, Is.True);
+            Assert.That((await Result.Try<object?>(() => Sql("CREATE TABLE coursework_admin.forbidden(id int)"))).IsFailed, Is.True);
         }
         finally { connectionString = administration; }
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome = 'ALLOW'"), Is.EqualTo(2L));
@@ -377,8 +363,9 @@ public sealed class AdministrationPostgresTests
     {
         using var cancellation = new CancellationTokenSource();
         service = NewService(new CancelDuringDecision(cancellation));
-        Assert.CatchAsync<OperationCanceledException>(() => service.Execute(DemoStore.Admin, DemoStore.Course,
-            AdministrationPolicy.Rename, "cancelled-transaction", rename: new("must roll back", 1), ct: cancellation.Token));
+        var result = await service.Execute(DemoStore.Admin, DemoStore.Course,
+            AdministrationPolicy.Rename, "cancelled-transaction", rename: new("must roll back", 1), ct: cancellation.Token);
+        Assert.That(result.Status, Is.EqualTo(404));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));
     }
@@ -397,4 +384,31 @@ public sealed class AdministrationPostgresTests
         public ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
             => ValueTask.FromResult(AccessDecision.Deny(AccessDenialReason.PolicyDenied, request.CorrelationId));
     }
+}
+
+// This fixture does not use the PostgreSQL setup: invalid configuration fails before connecting.
+[TestFixture]
+public sealed class AdministrationPolicyConnectionTests
+{
+    [Test]
+    public async Task InvalidConnectionStringDeniesAndLogsCorrelation()
+    {
+        const string correlationId = "adm08-session-open-failure";
+        var diagnostic = new PolicyWarnings();
+        var policy = new PersistentAdministrationPolicy(new("not a connection string"),
+            new DemoStore(NullLogger<DemoStore>.Instance), diagnostic.Logger);
+        var request = new AccessRequest(new(DemoStore.Admin.ToString("D"), AccountState.Active),
+            AdministrationPolicy.Read, new("course", DemoStore.Course.ToString("D")), correlationId);
+
+        Assert.That(await policy.EvaluateAsync(request), Is.False);
+        Assert.That(diagnostic.Correlations, Is.EqualTo(new[] { correlationId }));
+    }
+}
+
+file sealed class PolicyWarnings
+{
+    public FakeLogger<PersistentAdministrationPolicy> Logger { get; } = new();
+    public string?[] Correlations => Logger.Collector.GetSnapshot()
+        .Where(entry => entry.Level == LogLevel.Warning)
+        .Select(entry => entry.GetStructuredStateValue("CorrelationId")).ToArray();
 }

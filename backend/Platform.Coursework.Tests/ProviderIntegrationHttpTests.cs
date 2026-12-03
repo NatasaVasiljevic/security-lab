@@ -76,9 +76,8 @@ public sealed partial class AdministrationHttpTests
     {
         await RemoveFirstRoot();
         await Sql("""
-            CREATE FUNCTION coursework_admin.reject_audit() RETURNS trigger LANGUAGE plpgsql AS
-              $$ BEGIN RAISE EXCEPTION 'injected producer audit failure'; END $$;
-            CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
+            ALTER TABLE coursework_admin.outbox
+            ADD CONSTRAINT reject_test_audit CHECK (false) NOT VALID;
             """);
         var result = await Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.Admin);
         Assert.That(result.Status, Is.EqualTo(RootProvisionStatus.Unavailable));
@@ -378,7 +377,7 @@ internal sealed class MembershipProviderDouble : Platform.Access.Contracts.IMemb
     public bool Left { get; set; } public bool Offline { get; set; }
     public ValueTask<SharedMembership?> GetAsync(Guid account,Guid course,CancellationToken ct=default)
     {
-        ct.ThrowIfCancellationRequested(); if(Offline)throw new IOException("test provider unavailable");
+        if (ct.IsCancellationRequested || Offline) return ValueTask.FromResult<SharedMembership?>(null);
         if(course!=DemoStore.Course || account==DemoStore.Admin || account==DemoStore.DelegateUser || account==DemoStore.ForeignTeacher)
             return ValueTask.FromResult<SharedMembership?>(null);
         return ValueTask.FromResult<SharedMembership?>(new(account,course,account==DemoStore.Teacher?SharedRole.Teacher:SharedRole.Student,

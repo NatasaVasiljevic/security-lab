@@ -19,12 +19,12 @@ public sealed class PersistentAdministrationPolicy(AdministrationDatabase databa
 
     public async ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (courses is not null && (request.Resource?.Type != "course" || !Guid.TryParse(request.Resource.Id, out var id) ||
             await courses.FindAsync(id, cancellationToken) is not { Status: PortStatus.Ok, Value.Active: true } trusted || trusted.Value.Id != id))
             return false;
         var opened = await PostgresAdministrationSession.OpenAsync(database.ConnectionString, accounts, cancellationToken);
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (opened.Value is null)
         {
             logger.LogWarning("ADM-08 policy could not open the administration store. CorrelationId: {CorrelationId}",
@@ -33,7 +33,7 @@ public sealed class PersistentAdministrationPolicy(AdministrationDatabase databa
         }
         await using var session = opened.Value;
         var allowed = await new AdministrationPolicy(accounts, session).EvaluateAsync(request, cancellationToken);
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (!session.HasStorageFailure) return allowed;
         logger.LogWarning("ADM-08 administration query unavailable. CorrelationId: {CorrelationId}", request.CorrelationId);
         return false;

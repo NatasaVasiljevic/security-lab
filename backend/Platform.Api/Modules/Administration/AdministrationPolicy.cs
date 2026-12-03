@@ -21,7 +21,7 @@ public sealed class AdministrationPolicy(IAccountReader accounts, ICourseAdminis
     };
     public async ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (request.Subject is null || !Guid.TryParse(request.Subject.Id, out var actor) ||
             request.Resource?.Type != "course" || !Guid.TryParse(request.Resource.Id, out var course) ||
             actor == Guid.Empty || course == Guid.Empty || Required(request.Action) == AdminCapability.None)

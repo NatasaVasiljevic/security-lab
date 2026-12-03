@@ -200,9 +200,9 @@ The child receives an explicit fixture environment, not inherited provider secre
 An initial smoke found an environment-copy problem on Unix systems containing
 case-distinct variable names. The runner now copies only named OS/runtime essentials
 before adding isolated fixture settings; final runs pass. Failure output persists
-only stage/type/status data, never exception messages or raw credential-bearing
+only stage/type/status data, never raw error messages or raw credential-bearing
 responses. The explicit partial-failure smoke uses a temporary repository marker
-without an operator DLL, expects FileNotFoundException/nonzero status and verifies
+without an operator DLL, expects a nonzero status and verifies
 cleanup rather than interpreting the failed demonstration as success.
 
 CI adds one focused live-demo step using the existing solution build; existing jobs

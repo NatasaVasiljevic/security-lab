@@ -126,11 +126,17 @@ reports a conflict with an existing root as a result, and the operator reports
 a nonzero exit code. Invalid Coursework startup configuration also exits
 without exposing the module routes.
 
-The live runners stop on the first failed check and save its result and stage.
-Typed catches translate failures reported by the .NET and database APIs at their
-boundaries; cancellation remains cooperative. The Result Pattern does not
-depend on a catch to express a missing resource, denial, conflict or invalid
-application input.
+The ADM-08 policy logs an explicit session-open or query failure with the
+request correlation ID. If the central Access policy deadline expires first,
+the policy stops work and returns a denial. The Access deadline is recorded as
+`PolicyError` by the central decision path; ADM-08 does not emit an extra database
+warning for a canceled operation.
+
+The live runners stop on the first failed check and save a redacted result and stage.
+FluentResults translates failed infrastructure calls at the boundary. Provider
+cancellation returns a failed or unavailable result and stops processing; it never
+admits a request or commits a pending change. The KT1 interface uses neverthrow
+to report a failed request, and the PowerShell checks use a nonzero exit code.
 
 ## Normal ADM-08 runtime configuration
 

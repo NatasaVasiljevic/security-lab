@@ -14,7 +14,7 @@ public sealed class AttemptPolicy(IAccountReader accounts, IMembershipReader mem
 
     public async ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (request.Subject is null || !Guid.TryParse(request.Subject.Id, out var actor) ||
             request.Resource?.Type != "attempt" || !Guid.TryParse(request.Resource.Id, out var id) ||
             request.Action is not (Read or Update)) return false;

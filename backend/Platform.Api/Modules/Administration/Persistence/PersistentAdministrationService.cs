@@ -16,8 +16,8 @@ public sealed class PersistentAdministrationService(string connectionString, IAc
         RenameCourseRequest? rename = null, DelegateRequest? delegation = null,
         Guid? grantId = null, RevokeRequest? revoke = null, CancellationToken ct = default, Func<CancellationToken, Task<bool>>? validateSession = null)
     {
-        if (ct.IsCancellationRequested) return await Task.FromCanceled<OperationResult>(ct);
         var unavailableStatus = actor is null || actor == Guid.Empty ? 401 : 404;
+        if (ct.IsCancellationRequested) return new(unavailableStatus);
 
         OperationResult Unavailable()
         {
@@ -52,7 +52,7 @@ public sealed class PersistentAdministrationService(string connectionString, IAc
                 var service = new AdministrationService(accounts, session, decisions, session, clock);
                 var result = await service.Execute(actor, course, action, correlation, rename, delegation, grantId, revoke, ct);
                 // A result is returned only AFTER the transaction and its producer audit commit.
-                if (ct.IsCancellationRequested) return await Task.FromCanceled<OperationResult>(ct);
+                if (ct.IsCancellationRequested) return new(unavailableStatus);
                 var sessionValid = validateSession is null || await validateSession(ct);
                 var courseValid = courses is null || await courses.FindAsync(course, ct) is { Status: PortStatus.Ok, Value.Active: true };
                 if (sessionValid && courseValid)

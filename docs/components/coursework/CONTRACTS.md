@@ -91,7 +91,7 @@ States are InProgress=0, Submitted=1, Completed=2. A metadata snapshot contains 
 content; unknown extra fields (including an answer) are rejected. Version starts
 at 1. Answer length is at most 4000 characters. Stale authorized writes use 409;
 missing or changed scope/state/ownership denies, and provider failure never becomes
-Allow. Public forbidden/missing resources use the same 404. Provider exceptions,
+Allow. Public forbidden/missing resources use the same 404. Provider failures,
 credentials and internal failure bodies are not returned to a client.
 
 The provider must bind Id, OwnerId, CourseId, State **and** Version atomically for
