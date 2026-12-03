@@ -32,6 +32,8 @@ app.MapPost("/api/auth/password-reset", ...).RequireRateLimiting(RateLimitPolici
 | `RateLimiting__PasswordReset__WindowSeconds` | 900 |
 | `RateLimiting__AccountStatusChange__PermitLimit` | 20 |
 | `RateLimiting__AccountStatusChange__WindowSeconds` | 60 |
+| `RateLimiting__AccountCreate__PermitLimit` | 20 |
+| `RateLimiting__AccountCreate__WindowSeconds` | 60 |
 | `RateLimiting__MfaVerify__PermitLimit` | 20 |
 | `RateLimiting__MfaVerify__WindowSeconds` | 300 |
 | `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
@@ -76,7 +78,7 @@ ni brojač MFA zaključavanja naloga; to zaključavanje ostaje zaštita jednog n
 |---|---|
 | `RateLimitPolicies.Login` | `auth.login.throttled` |
 | `RateLimitPolicies.MfaVerify` | `auth.mfa.throttled` |
-| `PasswordReset`, `AccountStatusChange` | nema |
+| `PasswordReset`, `AccountStatusChange`, `AccountCreate` | nema |
 
 MFA odbijanje nikad ne piše `auth.login.throttled` ni `auth.mfa.verified` sa `attempt_limit`.
 Oba događaja imaju ishod `Denied`, akter `Anonymous`, samo serversku korelaciju, bez kursa,

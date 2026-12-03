@@ -1,5 +1,6 @@
 using Platform.Access.Middleware;
 using Platform.Api.Models.Identity;
+using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Identity.Services.Access;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -12,7 +13,8 @@ public static class AccountEndpoints
     public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/admin/accounts", CreateAccountAsync)
-            .RequireAccess(CreateAccountPolicy.ActionId);
+             .RequireAccess(CreateAccountPolicy.ActionId)
+             .RequireRateLimiting(RateLimitPolicies.AccountCreate); // SEC-04: 429 with Retry-After
         return app;
     }
 
