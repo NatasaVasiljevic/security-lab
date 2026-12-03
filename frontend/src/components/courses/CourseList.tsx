@@ -1,4 +1,3 @@
-
 import type { Course } from '../../types/course'
 import CourseCard from './CourseCard'
 
@@ -6,12 +5,14 @@ interface Props {
   courses: Course[]
   busy: boolean
   onArchive: (id: string) => void
+  onDetails: (id: string) => void
 }
 
 export default function CourseList({
   courses,
   busy,
   onArchive,
+  onDetails,
 }: Props) {
   if (courses.length === 0) {
     return (
@@ -32,6 +33,7 @@ export default function CourseList({
           course={course}
           busy={busy}
           onArchive={onArchive}
+          onDetails={onDetails}
         />
       ))}
     </div>

@@ -18,8 +18,8 @@ public class PrerequisiteModificationPolicyTests
     public async Task Author_CanModifyOwnLaboratory()
     {
         var authorId = Guid.NewGuid();
-        var laboratory = new Laboratory(
-            Guid.NewGuid(), "Laboratorija A", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratorija A", authorId, TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratory);
@@ -39,8 +39,8 @@ public class PrerequisiteModificationPolicyTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        var laboratoryB = new Laboratory(
-            Guid.NewGuid(), "Laboratorija B", authorB, TimeProvider.System);
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratorija B", authorB, TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratoryB);
@@ -58,8 +58,8 @@ public class PrerequisiteModificationPolicyTests
     public async Task Student_CannotModifyLaboratory()
     {
         var studentId = Guid.NewGuid();
-        var laboratory = new Laboratory(
-            Guid.NewGuid(), "Laboratorija A", studentId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratorija A", studentId, TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratory);

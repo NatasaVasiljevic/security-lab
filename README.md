@@ -148,11 +148,10 @@ Use short-lived branches and pull requests for changes (for example `feature/AUT
 
 See the course specification for the full requirements.
 
-## Team 21 Part 9 — ACC-01 / ACC-06 integration (KT1)
+## Team 21 Part 9 — ACC-01 / ACC-06 integration (historical KT1 snapshot)
 
 Part 9 connects Team 21 contracts to the platform without taking over identity, enrollment, content delivery or audit storage. The integrated host uses scoped `SessionCurrentActor` over the existing validated IDN `IIdentityContext`; client identity headers cannot authenticate a caller. ACC-06 services still enforce account, course and group authorization on the server. Negative HTTP tests cover invalid sessions, impersonation attempts, resource isolation and account status changes between requests. Structured application logs use server-generated correlation IDs; they are not central AUD persistence.
 
 ACC-01 is on `main`, and ACC-06 reads course state from it through the real `CourseStateReader`. Account status and course membership still use Development fakes and deny-all defaults elsewhere. KT2 requires a real IDN account status adapter, real ACC-02 membership, real ACC-01 roles, and an agreed central AUD event/persistence integration.
 
-See the [Team 21 setup](docs/team-21/README.md), [integration contracts](docs/team-21/acc-integration/INTEGRATION_PLAN.md), [architecture diagram](docs/team-21/acc-integration/ARCHITECTURE.md), [data flow diagram](docs/team-21/acc-integration/DFD.md) and [KT1 evidence, checks and blockers](docs/team-21/acc-integration/KT1_READINESS.md). CI is green on this branch. PostgreSQL integration tests for Team 21 are planned for KT2.
-
+See the [Team 21 setup](docs/team-21/README.md), [integration contracts](docs/team-21/acc-integration/INTEGRATION_PLAN.md), [architecture diagram](docs/team-21/acc-integration/ARCHITECTURE.md), [data flow diagram](docs/team-21/acc-integration/DFD.md) and [KT1 evidence, checks and blockers](docs/team-21/acc-integration/KT1_READINESS.md) for the setup and historical verification details.

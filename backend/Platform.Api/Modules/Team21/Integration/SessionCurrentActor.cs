@@ -1,8 +1,6 @@
-using Platform.Api.Interfaces.Identity;
-using Team21.Acc.Core.Interfaces;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Models.Sessions;
+using Team21.Acc.Core.Interfaces;
 
 namespace Platform.Api.Modules.Team21.Integration;
 
@@ -16,7 +14,6 @@ public sealed class SessionCurrentActor : ICurrentActor
 
     public SessionCurrentActor(IIdentityContext identity)
     {
-        ArgumentNullException.ThrowIfNull(identity);
         _identity = identity;
     }
 

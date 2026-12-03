@@ -16,6 +16,8 @@ public static class SessionSecurityRotationRegistration
         services.AddSingleton<ISessionTokenGenerator, CryptoSessionTokenGenerator>();
         services.AddScoped<IRotateSessionUseCase, SessionRotationService>();
         services.AddScoped<ISearchLoginHistoryUseCase, LoginHistoryService>();
+        services.AddScoped<IPreviousSessionRetirement, PreviousSessionRetirement>();
+        services.AddScoped<ISessionPrivilegeChangeRotation, SessionPrivilegeChangeRotation>();
         return services;
     }
 }

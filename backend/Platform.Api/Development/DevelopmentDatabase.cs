@@ -1,5 +1,7 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
-using Platform.Identity;
+using Platform.Audit.Composition;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 
 namespace Platform.Api.Development;
@@ -7,6 +9,35 @@ namespace Platform.Api.Development;
 public static class DevelopmentDatabase
 {
     private static readonly TimeSpan DatabaseTimeout = TimeSpan.FromSeconds(15);
+
+    internal static async Task<bool> IdentitySeedDatabaseReadyAsync(this WebApplication app, CancellationToken ct)
+    {
+        var connectionString = app.Configuration.GetConnectionString(IdentityModule.ConnectionStringName);
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return false;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(DatabaseTimeout);
+        try
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            if (!(await services.GetRequiredService<PlatformIdentityDbContext>().Database.GetPendingMigrationsAsync(timeout.Token)).Any()
+                && !(await services.GetRequiredService<AccountDbContext>().Database.GetPendingMigrationsAsync(timeout.Token)).Any()
+                && !await AuditPersistenceExtensions.HasPendingAuditMigrationsAsync(connectionString, timeout.Token))
+                return true;
+
+            app.Logger.LogWarning("Development accounts were not seeded because Identity or Audit has pending migrations.");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is DbException or TimeoutException or OperationCanceledException)
+        {
+            app.Logger.LogWarning("Development accounts were not seeded because migration readiness could not be checked ({ErrorType}).",
+                ex.GetType().Name);
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// US-02: applies pending identity migrations when the API starts locally. Other environments never migrate

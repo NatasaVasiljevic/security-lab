@@ -81,7 +81,7 @@ The middleware never logs the token or the cookie (AUD-03). If it cannot tell wh
 
 If the repeated login still gets `403`, `LoginForm` shows "Security check failed. Refresh the page and try again.", not the message for a wrong password: the password was never checked.
 
-Calls that change state and use `csrfFetch`: `auth/apiClient.ts` (login, logout, `request`), `api/http.ts` (`apiRequest`), `api/accounts.ts`, `api/labs.ts` (`createLab`), `services/courseService.ts`, `components/labs/EditTaskForm.tsx`, `components/CourseworkKt1.tsx`. A new call that changes state must use `csrfFetch` or one of these clients.
+Calls that change state and use `csrfFetch`: `auth/apiClient.ts` (`request`, used by the login and MFA forms), `api/http.ts` (`apiRequest`, used by `auth/authApi.ts` for login and logout and by other API modules), `api/accounts.ts`, `api/labs.ts` (`createLab`), `services/courseService.ts`, `components/labs/EditTaskForm.tsx`, `components/CourseworkKt1.tsx`. A new call that changes state must use `csrfFetch` or one of these clients.
 
 ### Tests for other modules
 

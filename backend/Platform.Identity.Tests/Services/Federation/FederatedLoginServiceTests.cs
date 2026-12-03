@@ -16,6 +16,7 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Federation;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Persistence.Failures;
 using Platform.Identity.Services.Federation;
 
 namespace Platform.Identity.Tests.Services.Federation;
@@ -98,6 +99,7 @@ public sealed class FederatedLoginServiceTests
                 Mock.Of<ITransactionalAuditWriter>(),
                 NullLogger<IdentityAuditProducer>.Instance),
             _mfaPolicy.Object,
+            new EfDatabaseFailureDetector(),
             NullLogger<FederatedLoginService>.Instance);
     }
 

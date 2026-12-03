@@ -98,7 +98,7 @@ Sve odluke o pristupu donose se na serveru. Klijent šalje samo ID laboratorije;
 Fajl: `backend/Platform.Tests/LabVisibility/LabPreviewHttpTests.cs` (ceo HTTP pipeline, `WebApplicationFactory<Program>`):
 
 - nastavnik kursa 1111 → 200 na nacrt, `isPreview: true`, `state: "Draft"`;
-- student 2222 (upisan), korisnik van kursa 3333 i nastavnik drugog kursa 4444 → 404;
+- student 2222 (upisan), korisnik van kursa 3333 i nastavnik drugog kursa 9999 → 404;
 - bez identiteta → 401;
 - zabranjeno i nepostojeće daju isti status i isto telo;
 - `Cache-Control: no-store` na 200 i 404.
@@ -199,6 +199,36 @@ dotnet test backend/SecurityLab.slnx --filter "FullyQualifiedName~LabVisibility|
 ```
 
 Lokalna provera 28.11.2026: 108 uspešnih, 0 neuspešnih.
+
+### Demo sa pravim nalogom (teacher@example.com)
+
+U Development-u je demo kurs `aaaa…` podešen u `Program.cs`. Nastavnici su `1111…` (za `X-Test-User` i testove) i `4444…`, odnosno `teacher@example.com` iz `DevelopmentAccountSeeder`. Lozinka je `Seed__DevelopmentPassword` iz lokalnog `.env`.
+
+Uloga `Teacher` mora da ima MFA (`Identity:Mfa:RequiredForRoles`, US-19). Zato posle lozinke sesija ostaje `MfaPending` i prijava traži uključivanje MFA. Frontend nema ekran za to uključivanje, pa se ono radi jednom, kroz postojeći Identity postupak (`docs/DEVELOPMENT.md`, `ADR-US-19-mfa-role-policy.md`). MFA politika se ne gasi.
+
+Preduslov je da audit radi (`./scripts/audit/bootstrap-runtime.ps1`, vidi `docs/DEVELOPMENT.md`). Bez audita uspešna prijava vraća `503 login_unavailable`, a login stranica to prikazuje kao pogrešnu lozinku.
+
+1. Pokrenuti API i frontend, otvoriti <http://localhost:5173> (ne `127.0.0.1`, zbog kolačića) i prijaviti se kao `teacher@example.com`. Stranica javlja da je potrebno uključiti MFA.
+2. U istom tabu otvoriti DevTools → Console i pokrenuti:
+
+   ```js
+   const csrf = () => { const p = '__Host-SecurityLab.CsrfToken='; return decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith(p)).slice(p.length)); };
+   const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: body ? JSON.stringify(body) : undefined });
+   (await (await post('/api/auth/mfa/enroll/required')).json()).uri
+   ```
+
+3. Iz dobijenog `otpauth://` URI-ja uneti vrednost `secret=` u authenticator aplikaciju (ručni unos ključa).
+4. Potvrditi kodom iz aplikacije, pa sledećim kodom završiti prijavu. Kod se unosi kao šest cifara bez razmaka, a oba poziva vraćaju `200`:
+
+   ```js
+   (await post('/api/auth/mfa/enroll/required/confirm', { code: '123456' })).status
+   (await post('/api/auth/mfa/verify', { code: '654321' })).status
+   ```
+
+5. Osvežiti stranicu. Nalog je prijavljen, a svaka sledeća prijava traži samo šestocifreni kod. Ekran za kod već postoji.
+6. Provera: <http://localhost:5173/api/labs/55555555-5555-5555-5555-555555555555/preview> vraća `200` sa `"isPreview":true` i `"state":"Draft"`, bez tačnih odgovora. Proveren je lokalno 3.12.2026.
+
+`MfaPending` sesija traje 5 minuta. Ako istekne, ponoviti prijavu. Posle `docker compose down -v` baza je prazna, pa se MFA uključuje ponovo. Tajna iz URI-ja se ne beleži i ne stavlja u Git.
 
 ### Ostaje posle KT2
 

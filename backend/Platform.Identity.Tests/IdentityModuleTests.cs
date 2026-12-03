@@ -16,6 +16,7 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Access;
 using Platform.Identity.Services.Federation;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests;
 

@@ -63,17 +63,17 @@ public class PrerequisitesPostgresHttpTests
                 });
             });
 
-        var laboratory = new Laboratory(
+        var laboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Laboratory A",
             authorId,
-            TimeProvider.System);
+            TimeProvider.System).Laboratory!;
 
-        var requiredLaboratory = new Laboratory(
+        var requiredLaboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Required Laboratory",
             authorId,
-            TimeProvider.System);
+            TimeProvider.System).Laboratory!;
 
         using (var scope = factory.Services.CreateScope())
         {

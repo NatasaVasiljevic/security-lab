@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Models.Identity;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Development;
@@ -70,33 +70,34 @@ public static class DevelopmentAccountSeeder
             var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
             var result = await SeedAsync(context, hasher, password, environment, timeout.Token);
 
-            if (result.Outcome != SeedOutcome.Seeded)
+            switch (result.Outcome)
             {
-                switch (result.Outcome)
-                {
-                    case SeedOutcome.MigrationsPending:
-                        logger.LogWarning(
-                            "Development accounts were not seeded ({Outcome}). Identity migrations are not applied. Start the API in Development or run scripts/reset-identity-db.ps1. See docs/DEVELOPMENT.md.",
-                            result.Outcome);
-                        break;
-                    case SeedOutcome.InvalidPassword:
-                        logger.LogWarning(
-                            "Development accounts were not seeded ({Outcome}). Set {Key} to a non-blank value of at most {MaxLength} characters. See docs/DEVELOPMENT.md.",
-                            result.Outcome, PasswordConfigKey, CredentialVerifier.MaxPasswordLength);
-                        break;
-                    default:
-                        logger.LogWarning(
-                            "Development accounts were not seeded ({Outcome}). Is the database running and migrated? See docs/DEVELOPMENT.md.",
-                            result.Outcome);
-                        break;
-                }
-
-                return;
+                case SeedOutcome.Seeded:
+                    logger.LogInformation(
+                        "Development accounts: {Added} added, {Updated} updated, {PasswordsSet} passwords set, {Total} defined.",
+                        result.Added, result.Updated, result.PasswordsSet, All.Count);
+                    break;
+                case SeedOutcome.NotDevelopment:
+                    // The environment is checked above; this case is defensive.
+                    logger.LogInformation("Development accounts are skipped outside Development.");
+                    break;
+                case SeedOutcome.MigrationsPending:
+                    logger.LogWarning(
+                        "Development accounts were not seeded ({Outcome}). Identity migrations are not applied. Start the API in Development or run scripts/reset-identity-db.ps1. See docs/DEVELOPMENT.md.",
+                        result.Outcome);
+                    break;
+                case SeedOutcome.InvalidPassword:
+                    logger.LogWarning(
+                        "Development accounts were not seeded ({Outcome}). Set {Key} to a non-blank value of at most {MaxLength} characters. See docs/DEVELOPMENT.md.",
+                        result.Outcome, PasswordConfigKey, CredentialVerifier.MaxPasswordLength);
+                    break;
+                // Guard against future SeedOutcome members.
+                default:
+                    logger.LogWarning(
+                        "Development accounts were not seeded ({Outcome}). The outcome is not handled here. See docs/DEVELOPMENT.md.",
+                        result.Outcome);
+                    break;
             }
-
-            logger.LogInformation(
-                "Development accounts: {Added} added, {Updated} updated, {PasswordsSet} passwords set, {Total} defined.",
-                result.Added, result.Updated, result.PasswordsSet, All.Count);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

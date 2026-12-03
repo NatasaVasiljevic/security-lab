@@ -24,7 +24,8 @@ internal sealed class LabPreviewHostFactory : WebApplicationFactory<Program>
     public const string Teacher = "11111111-1111-1111-1111-111111111111";
     public const string Student = "22222222-2222-2222-2222-222222222222";
     public const string Outsider = "33333333-3333-3333-3333-333333333333";
-    public const string OtherCourseTeacher = "44444444-4444-4444-4444-444444444444";
+    // Ne 4444: to je teacher@example.com, nastavnik demo kursa iz Program.cs.
+    public const string OtherCourseTeacher = "99999999-9999-9999-9999-999999999999";
 
     // AUT-07 (KT2): nastavnici kursa čiji je nalog blokiran ili arhiviran, a sesija još važi.
     public const string BlockedTeacher = "77777777-7777-7777-7777-777777777777";

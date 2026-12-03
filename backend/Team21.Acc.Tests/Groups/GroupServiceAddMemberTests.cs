@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
+using Team21.Acc.Core.Groups.Interfaces;
 using Team21.Acc.Core.Groups.Dtos;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
@@ -12,12 +14,12 @@ namespace Team21.Acc.Tests.Groups;
 
 /// <summary>
 /// ACC-06 adding a student to a group, through the real <see cref="GroupService"/> and the real
-/// <see cref="GroupsDbContext"/> on the EF in memory provider.
+/// <see cref="GroupsDbContext"/> on SQLite in memory (a real transaction, BL-SH-01).
 /// <para>
 /// Every test starts from a world where the add would succeed (M01) and breaks exactly one condition,
 /// so a denial can only come from that condition. Enrollment (ACC-02/03), account status (IDN-03) and
 /// course state (ACC-01) are small doubles of the other modules' readers, not their real adapters.
-/// In memory enforces no unique index, so duplicate checks here prove the service, not Postgres.
+/// SQLite enforces the unique index, but duplicate checks here prove the service; PostgreSQL races are in GroupPostgreSqlTests.
 /// </para>
 /// </summary>
 public class GroupServiceAddMemberTests
@@ -33,7 +35,11 @@ public class GroupServiceAddMemberTests
     private AccountStatuses _accounts = null!;
     private CourseMemberships _courseMembers = null!;
     private CourseStates _courseStates = null!;
+    // Denials only; successful mutations go to the central transactional Audit double
     private RecordingAuditTrail _audit = null!;
+    private RecordingGroupMutationAudit _mutations = null!;
+    private RecordingGroupDenialAudit _denials = null!;
+    private SqliteGroupsDatabase _sqlite = null!;
 
     [SetUp]
     public async Task ValidWorld()
@@ -42,15 +48,16 @@ public class GroupServiceAddMemberTests
         _teacher = Guid.NewGuid();
         _student = Guid.NewGuid();
 
-        // One in memory database per test, named by a fresh guid
-        _dbOptions = new DbContextOptionsBuilder<GroupsDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        // One SQLite in-memory database per test: mutations need a real relational transaction (BL-SH-01)
+        _sqlite = new SqliteGroupsDatabase();
+        _dbOptions = _sqlite.Options;
 
         _accounts = new AccountStatuses();
         _courseMembers = new CourseMemberships();
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
+        _mutations = new RecordingGroupMutationAudit();
+        _denials = new RecordingGroupDenialAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
         GivenMember(_teacher, _courseId, CourseRole.Teacher);
@@ -88,11 +95,12 @@ public class GroupServiceAddMemberTests
             Assert.That(stored[0].IsDeleted, Is.False);
         });
 
-        // Team 21: the audit resource is the group id (the interface takes a single id)
-        Assert.That(_audit.Records, Is.EqualTo(new[]
+        // BL-SH-01: the success goes to the central transactional Audit, with the member's account
+        Assert.That(_mutations.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("group.member.add", _group.Id, AuditOutcome.Success)
+            new GroupMutationRecord(RecordingGroupMutationAudit.MemberAdded, _teacher, _courseId, _group.Id, _student)
         }));
+        Assert.That(_audit.Records, Is.Empty, "the logging trail no longer records successes");
     }
 
     // M02. Spec ACC-06; ACC-02 "no double enrollment of the same active member" applied to groups is
@@ -263,6 +271,10 @@ public class GroupServiceAddMemberTests
         {
             new AuditRecord("group.member.add", _group.Id, AuditOutcome.Denied)
         }));
+        // Denied Audit D9: a confirmed role denial is also recorded once centrally, with the verified course
+        // (the local record above keeps the group ID; the central record never uses it as the course)
+        Assert.That(_denials.Records, Is.EqualTo(new[] { new GroupDenialRecord(GroupDenialAction.AddMember, _courseId) }));
+        Assert.That(_denials.Records[0].VerifiedCourseId, Is.Not.EqualTo(_group.Id));
     }
 
     // M11. Spec ACC-06. Related: SEC-01 (no caller, no change).
@@ -281,12 +293,78 @@ public class GroupServiceAddMemberTests
         AssertGroupUnchanged(await StoredGroupAsync(_group.Id), _group);
     }
 
+    // M12. Spec ACC-06. Related: SEC-01 (cross-course). The student is an active student, but of
+    // course B only; the teacher of course A must not pull them into a group of course A.
+    [Test]
+    public async Task AddMember_StudentEnrolledOnlyInAnotherCourse_ReturnsValidation()
+    {
+        var otherCourse = Guid.NewGuid();
+        _courseStates.Set(otherCourse, CourseState.Active);
+        _courseMembers.Remove(_student, _courseId);
+        GivenMember(_student, otherCourse, CourseRole.Student);
+        await using var serviceDb = NewDb();
+        var service = CreateService(serviceDb);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.Validation);
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty, "nothing was added, nothing is audited as a success");
+        Assert.That(_mutations.Records, Is.Empty);
+    }
+
+    // M13. Spec ACC-06. Related: SEC-01, ACC-05 (default deny). The membership reader answers the
+    // question for course A with an active Student membership of course B. An inconsistent answer
+    // must not authorize the add.
+    [Test]
+    public async Task AddMember_ReaderReturnsMembershipOfAnotherCourse_ReturnsValidation()
+    {
+        var otherCourse = Guid.NewGuid();
+        var misrouted = new MisroutedCourseMemberships(_courseMembers, _student,
+            new CourseMembership(otherCourse, CourseRole.Student, Active: true, CanReview: false));
+        await using var serviceDb = NewDb();
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _mutations, _denials, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.Validation);
+        Assert.That(result.Error!.Message, Does.Not.Contain(otherCourse.ToString()));
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty);
+    }
+
+    // M14. Spec ACC-06. Related: SEC-01. Same inconsistency for the caller: a Teacher membership of
+    // course B returned for course A does not make the caller a teacher of course A.
+    [Test]
+    public async Task AddMember_ReaderReturnsTeacherMembershipOfAnotherCourse_ReturnsNotFound()
+    {
+        var otherCourse = Guid.NewGuid();
+        var misrouted = new MisroutedCourseMemberships(_courseMembers, _teacher,
+            new CourseMembership(otherCourse, CourseRole.Teacher, Active: true, CanReview: true));
+        await using var serviceDb = NewDb();
+        var service = new GroupService(serviceDb, new StubCurrentActor(_teacher), misrouted, _accounts, _courseStates, _mutations, _denials, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+
+        var result = await service.AddMemberAsync(_courseId, _group.Id, _student);
+
+        AssertFailedWith(result, ErrorType.NotFound);
+        Assert.That(result.Error!.Message, Is.EqualTo("Course not found."));
+        Assert.That(await StoredMembersAsync(), Is.Empty);
+        Assert.That(_audit.Records, Is.EqualTo(new[]
+        {
+            new AuditRecord("group.member.add", _group.Id, AuditOutcome.Denied)
+        }));
+        Assert.That(_denials.Records, Is.Empty, "a membership of another course is no confirmed role denial");
+    }
+
+    [TearDown]
+    public void DropDatabase() => _sqlite.Dispose();
+
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(GroupsDbContext db) => CreateService(_teacher, db);
 
     private GroupService CreateService(Guid? callerId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _audit);
+        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _mutations, _denials, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, Guid courseId, CourseRole role)
     {
@@ -399,6 +477,17 @@ public class GroupServiceAddMemberTests
 
         public Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default) =>
             Task.FromResult(_memberships.GetValueOrDefault((accountId, courseId)));
+    }
+
+    // Faulty reader: for one account it answers every course with the same membership,
+    // whatever course was asked. Everyone else goes to the honest double.
+    private sealed class MisroutedCourseMemberships(
+        ICourseMembershipReader inner,
+        Guid accountId,
+        CourseMembership answer) : ICourseMembershipReader
+    {
+        public Task<CourseMembership?> FindAsync(Guid id, Guid courseId, CancellationToken ct = default) =>
+            id == accountId ? Task.FromResult<CourseMembership?>(answer) : inner.FindAsync(id, courseId, ct);
     }
 
     private sealed class CourseStates : ICourseStateReader
