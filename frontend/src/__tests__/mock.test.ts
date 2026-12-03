@@ -39,9 +39,19 @@ describe('mock REV-05 pravila', () => {
     expect(first.body.decisions.filter((x: { type: string }) => x.type === 'Approved')).toHaveLength(1)
   })
 
-  it('komentar uz odobrenje se odbija kao u pravom API-ju (400 invalid_input)', async () => {
+  it('odobrenje cuva opciono obrazlozenje u istoriji (ko, kada, zasto)', async () => {
     const d = (await call('GET', '/api/revisions/rev-sql', PETAR)).body
-    const r = await call('POST', '/api/revisions/rev-sql/approve', PETAR, { rowVersion: d.rowVersion, contentHash: d.contentHash, comment: 'ok' })
+    const r = await call('POST', '/api/revisions/rev-sql/approve', PETAR, { rowVersion: d.rowVersion, contentHash: d.contentHash, comment: '  Hint dodat, evaluator proverava UNION.  ' })
+    expect(r.status).toBe(200)
+    const approved = r.body.decisions.find((x: { type: string }) => x.type === 'Approved')
+    expect(approved.comment).toBe('Hint dodat, evaluator proverava UNION.')
+    expect(approved.actor.id).toBe('u-petar')
+    expect(approved.at).toBeTruthy()
+  })
+
+  it('obrazlozenje uz predaju se odbija (400 invalid_input)', async () => {
+    const d = (await call('GET', '/api/revisions/rev-pwd', PETAR)).body
+    const r = await call('POST', '/api/revisions/rev-pwd/submit', PETAR, { rowVersion: d.rowVersion, contentHash: d.contentHash, comment: 'x' })
     expect(r.status).toBe(400)
     expect(r.body.code).toBe('invalid_input')
   })
