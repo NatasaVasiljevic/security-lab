@@ -4,16 +4,16 @@
 
 **Student:** Strahinja Aćić (PR 127/2022)
 
-**Specification requirements:** ASN-02 (povezano: ASN-07 prikaz „zaključano“, SEC-01, SEC-05, OPS-07, OPS-09, ASN-15 delimično)
+**Specification requirements:** ASN-02, ASN-10 (povezano: ASN-07 prikaz „zaključano“, SEC-01, SEC-05, OPS-07, OPS-09, ASN-15 delimično)
 
 ## Responsibilities and boundaries
 
-- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: kurs, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status („Dostupno" ili „Zaključano"). Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
+- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: kurs, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status sa osnovnim razlogom (ASN-10): „Dostupno", „Još nije dostupno", „Rok je istekao", „Zaključano" ili „Arhivirano". Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
 - Contracts with other modules:
-  - `GET /api/me/assignments` (koristimo): endpoint (Lazar, tim 16), koji poziva `IMyAssignmentsService` (Danica, tim 16) i `AssignmentLockService` (Tamara, tim 16, ASN-07). Endpoint je zaštićen sa `RequireAccess("assignment.list.visible")`.
+  - `GET /api/me/assignments` (koristimo): endpoint (Lazar, tim 16), koji poziva `IMyAssignmentsService` (Danica, tim 16) i `AssignmentLockService` (Tamara, tim 16, ASN-07). Endpoint je zaštićen sa `RequireAccess("assignment.list.visible")`. Polje `availability` (ASN-10) računa `MyAssignmentsService` pravilom tima 15 (`Assignment.GetAvailability`), a endpoint ga spaja sa `isLocked` u `MyAssignmentAvailability.From`.
   - Provera prijave (koristimo): `ProtectedRoute` i `AuthContext` preko `GET /api/auth/me` i sesijskog kolačića `SecurityLab.Session`, tim 1 (IDN-02).
   - `apiRequest` iz `frontend/src/api/http.ts` (koristimo): zajednički HTTP klijent frontenda.
-- Implementation status: API klijent `frontend/src/api/myAssignments.ts`, stranica `frontend/src/pages/MyAssignmentsPage.tsx`, ruta `/my-assignments` iza `ProtectedRoute`, link „Moji zadaci" u navigaciji, kolona „Status" za ASN-07 i 15 Vitest testova su implementirani. Nazivi kursa i laboratorije, vremenska zona kursa, razlog nedostupnosti (ASN-10) i dugme za početak pokušaja su planirani i zavise od serverskog API-ja.
+- Implementation status: API klijent `frontend/src/api/myAssignments.ts`, stranica `frontend/src/pages/MyAssignmentsPage.tsx`, ruta `/my-assignments` iza `ProtectedRoute`, link „Moji zadaci" u navigaciji, kolona „Status" za ASN-07 i ASN-10 i 19 Vitest testova su implementirani. Na serveru: polje `availability` u odgovoru i backend testovi (dogovoreno sa Lazarom). Nazivi kursa i laboratorije, vremenska zona kursa, individualni rok u statusu (ASN-06) i dugme za početak pokušaja su planirani i zavise od drugih modula.
 
 ## Component architecture
 
@@ -31,7 +31,7 @@ flowchart LR
   SES["Sesija<br/>tim 1 (IDN-02)"]
   ACC["RequireAccess<br/>assignment.list.visible"]
   API["GET /api/me/assignments<br/>(Lazar)"]
-  SVC["MyAssignmentsService<br/>(Danica)"]
+  SVC["MyAssignmentsService<br/>(Danica)<br/>+ availability, ASN-10"]
   LOCK["AssignmentLockService<br/>ASN-07 (Tamara)"]
 
   GUARD -->|prijavljen| PAGE
@@ -49,7 +49,7 @@ flowchart LR
   style CLIENT fill:#1e3a8a,stroke:#93c5fd,color:#ffffff
 ```
 
-Blok sa plavim okvirom je moj deo. Kutija sa duplim ivicama je zajednički HTTP klijent frontenda. Stranica zavisi samo od `getMyAssignments()`, pa se u testovima zamenjuje lažnim serverom (`setFetcher`). Klijent proverava oblik odgovora, uključujući `isLocked` i `missingAssignmentIds`, i zadržava samo dokumentovana polja; pogrešan oblik se prikazuje kao greška, a ne kao prazna lista.
+Blok sa plavim okvirom je moj deo. Kutija sa duplim ivicama je zajednički HTTP klijent frontenda. Stranica zavisi samo od `getMyAssignments()`, pa se u testovima zamenjuje lažnim serverom (`setFetcher`). Klijent proverava oblik odgovora, uključujući `isLocked`, `missingAssignmentIds` i `availability`, i zadržava samo dokumentovana polja; pogrešan oblik se prikazuje kao greška, a ne kao prazna lista.
 
 ## Data flow diagram
 
@@ -64,7 +64,7 @@ flowchart LR
 
   subgraph SERVER["Granica poverenja: server"]
     P2["P2 Endpoint + Access<br/>GET /api/me/assignments"]
-    P3["P3 Filtriranje dodela<br/>MyAssignmentsService"]
+    P3["P3 Filtriranje dodela i dostupnost<br/>MyAssignmentsService"]
     P4["P4 Zaključanost (ASN-07)<br/>AssignmentLockService"]
     D1[("D1 Sesije<br/>tim 1")]
     D2[("D2 Upisi na kurseve<br/>tim 10")]
@@ -78,18 +78,18 @@ flowchart LR
   P2 -->|"(4) ID studenta iz sesije"| P3
   P3 -->|"(5) čita aktivne kurseve"| D2
   P3 -->|"(6) čita dodele tih kurseva"| D3
-  P3 -->|"(7) lista StudentAssignmentView"| P2
+  P3 -->|"(7) lista StudentAssignmentView + dostupnost"| P2
   P2 -->|"(8) lista dodela studenta"| P4
   P4 -->|"(9) čita preduslove i ishode"| D4
   P4 -->|"(10) isLocked, vidljivi preduslovi"| P2
-  P2 -->|"(11) JSON lista, 401, 403 ili 503"| P1
+  P2 -->|"(11) JSON lista sa availability, 401, 403 ili 503"| P1
   P1 -->|"(12) tabela sa statusom ili poruka"| S
 
   style CLIENT fill:#2a0f12,stroke:#f87171,stroke-width:2px,stroke-dasharray:6 4,color:#fecaca
   style SERVER fill:#0b2414,stroke:#4ade80,stroke-width:2px,color:#bbf7d0
 ```
 
-Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahteve. Zato klijent ne šalje ID studenta (nema `?studentId=`), ne filtrira dodele, ne računa zaključanost i ne odlučuje da li je rok prošao (OPS-09); sve to radi server (koraci 3 do 10). Status „Zaključano" je samo prikaz: početak pokušaja mora ponovo da proveri preduslove na serveru (ASN-07, Kristina). `ProtectedRoute` je samo pogodnost za korisnika, a podatke štite 401 i 403 sa servera.
+Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahteve. Zato klijent ne šalje ID studenta (nema `?studentId=`), ne filtrira dodele, ne računa zaključanost i ne odlučuje da li je rok prošao (OPS-09); sve to radi server, sa serverskim satom (koraci 3 do 10). Status „Zaključano" je samo prikaz: početak pokušaja mora ponovo da proveri preduslove na serveru (ASN-07, Kristina). `ProtectedRoute` je samo pogodnost za korisnika, a podatke štite 401 i 403 sa servera.
 
 ## Decisions and dependencies
 
@@ -97,7 +97,7 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 |---|---|
 | Ko filtrira dodele | Samo server (Danica, Lazar). Frontend ne filtrira i ne šalje ID studenta. |
 | Zaključanost (ASN-07) | Računa je server (Tamara, `AssignmentLockService`). Frontend prikazuje `isLocked`; preduslov imenuje samo ako je dodela već u studentovoj listi, inače ga ne prikazuje. Server već šalje samo vidljive preduslove, ovo je dodatna zaštita. |
-| Rok i dostupnost | Frontend ne računa da li je rok prošao (OPS-09). Status dostupnosti i razlog zabrane (ASN-10) treba da vrati server; ASN-10 ne radi nijedan tim. |
+| Rok i dostupnost (ASN-10) | Server vraća `availability`: `available`, `notYetAvailable`, `deadlinePassed`, `locked`, `archived` (nepoznato: `unavailable`). Pravilo je jedno, tima 15 (`Assignment.GetAvailability`); vremenska pravila imaju prednost, a `locked` važi samo za inače dostupnu dodelu. Frontend samo prevodi vrednost i ne gleda sat pregledača (OPS-09). Nepoznatu vrednost prikazuje kao „Nije dostupno", nikad kao „Dostupno". Individualni rok (ASN-06) još nije povezan (šalje se `null`). |
 | Endpoint `GET /api/me/assignments` | Lazar, tim 16: implementiran (PR #132, #137). Za Development koristi privremene podatke dok tim 10 (ACC-02) i tim 15 (ASN-04, ASN-06) ne povežu prave module. |
 | Provera pristupa | Na serveru: `RequireAccess("assignment.list.visible")` (ACC-05). Odbijanje daje 403, a stranica tada ne prikazuje podatke; frontend se zbog toga ne menja. |
 | Servis nedostupan | Endpoint vraća 503 (`service_unavailable`) kada modul nije povezan; stranica prikazuje opštu poruku bez podataka i bez internih detalja. |
@@ -111,7 +111,8 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 
 - Server-side access checks: frontend ih ne zamenjuje. Podatke štiti endpoint (sesija iz kolačića, `assignment.list.visible`, filtriranje po aktivnim kursevima, zaključanost računata na serveru). Na 401, 403 i 503 stranica ne prikazuje podatke; na 401 nudi ponovnu prijavu.
 - Input validation and sensitive data:
-  - Odgovor servera se proverava pre prikaza; zadržavaju se samo `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `isLocked` i `missingAssignmentIds`.
+  - Odgovor servera se proverava pre prikaza; zadržavaju se samo `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `isLocked`, `missingAssignmentIds` i `availability`.
+  - Razlog nedostupnosti je samo ishod pravila (npr. „Rok je istekao"), bez internih pravila dodele kao što je `AllowStartAfterDeadline` (ASN-10).
   - Preduslov koji nije u studentovoj listi se ne prikazuje, ni kao ID; time stranica ne otkriva skrivene zadatke ni pravila drugih grupa (ASN-07, ASN-10).
   - Tekst iz API-ja se prikazuje kao tekst (React escaping, bez `dangerouslySetInnerHTML`) (SEC-05).
   - Vremena stižu u UTC i prikazuju se u lokalnoj zoni korisnika sa oznakom zone. ASN-15 traži zonu kursa, koju API još ne vraća. Prikaz je informativan: dostupnost i rok proverava server (OPS-09).
@@ -124,6 +125,9 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | Server vrati interno polje (npr. `allowStartAfterDeadline`) | klijent zadržava samo dokumentovana polja | `keeps only the documented fields` |
 | Neispravan ili izmenjen odgovor | provera oblika, prikaz greške | `rejects a response with the wrong shape` |
 | Neispravan status zaključanosti | `isLocked` mora biti boolean, `missingAssignmentIds` niz stringova | `rejects a response without a valid lock status` |
+| Nepoznata ili nova vrednost dostupnosti | prikaz „Nije dostupno", nikad „Dostupno"; na serveru nepoznat ishod daje `unavailable` | `shows an unknown availability as unavailable, never as available`; backend `UnknownAvailability_FailsClosed` |
+| Pregledač sa pogrešnim satom odlučuje o roku | status dolazi sa servera | `takes availability from the server, not from the browser clock (OPS-09)` |
+| Polje `availability` nestane iz odgovora | ugovor odgovora i tačne vrednosti su zaključani testovima | backend `ResponseContainsOnlyStudentVisibleFields`, `Availability_IsMappedToStableValues` |
 | Otkrivanje skrivenog zadatka kroz razlog zaključavanja | prikazuju se samo preduslovi iz studentove liste, bez ID-jeva | `never shows a prerequisite that is not in the student list` |
 | Istekla ili nepostojeća sesija | 401: poruka i link za prijavu, bez podataka | `401 asks the user to log in again and shows no data` |
 | Pristup odbijen | 403: poruka o zabrani, bez podataka | `403 shows a denial and no data` |
@@ -132,17 +136,17 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | XSS kroz podatke iz API-ja | prikaz kao tekst, i u tabeli i u razlogu zaključavanja | `renders server text as plain text, never as HTML (SEC-05)`, `renders prerequisite names as plain text, never as HTML (SEC-05)` |
 | Rok pogrešno protumačen zbog vremenske zone | prikaz sa oznakom zone | `shows the deadline with a time zone label` |
 
-Pozitivni scenariji: `shows every assignment returned by the server`, `shows a message when the student has no assignments`, `shows the lock status computed by the server (ASN-07)`.
+Pozitivni scenariji: `shows every assignment returned by the server`, `shows a message when the student has no assignments`, `shows the lock status computed by the server (ASN-07)`, `shows the basic reason computed by the server (ASN-10)`. Backend: `Availability_IsAvailable_BetweenStartAndDeadline`, `Availability_IsNotStarted_BeforeAvailableFrom`, `Availability_IsExpired_AfterDeadline`, `Availability_FollowsAllowStartAfterDeadline`, `Availability_IsArchived_ForArchivedAssignment` (fiksni serverski sat).
 
 ## Evidence of work
 
-- Changed files / commit / pull request: `frontend/src/api/myAssignments.ts`, `frontend/src/pages/MyAssignmentsPage.tsx`, `frontend/src/__tests__/myAssignments.test.tsx`, `frontend/src/App.tsx` (ruta), `frontend/src/components/AppShell.tsx` (link); grana `feature/ASN-02-3-frontend`, PR ka `feature/ASN-02-ASN-07` (KT1: PR #143).
+- Changed files / commit / pull request: backend (ASN-10) `StudentAssignmentView`, `MyAssignmentsService`, `MyAssignmentsEndpoints` (`MyAssignmentAvailability`) i testovi u `Platform.AssignmentOverview.Tests` i `Platform.MyAssignments.Tests`; frontend `frontend/src/api/myAssignments.ts`, `frontend/src/pages/MyAssignmentsPage.tsx`, `frontend/src/__tests__/myAssignments.test.tsx`, `frontend/src/App.tsx` (ruta), `frontend/src/components/AppShell.tsx` (link); grana `feature/ASN-02-3-frontend`, PR ka `feature/ASN-02-ASN-07` (KT1: PR #143; KT2: PR #439 i ASN-10).
 - Run instructions:
   1. Backend i baza po `README.md` i `docs/DEVELOPMENT.md`: `.env`, `docker compose up -d db`, lokalna Audit baza (odeljak „Local Audit database required by Identity login"; bez nje prijava vraća 503), pa `dotnet run --project backend/Platform.Api --urls http://localhost:5080`.
   2. `cd frontend`, `npm ci`, `npm run dev`, pa <http://localhost:5173>.
   3. Prijava kao `student@example.com` (lozinka iz `.env`), link „Moji zadaci". Očekivano u Development podacima: četiri dodele sa `course-oib` i `course-security`, bez dodele sa `course-other`; `rev-sql-injection-2` je „Zaključano" uz „Prvo uradite: rev-sql-injection-1", a `rev-xss-2` je „Dostupno".
 - Tests and results:
-  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 15 za ASN-02 frontend); `npm run build` prolazi.
-  - Backend za isti tok: `Platform.MyAssignments.Tests` i `Platform.AssignmentOverview.Tests`.
+  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 19 za ASN-02 frontend); `npm run build` prolazi.
+  - Backend za isti tok: `Platform.MyAssignments.Tests` 22/22 i `Platform.AssignmentOverview.Tests` 17/17.
   - Ručno (KT1), na pokrenutom API-ju sa PostgreSQL-om, kroz frontend proxy: bez prijave `/my-assignments` preusmerava na prijavu, a `GET /api/me/assignments` vraća 401. Kao `student@example.com` lista ne sadrži dodelu sa `course-other` i ima `Cache-Control: no-store`. Dodat `?studentId=` drugog korisnika ne menja rezultat.
-- Next steps: nazivi kursa i laboratorije i vremenska zona kursa kad ih API doda (ASN-15); status dostupnosti i razlog zabrane sa servera (ASN-10); dugme za početak pokušaja kad tim 15 izloži endpoint.
+- Next steps: nazivi kursa i laboratorije i vremenska zona kursa kad ih API doda (ASN-15); individualni rok (ASN-06) i otkazana dodela (ASN-09) u `availability`; dugme za početak pokušaja kad tim 15 izloži endpoint.
