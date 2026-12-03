@@ -131,13 +131,21 @@ public sealed class GrantDelegationService(
         }
 
         // 5. Kreiranje delegacije sa serverskim akterom i vremenom.
-        var delegation = CourseDelegation.Grant(
+        // Domen ponovo proverava ulaz i vraća grešku umesto izuzetka (#323).
+        var granted = CourseDelegation.Grant(
             courseId,
             granteeId,
-            action!,
+            action,
             actorId,
             now,
             expiresAt.Value);
+
+        if (!granted.IsSuccess)
+        {
+            return DelegationResult.Of(DelegationOutcome.InvalidInput);
+        }
+
+        var delegation = granted.Value;
 
         // Delegacija i audit zapis čuvaju se u istoj transakciji.
         var added = await delegations.AddAsync(
@@ -147,9 +155,19 @@ public sealed class GrantDelegationService(
                 correlationId),
             cancellationToken);
 
-        return added
-            ? new DelegationResult(DelegationOutcome.Granted, delegation)
-            : DelegationResult.Of(DelegationOutcome.Unavailable);
+        if (added != AddDelegationResult.Added)
+        {
+            // Skladište vraća rezultat bez alarma; ovde postoje radnja i korelacioni ID (kao MembershipService).
+            log.LogWarning(
+                "Delegation was not saved ({Result}). CorrelationId: {CorrelationId}", added, correlationId);
+        }
+
+        return added switch
+        {
+            AddDelegationResult.Added => new DelegationResult(DelegationOutcome.Granted, delegation),
+            AddDelegationResult.Failed => DelegationResult.Of(DelegationOutcome.Failed),
+            _ => DelegationResult.Of(DelegationOutcome.Unavailable)
+        };
     }
 
     // Izvor podataka nije dostupan (503) ili je vratio grešku koja nije nedostupnost (500).

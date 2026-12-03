@@ -2,8 +2,11 @@
 using System.Collections.Frozen;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Infrastructure.Persistence;
@@ -13,75 +16,128 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// kao singleton). Dodela, opoziv i zapis o isteku su jedna transakcija sa audit zapisom
 /// (pravilo S11-06 Tima 12). Opoziv i zapis o isteku su uslovni UPDATE, pa dva istovremena
 /// zahteva ne mogu oba da uspeju.
+/// Result pattern (#323, kao EfMembershipStore): nijedna metoda ne baca. Svaka greška baze se ovde,
+/// na granici sa bazom, prevodi u rezultat: Unavailable za nedostupnost, Failed (uz grešku u log-u)
+/// za ostalo. Otkazivanje (OperationCanceledException) se ne hvata.
 /// </summary>
 internal sealed class EfDelegationStore(
     IDbContextFactory<MembershipDbContext> contexts,
-    ITransactionalAuditWriter audit) : IDelegationStore
+    ITransactionalAuditWriter audit,
+    ILogger<EfDelegationStore>? logger = null) : IDelegationStore
 {
-    public async ValueTask<CourseDelegation?> FindAsync(
+    private readonly ILogger log = logger ?? NullLogger<EfDelegationStore>.Instance;
+
+    public async ValueTask<ReadResult<CourseDelegation>> FindAsync(
         Guid courseId, Guid delegationId, CancellationToken cancellationToken = default)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.CourseDelegations
-            .AsNoTracking()
-            .SingleOrDefaultAsync(d => d.Id == delegationId && d.CourseId == courseId, cancellationToken);
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            var delegation = await db.CourseDelegations
+                .AsNoTracking()
+                .SingleOrDefaultAsync(d => d.Id == delegationId && d.CourseId == courseId, cancellationToken);
+
+            return delegation is null
+                ? ReadResult<CourseDelegation>.NotFound
+                : ReadResult<CourseDelegation>.Found(delegation);
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            return IsUnavailable(exception, "find")
+                ? ReadResult<CourseDelegation>.Unavailable
+                : ReadResult<CourseDelegation>.Failed;
+        }
     }
 
-    public async ValueTask<IReadOnlyList<CourseDelegation>> ListForCourseAsync(
+    public async ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ListForCourseAsync(
         Guid courseId, CancellationToken cancellationToken = default)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.CourseDelegations
-            .AsNoTracking()
-            .Where(d => d.CourseId == courseId)
-            .OrderByDescending(d => d.GrantedAt)
-            .ToListAsync(cancellationToken);
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            var delegations = await db.CourseDelegations
+                .AsNoTracking()
+                .Where(d => d.CourseId == courseId)
+                .OrderByDescending(d => d.GrantedAt)
+                .ToListAsync(cancellationToken);
+
+            return ReadResult<IReadOnlyList<CourseDelegation>>.Found(delegations);
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            return IsUnavailable(exception, "list")
+                ? ReadResult<IReadOnlyList<CourseDelegation>>.Unavailable
+                : ReadResult<IReadOnlyList<CourseDelegation>>.Failed;
+        }
     }
 
-    public async ValueTask<IReadOnlySet<string>> ActiveActionsAsync(
+    public async ValueTask<ReadResult<IReadOnlySet<string>>> ActiveActionsAsync(
         Guid courseId, Guid granteeId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var utcNow = now.ToUniversalTime();
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var actions = await db.CourseDelegations
-            .AsNoTracking()
-            .Where(d => d.CourseId == courseId
-                        && d.GranteeId == granteeId
-                        && d.RevokedAt == null
-                        && d.ExpiresAt > utcNow)
-            .Select(d => d.Action)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            var actions = await db.CourseDelegations
+                .AsNoTracking()
+                .Where(d => d.CourseId == courseId
+                            && d.GranteeId == granteeId
+                            && d.RevokedAt == null
+                            && d.ExpiresAt > utcNow)
+                .Select(d => d.Action)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
-        return actions.ToFrozenSet(StringComparer.Ordinal);
+            return ReadResult<IReadOnlySet<string>>.Found(actions.ToFrozenSet(StringComparer.Ordinal));
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            // Greška baze nije "nema delegacija": čitač članstva to beleži i ne daje delegirane radnje.
+            return IsUnavailable(exception, "active-actions")
+                ? ReadResult<IReadOnlySet<string>>.Unavailable
+                : ReadResult<IReadOnlySet<string>>.Failed;
+        }
     }
 
-    public async ValueTask<bool> AddAsync(
-        CourseDelegation delegation, AuditContext auditContext, CancellationToken cancellationToken = default)
+    // Parametri mogu biti null (kao EfMembershipStore.AddAsync): null se odbija rezultatom, bez ThrowIfNull.
+    public async ValueTask<AddDelegationResult> AddAsync(
+        CourseDelegation? delegation, AuditContext? auditContext, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(delegation);
-        ArgumentNullException.ThrowIfNull(auditContext);
-
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        db.CourseDelegations.Add(delegation);
-        await db.SaveChangesAsync(cancellationToken);
-
-        var recorded = await audit.WriteAsync(
-            DelegationAuditEvents.Granted(delegation),
-            auditContext,
-            transaction.GetDbTransaction(),
-            cancellationToken);
-
-        // Nema audit zapisa -> nema dodele (izlazak bez commit-a poništava transakciju).
-        if (!recorded.IsRecorded)
+        if (delegation is null || auditContext is null)
         {
-            return false;
+            return AddDelegationResult.Unavailable;
         }
 
-        await transaction.CommitAsync(cancellationToken);
-        return true;
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            db.CourseDelegations.Add(delegation);
+            await db.SaveChangesAsync(cancellationToken);
+
+            var recorded = await audit.WriteAsync(
+                DelegationAuditEvents.Granted(delegation),
+                auditContext,
+                transaction.GetDbTransaction(),
+                cancellationToken);
+
+            // Nema audit zapisa -> nema dodele (izlazak bez commit-a poništava transakciju).
+            if (!recorded.IsRecorded)
+            {
+                return AddDelegationResult.AuditUnavailable;
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return AddDelegationResult.Added;
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            // Unavailable (commit nije potvrđen) ne dokazuje da dodela nije sačuvana, pa se ne ponavlja automatski.
+            return IsUnavailable(exception, "grant")
+                ? AddDelegationResult.Unavailable
+                : AddDelegationResult.Failed;
+        }
     }
 
     public async ValueTask<RevokeDelegationResult> RevokeAsync(
@@ -89,119 +145,174 @@ internal sealed class EfDelegationStore(
         Guid delegationId,
         Guid revokedBy,
         DateTimeOffset now,
-        AuditContext auditContext,
+        AuditContext? auditContext,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(auditContext);
+        if (auditContext is null)
+        {
+            return RevokeDelegationResult.Unavailable;
+        }
+
         var utcNow = now.ToUniversalTime();
-
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var delegation = await db.CourseDelegations
-            .AsNoTracking()
-            .SingleOrDefaultAsync(d => d.Id == delegationId && d.CourseId == courseId, cancellationToken);
-        if (delegation is null)
+        try
         {
-            return RevokeDelegationResult.NotFound;
-        }
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        if (!delegation.IsActiveAt(utcNow))
-        {
-            return RevokeDelegationResult.NotActive;
-        }
+            var delegation = await db.CourseDelegations
+                .AsNoTracking()
+                .SingleOrDefaultAsync(d => d.Id == delegationId && d.CourseId == courseId, cancellationToken);
+            if (delegation is null)
+            {
+                return RevokeDelegationResult.NotFound;
+            }
 
-        // Pravila domena (ko i kada); vrednosti se upisuju uslovnim UPDATE-om ispod.
-        delegation.Revoke(revokedBy, utcNow);
+            if (!delegation.IsActiveAt(utcNow))
+            {
+                return RevokeDelegationResult.NotActive;
+            }
 
-        var changed = await db.CourseDelegations
-            .Where(d => d.Id == delegationId
-                        && d.CourseId == courseId
-                        && d.RevokedAt == null
-                        && d.ExpiresAt > utcNow)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(d => d.RevokedAt, delegation.RevokedAt)
-                    .SetProperty(d => d.RevokedBy, delegation.RevokedBy),
+            // Pravila domena (ko i kada); vrednosti se upisuju uslovnim UPDATE-om ispod.
+            // Bez aktera nema opoziva: nedostajući ulaz je Unavailable, bez izuzetka (#323).
+            var revoked = delegation.Revoke(revokedBy, utcNow);
+            if (!revoked.IsSuccess)
+            {
+                return revoked.Error == MemberError.NotActive
+                    ? RevokeDelegationResult.NotActive
+                    : RevokeDelegationResult.Unavailable;
+            }
+
+            var changed = await db.CourseDelegations
+                .Where(d => d.Id == delegationId
+                            && d.CourseId == courseId
+                            && d.RevokedAt == null
+                            && d.ExpiresAt > utcNow)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(d => d.RevokedAt, delegation.RevokedAt)
+                        .SetProperty(d => d.RevokedBy, delegation.RevokedBy),
+                    cancellationToken);
+            if (changed != 1)
+            {
+                // Drugi zahtev je u međuvremenu opozvao, ili je delegacija upravo istekla.
+                return RevokeDelegationResult.NotActive;
+            }
+
+            var recorded = await audit.WriteAsync(
+                DelegationAuditEvents.Revoked(delegation),
+                auditContext,
+                transaction.GetDbTransaction(),
                 cancellationToken);
-        if (changed != 1)
-        {
-            // Drugi zahtev je u međuvremenu opozvao, ili je delegacija upravo istekla.
-            return RevokeDelegationResult.NotActive;
-        }
+            if (!recorded.IsRecorded)
+            {
+                return RevokeDelegationResult.AuditUnavailable;
+            }
 
-        var recorded = await audit.WriteAsync(
-            DelegationAuditEvents.Revoked(delegation),
-            auditContext,
-            transaction.GetDbTransaction(),
-            cancellationToken);
-        if (!recorded.IsRecorded)
-        {
-            return RevokeDelegationResult.AuditUnavailable;
+            await transaction.CommitAsync(cancellationToken);
+            return RevokeDelegationResult.Revoked;
         }
-
-        await transaction.CommitAsync(cancellationToken);
-        return RevokeDelegationResult.Revoked;
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            return IsUnavailable(exception, "revoke")
+                ? RevokeDelegationResult.Unavailable
+                : RevokeDelegationResult.Failed;
+        }
     }
 
-    public async ValueTask<IReadOnlyList<CourseDelegation>> ExpiredWithoutRecordAsync(
+    public async ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ExpiredWithoutRecordAsync(
         DateTimeOffset now, int maxCount, CancellationToken cancellationToken = default)
     {
         var utcNow = now.ToUniversalTime();
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.CourseDelegations
-            .AsNoTracking()
-            .Where(d => d.RevokedAt == null && d.ExpiryRecordedAt == null && d.ExpiresAt <= utcNow)
-            .OrderBy(d => d.ExpiresAt)
-            .Take(maxCount)
-            .ToListAsync(cancellationToken);
+        try
+        {
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            var expired = await db.CourseDelegations
+                .AsNoTracking()
+                .Where(d => d.RevokedAt == null && d.ExpiryRecordedAt == null && d.ExpiresAt <= utcNow)
+                .OrderBy(d => d.ExpiresAt)
+                .Take(maxCount)
+                .ToListAsync(cancellationToken);
+
+            return ReadResult<IReadOnlyList<CourseDelegation>>.Found(expired);
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
+        {
+            return IsUnavailable(exception, "expired")
+                ? ReadResult<IReadOnlyList<CourseDelegation>>.Unavailable
+                : ReadResult<IReadOnlyList<CourseDelegation>>.Failed;
+        }
     }
 
-    public async ValueTask<bool> RecordExpiryAsync(
+    public async ValueTask<RecordExpiryResult> RecordExpiryAsync(
         Guid delegationId,
         DateTimeOffset now,
-        AuditContext auditContext,
+        AuditContext? auditContext,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(auditContext);
+        if (auditContext is null)
+        {
+            return RecordExpiryResult.Unavailable;
+        }
+
         var utcNow = now.ToUniversalTime();
-
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var delegation = await db.CourseDelegations
-            .AsNoTracking()
-            .SingleOrDefaultAsync(d => d.Id == delegationId, cancellationToken);
-        if (delegation is null || delegation.StateAt(utcNow) != DelegationState.Expired)
+        try
         {
-            return false;
-        }
+            await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        // Uslovni UPDATE: istek se upisuje najviše jednom, i kad dva posla rade istovremeno.
-        var changed = await db.CourseDelegations
-            .Where(d => d.Id == delegationId
-                        && d.RevokedAt == null
-                        && d.ExpiryRecordedAt == null
-                        && d.ExpiresAt <= utcNow)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(d => d.ExpiryRecordedAt, (DateTimeOffset?)utcNow),
+            var delegation = await db.CourseDelegations
+                .AsNoTracking()
+                .SingleOrDefaultAsync(d => d.Id == delegationId, cancellationToken);
+            if (delegation is null || delegation.StateAt(utcNow) != DelegationState.Expired)
+            {
+                return RecordExpiryResult.NotPending;
+            }
+
+            // Uslovni UPDATE: istek se upisuje najviše jednom, i kad dva posla rade istovremeno.
+            var changed = await db.CourseDelegations
+                .Where(d => d.Id == delegationId
+                            && d.RevokedAt == null
+                            && d.ExpiryRecordedAt == null
+                            && d.ExpiresAt <= utcNow)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(d => d.ExpiryRecordedAt, (DateTimeOffset?)utcNow),
+                    cancellationToken);
+            if (changed != 1)
+            {
+                return RecordExpiryResult.NotPending;
+            }
+
+            var recorded = await audit.WriteAsync(
+                DelegationAuditEvents.Expired(delegation),
+                auditContext,
+                transaction.GetDbTransaction(),
                 cancellationToken);
-        if (changed != 1)
+            if (!recorded.IsRecorded)
+            {
+                return RecordExpiryResult.AuditUnavailable;
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return RecordExpiryResult.Recorded;
+        }
+        catch (Exception exception) when (DatabaseFailures.IsDatabaseError(exception))
         {
-            return false;
+            return IsUnavailable(exception, "record-expiry")
+                ? RecordExpiryResult.Unavailable
+                : RecordExpiryResult.Failed;
+        }
+    }
+
+    // Nedostupnost je očekivana i ne beleži se ovde (servis i pozadinski posao je beleže sa svojim kontekstom).
+    // Ostala greška baze je defekt: beleži se sa izuzetkom (SqlState, poruka), da ostane vidljiva (kao EfMembershipStore).
+    private bool IsUnavailable(Exception exception, string operation)
+    {
+        if (DatabaseFailures.IsUnavailable(exception))
+        {
+            return true;
         }
 
-        var recorded = await audit.WriteAsync(
-            DelegationAuditEvents.Expired(delegation),
-            auditContext,
-            transaction.GetDbTransaction(),
-            cancellationToken);
-        if (!recorded.IsRecorded)
-        {
-            return false;
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return true;
+        log.LogError(exception, "Delegation database error that is not an outage ({Operation}).", operation);
+        return false;
     }
 }

@@ -108,7 +108,7 @@ public sealed class DelegationAcceptancePostgresTests
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationGranted, delegation), Is.EqualTo(1));
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationExpired, delegation), Is.EqualTo(1));
         var stored = await delegations.FindAsync(Course, delegation.Id);
-        Assert.That(stored!.ExpiryRecordedAt, Is.Not.Null);
+        Assert.That(stored.Value!.ExpiryRecordedAt, Is.Not.Null);
     }
 
     // Prava pravila Tima 3 (CourseRolePolicies) nad nasim citacem clanstva.

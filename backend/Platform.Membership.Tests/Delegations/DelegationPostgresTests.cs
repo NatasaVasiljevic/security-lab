@@ -5,9 +5,11 @@ using Npgsql;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.Membership.Tests.Testing;
 
 namespace Platform.Membership.Tests.Delegations;
 
@@ -54,10 +56,10 @@ public sealed class DelegationPostgresTests
 
         var added = await store.AddAsync(delegation, Audit);
 
-        Assert.That(added, Is.True);
-        Assert.That(await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now),
+        Assert.That(added, Is.EqualTo(AddDelegationResult.Added));
+        Assert.That((await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now)).Value,
             Does.Contain("lab.read"));
-        Assert.That(await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now.AddHours(2)),
+        Assert.That((await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now.AddHours(2))).Value,
             Is.Empty);
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationGranted, delegation), Is.EqualTo(1));
     }
@@ -71,8 +73,8 @@ public sealed class DelegationPostgresTests
 
         var added = await store.AddAsync(delegation, Audit);
 
-        Assert.That(added, Is.False);
-        Assert.That(await Store().FindAsync(delegation.CourseId, delegation.Id), Is.Null);
+        Assert.That(added, Is.EqualTo(AddDelegationResult.AuditUnavailable));
+        Assert.That((await Store().FindAsync(delegation.CourseId, delegation.Id)).Status, Is.EqualTo(ReadStatus.NotFound));
     }
 
     [Test]
@@ -88,12 +90,12 @@ public sealed class DelegationPostgresTests
 
         Assert.That(first, Is.EqualTo(RevokeDelegationResult.Revoked));
         Assert.That(second, Is.EqualTo(RevokeDelegationResult.NotActive));
-        Assert.That(await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now.AddMinutes(3)),
+        Assert.That((await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now.AddMinutes(3))).Value,
             Is.Empty);
 
         var stored = await store.FindAsync(delegation.CourseId, delegation.Id);
-        Assert.That(stored, Is.Not.Null);
-        Assert.That(stored!.RevokedBy, Is.EqualTo(Teacher));
+        Assert.That(stored.IsFound, Is.True);
+        Assert.That(stored.Value!.RevokedBy, Is.EqualTo(Teacher));
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationRevoked, delegation), Is.EqualTo(1));
     }
 
@@ -139,11 +141,11 @@ public sealed class DelegationPostgresTests
         var first = await store.RecordExpiryAsync(delegation.Id, later, ExpiryAudit);
         var second = await store.RecordExpiryAsync(delegation.Id, later, ExpiryAudit);
 
-        Assert.That(pending.Select(d => d.Id), Does.Contain(delegation.Id));
-        Assert.That(first, Is.True);
-        Assert.That(second, Is.False);
+        Assert.That(pending.Value!.Select(d => d.Id), Does.Contain(delegation.Id));
+        Assert.That(first, Is.EqualTo(RecordExpiryResult.Recorded));
+        Assert.That(second, Is.EqualTo(RecordExpiryResult.NotPending));
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationExpired, delegation), Is.EqualTo(1));
-        Assert.That((await store.ExpiredWithoutRecordAsync(later, 1000)).Select(d => d.Id),
+        Assert.That((await store.ExpiredWithoutRecordAsync(later, 1000)).Value!.Select(d => d.Id),
             Does.Not.Contain(delegation.Id));
     }
 
@@ -151,7 +153,7 @@ public sealed class DelegationPostgresTests
         new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System));
 
     private static CourseDelegation NewDelegation(DateTimeOffset now, DateTimeOffset expiresAt) =>
-        CourseDelegation.Grant(Guid.NewGuid(), Guid.NewGuid(), "lab.read", Teacher, now, expiresAt);
+        TestDelegations.Grant(Guid.NewGuid(), Guid.NewGuid(), "lab.read", Teacher, now, expiresAt);
 
     private async Task<long> AuditCountAsync(string eventType, CourseDelegation delegation)
     {

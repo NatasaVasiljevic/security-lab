@@ -97,7 +97,7 @@ public sealed class DelegationEndpointTests
     [Test]
     public async Task Teacher_revokes_once_then_gets_409()
     {
-        var delegation = CourseDelegation.Grant(
+        var delegation = TestDelegations.Grant(
         Course,
         Assistant,
         "lab.read",
@@ -121,7 +121,7 @@ public sealed class DelegationEndpointTests
     [Test]
     public async Task Teacher_lists_delegations_of_the_course()
     {
-        delegations.Seed(CourseDelegation.Grant(
+        delegations.Seed(TestDelegations.Grant(
         Course,
         Assistant,
 

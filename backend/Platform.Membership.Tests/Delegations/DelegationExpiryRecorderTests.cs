@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
@@ -112,6 +113,59 @@ public sealed class DelegationExpiryRecorderTests
         Assert.That(store.Audits, Has.Count.EqualTo(1));
     }
 
+    // #323: nedostupna baza nije izuzetak koji gasi posao, nego upozorenje i novi pokušaj u sledećem krugu.
+    [Test]
+    public async Task Unavailable_database_records_nothing_and_the_next_round_retries()
+    {
+        var delegation = Seed(ExpiresAt);
+        var log = new RecordingLogger<DelegationExpiryRecorder>();
+        var recorder = new DelegationExpiryRecorder(store, new FixedTimeProvider(Now), log);
+
+        store.SimulateUnavailable = true;
+        var whileDown = await recorder.RecordExpiredAsync(CancellationToken.None);
+        store.SimulateUnavailable = false;
+        var afterRecovery = await recorder.RecordExpiredAsync(CancellationToken.None);
+
+        Assert.That(whileDown, Is.Zero);
+        Assert.That(log.Entries[0].Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(afterRecovery, Is.EqualTo(1));
+        Assert.That(delegation.ExpiryRecordedAt, Is.EqualTo(Now));
+    }
+
+    [Test]
+    public async Task Cancelled_round_stops_without_an_exception()
+    {
+        Seed(ExpiresAt);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        var recorded = await Recorder().RecordExpiredAsync(cancelled.Token);
+
+        Assert.That(recorded, Is.Zero);
+        Assert.That(store.Audits, Is.Empty);
+    }
+
+    // Bez ConnectionStrings:Membership (kao većina API test hostova) posao se ne pokreće: ne dira bazu,
+    // ne baca izuzetak koji bi ugasio aplikaciju, a u log-u ostaje upozorenje (#323, bez try/catch).
+    [Test]
+    public async Task Without_a_membership_connection_string_the_service_does_not_run()
+    {
+        Seed(ExpiresAt);
+        var log = new RecordingLogger<DelegationExpiryRecorder>();
+        var recorder = new DelegationExpiryRecorder(
+            store, new FixedTimeProvider(Now), log, new ConfigurationBuilder().Build());
+
+        await recorder.StartAsync(CancellationToken.None);
+        var execution = recorder.ExecuteTask!;
+        await Task.WhenAny(execution, Task.Delay(TimeSpan.FromSeconds(5)));
+        var finishedOnItsOwn = execution.IsCompletedSuccessfully;
+        await recorder.StopAsync(CancellationToken.None);
+
+        Assert.That(finishedOnItsOwn, Is.True);
+        Assert.That(store.Audits, Is.Empty);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Warning));
+    }
+
     [Test]
     public async Task Correlation_id_matches_the_audit_contract()
     {
@@ -169,7 +223,7 @@ public sealed class DelegationExpiryRecorderTests
 
     private CourseDelegation Seed(DateTimeOffset expiresAt)
     {
-        var delegation = CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, GrantedAt, expiresAt);
+        var delegation = TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, GrantedAt, expiresAt);
         store.Seed(delegation);
         return delegation;
     }

@@ -1,8 +1,10 @@
 
+using Microsoft.Extensions.Logging;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Membership.Tests.Testing;
@@ -248,6 +250,88 @@ public sealed class GrantDelegationServiceTests
             Is.EqualTo(DelegationOutcome.Unauthenticated));
     }
 
+    // #323: nedostupan izvor (kurs, članstvo, nalog ili skladište delegacija) je Unavailable (503),
+    // a ne CourseNotFound ili GranteeNotEligible, i ne izlazi kao izuzetak. Log nema ID-jeve naloga.
+    [Test]
+    public async Task Unavailable_course_source_is_not_reported_as_missing_course()
+    {
+        var log = new RecordingLogger<GrantDelegationService>();
+
+        var result = await Service(log, new UnavailableSourceCourseReader()).GrantAsync(
+            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(delegations.All, Is.Empty);
+        Assert.That(log.Entries.Single().Message, Does.Contain("course"));
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
+    }
+
+    [Test]
+    public async Task Unavailable_membership_source_is_not_reported_as_ineligible_grantee()
+    {
+        members.SimulateUnavailable = true;
+
+        var result = await Grant(Assistant, "lab.read", Now.AddDays(1));
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(delegations.All, Is.Empty);
+    }
+
+    [Test]
+    public async Task Unavailable_account_source_is_not_reported_as_ineligible_grantee()
+    {
+        var log = new RecordingLogger<GrantDelegationService>();
+        accounts.SimulateUnavailable = true;
+
+        var result = await Service(log).GrantAsync(
+            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(delegations.All, Is.Empty);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(log.Entries.Single().Message, Does.Contain("account"));
+        Assert.That(log.Entries.Single().Message, Does.Not.Contain(Assistant.ToString()));
+    }
+
+    // Greška baze koja nije nedostupnost (npr. 42703) je 500 i greška u log-u, a ne 503 (kao ACC-02).
+    [Test]
+    public async Task Membership_database_defect_is_reported_as_failed_not_unavailable()
+    {
+        var log = new RecordingLogger<GrantDelegationService>();
+        members.SimulateFailure = true;
+
+        var result = await Service(log).GrantAsync(
+            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Failed));
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
+    }
+
+    [Test]
+    public async Task Unavailable_delegation_store_is_reported_as_unavailable_and_logged()
+    {
+        var log = new RecordingLogger<GrantDelegationService>();
+        delegations.SimulateUnavailable = true;
+
+        var result = await Service(log).GrantAsync(
+            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(result.Delegation, Is.Null);
+        Assert.That(log.Entries.Single().Message, Does.Contain(nameof(AddDelegationResult.Unavailable)));
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
+    }
+
+    [Test]
+    public async Task Delegation_store_defect_is_reported_as_failed()
+    {
+        delegations.SimulateFailure = true;
+
+        var result = await Grant(Assistant, "lab.read", Now.AddDays(1));
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Failed));
+    }
+
     private ValueTask<DelegationResult> Grant(
         Guid grantee,
         string? action,
@@ -261,12 +345,15 @@ public sealed class GrantDelegationServiceTests
             expiresAt,
             "corr");
 
-    private GrantDelegationService Service() =>
+    private GrantDelegationService Service(
+        ILogger<GrantDelegationService>? log = null,
+        ICourseReader? courses = null) =>
         new(
             DelegationTestAccess.AllowAll(DelegationActions.Grant),
-            new DevelopmentCourseReader(),
+            courses ?? new DevelopmentCourseReader(),
             accounts,
             members,
             delegations,
-            new FixedTimeProvider(Now));
+            new FixedTimeProvider(Now),
+            log);
 }

@@ -17,6 +17,10 @@ internal static class UnreachableMembershipDatabase
     public static EfMembershipStore Store() =>
         new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
 
+    /// <summary>ACC-07: pravi EfDelegationStore nad istom bazom koja ne odgovara.</summary>
+    public static EfDelegationStore DelegationStore() =>
+        new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
+
     private sealed class ContextFactory : IDbContextFactory<MembershipDbContext>
     {
         public MembershipDbContext CreateDbContext() =>

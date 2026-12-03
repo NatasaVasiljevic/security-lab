@@ -21,6 +21,8 @@ namespace Platform.Membership.Infrastructure.AccessControl;
 /// nedostupna baza vraca kao null (odbijanje, fail-closed), uz upozorenje u log-u koje je razlikuje
 /// od "nije upisan". Svi potrosaci (Access, ACC-04 SharedMembershipAdapter, LabVisibility
 /// AccCourseMembership) za null odbijaju pristup, isto kao ranije za gresku baze.
+/// Ako ne radi samo citanje delegacija, clanstvo se vraca bez delegiranih radnji: asistent zadrzava
+/// svoju ulogu, a delegirana radnja se odbija (fail-closed), uz upozorenje u log-u.
 /// </summary>
 internal sealed class StoreMembershipReader(
     IMembershipStore store,
@@ -55,9 +57,24 @@ internal sealed class StoreMembershipReader(
 
         // ACC-07: Access daje delegirane radnje samo asistentu, pa se samo za njega i citaju.
         // Vreme je serversko (TimeProvider), a ne vreme koje salje klijent.
-        IReadOnlySet<string> delegated = member.Value.Role == MemberRole.Assistant
-            ? await delegations.ActiveActionsAsync(courseId, accountId, clock.GetUtcNow(), cancellationToken)
-            : FrozenSet<string>.Empty;
+        IReadOnlySet<string> delegated = FrozenSet<string>.Empty;
+        if (member.Value.Role == MemberRole.Assistant)
+        {
+            var active = await delegations.ActiveActionsAsync(
+                courseId, accountId, clock.GetUtcNow(), cancellationToken);
+            if (active.IsFound)
+            {
+                delegated = active.Value;
+            }
+            else
+            {
+                // Pad baze delegacija nije "nema delegacija": beleži se, a delegirane radnje se ne daju (#323).
+                log.Log(
+                    active.Status == ReadStatus.Failed ? LogLevel.Error : LogLevel.Warning,
+                    "Delegated actions could not be read: the delegation database returned {Status}. Delegated access is denied.",
+                    active.Status);
+            }
+        }
 
         return new CourseMembership(
             member.Value.AccountId,

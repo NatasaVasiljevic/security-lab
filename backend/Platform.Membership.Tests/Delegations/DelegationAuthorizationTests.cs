@@ -104,6 +104,17 @@ public sealed class DelegationAuthorizationTests
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
 
+    // #323: ugovor IAccessPolicy ima samo da/ne, pa je pad baze članstva odbijanje (fail-closed).
+    [Test]
+    public async Task Teacher_is_denied_while_the_membership_database_is_unavailable()
+    {
+        members.SimulateUnavailable = true;
+
+        Assert.That(
+            await Decide(Access(), Teacher, DelegationActions.Grant, Course),
+            Is.EqualTo(AccessOutcome.Deny));
+    }
+
     [Test]
     public async Task Without_registered_policy_everyone_is_denied_ACC05()
     {
