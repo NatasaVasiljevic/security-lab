@@ -50,8 +50,6 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
 
     for (int attempt = 1; attempt <= maxAttempts; attempt++)
     {
-        ct.ThrowIfCancellationRequested();
-
         LabRevisionRecord? record = null;
 
         try

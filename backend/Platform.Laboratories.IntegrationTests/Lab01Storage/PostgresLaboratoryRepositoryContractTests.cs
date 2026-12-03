@@ -143,4 +143,97 @@ public async Task ConcurrentRevisions_TenRequests_CreateNumbersOneToTen()
         Is.EquivalentTo(results.Select(r => r.Value!.Id)));
 }
 
+
+[Test]
+public async Task AddRevision_WhenSerializationAlwaysFails_ReturnsUnavailable()
+{
+    var created = Laboratory.Create(
+        Guid.NewGuid(),
+        "Retry exhaustion test",
+        Guid.NewGuid());
+
+    Assert.That(created.IsSuccess, Is.True);
+
+    Laboratory laboratory = created.Laboratory!;
+
+    await using (var setupDb = NewContext())
+    {
+        var repository = new PostgresLaboratoryRepository(
+            new PostgresLaboratoryStore(setupDb));
+
+        var result = await repository.AddAsync(laboratory);
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.Ok));
+    }
+
+    // Force PostgreSQL to return SQLSTATE 40001 on every revision insert.
+    // This is a real database error, not a mocked exception.
+    await using (var setupDb = NewContext())
+    {
+        await setupDb.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION authoring.force_revision_conflict_test()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                RAISE EXCEPTION USING
+                    ERRCODE = '40001',
+                    MESSAGE = 'Forced serialization failure for integration test';
+            END;
+            $$;
+            """);
+
+        await setupDb.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER force_revision_conflict_test
+            BEFORE INSERT ON authoring.lab_revisions
+            FOR EACH ROW
+            EXECUTE FUNCTION authoring.force_revision_conflict_test();
+            """);
+    }
+
+    try
+    {
+        await using var db = NewContext();
+
+        var repository = new PostgresLaboratoryRepository(
+            new PostgresLaboratoryStore(db));
+
+        var result = await repository.AddRevisionAsync(laboratory.Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Status,
+                Is.EqualTo(RepositoryStatus.Unavailable));
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+        });
+
+        // No partial revision may survive failed transactions.
+        await using var verifyDb = NewContext();
+
+        int count = await verifyDb.LabRevisions
+            .AsNoTracking()
+            .CountAsync(r => r.LaboratoryId == laboratory.Id);
+
+        Assert.That(count, Is.Zero);
+    }
+    finally
+    {
+        // Restore the isolated test database, even if assertions fail.
+        await using var cleanupDb = NewContext();
+
+        await cleanupDb.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER IF EXISTS force_revision_conflict_test
+            ON authoring.lab_revisions;
+            """);
+
+        await cleanupDb.Database.ExecuteSqlRawAsync("""
+            DROP FUNCTION IF EXISTS
+            authoring.force_revision_conflict_test();
+            """);
+    }
+}
+
 }
