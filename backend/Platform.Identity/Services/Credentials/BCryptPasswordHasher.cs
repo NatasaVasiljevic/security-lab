@@ -12,7 +12,9 @@ public sealed partial class BCryptPasswordHasher : IPasswordHasher
 
     // Valid hash of a random password nobody knows. Only used to burn the same time as a real check. Built in the
     // constructor, not on first use: otherwise the first unknown e-mail would pay for hashing it as well as for the
-    // check. The hasher is a singleton (IdentityModule), so the cost is paid once, by whichever login comes first.
+    // check. The hasher is a singleton (IdentityModule), so the cost is paid once, by the first request that resolves
+    // it: usually the CSRF token request (AuthController needs ILoginService), else a login, an MFA request, an
+    // account registration or the development seeder at startup.
     private readonly string _dummyHash;
 
     public BCryptPasswordHasher()
