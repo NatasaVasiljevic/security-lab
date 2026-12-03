@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Audit.Contracts;
+using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Audit;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
@@ -21,7 +22,8 @@ public sealed class ReviewService(
     IPublicationSource publication,
     TimeProvider clock,
     ITransactionalAuditWriter audit,
-    ILogger<ReviewService> logger)
+    ILogger<ReviewService> logger,
+    IAccountEmailReader? emails = null)
 {
     public const string ReadAction = "revision.read";
     public const string PendingAction = "revision.pending.reviews";
@@ -167,13 +169,14 @@ public sealed class ReviewService(
         if (course is Guid courseId)
             query = query.Where(value => value.CourseId == courseId);
 
-        var result = new List<ReviewSummary>();
+        var visible = new List<(LabRevision Revision, List<HistoryEntry> History)>();
         foreach (var revision in await query.OrderBy(value => value.Id).ToListAsync(ct))
         {
             if (await Allows(subject, pending ? PendingAction : MineAction, revision.Id, traceId, ct))
-                result.Add(Summary(revision, await History(db, revision.Id, revision.RowVersion - 1, ct)));
+                visible.Add((revision, await History(db, revision.Id, revision.RowVersion - 1, ct)));
         }
-        return Results.Ok(result);
+        var names = await Names(visible.Select(item => item.Revision.AuthorId), ct);
+        return Results.Ok(visible.Select(item => Summary(item.Revision, item.History, names)).ToList());
     }
 
     private async Task<ReviewDetail> Detail(LaboratoriesDbContext db, LabRevision revision, SubjectRef subject,
@@ -205,7 +208,8 @@ public sealed class ReviewService(
                     actions.Add("return");
             }
         }
-        var summary = Summary(revision, history, status);
+        var names = await Names(history.Select(entry => entry.ActorId).Append(revision.AuthorId), ct);
+        var summary = Summary(revision, history, names, status);
         var definition = await db.ReviewDefinitions.AsNoTracking()
             .SingleOrDefaultAsync(value => value.RevisionId == revision.Id, ct);
         ReviewPreview? preview = null;
@@ -228,7 +232,7 @@ public sealed class ReviewService(
         return new ReviewDetail(summary, receipt?.Hash ?? revision.ContentHash,
             version.ToString(CultureInfo.InvariantCulture), new ReviewPolicy(policy?.RequiresIndependentApproval ?? true),
             actions, history.Select(entry => new ReviewDecision(entry.Id, DecisionType(entry.Action),
-                Person(entry.ActorId), entry.At, entry.Comment, entry.Hash, entry.Number)).ToArray(), preview);
+                Person(entry.ActorId, names), entry.At, entry.Comment, entry.Hash, entry.Number)).ToArray(), preview);
     }
 
     private static Task<List<HistoryEntry>> History(LaboratoriesDbContext db, Guid id, long maxVersion, CancellationToken ct) =>
@@ -236,13 +240,14 @@ public sealed class ReviewService(
             .OrderBy(entry => entry.Version).Select(entry => new HistoryEntry(entry.Id, entry.ActorId,
                 entry.Action, entry.At, entry.Comment, entry.Hash, entry.Number, entry.LaboratoryId)).ToListAsync(ct);
 
-    private static ReviewSummary Summary(LabRevision revision, List<HistoryEntry> history, LabRevisionStatus? status = null)
+    private static ReviewSummary Summary(LabRevision revision, List<HistoryEntry> history,
+        IReadOnlyDictionary<Guid, string> names, LabRevisionStatus? status = null)
     {
         var last = history.LastOrDefault();
         var published = history.LastOrDefault(entry => entry.Number.HasValue);
         return new ReviewSummary(revision.Id, published?.LaboratoryId, "Revizija " + revision.Id,
             revision.CourseId, revision.CourseId.ToString(), (status ?? revision.Status).ToString(),
-            published?.Number, Person(revision.AuthorId), history.LastOrDefault(entry => entry.Action == "submit")?.At, last?.At);
+            published?.Number, Person(revision.AuthorId, names), history.LastOrDefault(entry => entry.Action == "submit")?.At, last?.At);
     }
 
     private async Task<bool> Allows(SubjectRef subject, string action, Guid id, string traceId, CancellationToken ct) =>
@@ -255,7 +260,12 @@ public sealed class ReviewService(
 
     public static IResult Error(int status, string code) => Results.Json(new { code }, statusCode: status);
 
-    private static ReviewPerson Person(Guid id) => new(id, id.ToString());
+    /// <summary>The account e-mail from Identity; the ID when the account does not exist (or no reader is wired).</summary>
+    private async Task<IReadOnlyDictionary<Guid, string>> Names(IEnumerable<Guid> ids, CancellationToken ct) =>
+        emails is null ? new Dictionary<Guid, string>() : await emails.FindEmailsAsync(ids.Distinct().ToArray(), ct);
+
+    private static ReviewPerson Person(Guid id, IReadOnlyDictionary<Guid, string> names) =>
+        new(id, names.TryGetValue(id, out var email) && !string.IsNullOrWhiteSpace(email) ? email : id.ToString());
     private static string DecisionType(string action) => action switch
     {
         "submit" => "Submitted",
