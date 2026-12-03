@@ -45,7 +45,7 @@ using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
@@ -113,10 +113,7 @@ if (kt1Enabled)
     builder.Services.AddCourseworkKt1();
 
 // Continue with the rest of your existing registrations...
-// IDN-01: registracija naloga
-builder.Services.AddIdentityModule();
-
-// IDN-02: prijava, odjava i sesije; ACC-05 subjekat zahteva (IRequestSubjectResolver, IAccessSubjectProvider)
+// Identity (#261): one entry point for IDN-01..IDN-08, the ACC-05 request subject and the IDN-04 ASP.NET Identity store.
 builder.Services.AddIdentityModule(builder.Configuration);
 
 builder.Services.AddAudit(builder.Configuration);

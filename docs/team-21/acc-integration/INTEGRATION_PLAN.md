@@ -97,7 +97,7 @@ Dokazi za matricu:
 
 - `backend/Team21.Acc.Api/Team21AccModule.cs`, `Groups/GroupsModule.cs`, `Services/*.cs`.
 - `backend/Team21.Acc.Infrastructure/Groups/Fakes/FakeDirectory.cs`, `Fake*Reader.cs`, `Defaults/*.cs`, `Services/*.cs`.
-- `backend/Platform.Api/Program.cs`, `backend/Platform.Identity/Services/Sessions/SessionIdentityContext.cs`, `backend/Platform.Identity/IdentityModule.cs`.
+- `backend/Platform.Api/Program.cs`, `backend/Platform.Identity/Services/Sessions/SessionIdentityContext.cs`, `backend/Platform.Identity/Composition/IdentityModule.cs`.
 - `backend/Platform.Access/Contracts/IMembershipReader.cs`, `Domain/Models/CourseMembership.cs`, `Composition/AccessServiceCollectionExtensions.cs`.
 - ACC-02 referenca: `backend/Platform.Membership/Contracts/ICourseReader.cs`, `Application/IMembershipStore.cs`, `MembershipService.cs`, `Composition/MembershipServiceCollectionExtensions.cs`.
 - `backend/Platform.Audit/Contracts/*.cs`, `Composition/AuditServiceCollectionExtensions.cs` i [AUD ugovor](../../components/audit/CONTRACTS.md).

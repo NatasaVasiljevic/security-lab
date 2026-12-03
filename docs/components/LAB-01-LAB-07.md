@@ -152,7 +152,7 @@ Ovo je predlog naredne izmene, jos nije implementiran niti usaglasen sa vlasnici
 | Postojanje i status naloga | `Platform.Identity.Interfaces.Accounts.IAccountStatusReader.FindAsync(Guid, CancellationToken)` | Implementacija `EfAccountStatusReader` registrovana je u `IdentityModule`. Proverava aktuelno stanje naloga iz serverskog skladista; za nepostojeci nalog vraca `null`. Status naloga se ne zakljucuje iz klijentskog zaglavlja. |
 | Odluka o pristupu | `Platform.Access.Contracts.IAccessDecision.DecideAsync(AccessRequest, CancellationToken)` | Centralni servis vec odbija anonimnog/neaktivnog subjekta, nepoznatu radnju, nedostajucu politiku i gresku politike. |
 | Kontekst zahteva | `AccessRequest(Subject, Action, Resource, CorrelationId)` | `SubjectRef` ima ID i status, bez uloge. `ResourceRef` ima samo tip i ID, bez posebnog `CourseId` polja. |
-| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, kao postojeci `RegisterIdentityAccess`; oba registra odbijaju duplikate. |
+| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, preko `AddAccessAction<TPolicy>` pre `AddAccessControl()` (kao `CreateAccountPolicy` u `Program.cs`); oba registra odbijaju duplikate. |
 
 `IRequestSubjectResolver` trenutno koristi razvojni ID iz konfiguracije ili vraca anonimnog subjekta; ne daje ulogu niti proveru naloga. Zato se ne koristi kao dovoljan dokaz stvarnog identiteta. Takodje, sinhroni LAB port `Decide` ne treba povezivati sa asinhronim Access servisom preko `.Result` ili `.GetAwaiter().GetResult()`.
 
@@ -200,7 +200,7 @@ Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
 
 | Panel | Ruta na serveru | Identitet | Stanje |
 | --- | --- | --- | --- |
-| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | razvojni `X-Test-User` dok LAB-01 rute ne predju na pravu sesiju | uradjeno |
+| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | prava sesija (kolacic); `X-Test-User` samo ako je u razvoju izabran test korisnik | uradjeno |
 | Promena naslova (`RenameLabForm`) | `PATCH /api/laboratories/{id}/title` | isto kao kreiranje | uradjeno |
 | Prikaz po jeziku (`LabView`) | `GET /api/laboratories/{id}/content?lang=sr\|en` | prava sesija (kolacic), bez `X-Test-User` | uradjeno |
 | Engleski prevod (`TranslationForm`) | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | prava sesija | uradjeno |
@@ -221,7 +221,7 @@ flowchart LR
     SEC --> RF["RenameLabForm"]
     SEC --> LV["LabView<br/>sr/en"]
     SEC --> TF["TranslationForm"]
-    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, samo LAB-01)"]
+    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, opciono;<br/>podrazumevano prava prijava)"]
     CF --> MSG["messages.ts + ResultMessage<br/>+ SignInPrompt"]
     RF --> MSG
     LV --> MSG
@@ -238,7 +238,7 @@ flowchart LR
   L -->|"GET /{id}/content?lang"| LOC["LabLocalizationEndpoints<br/>LAB-07"]
   T -->|"POST /{id}/revisions/{rev}/translations"| LOC
   LOC --> REV[("Objavljene revizije<br/>REV")]
-  TU -.->|"uklanja se kad LAB-01 predje na sesiju"| LAB01
+  TU -.->|"X-Test-User samo kad server u razvoju<br/>izricito ukljuci test identitet"| LAB01
 ```
 
 ```mermaid
@@ -277,6 +277,7 @@ flowchart LR
 | Neispravan naslov, kurs, telo ili jezik | 400 sa nasom porukom, polje oznaceno | `labsApi.test.ts`, forme |
 | Prevod objavljenoj reviziji | 409, jasna poruka | `labTranslationsApi.test.ts`, `TranslationForm.test.tsx` |
 | LAB-07 zahtev | ide na `/content`, bez `X-Test-User` | `labsApi.test.ts`, `LabView.test.tsx` |
+| Kreiranje i promena naslova bez test korisnika | samo kolacic sesije, bez `X-Test-User` | `labsApi.test.ts` |
 | Prazna polja | nista se ne salje serveru | forme |
 
 **Pokretanje i provera:**
@@ -291,7 +292,7 @@ npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
 
 Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
 
-**Zavisnosti i preostalo:** `TestUserPicker` se uklanja kad LAB-01 rute predju na pravu sesiju (prijava i demo); posle toga kreiranje i promena naslova koriste isti kolacic kao LAB-07.
+**Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
 
 ## Dokazi rada i sledeci koraci
 
@@ -301,3 +302,18 @@ Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; pr
 - Individualni doprinos prikazati stvarnim commit-ima/PR-om svakog clana. Ovaj dokument ne pripisuje nepotvrdjeno autorstvo.
 - Pre push-a izvrsiti build/test, proveriti diff i dogovoriti preostale integracione ugovore. PR jos nije otvoren.
 - Naredno: adapteri i HTTP testovi stvarnog identiteta i konteksta kursa, usaglasavanje modela sa LAB-02 i timom 11, repozitorijum, revizije i LAB-07 prevodi/pristupacnost.
+
+## KT2: Skladiste i PostgreSQL (LAB-01, Gordana)
+
+Detaljan opis: [LAB-01-storage.md](LAB-01-storage.md).
+
+- **Ugovor:** `ILaboratoryRepository` je jedini ulaz u skladiste. Greske se ne bacaju kao izuzeci, nego se vraca `RepositoryResult` sa statusom `Ok`, `NotFound`, `DuplicateId` ili `InvalidInput`.
+- **Dve implementacije:** `InMemoryLaboratoryRepository` (memorija) i `PostgresLaboratoryRepository` (adapter Tima 20, tabele `authoring.laboratories` i `authoring.lab_revisions`).
+- **Testovi ugovora:** isti skup od 14 testova (`backend/Platform.Laboratories.IntegrationTests/Lab01Storage/`) prolazi nad obe implementacije, ukljucujuci kriterijum LAB-01: ID ostaje isti kroz revizije i promenu naslova. PostgreSQL deo radi nad privremenom bazom u Docker-u (Testcontainers); u CI-ju se izvrsava u proveri "REV-05 domain and persistence".
+- **Revizije i REV (Tim 4):** zvanicni broj revizije daje REV pri objavi; LAB-01 brojac je interni dokaz trajnog ID-a. Oba koriste isti `LaboratoryId`, bez izmene koda u bilo kom modulu.
+
+Pokretanje (potreban pokrenut Docker Desktop):
+
+```powershell
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
+```

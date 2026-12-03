@@ -11,6 +11,7 @@ using Moq;
 using Platform.Api.Development;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Development;
 
