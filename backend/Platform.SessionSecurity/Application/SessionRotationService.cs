@@ -83,7 +83,7 @@ public sealed class SessionRotationService(
             }
             else if (await store.ActivateAsync(replacement.TokenHash, now, cancellationToken))
             {
-                return SessionRotationResult.Rotated(issued.Value);
+                return SessionRotationResult.Rotated(issued.Value, replacement.AbsoluteExpiresAt);
             }
             else
             {
