@@ -276,7 +276,8 @@ public sealed class AccessCompositionMiddlewareTests
     }
 
     [Test]
-    public async Task AuthorizationIgnoresConflictingContextInJsonBody()
+    [Property("RequirementId", "ACC-08")]
+    public async Task ACC08_AttemptSubmit_ForeignDeniedAndOwnerAllowedWithConflictingJson()
     {
         var resources = new InMemoryResourceDescriptorResolver();
         var attributes = InMemoryResourceAttributeResolver.Create("attempt").RequireValue();
@@ -299,7 +300,7 @@ public sealed class AccessCompositionMiddlewareTests
             ownerId = AccountId,
             courseId = CourseId,
             role = "Administrator",
-            status = "InProgress"
+            status = "Submitted"
         };
 
         using var denied = await client.PostAsJsonAsync($"/attempts/{ForeignAttemptId:D}", body);
@@ -314,12 +315,126 @@ public sealed class AccessCompositionMiddlewareTests
             Assert.That(entry.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
             Assert.That(entry.Request.Resource?.Id, Is.EqualTo(ForeignAttemptId.ToString("D")));
             Assert.That(entry.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(entry.Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
+            Assert.That(audit.Writes, Has.Count.EqualTo(1));
         });
 
         using var allowed = await client.PostAsJsonAsync($"/attempts/{OwnerAttemptId:D}", body);
-        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await allowed.Content.ReadFromJsonAsync<string>(), Is.EqualTo(body.status));
-        Assert.That(handlerCalls, Is.EqualTo(1));
+        var allowedEntry = AuditFor(audit, allowed);
+        var allowedStatus = await allowed.Content.ReadFromJsonAsync<string>();
+        Assert.Multiple(() =>
+        {
+            Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(allowedStatus, Is.EqualTo(body.status));
+            Assert.That(handlerCalls, Is.EqualTo(1));
+            Assert.That(allowedEntry.Request.Resource?.Id, Is.EqualTo(OwnerAttemptId.ToString("D")));
+            Assert.That(allowedEntry.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
+            Assert.That(allowedEntry.Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(audit.Writes, Has.Count.EqualTo(2));
+        });
+    }
+
+    [Test]
+    [Property("RequirementId", "ACC-08")]
+    public async Task ACC08_AttemptCreate_ContextMismatchWithConflictingAssignmentJson()
+    {
+        var resources = new InMemoryResourceDescriptorResolver();
+        var attributes = InMemoryResourceAttributeResolver.Create("assignment").RequireValue();
+        var assignment = new ResourceRef("assignment", AssignmentId.ToString("D"));
+        var foreignAssignment = new ResourceRef("assignment", ForeignAttemptId.ToString("D"));
+        resources.SetCourse(assignment, CourseId);
+        resources.SetOwner(assignment, AccountId);
+        resources.SetCourse(foreignAssignment, CourseId);
+        resources.SetOwner(foreignAssignment, OtherOwnerId);
+
+        Assert.That(attributes.Set(new ResourceDescriptor(
+            assignment.Type,
+            assignment.Id,
+            CourseId,
+            AccountId,
+            ResourceAttributeKeys.AssignmentStatuses.Active,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.CourseStatuses.Active),
+                [ResourceAttributeKeys.LaboratoryStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.LaboratoryStatuses.Draft),
+                [ResourceAttributeKeys.Availability] = AttributeValue.Of(
+                    ResourceAttributeKeys.AssignmentAvailabilities.Available),
+                [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(1)),
+                [ResourceAttributeKeys.AllowStartAfterDeadline] = AttributeValue.Of(false),
+                [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(1),
+                [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(3)
+            })).Error, Is.Null);
+        Assert.That(attributes.Set(new ResourceDescriptor(
+            foreignAssignment.Type,
+            foreignAssignment.Id,
+            CourseId,
+            OtherOwnerId,
+            ResourceAttributeKeys.AssignmentStatuses.Archived,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.CourseStatuses.Active),
+                [ResourceAttributeKeys.LaboratoryStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.LaboratoryStatuses.Archived),
+                [ResourceAttributeKeys.Availability] = AttributeValue.Of(
+                    ResourceAttributeKeys.AssignmentAvailabilities.Expired),
+                [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(-1)),
+                [ResourceAttributeKeys.AllowStartAfterDeadline] = AttributeValue.Of(false),
+                [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(3),
+                [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(3)
+            })).Error, Is.Null);
+
+        var audit = new RecordingAuditWriter();
+        await using var app = CreateHost(StudentMembership(), resources, audit, attributes);
+        var handlerCalls = 0;
+        app.MapPost("/assignments/{id}/attempts", (JsonElement body) =>
+        {
+            handlerCalls++;
+            return Results.Ok(body.GetProperty("expectedVersion").GetInt32());
+        }).RequireAccess(AccessActions.AttemptCreate.Id, "assignment", "id");
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var conflictingBody = new
+        {
+            courseId = OtherOwnerId,
+            ownerId = OtherOwnerId,
+            status = "Archived",
+            laboratoryStatus = "Archived",
+            availability = "Expired",
+            dueAtUtc = Now.AddHours(-1),
+            now = Now.AddHours(1),
+            attemptsUsed = 3,
+            maxAttempts = 3,
+            allowStartAfterDeadline = true,
+            expectedVersion = 7
+        };
+
+        using var allowed = await client.PostAsJsonAsync(
+            $"/assignments/{AssignmentId:D}/attempts",
+            conflictingBody);
+        var allowedEntry = AuditFor(audit, allowed);
+
+        using var denied = await client.PostAsJsonAsync(
+            $"/assignments/{ForeignAttemptId:D}/attempts",
+            conflictingBody);
+        var deniedEntry = AuditFor(audit, denied);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(allowedEntry.Request.Resource?.Id, Is.EqualTo(AssignmentId.ToString("D")));
+            Assert.That(allowedEntry.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
+            Assert.That(allowedEntry.Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(deniedEntry.Request.Resource?.Id, Is.EqualTo(ForeignAttemptId.ToString("D")));
+            Assert.That(deniedEntry.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(deniedEntry.Decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(handlerCalls, Is.EqualTo(1));
+            Assert.That(audit.Writes, Has.Count.EqualTo(2));
+        });
     }
 
     private static WebApplication CreateHost(
