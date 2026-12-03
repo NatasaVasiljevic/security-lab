@@ -1128,11 +1128,13 @@ it('focuses the courses heading after successful archival removes the original a
 
   expect(archiveButton.isConnected).toBe(false)
 
-  expect(document.activeElement).toBe(
-    screen.getByRole('heading', {
-      name: 'Kursevi',
-      level: 2,
-    }),
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', {
+        name: 'Kursevi',
+        level: 2,
+      }),
+    ),
   )
 
   expect(courseCalls('POST')).toHaveLength(1)
