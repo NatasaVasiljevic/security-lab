@@ -139,7 +139,7 @@ public sealed class CatalogAccessIntegrationTests
 
         public async Task<Guid> SeedAsync(string title, LabVisibilityState state)
         {
-            var lab = new Laboratory(Course, title, Author);
+            var lab = Laboratory.Create(Course, title, Author).Laboratory!;
             await laboratories.AddAsync(lab);
             await metadata.SaveAsync(new(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
                 LaboratoryType.AccessControl, ["test"]));
