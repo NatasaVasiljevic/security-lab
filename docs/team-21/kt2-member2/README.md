@@ -1,6 +1,6 @@
 # Team 21 — KT2: ACC-01 i ACC-06 (Član 2)
 
-Ova sekcija dokumentuje stanje ACC-01 i ACC-06 posle zadataka M2-01 do M2-10, završnih ispravki (T1, RP-03, L4, T3, T4), M2-04-FINAL i završnih zadataka BL-INT-01-M2, BL-M2-01, BL-M2-04, BL-EXT-01 i BL-SH-01-M2 (atomske grupne izmene sa transakcionim auditom). Ne menja KT1 dokaze ni integracione dokumente Člana 1:
+Ova sekcija dokumentuje stanje ACC-01 i ACC-06 posle zadataka M2-01 do M2-10, završnih ispravki (T1, RP-03, L4, T3, T4), M2-04-FINAL i završnih zadataka BL-INT-01-M2, BL-M2-01, BL-M2-04, BL-EXT-01 i BL-SH-01-M2 (atomske grupne izmene sa transakcionim auditom), D9 (centralni audit potvrđenih grupnih odbijanja) i završne provere na kandidatu `ed8a6c5c`. Ne menja KT1 dokaze ni integracione dokumente Člana 1:
 
 - [`../README.md`](../README.md)
 - [`../acc-integration/`](../acc-integration/INTEGRATION_PLAN.md)
@@ -35,7 +35,62 @@ Svaka tvrdnja u ovim dokumentima nosi jednu od oznaka:
 | **TEST DOUBLE** | U testu se koristi zamena za modul drugog tima; ne dokazuje integraciju sa tim modulom. |
 | **BLOKIRANO** | Zavisi od ugovora ili implementacije koja ne postoji; navodi se odgovorni tim. |
 
+## Završna provera na kandidatu `ed8a6c5c` (izvršio Član 2, 2026-12-03)
+
+Backend, PostgreSQL i runtime rezultati odnose se na `ed8a6c5c`; frontend rezultati na `38326717` (isti kod, samo ispravljen test). Kandidat je `feature/team21-final-candidate-acc02` @ `ed8a6c5cd9e649f061f3c11c31a0fa7627cfbb99`. Sadrži prethodni kandidat `66d36b6a`, ACC-02 ispravku Člana 1 `f90204c0` i `main` `2b04fc91`. Član 2 je nezavisno potvrdio SHA i pretke. Team 21 kod nije menjan od `66d36b6a`.
+
+Izvršio Član 2, Windows, .NET SDK 10.0.403, Node 24.14. TRX i logovi su sačuvani van repozitorijuma.
+
+| Skup | Prošlo | Palo | Preskočeno |
+|---|---:|---:|---:|
+| Release build `backend/SecurityLab.slnx` (`ed8a6c5c`) | 0 grešaka, 19 upozorenja | | |
+| `Team21.Acc.Tests` bez PostgreSQL konfiguracije (`ed8a6c5c`) | 594 | 0 | 81 (opt-in PostgreSQL, izvršeni u runner-u) |
+| **Runner `scripts/test-team21-postgres.ps1 -Profile All`** (`ed8a6c5c`) | **104** | 0 | 0 |
+| `Platform.Tests`, filter `Team21` (`ed8a6c5c`) | 88 | 0 | 2 (opt-in PostgreSQL) |
+| `Platform.Membership.Tests` / `Platform.Access.Tests` / `Platform.Identity.Tests` (`ed8a6c5c`) | 100 / 240 / 1131 | 0 | 0 |
+| `Platform.Audit.Tests` (`ed8a6c5c`) | 486 | 0 | 71 (traže izolovan Audit PostgreSQL — `AUDIT_TEST_ADMIN_CONNECTION_STRING` / `AUDIT_TEST_RUNTIME_CONNECTION_STRING` — ili `scripts/audit/test-postgres.ps1` za backup/restore; u ovoj kampanji nisu izvršeni) |
+| Frontend `npm test` na **`38326717`** (`ed8a6c5c` + ispravka testa) | **659** (51 fajl) | 0 | 0 |
+| Frontend `npm run build` (`38326717`) | uspeo | | |
+
+Frontend:
+- Na samom `ed8a6c5c` jedno od pokretanja dalo je 658/1. Pao je test fokusa posle arhiviranja u `CoursesPage.test.tsx`, iako se ACC-01 kod nije menjao.
+- Uzrok je redosled izvršavanja: provera fokusa je bila sinhrona, a fokus se postavlja u efektu posle zatvaranja dijaloga.
+- Ispravka je samo u testu, na grani `fix/team21-m2-coursespage-focus-flake` (`38326717`, `vi.waitFor`, ista provera). Rezultati sa ispravkom:
+  - `CoursesPage.test.tsx` 35/35 pet puta;
+  - ceo frontend 659/659 dva puta, jednom uz istovremeno pokrenute backend testove;
+  - negativna kontrola (isključen fokus) pada.
+
+**Runtime demonstracija** po runbook-u Člana 1 (`demo-m2.md`, paket `M2-handoff-ed8a6c5c`):
+- izolovan PostgreSQL 17, 6 migracija, restriktivne runtime uloge, izolovan Data Protection ključ, HTTPS;
+- pravi nalozi, MFA i CSRF.
+
+| Oblast | Rezultat |
+|---|---|
+| ACC-02 upis Student A i B (nastavnik, MFA, CSRF) | 201 / 201; ponovni upis 409, bez CSRF 403, neispravan unos 400/422 |
+| Članstvo u grupama | dodavanje 201, duplikat 409, neupisan nalog 422, uklanjanje 204, ponovno uklanjanje 404 |
+| Trajni audit (upiti samo za čitanje) | tačno jedan zapis po uspešnoj izmeni (`course.member.role.changed`, `course.group.created`, `course.group.member.added`/`removed`); ispravan akter, kurs, grupa i član. Odbijene izmene ne ostavljaju lažan zapis o uspehu; primenljiva D9 odbijanja imaju tačno jedan centralni `access.denied` |
+| D9 potvrđeno odbijanje po ulozi (`24cd47cd`) | upisan Student A, 4 pokušaja izmene grupa: generički 404 i tačno jedan `access.denied` po pokušaju sa pravim `course_id`, bez duplikata i bez izmene |
+| Izolacija materijala (reference) | Student A vidi d00a i d0cc; Student B samo d0cc, a d00a direktno 404; outsider 404; nastavnik oba |
+| Ručna provera u pregledaču (student), prethodni kandidat `66d36b6a` | ACC-01 kreiranje (administrator) i arhiviranje kursa, tastatura u dijalogu za arhiviranje (fokus, `Tab`, `Escape`), ACC-06 kreiranje grupe, odbijanje duplikata i praznog naziva, lista materijala za nastavnika: **PASS**. Team 21 kod se od `66d36b6a` do `ed8a6c5c` nije menjao |
+| Ručna provera u pregledaču (student), `ed8a6c5c` | ACC-06: A/B vidljivost materijala, dodavanje i uklanjanje člana grupe, outsider bez kurseva i materijala, promena naloga Admin → Teacher u istom tabu: **PASS** |
+| Promena naloga u drugom tabu (B6b), `ed8a6c5c` | **FAIL**: prvi tab prikazuje ranije učitane zaštićene podatke do akcije ili osvežavanja. Spoljni nalaz, vlasnik Team 1 (vidi ispod) |
+
+Nalazi:
+- **R-1, runbook Člana 1:** GRANT u `demo-m2.md` daje `UPDATE` samo na `IsDeleted`, `UpdatedAt`, `UpdatedBy` za `groups."GroupMembers"`. Uklanjanje člana zato vraća 500 (`42501`).
+  - Dodela iz PG testa i iz [`../README.md`](../README.md) (i `DeletedAt`, `DeletedBy`) to rešava, a kod je ispravan.
+  - Neuspeli pokušaj nije ništa promenio i nije upisao audit.
+  - Ispravku runbook-a radi Član 1. Stavka je **otvorena** dok Član 1 ne potvrdi da je rešena.
+- **B6b — FAIL, spoljni nalaz (Team 1, zajednički `frontend/src/auth/AuthContext.tsx`):** posle odjave ili promene naloga u **drugom** tabu, prvi tab do prve akcije ili osvežavanja i dalje prikazuje ranije učitane zaštićene podatke.
+  - Server ispravno odbija svaki zahtev pod novom sesijom (404), a Team 21 komponente na 401, 403 i 404 brišu prikaz.
+  - Uzrok: `AuthContext` nema sinhronizaciju sesije između tabova, a `apiFetch` reaguje samo na 401.
+  - Rizik je ostatak podataka na ekranu deljenog računara (ASVS V8.2.3), ne curenje sa servera.
+  - Ispravka pripada Team 1 i predaje se preko Člana 1.
+
+Ovi rezultati **ne dokazuju** izvršavanje u CI-u ni na Linux-u, Production pokretanje, punu ASN/LAB integraciju ni centralni audit odbijanja čitanja materijala (odloženo).
+
 ## Rezultati na zajedničkoj osnovi `71e54728` (prijavio Član 1)
+
+Istorijski; zamenjeni završnom proverom iznad.
 
 Zajednička osnova je `feature/team21-bl-sh-01-verified` @ `71e54728e14adfb771ffa941a44f19cb9ee6295c`. Član 1 ju je formalno potvrdio. Ona sadrži `1357fef7`, M1 ispravku fixture-a `SessionCurrentActorHostIntegrationTests` i ažuriran inventar runner-a. Prema izveštaju Člana 1, BL-SH-01 integracija i transakcioni audit grupa su provereni na njoj.
 
@@ -103,7 +158,7 @@ Ništa od ovoga nije produkciona lažna implementacija ni integracija sa AUT-om:
 
 ## Doprinos Člana 2 i istorija commit-ova
 
-Svaki zadatak M2-01 do M2-10 je na svojoj grani, napravljenoj od prethodne (lanac). Završne ispravke su na `feature/acc-m2-final-fixes`, napravljenoj od `d2b45b79`; konsolidacija sa ACC-01 i ACC-06 frontend PR-ovima je u nju spojena kroz PR #384. Završni BL zadaci su na `fix/team21-m2-final` (`4e5f0b79`, od M1 integracije `6d97bdcd`) i `fix/team21-m2-sh-01` (`1357fef7`, od M1 osnove `4cdc024f`). Sve je push-ovano bez force-a; zajedničke integracione grane pravi Član 1. Ništa od toga još nije u `main`-u.
+Svaki zadatak M2-01 do M2-10 je na svojoj grani, napravljenoj od prethodne (lanac). Završne ispravke su na `feature/acc-m2-final-fixes`, napravljenoj od `d2b45b79`; konsolidacija sa ACC-01 i ACC-06 frontend PR-ovima je u nju spojena kroz PR #384. Završni BL zadaci su na `fix/team21-m2-final` (`4e5f0b79`, od M1 integracije `6d97bdcd`) i `fix/team21-m2-sh-01` (`1357fef7`, od M1 osnove `4cdc024f`). Sve je push-ovano bez force-a; zajedničke integracione grane pravi Član 1. D9 i BL-DOC-01 su u kandidatu `ed8a6c5c`; `38326717` još nije. Ništa od toga još nije u `main`-u.
 
 Svi M2 commit-ovi imaju autora `Predrag Radanovic` (GitHub `Invincible-pedkeee`) i trailer `Co-Authored-By: Claude Opus 5.5` (vidi [AI_USAGE.md](AI_USAGE.md)).
 
@@ -131,6 +186,9 @@ Svi M2 commit-ovi imaju autora `Predrag Radanovic` (GitHub `Invincible-pedkeee`)
 | BL-M2-04 | `5ad4e5b3` | `fix/team21-m2-final` | Frontend: obavezna validacija oblika odgovora, posebne poruke za 503 i `unconfirmed`, `Team21ErrorBoundary`, oznake zastarelih podataka |
 | BL-EXT-01 | `4e5f0b79` | `fix/team21-m2-final` | Test IN09: direktan pristup zadatku po ID-ju prati članstvo u grupi (servisni nivo); ispravljen komentar adaptera |
 | BL-SH-01-M2 | `1357fef7` | `fix/team21-m2-sh-01` (od `4cdc024f`) | Atomske grupne izmene: izmena i centralni audit u istoj transakciji, commit tek posle potvrđenog upisa, nepotvrđen commit → 503 bez automatskog ponavljanja |
+| D9 | `24cd47cd` | `fix/team21-m2-group-denial-audit` | `GroupService`: potvrđeno odbijanje po ulozi (centralni Access dozvolio, servis potvrdio) beleži tačno jedan `access.denied` kroz centralni audit; bez zapisa za neaktivan nalog, nedostajuće ili nekonzistentno članstvo i tehnički otkaz; neuspeh upisa ne menja odluku (`GroupServiceDenialAuditTests`) |
+| BL-DOC-01 | `a0fbecd2` | `fix/team21-m2-doc-01` | Usklađivanje dokumentacije sa transakcionim auditom i potvrđenom zajedničkom osnovom |
+| FLAKY-01 | `38326717` | `fix/team21-m2-coursespage-focus-flake` (od `ed8a6c5c`) | Samo test: provera fokusa posle arhiviranja čeka efekat (`vi.waitFor`); proizvodni kod nepromenjen |
 
 Član 1 je vlasnik deljenog host-a (`Program.cs`, middleware), Identity i Membership adaptera, centralnog audit adaptera (`TransactionalGroupAudit`, `TransactionalCourseAudit`), deljene PostgreSQL infrastrukture i runner-a (`scripts/test-team21-postgres.ps1`) i CI-ja. Član 2 nije menjao nijedan od tih fajlova; u BL-SH-01-M2 `GroupService` koristi M1 ugovor `IGroupMutationAudit` bez izmene ugovora.
 

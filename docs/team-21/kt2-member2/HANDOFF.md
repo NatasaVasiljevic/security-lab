@@ -11,8 +11,8 @@
 | B5 | Spisak studenata kursa u UI-ju | ACC-02 ima samo `POST /api/courses/{courseId}/members`; nema GET spiska. Nastavnik dodaje studenta po ID-ju naloga | vlasnik ACC-02 (Membership) | `GET` spisak aktivnih studenata kursa |
 | B6 | Prava nad kursevima i članstvom | Host (Član 1) u **svim** okruženjima koristi `Team21CourseAuthorization`, `SessionAccountStatusReader` i `Team21CourseMembershipReader` nad ACC-02 skladištem; deny-all čitači su samo podrazumevane registracije modula. **Otvoreno (BL-M1-04):** čitač članstva ne razlikuje „nije član“ od „izvor nije dostupan“, pa se otkaz izvora vidi kao 404 i lokalni audit `NotCourseMember`. **Ugovor je dogovoren:** Team 10 je prihvatio `ICourseMembershipLookup` (`Platform.Membership.Contracts`, ishodi Found / NotFound / Unavailable / Failed; registracija u svim okruženjima; `IMembershipReader` ostaje nepromenjen), vidi §6 | Član 1 (BL-M1-04) sa Team 10 | integracija novog ugovora uz očuvano zaključavanje upisa; na zajedničkoj osnovi još ne postoji |
 | B7 | UI ne zna ko sme da kreira ili arhivira kurs | Nema API-ja za prava korisnika nad kursevima; dugmad se prikazuju svima, a server odbija (403/404) | Team 21 ACC-01 backend (dogovor Član 1 i Član 2) | npr. `GET /api/courses/permissions` ili polja prava u `CourseDto` |
-| B8 | Centralni audit odbijanja i vidljivosti | Uspešne grupne izmene su centralne i transakcione (`1357fef7`, M1 `TransactionalGroupAudit`). `IAuditTrail` (Denied) i `IVisibilityAuditWriter` i dalje pišu samo u log. Mapiranje je odobrio Team 12 (#321, komentar 7357193135): `access.denied` za `group.create`, `group.member.add`, `group.member.remove` (samo kada je centralni Access dozvolio, a servis potvrdio odbijanje) i za `material.read` (`policy_denied` za NotCourseMember/NotInGroup/CourseArchived, `account_not_active` za AccountNotActive; `NoRule` bez `CourseId`, Resource i `denialReason`; Unknown* se ne mapiraju) | Član 1 (centralni adapter i DI), Član 2 (povezivanje u `GroupService` i `MaterialVisibilityService`) | Član 1 je adapter implementirao lokalno (§6); objava, predaja i M2 povezivanje **nisu urađeni**; na zajedničkoj osnovi odbijanja su i dalje samo u logu |
-| B9 | PostgreSQL u CI-u i deljeni runner | `.github/workflows/ci.yml` ne pokreće Team 21 testove. Zvanični lokalni put je M1 runner `scripts/test-team21-postgres.ps1`. Na `71e54728` Član 1 je prijavio runner `All` **104/104 na Windows-u** (Acc06 63/63, LeastPrivilegeAudit 4/4; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)). Linux izvršavanje i CI nisu urađeni | Član 1 (BL-M1-09), uz vlasnika workflow-a | konačan inventar posle preostalih integracija; Linux provera; Team 21 testovi u CI-u; CI dokaz na konačnom kandidatu |
+| B8 | Centralni audit odbijanja i vidljivosti | Uspešne grupne izmene su centralne i transakcione (`1357fef7`, M1 `TransactionalGroupAudit`). `IAuditTrail` (Denied) i `IVisibilityAuditWriter` i dalje pišu samo u log. Mapiranje je odobrio Team 12 (#321, komentar 7357193135): `access.denied` za `group.create`, `group.member.add`, `group.member.remove` (samo kada je centralni Access dozvolio, a servis potvrdio odbijanje) i za `material.read` (`policy_denied` za NotCourseMember/NotInGroup/CourseArchived, `account_not_active` za AccountNotActive; `NoRule` bez `CourseId`, Resource i `denialReason`; Unknown* se ne mapiraju) | Član 1 (centralni adapter i DI), Član 2 (povezivanje u `GroupService` i `MaterialVisibilityService`) | **Grupna potvrđena odbijanja: urađeno** (D9, `24cd47cd`, u kandidatu `ed8a6c5c`; runtime 4/4 tačno jedan `access.denied`). Centralni audit odbijanja čitanja materijala i Visibility audit: **odloženo** (zamrznut opseg, zavisi od BL-M1-04) |
+| B9 | PostgreSQL u CI-u i deljeni runner | `.github/workflows/ci.yml` ne pokreće Team 21 testove. Zvanični lokalni put je M1 runner `scripts/test-team21-postgres.ps1`. Na `ed8a6c5c` Član 2 je izvršio runner `All` **104/104 na Windows-u** (2026-12-03). Ranije, na `71e54728`, Član 1 je prijavio runner `All` **104/104 na Windows-u** (Acc06 63/63, LeastPrivilegeAudit 4/4; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)). Linux izvršavanje i CI nisu urađeni | Član 1 (BL-M1-09), uz vlasnika workflow-a | konačan inventar posle preostalih integracija; Linux provera; Team 21 testovi u CI-u; CI dokaz na konačnom kandidatu |
 
 ## 2. Stavke Team 21 (unutar našeg vlasništva)
 
@@ -30,7 +30,8 @@
 | BL-M2-04 | Frontend validacija odgovora, 503 i granica grešaka | **Rešeno** (`5ad4e5b3`) |
 | BL-EXT-01 | ASN direktan pristup po ID-ju | **Rešeno na servisnom nivou** (`4e5f0b79`, IN09); hostovanje ASN-a ostaje B1 |
 | BL-SH-01-M2 | Atomske grupne izmene sa centralnim auditom | **Rešeno** (`1357fef7`); sadržano u zajedničkoj osnovi `feature/team21-bl-sh-01-verified` (`71e54728`), na kojoj je Član 1 prijavio uspešnu proveru integracije |
-| BL-DEP-01-M2 | Demo seed sa pravim nalozima (Student A i B u dve grupe, outsider) | **Otvoreno.** Ugovor o identitetima i konfiguraciji je dostavljen (§6). Prvo treba pregledati M1 commit `c8d8f15c` (prijavljen lokalno) i ne duplirati ga; preostali M2 rad se određuje tek posle toga. Implementacija i ručna provera nisu urađene |
+| BL-DEP-01-M2 | Demo seed sa pravim nalozima (Student A i B u dve grupe, outsider) | **Urađeno na `ed8a6c5c`** (2026-12-03) po runbook-u Člana 1; runtime i ručna provera u [RUNBOOK.md](RUNBOOK.md#6-runtime-i-ručna-demonstracija-na-ed8a6c5c-2026-12-03) §6. Nalaz R-1 (GRANT za uklanjanje člana) ispravlja Član 1 |
+| FLAKY-01 | Nestabilan test fokusa u `CoursesPage.test.tsx` | **Rešeno** (`38326717`, samo test, `vi.waitFor`); na `38326717` 659/659, i pod opterećenjem; ulazi kroz završni PR |
 
 ## 3. Završni handoff Članu 1 — kontrolna lista
 
@@ -48,7 +49,7 @@ Stavke ispod koje su označene sa [x] odnose se na to stanje.
 - [x] **PR #329** (na zajedničkoj osnovi Team 21 endpointi koriste `Platform.Access.Middleware`; nijedna pojava `Platform.Access.AspNet` u backend-u): `main` je preimenovao imenski prostor `Platform.Access.AspNet` u `Platform.Access.Middleware`. Pri spajanju sa `main`-om ažurirati `using` u `Team21.Acc.Api/Groups/GroupEndpoints.cs`, `Groups/MaterialEndpoints.cs`, `Courses/CourseEndpoints.cs`, `Platform.Api/Modules/Team21/Integration/*` i u odgovarajućim testovima; inače build ne prolazi.
 - [x] **ACC-01 frontend i PR #267:** autor (aleksandarskopljak) je svoj rad uskladio sa M2 u PR #367 (`925c2261`), koji je uključen u konsolidovanu M2 isporuku. PR #267 je i dalje otvoren; zatvaranje je odluka autora (vidi `../TEAM21-INTEGRATION-HANDOFF.md` §4.4).
 - [x] Na zajedničkom commit-u `71e54728` pokrenuti runner `All` i backend bez PostgreSQL-a (Član 1, prijavljeno: 104/104 i 542 prošlo / 81 preskočeno; TRX još nije dostavljen Članu 2).
-- [ ] Frontend test i build na zajedničkom commit-u: nisu ponovo pokretani posle integracije; važi istorijski 638/638 sa `1357fef7`.
+- [x] Frontend test i build: na `38326717` (`ed8a6c5c` + ispravka testa) 659/659, build uspeo (Član 2, 2026-12-03).
 - [x] M1 test `SessionCurrentActorHostIntegrationTests.ValidatedTeacherReachesRealServiceAndSuppliesCreatedBy` je, prema Članu 1, rešen na `71e54728`.
 - [ ] **T2 / B9:** M1-10 deljeni PostgreSQL fixture i CI servis; zatim prebaciti `DisposableGroupsDatabases` i `CoursePostgreSqlTests` na njega.
 - [x] **B6:** host registruje prave čitače u svim okruženjima. `ICourseMembershipReader` mora vratiti samo članstvo **traženog** kursa; ACC-06 to dodatno proverava (M2-01, M2-03).
@@ -58,9 +59,13 @@ Stavke ispod koje su označene sa [x] odnose se na to stanje.
   services.AddScoped<Platform.Assignments.Contracts.IGroupMembership, AssignmentGroupMembershipAdapter>();
   ```
 - [ ] Development profil samostalnog demo-a: dodati `Team21__DemoSeed__Enabled=true` (deljeni `launchSettings`/`appsettings`, odluka Člana 1). Isti opt-in sada pokriva i ACC-01 demo kurseve (`CourseDevelopmentSeed`).
-- [ ] **Demo sa pravim nalozima (BL-DEP-01):** ugovor o identitetima i konfiguraciji je dostavljen (§6); `5555…` je samo blokiran nalog za negativne scenarije. Ostaje: pregled `c8d8f15c`, preostali M2 demo rad, pravi nalozi Student B i outsider kroz aplikaciju i ručna provera.
+- [x] **Demo sa pravim nalozima (BL-DEP-01):** izvršen na `ed8a6c5c` (RUNBOOK §6), uključujući ručnu proveru u pregledaču.
+- [ ] **R-1 (Član 1):** u runbook-u `demo-m2.md` dopuniti `GRANT UPDATE ("IsDeleted","DeletedAt","DeletedBy","UpdatedAt","UpdatedBy") ON groups."GroupMembers" TO <runtime uloga>;`. Kod i PG testovi su ispravni. Otvoreno dok Član 1 ne potvrdi ispravku.
+- [ ] **B6b — FAIL (Team 1, preko Člana 1):** `frontend/src/auth/AuthContext.tsx` ne sinhronizuje sesiju između tabova; posle odjave ili promene naloga u drugom tabu prvi tab prikazuje ranije učitane zaštićene podatke do akcije ili osvežavanja. Server odbija ispravno; Team 21 komponente brišu prikaz na 401/403/404 i resetuju se po `userId`. Predlog: ponovo pročitati `/api/auth/me` na `visibilitychange`/`focus`. Team 21 kod se ne menja.
+- [ ] **FLAKY-01:** uključiti `fix/team21-m2-coursespage-focus-flake` (`38326717`) u završni PR.
 - [x] **B8, uspešne izmene:** centralni transakcioni audit za grupe (`1357fef7` + M1 `TransactionalGroupAudit`) i kurseve (M1 `TransactionalCourseAudit`; atomičnost kursa je PRIJAVLJENA u #321, komentar 7321552124, i M2 je nije ponovo proveravao).
-- [ ] **B8, odbijanja i vidljivost:** adapter Člana 1 (prijavljen lokalno, §6; SHA i objava još nisu dostavljeni), zatim Član 2 povezuje potvrđena grupna odbijanja po #321/7357193135. Odbijanja koja zavise od članstva i Visibility audit čekaju BL-M1-04.
+- [x] **B8, potvrđena grupna odbijanja:** D9 (`24cd47cd`) po #321/7357193135, u kandidatu `ed8a6c5c`; runtime 4/4.
+- [ ] **B8, odbijanja čitanja materijala i Visibility audit:** odloženo (zamrznut opseg); zavise od BL-M1-04.
 - [ ] **LAB-03 (PR #304):** nema preklapanja fajlova sa Team 21 i ne menja build Team 21. Otvorena pitanja za integraciju (vlasnik LAB, Team 13; Team 21 kod se ne menja):
   - **pitanje tumačenja, ne potvrđen defekt:** LAB-03 traži da se laboratorija ne otvara „van dozvoljenog konteksta", a ACC-06 da „članovi jedne grupe ne vide zatvorene materijale druge". Specifikacija ne kaže da li je sama laboratorija takav materijal ili samo zadatak (ASN) koji je na nju vezan. Ako jeste, student grupe B bi mogao da otvori objavljenu laboratoriju zadatka grupe A kroz `GET /api/laboratories/{id}`. Odluku treba doneti sa LAB/ASN vlasnicima i asistentom pre bilo kakve izmene (B3);
   - LAB uzima ulogu u kursu iz `Platform.LabVisibility.Contracts.ICourseMembership` (DEV stub), a ACC-06 iz `ICourseMembershipReader`. Oba treba vezati za isti ACC-02 izvor, inače odluke mogu da se razlikuju;
@@ -84,10 +89,11 @@ Stavke ispod koje su označene sa [x] odnose se na to stanje.
 - Puna ASN/LAB integracija i zaštita stvarnog sadržaja.
 - Integracija sa AUT-05/AUT-10: modul priloga ne postoji; u testovima je TEST DOUBLE.
 - Izvršavanje Team 21 testova u CI-u ni na Linux-u (runner je prijavljen samo na Windows-u).
-- Centralni audit odbijanja i vidljivosti (mapiranje odobreno, nije implementirano).
+- Centralni audit odbijanja čitanja materijala i vidljivosti (mapiranje odobreno, odloženo); potvrđena grupna odbijanja jesu centralna (D9).
 - Razlikovanje otkaza izvora članstva od „nije član“ (BL-M1-04).
 - Granica izuzetaka u host-u (BL-M1-07) i odluka o Result Pattern-u u `Course.cs` (BL-M1-06).
-- Demo sa pravim nalozima, pokretanje iz čistog okruženja i ručna provera u pregledaču.
+- Production pokretanje i pokretanje iz čistog okruženja van Development demo-a (demo i ručna provera su urađeni na `ed8a6c5c`).
+- Brisanje zaštićenog prikaza posle promene sesije u drugom tabu (B6b, Team 1).
 - Stvarni gubitak potvrde COMMIT-a na mrežnom nivou: testiran je samo simulacijom (interceptor posle COMMIT-a).
 - HTTP end-to-end za ASN tokove: dokaz je na servisnom nivou.
 - Da je Član 2 sam izvršio ili ponovio rezultate na `71e54728`: rezultate je prijavio Član 1, a TRX izveštaji još nisu dostavljeni.
@@ -137,5 +143,16 @@ Sve u ovoj sekciji je **PRIJAVLJENO** od Člana 1. Navedeni commit-ovi su lokaln
 8. Na istom konačnom SHA-u: pokretanje iz čistog okruženja, prava demonstracija, puna regresija i CI.
 9. Tapiz, međutimski review, potrebna odobrenja i završni PR ka `main`-u.
 10. Lična priprema i lične izjave o upotrebi AI-a (BL-IND-01 može paralelno).
+
+**Napomena o procesu (Pravila §2.4).** Sledeći PR-ovi Team 21 spojeni su bez odobrenja člana drugog tima, a veza sa zadatkom na Tapiz Boards u njima nije pronađena. Ciljali su integracione grane Team 21, ne `main`. Navedeni su radi transparentnosti; istorija se ne menja.
+
+| PR | Cilj | Odobrio | Napomena |
+|---|---|---|---|
+| #367 (ACC-01 frontend) | `feature/acc-m2-final-fixes` | Član 2 (Team 21) | spojio Član 2, 2026-12-01 |
+| #369 (ACC-06 frontend) | `feature/acc-m2-final-fixes` | Član 2 (Team 21) | spojio Član 2, 2026-12-01 |
+| #384 (M2 konsolidacija) | `feature/acc-m2-final-fixes` | Član 1 (Team 21) | spojio autor, 2026-12-01 |
+| #394 (M1-08) | `feature/acc-integration-member1` | nema review-a | spojio autor, 2026-12-02 |
+
+CI provere su za sva četiri PR-a bile uspešne. M2 korektivne grane posle 2026-12-01 (`fix/team21-m2-*`) objavljene su bez PR-a i ulaze kroz završni PR ka `main`-u, koji mora imati odobrenje člana drugog tima, uspešan CI i Tapiz link.
 
 Opcioni refaktori čekaju dok obavezni kriterijumi predaje ne budu ispunjeni. Zajednička osnova, `main` i objavljene integracione grane se ne menjaju bez dogovora.

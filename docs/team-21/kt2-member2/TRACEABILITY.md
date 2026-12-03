@@ -9,7 +9,14 @@ Format prati specifikaciju §8.1 (Requirement ID, preduslov, akcija, očekivano,
 - **HTTP** — pravi `Program` host preko `WebApplicationFactory`;
 - **Vitest** — frontend testovi.
 
-**Zajednička osnova `71e54728`** (prijavio Član 1; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)):
+**Završni kandidat `ed8a6c5c`** (izvršio Član 2, 2026-12-03; vidi [README.md](README.md#završna-provera-na-kandidatu-ed8a6c5c-izvršio-član-2-2026-12-03)):
+- runner `All` 104/104 na Windows-u;
+- `Team21.Acc.Tests` bez PostgreSQL-a 594 prošlo / 81 preskočeno;
+- `Platform.Tests` Team21 88 prošlo / 2 preskočeno;
+- frontend 659/659 na `38326717` (`ed8a6c5c` + ispravka testa);
+- runtime demonstracija sa pravim nalozima, MFA i CSRF i ručna provera u pregledaču (RUNBOOK §6); B6b (drugi tab) **FAIL**, vlasnik Team 1.
+
+**Zajednička osnova `71e54728`** (istorijski; prijavio Član 1; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)):
 - runner `All` 104/104 na Windows-u, uključujući Acc06 63/63 i LeastPrivilegeAudit 4/4;
 - host testovi 36/36;
 - backend bez PostgreSQL-a 542 prošlo / 81 preskočeno;
@@ -52,6 +59,7 @@ Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim 
 | Scenario | Očekivano | Test(ovi) | Provajder | Ograničenje |
 |---|---|---|---|---|
 | Nastavnik upravlja grupom i članovima | 201/204; `CreatedBy`/`DeletedBy` = korisnik iz sesije; soft delete | `Api/GroupHttpSecurityTests.cs`: `Teacher_ManagesGroupAndMembers_WithSessionAndCsrf` | HTTP + SQLite/PG | ulazi o ulozi u kursu su test double |
+| Potvrđeno odbijanje po ulozi (D9, `24cd47cd`) | upisan, aktivan student menja grupu: 404 i tačno jedan centralni `access.denied` sa proverenim `CourseId`; bez zapisa za neaktivan nalog, nedostajuće ili nekonzistentno članstvo i tehnički otkaz; neuspeh upisa zadržava odbijanje | `Groups/GroupServiceDenialAuditTests.cs`: `ConfirmedRoleDenial_RecordsOneCentralDenial`, `MissingMembership_RecordsNoCentralDenial`, `InconsistentMembership_RecordsNoCentralDenial`, `AccountNotActive_RecordsNoCentralDenial`, `TechnicalFailure_RecordsNoDenial`, `CentralRecordNotConfirmed_KeepsTheDenial` | SQLite; runtime PG na `ed8a6c5c` (RUNBOOK §6 R4) | odbijanja čitanja materijala i Visibility audit nisu centralni (odloženo) |
 | Student, nastavnik drugog kursa i autsajder ne menjaju ništa | 404, baza nepromenjena, audit Denied | `NonTeacher_CannotCreateGroupOrChangeMembers` (×3) | HTTP + SQLite/PG | — |
 | Asistent, i sa `CanReview`, ne menja grupe (L4); pravo pregleda ostaje | izmene: 404, baza nepromenjena, 3× audit Denied; asistent sa pravom pregleda vidi ograničen materijal, bez prava ne vidi; grupe i članove ne čita | `NonTeacher_CannotCreateGroupOrChangeMembers` (asistent, asistent sa pravom pregleda), `ReviewingAssistant_KeepsReviewVisibilityButCannotManageGroups` | HTTP + SQLite/PG | uloga i `CanReview` su test double ACC-02/ACC-07 |
 | IDOR između kurseva i između grupa | 404, baza nepromenjena | `Teacher_CannotChangeGroupOfAnotherCourse`, `Teacher_CannotRemoveMemberOfAnotherGroupThroughWrongGroupPath` | HTTP + SQLite/PG | — |
@@ -102,6 +110,7 @@ Putanje test fajlova su relativne u odnosu na `backend/Team21.Acc.Tests/`, osim 
 | OPS-05 | Bez lomljenja ugovora i migracija | `HasPendingModelChanges == false` (PG-A, `GroupMemberPersistenceTests`); snapshot jednak modelu (T3) | VERIFIKOVANO |
 | OPS-07 | Bezbedne poruke o grešci | M2-08 provera tela; frontend mapiranje grešaka | VERIFIKOVANO |
 | ACC-05 | Podrazumevano odbijanje | `CanAccess_UnknownAction_ReturnsNotFound`; deny-all podrazumevane registracije modula (host ih zamenjuje autoritativnim čitačima); adapter AD04/AD06 | VERIFIKOVANO |
-| §2.1 (revizija privilegovanih radnji) | Uspešne grupne izmene imaju centralni audit zapis u istoj transakciji | redovi „Atomska grupna izmena“ i „Najmanja prava za audit“ iznad | VERIFIKOVANO za uspešne izmene (istorijski `1357fef7`; GroupAudit 1/1 i Acc06 63/63 na `71e54728` prijavio Član 1). Centralni audit **odbijanja i vidljivosti nije integrisan**: Član 1 je adapter implementirao lokalno, M2 povezivanje čeka objavu adaptera i BL-M1-04 (#321, komentar 7357193135; HANDOFF B8, §6) |
+| Runtime (`ed8a6c5c`) | Upis, članstvo u grupama, D9, A/B izolacija i trajni audit sa pravim nalozima, MFA i CSRF | RUNBOOK §6 R1–R7 | VERIFIKOVANO ručno i HTTP-om; otvoreno: R-1 (runbook, Član 1) i B6b **FAIL** (Team 1), oba u HANDOFF-u |
+| §2.1 (revizija privilegovanih radnji) | Uspešne grupne izmene imaju centralni audit zapis u istoj transakciji | redovi „Atomska grupna izmena“ i „Najmanja prava za audit“ iznad | VERIFIKOVANO za uspešne izmene (istorijski `1357fef7`; GroupAudit 1/1 i Acc06 63/63 na `71e54728` prijavio Član 1). Potvrđena grupna odbijanja su centralna (D9, `24cd47cd`, red iznad). Centralni audit **odbijanja čitanja materijala i vidljivosti nije integrisan** (odloženo; zavisi od BL-M1-04; #321, komentar 7357193135; HANDOFF B8) |
 
 Kriterijumi eliminacije: poseban dokument ne postoji u repozitorijumu, pa se usklađenost **ne tvrdi**.
