@@ -29,12 +29,14 @@ Skladiste ne baca izuzetke. Svaka operacija koja moze da ne uspe vraca rezultat 
 
 | Operacija | Vraca | Moguci statusi |
 | --- | --- | --- |
-| `AddAsync` | `RepositoryResult` | `Ok`, `DuplicateId`, `InvalidInput` |
-| `UpdateAsync` | `RepositoryResult` | `Ok`, `NotFound`, `InvalidInput` |
-| `AddRevisionAsync` | `RepositoryResult<LabRevision>` | `Ok` (sa revizijom), `NotFound` |
-| `GetRevisionsAsync` | `RepositoryResult<IReadOnlyList<LabRevision>>` | `Ok` (sa listom), `NotFound` |
+| `AddAsync` | `RepositoryResult` | `Ok`, `DuplicateId`, `InvalidInput`, `Unavailable` |
+| `UpdateAsync` | `RepositoryResult` | `Ok`, `NotFound`, `InvalidInput`, `Unavailable` |
+| `AddRevisionAsync` | `RepositoryResult<LabRevision>` | `Ok` (sa revizijom), `NotFound`, `Unavailable` |
+| `GetRevisionsAsync` | `RepositoryResult<IReadOnlyList<LabRevision>>` | `Ok` (sa listom), `NotFound`, `Unavailable` |
 | `GetByIdAsync` | `Laboratory?` | `null` ako ne postoji |
 | `ListAsync` | `IReadOnlyList<Laboratory>` | uvek lista |
+
+Ako skladiste nije podeseno (nema baze van Development okruzenja), koristi se `UnavailableLaboratoryRepository` (Tim 20): upis i revizije vracaju status `Unavailable`, citanje ne nalazi nista (`null` / prazna lista). Nista se ne cita ni ne upisuje i nema izuzetaka.
 
 `LabRevision.Create(...)` takodje ne baca izuzetak, nego vraca `LabRevisionResult` sa razlogom odbijanja (`EmptyId`, `EmptyLaboratoryId`, `NumberBelowOne`).
 
