@@ -18,7 +18,7 @@ They can still change through review.
 | A5 | The catalog and draft validation belong to S-02; the writer (S-06) calls `AuditDraftValidator` before storing. | Avoids two validators for the same rules. Proposed in PR #42; member 3 to confirm. | PR #42 |
 | A6 | `AuditEvent` is an immutable domain record with its own invariants, independent of the validator. A retry with the same `EventId` and content is not a conflict; the time is not compared. | Defence in depth (ADM-07); supports idempotent retries. | S-03 |
 | A7 | Exception to A1: `IAuditContextProvider` is a public application integration port so the composition host can supply trusted server identity and correlation state without making the writer implementation public. `Platform.Identity.Tests` is a test-only friend assembly so its PostgreSQL integration test can exercise internal Audit persistence; production consumers still use only public contracts and composition entry points. | Keeps the runtime boundary explicit while avoiding public persistence types solely for cross-module integration testing. | PR #113 (merged 2026-11-14); confirmation of the module owner is not linked |
-| A8 | Expected errors inside the module are returned as results, not thrown (#323, #336). `AuditEvent.Create` returns an internal `AuditEventResult`; the store returns `AuditAppendStatus` or `AuditEventReadResult`. Cancellation still propagates. Audit does not use `AuditMappingResult<T>` because it is in `Platform.Identity`, which already references `Platform.Audit`. Public contracts, the catalog and the schema do not change. | The course rule against exceptions for expected errors, without a circular dependency. | PR #341, PR #347 (merged); PR #354, PR #361 (open); the query and correlation parts had no pull request on 2026-12-01 |
+| A8 | Expected errors inside the module are returned as results, not thrown (#323, #336). `AuditEvent.Create` returns an internal `AuditEventResult`; the store returns `AuditAppendStatus` or `AuditEventReadResult`. Cancellation still propagates. Audit does not use `AuditMappingResult<T>` because it is in `Platform.Identity`, which already references `Platform.Audit`. Public contracts, the catalog and the schema do not change. | The course rule against exceptions for expected errors, without a circular dependency. | PR #341, PR #347 (merged); PR #354, PR #361 and PR #427 (merged on 2026-12-03, after `698f6440`); the course query part had no pull request on 2026-12-03 |
 | A9 | Reading a stored row checks its structure and domain rules, not the current catalog or schema version. The current catalog and version are checked only for new records. | History cannot be changed, so valid older records must stay readable after a catalog change. | PR #347, [STORAGE-RESULTS.md](STORAGE-RESULTS.md) |
 
 ## Open decisions from the team plan (v2.2)
@@ -26,7 +26,7 @@ They can still change through review.
 | # | Question | Owner | Target | Temporary rule |
 |-|-|-|-|-|
 | D1 | Identity and membership sources; owners of AUD-02..05; does Identity switch to the Audit contract or keep its own `IAuditWriter` behind an adapter? | Member 9 | 03.11 | Identity part settled in code: Identity uses the Audit contract through `IdentityAuditProducer` (PR #113, MFA in PR #196) and its own `IAuditWriter` is removed. Membership sources and owners of AUD-02..05 remain open. Proposal: [INTEGRATION.md](INTEGRATION.md) S11-07, S11-08, S11-10. |
-| D2 | Access DI lifetimes, explicit replacement of `NullAccessAuditWriter`, behaviour when the audit write fails. | Members 1, 5, 9 with Team 3 | 03.11 | Implemented by Team 3: one central access audit writer in the host (PR #197, merged 2026-11-20; see [D2: central access audit](#d2-central-access-audit-team-3)). Still **open**: the confirmation of member 1 is not linked, so it is not accepted. Earlier proposal: [INTEGRATION.md](INTEGRATION.md) S11-01 to S11-05. |
+| D2 | Access DI lifetimes, explicit replacement of `NullAccessAuditWriter`, behaviour when the audit write fails. | Members 1, 5, 9 with Team 3 | 03.11 | Implemented by Team 3: one central access audit writer in the host (PR #197, merged 2026-11-20; see [D2: central access audit](#d2-central-access-audit-team-3)). **Accepted** on 2026-12-02: member 1 checked it on `main` and confirmed it ([comment on PR #383](https://github.com/owlCoder/security-lab/pull/383#issuecomment-7360374261)). Earlier proposal: [INTEGRATION.md](INTEGRATION.md) S11-01 to S11-05. |
 | D3 | Shared transaction or transactional outbox for privileged changes; meaning of each outcome per producer. | Members 2, 3, 9 with producers | per producer | IDN-03 uses one PostgreSQL transaction for status, session revocation and Audit (PR #148, S-16 proof). On `main` at `698f6440`, unlock (IDN-05), MFA enabled and verified (IDN-06), revision review (REV-05) and course enrollment (ACC-02) also use `ITransactionalAuditWriter`, and administration (ADM-08) uses an outbox with an operator relay. Other privileged producers still require their own agreed transaction or outbox, and production grants for each producer are not verified; see [INTEGRATION.md](INTEGRATION.md) S11-06. |
 | D4 | Global or administrator view of events; events without a course; which fields a teacher sees. | Members 5, 7, 9 with the assistant | before S-14 | Only the course view; no automatic global access. |
 | D5 | Query limits and behaviour when writing `audit.events.viewed` fails. | Members 4, 5, 6 | before S-14 | Proposed in S-07 (see [Query limits](#d5-query-limits-proposal-s-07)); 503 before any data is sent if the viewed event cannot be written. |
@@ -38,7 +38,7 @@ They can still change through review.
 
 | # | Question | Found in | Owner | Temporary rule |
 |-|-|-|-|-|
-| D9 | IDN-01 account registration (PR #40) creates accounts without an audit record, although it is a privileged action (spec 2.1). Add an `account.created` event type to the catalog? | `Platform.Identity` | Member 9 with Team 1 | Not in catalog v1; a new type needs a schema and a test. |
+| D9 | IDN-01 account registration (PR #40) creates accounts without an audit record, although it is a privileged action (spec 2.1). Add an `account.created` event type to the catalog? | `Platform.Identity` | Member 9 with Team 1 | Resolved in code after `698f6440`: PR #372 (merged 2026-12-01) adds `account.created` with a schema and tests, and the account and its record share one transaction. `CONTRACTS.md` notes that Team 12 confirmation of the contract is still pending. |
 | D10 | Originally, three interfaces named `IIdentityContext` existed (`Platform.Api.Services.Identity`, `Platform.Identity.Contracts`, and the reference contract in the spec). Which one gives the current caller for the audit actor? | `Platform.Api`, `Platform.Identity` | Members 3 and 9 with Identity teams | Resolved in code for Audit (PR #113): `ServerAuditContextProvider` uses the session-based interface, now `Platform.Identity.Interfaces.Sessions.IIdentityContext`. The Laboratories module still has its own `IIdentityContext`, which Audit does not use. In Development, a LAB-03 denial with `X-Test-User` and no Identity session therefore has an `Anonymous` actor. The confirmation of the Identity teams is not linked. |
 | D11 | `Platform.Identity.Tests` was not in `SecurityLab.slnx`, so its tests did not run locally or in CI. | `backend/SecurityLab.slnx` | Identity team; member 1 for CI | Resolved: the project is in `SecurityLab.slnx` (checked at `698f6440`). |
 | D12 | `ChangeAccountStatus` wrote a free-text administrator reason into its audit detail, which conflicts with AUD-03. Proposed: a reason code. | `Platform.Identity` (originally `Platform.Api`) | Member 9 with Team 2 | Resolved in code (PR #148): the free text is not recorded; a refusal carries a reason code. The related question in CONTRACTS.md is tracked there. |
@@ -50,10 +50,13 @@ They can still change through review.
 
 Team 3 implemented D2 in [PR #197](https://github.com/owlCoder/security-lab/pull/197), merged on
 2026-11-20 (`91062218`). [PR #329](https://github.com/owlCoder/security-lab/pull/329) later moved
-Access to the Result pattern. The behaviour is on `main`, but D2 is not accepted until the
-confirmation of member 1 is linked. Member 4 described the Audit team's position in
-[a comment on PR #197](https://github.com/owlCoder/security-lab/pull/197#issuecomment-6915959617);
-that comment does not replace the confirmations of member 1 (D2) and member 9 (D6).
+Access to the Result pattern. Member 4 described the Audit team's position in
+[a comment on PR #197](https://github.com/owlCoder/security-lab/pull/197#issuecomment-6915959617).
+On 2026-12-02 member 1 confirmed D2 in
+[a comment on PR #383](https://github.com/owlCoder/security-lab/pull/383#issuecomment-7360374261):
+on `main`, `CentralAccessAuditWriter` is registered once before `AddAccessControl()`, writes only
+denials, and a lost record raises event 6102, as the threat model requires. D2 is accepted. D6
+stays open until member 9 confirms it and the volume is measured.
 
 | Area | What Team 3 did |
 |-|-|
@@ -194,4 +197,5 @@ from member 1 to member 7. The plan estimates did not change.
 | 2026-11-09 | KT1 minimum state updated; link to the component document (S-20) |
 | 2026-11-12 | D2: Team 3 central access audit (proposed, not merged); Audit tests aligned with the ACC-05 composition rules (S-11) |
 | 2026-11-17 | D2 updated to PR #197 (`8d73858`): what replaces the removed Access audit chain, with tests; D13 and D15 done in #197; open point on the audit write timeout (AUD-01) |
+| 2026-12-03 | D2 accepted with the confirmation of member 1 (comment on PR #383); D9 resolved in code by PR #372; A8 updated for PR #354, #361 and #427 (S-20) |
 | 2026-12-01 | KT2 update (S-20): #197 is merged and the timeout point is resolved in code, but D2 and D6 stay open without linked confirmations; D3 and D8 updated; D10 to D12 resolved in code; new A8 (Result pattern) and A9 (reading older records); S-18 moved to member 1 and S-21 to member 7 |
