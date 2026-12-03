@@ -55,12 +55,12 @@ flowchart TB
   end
 
   subgraph API["Platform.Api: controllers, middleware and HTTP endpoints"]
-    Routes["AuthController, identity endpoints, HTTP contracts and OIDC handler"]
+    Routes["Identity HTTP endpoints (login, logout, MFA, OIDC callback)"]
     Pipeline["Middleware pipeline: CSRF, session validation, access policies, IDN-05 rate limits"]
     IdentityContext["Validated request identity: IIdentityContext"]
   end
 
-  subgraph APP["Platform.Identity: Services/<Feature>"]
+  subgraph APP["Identity application services"]
     Login["Password / OIDC login and MFA policy decision"]
     Logout["Logout and session revocation"]
     Session["Session validation, listing and revocation"]
@@ -70,11 +70,11 @@ flowchart TB
     Audit["Identity audit event production"]
   end
 
-  subgraph PERSIST["Platform.Identity: Interfaces/<Feature> and Persistence/<Feature>"]
+  subgraph PERSIST["Identity persistence"]
     Ports["Interfaces: credential, session and MFA store contracts"]
-    AccountStore["EfCredentialStore / account status store"]
-    SessionStore["SessionStore"]
-    MfaStore["EfMfaCredentialsStore"]
+    AccountStore["Account store"]
+    SessionStore["Session store"]
+    MfaStore["MFA credential store"]
     IdentityDB[("PostgreSQL: identity.accounts, identity.sessions, identity.mfa_credentials")]
     Ports --> AccountStore
     Ports --> SessionStore
@@ -115,7 +115,7 @@ flowchart TB
   Consumers -->|"IDN-03: ISessionManager.RevokeAllForUser on block/archive"| Session
 ```
 
-The diagram distinguishes the projects and runtime layers: `Platform.Api` owns HTTP endpoints, middleware, the OIDC handler and IDN-05 rate-limit integration; `Platform.Identity` owns `Services/<Feature>`, `Interfaces/<Feature>` and `Persistence/<Feature>`. The request pipeline validates sessions but does not invoke login, logout or MFA use cases: `AuthController` routes those requests to the corresponding services. IDN-03 calls `ISessionManager.RevokeAllForUser` when blocking or archiving an account. The session-list screen (`SessionsPage`) belongs to IDN-07 and is outside this component. The required-enrollment UI is tracked in #413 and is not in `main`; login already returns `mfaEnrollmentRequired`. The raw session token is returned only as an HttpOnly cookie and is never included in a response body.
+The diagram distinguishes the projects and runtime layers: `Platform.Api` owns HTTP endpoints, middleware, the OIDC handler and IDN-05 rate-limit integration; `Platform.Identity` owns the application services and persistence components. The request pipeline validates sessions but does not invoke login, logout or MFA use cases: the identity HTTP endpoints route those requests to the corresponding services. IDN-03 calls `ISessionManager.RevokeAllForUser` when blocking or archiving an account. The session-list screen (`SessionsPage`) belongs to IDN-07 and is outside this component. The required-enrollment UI is tracked in #413 and is not in `main`; login already returns `mfaEnrollmentRequired`. The raw session token is returned only as an HttpOnly cookie and is never included in a response body.
 
 ### Session state and transitions
 
