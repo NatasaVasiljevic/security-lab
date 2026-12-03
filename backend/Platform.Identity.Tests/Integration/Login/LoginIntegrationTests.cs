@@ -7,7 +7,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Integration;
+namespace Platform.Identity.Tests.Integration.Login;
 
 public class LoginIntegrationTests : IntegrationTestBase
 {
