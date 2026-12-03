@@ -63,33 +63,24 @@ public sealed class CourseService : ICourseService
             return Error.Forbidden("Not allowed to create courses.");
         }
 
+        // Keep missing-field precedence for the existing HTTP validation contract.
         if (string.IsNullOrWhiteSpace(request.Code))
             return Error.Validation("Course code is required.");
 
         if (string.IsNullOrWhiteSpace(request.Name))
             return Error.Validation("Course name is required.");
 
-        var code = request.Code.Trim().ToUpperInvariant();
-        var name = request.Name.Trim();
-        var description = request.Description?.Trim() ?? string.Empty;
-
-        if (code.Length > Course.MaxCodeLength)
-            return Error.Validation("Course code is too long.");
-
-        if (name.Length > Course.MaxNameLength)
-            return Error.Validation("Course name is too long.");
-
-        if (description.Length > Course.MaxDescriptionLength)
-            return Error.Validation("Course description is too long.");
+        var creation = Course.Create(request.Code, request.Name, request.Description, userId);
+        if (creation.IsFailure)
+            return creation.Error!;
+        var course = creation.Value!;
 
         // The unique index below still catches two creates racing each other
         var exists = await _context.Courses
-            .AnyAsync(course => course.Code == code, cancellationToken);
+            .AnyAsync(existing => existing.Code == course.Code, cancellationToken);
 
         if (exists)
             return Error.Conflict("Course code already exists.");
-
-        var course = new Course(code, name, description, userId);
 
         _context.Courses.Add(course);
 
@@ -138,7 +129,9 @@ public sealed class CourseService : ICourseService
         if (course.Status == CourseStatus.Archived)
             return Result.Success();
 
-        course.Archive(userId);
+        var archived = course.Archive(userId);
+        if (archived.IsFailure)
+            return archived;
 
         return await SaveChangeAsync(course, userId, CourseAuditChange.Archived, cancellationToken);
     }

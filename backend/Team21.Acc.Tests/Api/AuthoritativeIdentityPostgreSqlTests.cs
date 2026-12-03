@@ -72,7 +72,7 @@ public class AuthoritativeIdentityPostgreSqlTests
         }
 
         var account = new UserAccount(id, $"{id:N}@example.invalid");
-        var course = new Course(Guid.NewGuid().ToString("N"), "Identity status fixture", null, id);
+        var course = CourseFixture.Create(Guid.NewGuid().ToString("N"), "Identity status fixture", null, id);
         var membership = MembershipTestData.Enroll(course.Id, id, MemberRole.Student, id, DateTimeOffset.UtcNow);
         var coursePath = $"/api/courses/{course.Id}";
 

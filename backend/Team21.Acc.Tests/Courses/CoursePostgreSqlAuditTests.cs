@@ -135,7 +135,7 @@ public partial class CoursePostgreSqlTests
         var teacherId = Guid.NewGuid();
         var accountIds = new[] { adminId, teacherId };
         var code = Guid.NewGuid().ToString("N").ToUpperInvariant();
-        var existing = new Course(Guid.NewGuid().ToString("N"), "Course to archive", null, adminId);
+        var existing = CourseFixture.Create(Guid.NewGuid().ToString("N"), "Course to archive", null, adminId);
         var membership = MembershipTestData.Enroll(existing.Id, teacherId, MemberRole.Teacher, adminId, DateTimeOffset.UtcNow);
         var request = new CreateCourseRequest(code, "Course to create", null);
         var archivePath = $"/api/courses/{existing.Id}/archive";

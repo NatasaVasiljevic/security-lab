@@ -338,10 +338,10 @@ public sealed class CourseEnrollmentLockPostgresTests
         CancellationToken ct, bool missing = false, bool deleted = false)
     {
         var actor = Guid.NewGuid();
-        var course = new Course(Guid.NewGuid().ToString("N"), "Enrollment fixture", null, actor)
-        {
-            IsDeleted = deleted
-        };
+        var creation = Course.Create(Guid.NewGuid().ToString("N"), "Enrollment fixture", null, actor);
+        Assert.That(creation.IsSuccess, Is.True, creation.Error?.Message);
+        var course = creation.Value!;
+        course.IsDeleted = deleted;
         if (!missing)
         {
             await using var db = Courses(database.GetConnectionString());

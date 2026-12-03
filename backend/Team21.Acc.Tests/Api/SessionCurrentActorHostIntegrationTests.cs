@@ -747,8 +747,8 @@ public class SessionCurrentActorHostIntegrationTests
         {
             await using var db = new CoursesDbContext(CourseOptions);
             db.Courses.AddRange(
-                new Course("VISIBLE-COURSE", "Visible course", null, Teacher) { Id = CourseId },
-                new Course("HIDDEN-COURSE", "Hidden course", null, OtherTeacher) { Id = OtherCourseId });
+                CourseFixture.Create("VISIBLE-COURSE", "Visible course", null, Teacher, id: CourseId),
+                CourseFixture.Create("HIDDEN-COURSE", "Hidden course", null, OtherTeacher, id: OtherCourseId));
             await db.SaveChangesAsync();
         }
 

@@ -214,7 +214,7 @@ public partial class CoursePostgreSqlTests
     }
 
     private static Course NewCourse(Guid creatorId) =>
-        new(Guid.NewGuid().ToString("N").ToUpperInvariant(), "PostgreSQL authorization", null, creatorId);
+        CourseFixture.Create(Guid.NewGuid().ToString("N").ToUpperInvariant(), "PostgreSQL authorization", null, creatorId);
 
     private static async Task<string> IssueTokenAsync(ISessionCreator sessions, Guid userId, CancellationToken ct)
     {
