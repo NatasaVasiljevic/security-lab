@@ -21,7 +21,8 @@ public interface IDelegationStore
         Guid courseId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Radnje koje korisnik u kursu ima preko delegacija koje važe u trenutku now.
+    /// Radnje koje korisnik u kursu ima preko delegacija koje važe u trenutku now
+    /// (GrantedAt &lt;= now &lt; ExpiresAt, nije opozvana, istek nije upisan).
     /// Bez delegacija je Found sa praznim skupom; pad baze je Unavailable, a ne "nema delegacija".
     /// </summary>
     ValueTask<ReadResult<IReadOnlySet<string>>> ActiveActionsAsync(

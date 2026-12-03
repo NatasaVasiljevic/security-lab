@@ -149,6 +149,70 @@ public sealed class DelegationPostgresTests
             Does.Not.Contain(delegation.Id));
     }
 
+    // Review #441, tačka 4: opoziv sa vremenom pročitanim pre isteka ne uspeva ako je istek već upisan.
+    [Test]
+    public async Task Recorded_expiry_blocks_a_late_revoke()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var delegation = NewDelegation(now, now.AddMinutes(1));
+        await store.AddAsync(delegation, Audit);
+
+        var expired = await store.RecordExpiryAsync(delegation.Id, now.AddMinutes(2), ExpiryAudit);
+        var revoked = await store.RevokeAsync(
+            delegation.CourseId, delegation.Id, Teacher, now.AddSeconds(59), Audit);
+
+        Assert.That(expired, Is.EqualTo(RecordExpiryResult.Recorded));
+        Assert.That(revoked, Is.EqualTo(RevokeDelegationResult.NotActive));
+        Assert.That((await store.FindAsync(delegation.CourseId, delegation.Id)).Value!.RevokedAt, Is.Null);
+        Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationExpired, delegation), Is.EqualTo(1));
+        Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationRevoked, delegation), Is.EqualTo(0));
+    }
+
+    // Review #441, tačka 4: istovremeni opoziv (vreme pre isteka) i zapis isteka (vreme posle isteka):
+    // uspeva tačno jedan, i u auditu je tačno jedan događaj.
+    [Test]
+    public async Task Simultaneous_revoke_and_expiry_record_leave_exactly_one_audit_event()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+
+        for (var i = 0; i < 10; i++)
+        {
+            var delegation = NewDelegation(now, now.AddMinutes(1));
+            await store.AddAsync(delegation, Audit);
+
+            var revoke = store.RevokeAsync(
+                delegation.CourseId, delegation.Id, Teacher, now.AddSeconds(59), Audit).AsTask();
+            var expiry = store.RecordExpiryAsync(delegation.Id, now.AddMinutes(2), ExpiryAudit).AsTask();
+            await Task.WhenAll(revoke, expiry);
+
+            var successes = (revoke.Result == RevokeDelegationResult.Revoked ? 1 : 0)
+                            + (expiry.Result == RecordExpiryResult.Recorded ? 1 : 0);
+            var events = await AuditCountAsync(AuditEventTypes.CourseDelegationRevoked, delegation)
+                         + await AuditCountAsync(AuditEventTypes.CourseDelegationExpired, delegation);
+
+            Assert.That(successes, Is.EqualTo(1), $"Pokušaj {i}: {revoke.Result} / {expiry.Result}");
+            Assert.That(events, Is.EqualTo(1), $"Pokušaj {i}");
+        }
+    }
+
+    // Review #441, tačka 4: provera važenja ima i donju granicu GrantedAt <= now.
+    [Test]
+    public async Task Access_starts_at_GrantedAt()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var delegation = NewDelegation(now, now.AddHours(1));
+        await store.AddAsync(delegation, Audit);
+
+        var before = await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now.AddSeconds(-1));
+        var at = await store.ActiveActionsAsync(delegation.CourseId, delegation.GranteeId, now);
+
+        Assert.That(before.Value, Is.Empty);
+        Assert.That(at.Value, Does.Contain("lab.read"));
+    }
+
     private EfDelegationStore Store() =>
         new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System));
 

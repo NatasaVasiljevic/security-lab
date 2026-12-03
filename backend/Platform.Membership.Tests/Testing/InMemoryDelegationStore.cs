@@ -70,7 +70,7 @@ internal sealed class InMemoryDelegationStore : IDelegationStore
         Guid courseId, Guid granteeId, DateTimeOffset now, CancellationToken cancellationToken = default) =>
         Read(() => ReadResult<IReadOnlySet<string>>.Found(
             delegations
-                .Where(d => d.CourseId == courseId && d.GranteeId == granteeId && d.IsActiveAt(now))
+                .Where(d => d.CourseId == courseId && d.GranteeId == granteeId && d.GrantsAccessAt(now))
                 .Select(d => d.Action)
                 .ToFrozenSet(StringComparer.Ordinal)));
 

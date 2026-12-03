@@ -14,8 +14,8 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// <summary>
 /// ACC-07-2: delegacije u PostgreSQL-u. Svaka operacija otvara kratak DbContext (bezbedno
 /// kao singleton). Dodela, opoziv i zapis o isteku su jedna transakcija sa audit zapisom
-/// (pravilo S11-06 Tima 12). Opoziv i zapis o isteku su uslovni UPDATE, pa dva istovremena
-/// zahteva ne mogu oba da uspeju.
+/// (pravilo S11-06 Tima 12). Opoziv i zapis o isteku su uslovni UPDATE nad istim kolonama
+/// (RevokedAt i ExpiryRecordedAt), pa od opoziva i isteka iste delegacije uspeva tačno jedan.
 /// Result pattern (#323, kao EfMembershipStore): nijedna metoda ne baca. Svaka greška baze se ovde,
 /// na granici sa bazom, prevodi u rezultat: Unavailable za nedostupnost, Failed (uz grešku u log-u)
 /// za ostalo. Otkazivanje (OperationCanceledException) se ne hvata.
@@ -82,7 +82,9 @@ internal sealed class EfDelegationStore(
                 .AsNoTracking()
                 .Where(d => d.CourseId == courseId
                             && d.GranteeId == granteeId
+                            && d.GrantedAt <= utcNow
                             && d.RevokedAt == null
+                            && d.ExpiryRecordedAt == null
                             && d.ExpiresAt > utcNow)
                 .Select(d => d.Action)
                 .Distinct()
@@ -182,10 +184,14 @@ internal sealed class EfDelegationStore(
                     : RevokeDelegationResult.Unavailable;
             }
 
+            // ExpiryRecordedAt == null: ako je pozadinski posao istek već upisao, opoziv ne uspeva,
+            // i kad je utcNow pročitan pre isteka (review #441, tačka 4). Zapis o isteku traži RevokedAt == null,
+            // pa u obrnutom redosledu ne uspeva on. U auditu ostaje tačno jedan od ta dva događaja.
             var changed = await db.CourseDelegations
                 .Where(d => d.Id == delegationId
                             && d.CourseId == courseId
                             && d.RevokedAt == null
+                            && d.ExpiryRecordedAt == null
                             && d.ExpiresAt > utcNow)
                 .ExecuteUpdateAsync(
                     setters => setters
@@ -194,7 +200,7 @@ internal sealed class EfDelegationStore(
                     cancellationToken);
             if (changed != 1)
             {
-                // Drugi zahtev je u međuvremenu opozvao, ili je delegacija upravo istekla.
+                // Drugi zahtev je u međuvremenu opozvao, istek je upravo upisan, ili je delegacija istekla.
                 return RevokeDelegationResult.NotActive;
             }
 

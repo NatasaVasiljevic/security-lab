@@ -93,13 +93,23 @@ public sealed class CourseDelegation
             return DelegationState.Revoked;
         }
 
-        return now >= ExpiresAt
+        // Zabeležen istek je konačan i kad je "now" pročitan ranije (review #441, tačka 4):
+        // tako opoziv i zapis o isteku ne mogu oba da uspeju i oba da odu u audit.
+        return ExpiryRecordedAt is not null || now >= ExpiresAt
             ? DelegationState.Expired
             : DelegationState.Active;
     }
 
     public bool IsActiveAt(DateTimeOffset now) =>
         StateAt(now) == DelegationState.Active;
+
+    /// <summary>
+    /// Da li delegacija u trenutku now daje radnju (provera pristupa). Pored IsActiveAt ima i donju
+    /// granicu GrantedAt &lt;= now (review #441, tačka 4), za slučaj da se satovi servera razlikuju.
+    /// Opoziv namerno koristi IsActiveAt, da bi nastavnik mogao da opozove i delegaciju koja još nije počela.
+    /// </summary>
+    public bool GrantsAccessAt(DateTimeOffset now) =>
+        GrantedAt <= now && IsActiveAt(now);
 
     /// <summary>
     /// Opoziv pre isteka. Zapis ostaje, uz to ko je i kada opozvao.

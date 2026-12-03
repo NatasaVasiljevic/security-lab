@@ -83,6 +83,35 @@ public sealed class DelegationFoundationTests
         Assert.That(delegation.ExpiryRecordedAt, Is.Null);
     }
 
+    // Review #441, tačka 4: posle upisanog isteka opoziv ne uspeva ni sa ranije pročitanim vremenom,
+    // pa u auditu ne mogu da budu i istek i opoziv iste delegacije.
+    [Test]
+    public void Recorded_expiry_cannot_be_revoked_even_with_an_earlier_clock()
+    {
+        var delegation = Grant(Now.AddHours(1));
+        delegation.MarkExpiryRecorded(Now.AddHours(2));
+
+        var revoked = delegation.Revoke(Teacher, Now.AddMinutes(59));
+
+        Assert.That(revoked.Error, Is.EqualTo(MemberError.NotActive));
+        Assert.That(delegation.RevokedAt, Is.Null);
+        Assert.That(delegation.StateAt(Now.AddMinutes(59)), Is.EqualTo(DelegationState.Expired));
+    }
+
+    // Review #441, tačka 4: donja granica GrantedAt <= now pri proveri pristupa.
+    [Test]
+    public void Delegation_grants_access_only_from_GrantedAt_until_expiry()
+    {
+        var delegation = Grant(Now.AddHours(1));
+
+        Assert.That(delegation.GrantsAccessAt(Now.AddSeconds(-1)), Is.False);
+        Assert.That(delegation.GrantsAccessAt(Now), Is.True);
+        Assert.That(delegation.GrantsAccessAt(Now.AddMinutes(59)), Is.True);
+        Assert.That(delegation.GrantsAccessAt(Now.AddHours(1)), Is.False);
+        // Opoziv i dalje može i pre GrantedAt (satovi servera se razlikuju), da nastavnik ne bi čekao.
+        Assert.That(delegation.Revoke(Teacher, Now.AddSeconds(-1)).IsSuccess, Is.True);
+    }
+
     private static CourseDelegation Grant(DateTimeOffset expiresAt) =>
         TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, Now, expiresAt);
 }
