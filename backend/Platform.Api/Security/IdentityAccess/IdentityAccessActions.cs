@@ -91,5 +91,7 @@ public static class IdentityAccessActions
             PrerequisiteActions.Remove,
             PrerequisiteActions.Read,
             Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
+            // AUD-06 (S-14): GET /api/courses/{courseId}/audit-events; subjekat je nalog iz prave sesije.
+            Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
         };
 }
