@@ -21,6 +21,7 @@
 | Obrada grešaka IDN-01 | Result pattern, selektivna obrada DB izuzetaka i propagiranje otkazivanja | Kontrolisani ishodi bez izlaganja tajni |
 | Ključ spoljnog identiteta | Par `(issuer, sub)` iz validiranog `id_token`-a, nikad email | `sub` je stabilan; email kod IdP-a može da se promeni |
 | Prvo povezivanje (IDN-08) | Samo sa postojećim nalogom i samo preko emaila koji je IdP potvrdio (`email_verified = true`); nalog se nikad ne pravi automatski | Smanjuje rizik od preuzimanja naloga, uz poverenje u konfigurisanog IdP-a |
+| Prvo povezivanje privilegovanog naloga | Potvrđen email je dovoljan samo za `Student` nalog. Za svaku drugu ulogu (`Teacher`, `Administrator` i svaku kasnije dodatu) tačan `(nalog, issuer, sub)` mora biti unapred odobren u `Identity:Federation:ApprovedLinks` | Ko kontroliše email kod IdP-a ne može da preuzme privilegovan nalog; pravilo je fail-closed za nove uloge |
 | OIDC tok | Authorization code + PKCE, `response_mode=query`, public klijent (bez client secret-a) | GET callback i jednokratni authorization code; nema client secret-a u Git-u |
 | Test IdP | Keycloak u Docker-u, samo za lokalni razvoj (profil `oidc`) | Specifikacija ne traži integraciju sa stvarnim institucionalnim nalozima |
 | Obrada poslovnih grešaka | Result pattern | Očekivani poslovni ishodi predstavljaju se rezultatima, a ne novim izuzecima |
@@ -52,7 +53,8 @@ Završne izmene (PR #370 za IDN-08 i PR #372 za IDN-01, oba spojena merge commit
 | Jovana | `31859931`, `6be24bd7` | IDN-01: nalog i audit u istoj transakciji, `Unavailable` (503), `IPasswordPolicy`, `IAccountRegistrationStore`; integracioni i HTTP testovi |
 | Jovana | `e7ae679e` | IDN-08: OIDC callback na lokalnom HTTP-u (`ResponseMode = Query`, `SameSite=Lax`) |
 | Nina | `7bd92f8f` | IDN-01: poruka za 503 u formi, `createAccount.test.ts` |
-| Milica | ovaj commit | dopuna dokumentacije posle spajanja oba PR-a (testovi, demonstracija, doprinos) |
+| Milica | dokumentacioni commit posle PR #370 i #372 | dopuna dokumentacije posle spajanja oba PR-a (testovi, demonstracija, doprinos) |
+| Milica | `09ba6213`, `780717d1`, `4c6478c6` i ovaj commit | IDN-08: odobravanje prvog povezivanja privilegovanog naloga (`PrivilegedLinkRequiresApproval`, `IFederatedLinkApproval`, `Identity:Federation:ApprovedLinks`), linker i PostgreSQL testovi, dokumentacija |
 
 ## 1. Realizovana funkcionalnost i tok upotrebe
 
@@ -108,6 +110,7 @@ ValueTask<RegisterAccountResult> RegisterAsync(RegisterAccountCommand command, C
 5. `FederatedLoginService` čita `(iss, sub, email, email_verified)` iz validiranog tokena i poziva `ExternalIdentityLinker`:
    - poznat `(issuer, sub)` → isti nalog kao ranije, uz ažuriranje `last_login_at` u redovnom toku ponovljene prijave;
    - nepoznat identitet → povezuje se sa postojećim aktivnim nalogom istog, potvrđenog emaila; provera statusa i upis veze zaštićeni su transakcijom i zaključavanjem reda `FOR SHARE`;
+   - nepoznat identitet za nalog koji nije `Student` → povezuje se samo ako je tačan `(nalog, issuer, sub)` unapred odobren (`IFederatedLinkApproval`), inače `PrivilegedLinkRequiresApproval` i ništa se ne upisuje; naredne prijave koriste sačuvanu vezu `(issuer, sub)` bez ponovne provere odobrenja;
    - nevalidan identitet ili nedozvoljeno povezivanje → odbijanje;
    - očekivana infrastrukturna greška pri povezivanju → `Unavailable`.
 6. Proverava se rezultat povezivanja. Uspešan rezultat mora sadržati validan identifikator unutrašnjeg naloga.
@@ -130,6 +133,7 @@ ValueTask<RegisterAccountResult> RegisterAsync(RegisterAccountCommand command, C
 | `AccountAlreadyLinked` | `/login?oidc=failed` | `oidc_account_already_linked` |
 | `InvalidIdentity` | `/login?oidc=failed` | `oidc_invalid_identity` |
 | Blokiran ili arhiviran nalog pri prvom povezivanju | `/login?oidc=failed` | `oidc_account_inactive` |
+| `PrivilegedLinkRequiresApproval`: prvo povezivanje naloga koji nije `Student`, bez unapred odobrene veze | `/login?oidc=failed` | `oidc_privileged_link` |
 | Blokiran ili arhiviran nalog sa postojećom vezom (odbijanje u Sessions modulu) | `/login?oidc=failed` | `account_inactive` |
 | Greška u protokolu | `/login?oidc=failed` | `oidc_remote_failure` |
 | Korisnik odbio autorizaciju kod IdP-a | `/login?oidc=failed` | `oidc_access_denied` |
@@ -205,6 +209,7 @@ flowchart LR
 | `IPasswordHasher` | `BCryptPasswordHasher` | Platform.Identity (IDN-02) | Isti heš pri kreiranju naloga (IDN-01) i proveri lozinke pri prijavi |
 | `IFederatedLoginService` | `FederatedLoginService` | Platform.Identity (IDN-08) | Validiran principal → nalog → MFA → sesija i audit |
 | `IExternalIdentityLinker` | `ExternalIdentityLinker` | Platform.Identity (IDN-08) | `(issuer, sub)` → tačno jedan nalog |
+| `IFederatedLinkApproval` | `ConfiguredFederatedLinkApproval` | Platform.Identity (IDN-08) | Da li prvo povezivanje sme da se upiše: `Student` uvek, ostale uloge samo uz unapred odobren `(nalog, issuer, sub)` |
 | `IMfaCredentialsStore` | MFA skladište | IDN-06 | Čitanje MFA stanja naloga |
 | `IMfaPolicy` | MFA politika | IDN-06 / US-19 | Provera obaveznog MFA prema ulozi |
 | `ISessionCreator`, `ISessionStore`, `ISessionManager` | `StoreSessionCreator`, `SessionStore`, `SessionManager` | IDN-02, IDN-03 | Sesija, provera statusa naloga, opoziv |
@@ -324,7 +329,7 @@ Demonstracija veza je u odeljku 4: posle uspešne OIDC prijave `/api/auth/me` vr
 - **Administratori za IDN-01** se zadaju u konfiguraciji (`Identity:AdminAccountIds`), ne preko uloge naloga.
 - **MFA (IDN-06, US-19):** OIDC prijava primenjuje istu politiku kao prijava lozinkom: sesija je `MfaPending` kada nalog ima uključen MFA ili njegova uloga traži MFA (`Identity:Mfa:RequiredForRoles`), inače `Active`. Ako se MFA stanje ne može pročitati, sesija se ne pravi. OIDC odgovor je preusmeravanje, pa klijent polje `mfaEnrollmentRequired` ne dobija; ekran za taj tok je posao frontenda.
 - **IdP:** podržan je jedan IdP iz konfiguracije. Keycloak služi samo za lokalni razvoj; za produkciju je potreban HTTPS `Authority` i `PublicOrigin` (proverava se pri startu).
-- **Povezivanje naloga** radi samo automatski pri prvoj prijavi. Ručno povezivanje ili raskidanje veze iz korisničkog interfejsa nije implementirano.
+- **Povezivanje naloga** radi automatski pri prvoj prijavi samo za `Student` naloge; za ostale uloge potrebna je unapred odobrena veza u konfiguraciji, čija izmena zahteva restart API-ja. Odobrenje iz postojeće lokalne sesije (korisnik prijavljen lozinkom i MFA-om potvrđuje vezu), ručno povezivanje i raskidanje veze iz korisničkog interfejsa nisu implementirani.
 - **Transakcijska konzistentnost sesije i audita:** ako evidentiranje uspešne prijave ne uspe, token sesije se ne izdaje korisniku. Sistem pokušava opoziv novokreirane sesije, a neuspešan opoziv evidentira kroz strukturisani log. Ako skladište sesija nije dostupno, nije garantovano da je sesija opozvana u bazi. Potpuna atomarnost kreiranja sesije i audit zapisa zahteva koordinaciju sa modulima za sesije i audit.
 
 ## 3. Testovi i bezbednost
@@ -389,6 +394,8 @@ Ovaj rezultat ne predstavlja potvrdu kompletnog solution build-a, svih Identity 
 | IDN-08: bez dupliranja | unique indeks `(issuer, subject)` | `ConcurrentFirstLogins_OfTheSameIdentity_CreateExactlyOneLink`, `Database_RejectsADuplicateIssuerSubject_EvenWithoutTheService` |
 | IDN-08: zaštita prvog povezivanja | samo potvrđen email kod konfigurisanog IdP-a | `FirstLogin_WithUnverifiedEmail_IsRefused_AndNothingIsStored`, `FirstLogin_WithoutEmail_IsRefused`, `EmailIsVerifiedOnlyWhenTheClaimIsTrue` |
 | IDN-08: bez automatskih naloga | nepoznat email se odbija | `FirstLogin_WithUnknownEmail_IsRefused_AndNoAccountIsCreated` |
+| IDN-08: privilegovan nalog samo uz odobrenje | bez odobrenja nema veze; odobrena veza radi; naredne prijave koriste `(issuer, sub)` | `ResolveAsync_FirstLoginOfPrivilegedAccountWithoutApproval_IsRefused_AndStoresNoLink`, `ResolveAsync_ApprovedFirstLoginOfTeacher_LinksAndReturnsTeacherRole`, `ResolveAsync_RepeatedLoginOfTeacher_UsesTheStoredLink_WithoutTheApproval`, `ResolveAsync_ApprovalForAnotherSubject_IsRefused_AndStoresNoLink`, `ResolveAsync_RefusedPrivilegedLink_LeavesNothingBehind_SoALaterApprovalLinks` |
+| IDN-08: pravilo i konfiguracija odobrenja | `Student` uvek; ostale uloge samo uz tačno poklapanje; neispravna lista zaustavlja start | `ConfiguredFederatedLinkApprovalTests`, `FederatedLinkApprovalOptionsTests` |
 | IDN-08: jedan identitet po IdP-u | unique indeks `(account_id, issuer)` | `SecondIdentity_FromTheSameIssuer_ForAnAlreadyLinkedAccount_IsRefused`, `SameSubject_FromAnotherIssuer_IsADifferentIdentity` |
 | IDN-08: lažan ili neispravan identitet | `sub` mora imati `iss` iz validiranog tokena | `MissingIssuerOrSubject_IsInvalid`, `TooLongSubject_IsInvalid`, `MissingSubject_IsRefused_WithoutCallingTheLinker`, `SubjectWithoutTokenIssuer_IsRefused` |
 | IDN-08: generičan odgovor i blokiran nalog | generičko odbijanje i IDN-03 provera | `RefusedIdentity_GetsTheGenericAnswer_AndNoSession`, `BlockedAccount_GetsNoSession_AndTheAuditNamesTheConfirmedAccount` |
@@ -483,6 +490,8 @@ Servis koordinira operaciju preko namenskih interfejsa (IPasswordPolicy, IPasswo
 
 - **Fail closed:** ako sistem ne može pouzdano da utvrdi identitet, MFA stanje ili da završi kreiranje i evidentiranje prijave, korisniku se ne izdaje token sesije.
 
+- **Privilegovani nalozi:** potvrđen email kod IdP-a nije dovoljan za prvo povezivanje nastavničkog ili administratorskog naloga. Bez ovog pravila, ko kontroliše taj email kod IdP-a dobio bi `MfaPending` sesiju i mogao bi kroz obavezno podešavanje MFA (US-19, bez lozinke) da veže svoj TOTP i preuzme nalog. Odbijanje ima isti generički odgovor kao ostala odbijanja, pa ne otkriva da email pripada privilegovanom nalogu.
+
 - **Negativni scenariji:** pokriveni su automatizovanim testovima iz prethodnih tabela i ručnom demonstracijom u odeljku 4.
 
 ### Obrada grešaka i eliminacioni kriterijumi (IDN-08)
@@ -497,6 +506,7 @@ Federativna prijava koristi Result pattern za očekivane poslovne ishode. Očeki
 - `ExternalIdentity` predstavlja podatke identiteta dobijene iz validiranog tokena.
 - `FederatedLoginResult` predstavlja ishod povezivanja.
 - `ExternalIdentityLinker` odgovoran je za povezivanje spoljnog i unutrašnjeg identiteta.
+- `ConfiguredFederatedLinkApproval` odlučuje samo da li prvo povezivanje sme da se upiše; linker ne zna odakle odobrenje dolazi.
 - `FederatedLoginService` koordinira proces federativne prijave.
 - `OidcFederationExtensions` odgovoran je za registraciju i konfiguraciju OIDC middleware-a.
 - `OidcLoginEvents` odgovoran je za obradu OIDC događaja i HTTP odgovor.
@@ -508,6 +518,8 @@ Federativna prijava koristi Result pattern za očekivane poslovne ishode. Očeki
 Implementacije povezivanja i federativne prijave mogu se menjati iza postojećih ugovora `IExternalIdentityLinker` i `IFederatedLoginService`, bez nepotrebnih izmena pozivalaca.
 
 Podrška za više istovremeno konfigurisanih IdP-ova nije implementirana i zahtevala bi dodatno proširenje konfiguracije.
+
+Način odobravanja prvog povezivanja nalazi se iza `IFederatedLinkApproval`. Odobrenje iz postojeće lokalne sesije može se dodati kao nova implementacija, bez izmene linkera.
 
 **Liskov Substitution Principle (LSP)**
 
@@ -787,6 +799,7 @@ Pre odbrane potrebno je potvrditi da se projekat može pokrenuti iz čistog klon
 | MFA politika za federativnu prijavu na backendu | Završetak odgovarajućeg frontend MFA toka |
 | Keycloak test IdP, konfiguracija `Oidc:*` sa proverom pri startu | Produkcijski IdP prema potrebi |
 | Dugme i generička poruka na login stranici | Ručno povezivanje i raskidanje spoljnog identiteta iz UI-ja |
+| Prvo povezivanje privilegovanog naloga samo uz unapred odobrenu vezu (`Identity:Federation:ApprovedLinks`) | Odobrenje veze iz postojeće lokalne sesije |
 | Precizna obrada federation unique konflikata | Podrška za više istovremeno konfigurisanih IdP-ova, ukoliko bude potrebna |
 | Selektivno uklanjanje neuspešno dodatog entiteta iz ChangeTracker-a | Dalje arhitektonsko refaktorisanje prema dogovorenim zadacima |
 | Kontrolisana obrada očekivanih DB grešaka tokom federativne prijave | Dodatna provera ponašanja zajedničke infrastrukture |
