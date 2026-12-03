@@ -148,11 +148,11 @@ Ovo je predlog naredne izmene, jos nije implementiran niti usaglasen sa vlasnici
 
 | Potreba | Postojeci ugovor | Ogranicenje trenutnog stanja |
 | --- | --- | --- |
-| Identitet pozivaoca | `Platform.Api.Services.Identity.IIdentityContext.Current` | Development koristi `X-Stub-User`, ostala okruzenja anonimnu implementaciju. To jos nije stvarna autentifikovana sesija. |
-| Postojanje i status naloga | `Platform.Identity.Contracts.IIdentityContext.FindByIdAsync(Guid, CancellationToken)` | Deklaracija postoji; u pregledanom kodu nije nadjena implementacija ni DI registracija ovog ugovora. Samo registrovanje Identity modula ne obezbedjuje ovaj lookup. |
+| Identitet pozivaoca | `Platform.Identity.Interfaces.Sessions.IIdentityContext.Current`, implementacija `Platform.Identity.Services.Sessions.SessionIdentityContext` | Pozivalac se cita iz sesije koju proverava `SessionCheckMiddleware`; bez proverene sesije `Current` vraca `null`. Lokalni LAB `FakeIdentityContext` sa `X-Test-User` je zaseban razvojni adapter. |
+| Postojanje i status naloga | `Platform.Identity.Interfaces.Accounts.IAccountStatusReader.FindAsync(Guid, CancellationToken)` | Implementacija `EfAccountStatusReader` registrovana je u `IdentityModule`. Proverava aktuelno stanje naloga iz serverskog skladista; za nepostojeci nalog vraca `null`. Status naloga se ne zakljucuje iz klijentskog zaglavlja. |
 | Odluka o pristupu | `Platform.Access.Contracts.IAccessDecision.DecideAsync(AccessRequest, CancellationToken)` | Centralni servis vec odbija anonimnog/neaktivnog subjekta, nepoznatu radnju, nedostajucu politiku i gresku politike. |
 | Kontekst zahteva | `AccessRequest(Subject, Action, Resource, CorrelationId)` | `SubjectRef` ima ID i status, bez uloge. `ResourceRef` ima samo tip i ID, bez posebnog `CourseId` polja. |
-| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, kao postojeci `RegisterIdentityAccess`; oba registra odbijaju duplikate. |
+| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, preko `AddAccessAction<TPolicy>` pre `AddAccessControl()` (kao `CreateAccountPolicy` u `Program.cs`); oba registra odbijaju duplikate. |
 
 `IRequestSubjectResolver` trenutno koristi razvojni ID iz konfiguracije ili vraca anonimnog subjekta; ne daje ulogu niti proveru naloga. Zato se ne koristi kao dovoljan dokaz stvarnog identiteta. Takodje, sinhroni LAB port `Decide` ne treba povezivati sa asinhronim Access servisom preko `.Result` ili `.GetAwaiter().GetResult()`.
 

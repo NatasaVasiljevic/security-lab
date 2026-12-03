@@ -174,9 +174,33 @@ The policy receives facts collected by its caller. Those facts must come from se
 | `AssignmentGroupPolicy` | Pure allow/deny decision from scope, enrollment, and membership facts, with a stable reason code. | Đorđe | Implemented and unit-tested |
 | Start-attempt check | Applies the policy before a student starts an attempt. | Igor | Implemented |
 | Assignment list filtering (`VisibleAssignmentsService`) | Applies the policy before returning the assignment list. | Andrija | Implemented |
-| Production membership adapter and DI registration | Supplies real membership data to `IGroupMembership`. | Membership/storage owners | Pending (KT2) |
+| `AssignmentLookupService` | Opens one assignment by ID, only if the student may see it. | Đorđe | Implemented and unit-tested; no API route yet |
+| Production membership adapter | Supplies real membership data to `IGroupMembership`. | Team 21 (ACC-06) | `AssignmentGroupMembershipAdapter` exists on branch `feature/acc06-m2-09-asn-lab-integration`; not on `main` (checked 2026-12-01) |
+| DI registration and API routes | Wires the services and the adapter into the API. | Assignment HTTP integration | Pending |
 
 This part does not persist groups or memberships. The in-memory implementation loses its data when the process stops.
+
+### Contract for membership providers
+
+```csharp
+ValueTask<bool> IsGroupMemberAsync(
+    string studentId, string courseId, string groupId, CancellationToken cancellationToken = default);
+```
+
+- The signature is final for KT2.
+- In an integrated system all three identifiers are GUIDs in the lower-case "D" form (`Guid.ToString("D")`). The module compares them as strings, so stored assignments and providers must use the same form. The module does not enforce the format; unit tests use short readable IDs with in-memory fakes.
+- `true` only for a current, active membership of the student in exactly that group of exactly that course; `false` otherwise, including missing or unknown identifiers.
+- Course enrollment is not part of the answer; the caller checks it separately.
+- If membership cannot be read, the provider throws and the caller denies access. Cancellation is passed on.
+
+### Opening one assignment by ID
+
+`AssignmentLookupService.GetVisibleByIdAsync(assignmentId, studentId)` loads the stored assignment, checks enrollment in its `CourseId`, checks membership only for a group assignment, and applies `AssignmentGroupPolicy`. It returns the assignment or `null`.
+
+- A missing assignment, a hidden one, an invalid identifier and a failed check all give `null`; the reason code of a hidden assignment goes only to `IAssignmentVisibilityLog`.
+- A failed enrollment or membership check denies access (`null`, code `CheckFailed`). A failing visibility log or assignment repository is not swallowed: the call throws and the assignment is never returned.
+- It decides visibility only. Availability and the attempt limit are checked when an attempt is started.
+- Any future route that returns an assignment or its content to a student must go through this service (or the list service), with `studentId` taken from the server session.
 
 ### Decision rules
 
@@ -201,7 +225,7 @@ flowchart LR
   end
 
   subgraph SERVER["Server (trusted) - Platform.Assignments"]
-    CALLER["Caller<br/>list (Andrija) / start attempt (Igor)"]
+    CALLER["Caller<br/>list (Andrija) / start attempt (Igor)<br/>lookup by ID (Đorđe)"]
     A["Assignment<br/>CourseId, Scope, GroupId"]
     E["ICourseEnrollmentCheck"]
     M["IGroupMembership"]
@@ -228,7 +252,8 @@ flowchart LR
 - Enrollment and membership failures deny access. Unsupported scope values also deny access.
 - Removing a membership takes effect at the next check; no membership result is cached. `Remove` affects only the exact tuple, returns `false` when there is nothing to remove, and throws on invalid input so a mistyped removal does not look successful.
 - The reason code is for server-side diagnostics only and the list leaves a hidden assignment out completely. Known gap: `StartAttemptService` still answers a missing assignment ID (`Assignment not found.`) differently from a denied one (`Access denied.`), so a direct start call can reveal that an assignment exists.
-- The same rule is used for listing and for starting an attempt, so a guessed assignment ID cannot bypass list filtering.
+- The same rule is used for listing, for opening by ID and for starting an attempt, so a guessed assignment ID cannot bypass list filtering.
+- Residual risk: a hidden assignment needs more checks than a missing one, so the two answers of `AssignmentLookupService` can differ slightly in response time.
 
 ### Tests and verification
 
@@ -236,20 +261,23 @@ flowchart LR
 | --- | --- |
 | `AssignmentGroupPolicyTests` | Course access, group-member access, non-member denial, non-enrolled denial, unsupported scopes |
 | `InMemoryGroupMembershipTests` | Exact course/group/student matching, missing values, invalid input, removal of a membership (access lost at the next check, other memberships kept) |
+| `AssignmentLookupServiceTests` | Member and course access; other group, no group and not enrolled denied; missing and hidden assignment answered the same; removed membership; invalid identifiers; failed membership check (denied); failed log (throws); cancellation |
 
 ```powershell
-dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentGroupPolicyTests|FullyQualifiedName~InMemoryGroupMembershipTests"
+dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentGroupPolicyTests|FullyQualifiedName~InMemoryGroupMembershipTests|FullyQualifiedName~AssignmentLookupServiceTests"
 ```
 
-All 26 focused test cases pass.
+All 41 focused test cases pass.
 
 ### Files
 
 - `backend/Platform.Assignments/Contracts/IGroupMembership.cs`
 - `backend/Platform.Assignments/Infrastructure/InMemoryGroupMembership.cs`
 - `backend/Platform.Assignments/Application/AssignmentGroupPolicy.cs`
+- `backend/Platform.Assignments/Application/AssignmentLookupService.cs`
 - `backend/Platform.Tests/Assignments/AssignmentGroupPolicyTests.cs`
 - `backend/Platform.Tests/Assignments/InMemoryGroupMembershipTests.cs`
+- `backend/Platform.Tests/Assignments/AssignmentLookupServiceTests.cs`
 
 ## Andrija — list of assignments visible to a student
 
@@ -261,14 +289,14 @@ All 26 focused test cases pass.
 - What this part does:
   - `VisibleAssignmentsService.GetVisibleForStudentAsync(studentId, courseIds)`: loads the assignments of the given courses, decides visibility for each one and returns only the allowed ones, in stored order.
   - `IAssignmentVisibilityLog` (contract): records the reason code of every hidden assignment on the server side.
-- What this part does NOT do: it does not check the start of an attempt (Igor, `StartAttemptService`), does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership`, does not change any existing contract or service of the Assignments module (Team 15), does not decide availability (archived or expired assignments, ASN-04), and does not register anything in DI or add an API route.
+- What this part does NOT do: it does not check the start of an attempt (Igor, `StartAttemptService`), does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership`, does not change any existing contract or service of the Assignments module (Team 15), does not decide availability (archived or expired assignments, ASN-04), and does not add the start-attempt route (Igor's next step).
 - Contracts with other modules:
   - `IAssignmentRepository.GetForCoursesAsync` (existing, Team 15) — assignments of the given courses.
   - `ICourseEnrollmentCheck` (existing, Team 15) — active enrollment, asked once per course within one call.
   - `IGroupMembership` (existing, ASN-05) — asked only for a group assignment of an enrolled student, always with the group stored on the assignment.
   - `AssignmentGroupPolicy.DecideVisibility` (existing, ASN-05) — used as it is; `decision.Allowed` decides.
   - `IAssignmentVisibilityLog` (new) — the adapter to the server log is a next step.
-- Implementation status: service and contract are implemented and covered by 12 NUnit tests with fake implementations. DI registration, the log adapter and the API route are next steps.
+- Implementation status: service, contract, log adapter, DI registration and the API route `GET /api/assignments` are implemented. The service is covered by 12 NUnit tests with fakes, the adapter by 5, and the route by 17 HTTP tests through the real pipeline. Group membership and the assignment store are in memory only (see Known limitations).
 
 ### Order of checks
 
@@ -370,24 +398,54 @@ Assumptions at the boundary: `studentId` must come from the server session, neve
 | ASN-05, ACC-05 | membership check throws | get list | only that assignment hidden (`CheckFailed`) | `GetVisible_WhenMembershipCheckFails_HidesOnlyThatAssignment` |
 | ASN-05 | student of another group | get list | empty result; reason only in the log | `GetVisible_HiddenAssignment_IsOnlyInServerLog` |
 
-Run: `dotnet test backend/SecurityLab.slnx` (the tests are in `Platform.Tests/Assignments`).
+`backend/Platform.Tests/Assignments/LoggingAssignmentVisibilityLogTests.cs` covers the log adapter (values written as structured state, a failing logger does not break the list, cancellation is passed on).
+
+`backend/Platform.Tests/Assignments/AssignmentsHttpTests.cs` runs `GET /api/assignments` through the real HTTP pipeline (session, central ACC-05 middleware, service). Sessions, account status and course membership are replaced by test sources; assignments and group membership are the in-memory Development stores.
+
+| Requirement ID | Precondition | Action | Expected | Evidence (test) |
+| --- | --- | --- | --- | --- |
+| SEC-01, ACC-05 | no session, or an unknown one | `GET /api/assignments?courseId=...` | `401` | `List_WithoutSession_Returns401`, `List_WithUnknownSession_Returns401` |
+| SEC-03 | session of a blocked account | same | `401` | `List_ForBlockedAccountWithSession_Returns401` |
+| ASN-05 | member of `group-a` | same | course assignment and the `group-a` assignment, not `group-b` | `List_GroupMember_SeesCourseAndOwnGroupAssignment_ButNotOtherGroups` |
+| ASN-05 (acceptance) | member of `group-b` | same | the `group-a` assignment is not in the body, and neither is its ID, `group-a` or a reason code | `List_StudentOfAnotherGroup_DoesNotSeeGroupAssignment_AndNothingAboutIt` |
+| ASN-05 | member of `group-b` | same | reason `NotGroupMember` only in the server log | `List_HiddenAssignment_ReasonIsOnlyInServerLog` |
+| ASN-16, ACC-17 | not enrolled; teacher; foreign course in the request | same | nothing from that course | `List_NotEnrolledStudent_SeesNothing_EvenWhenAskingForTheCourse`, `List_Teacher_IsNotAStudent_SeesNothing`, `List_ForeignCourseInRequest_OpensNothing` |
+| SEC-01 | `studentId` in the query or a header | same | query rejected with `400`; header ignored, the session decides | `List_StudentIdInRequestIsIgnored_SessionDecides` |
+| SEC-05 | missing, malformed, empty-GUID, unknown or more than 20 `courseId` values | same | `400 invalid_input` | `List_WithInvalidQuery_Returns400`, `List_WithTooManyCourses_Returns400` |
+| SEC-01 | any answer | same | `Cache-Control: no-store`; `GroupId` is never returned | `List_ResponseIsNotCached_AndDoesNotExposeGroupId` |
+
+Run the Assignments tests: `dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~Assignments"`.
+
+### The route
+
+`GET /api/assignments?courseId=<guid>&courseId=<guid>` (1 to 20 course IDs, nothing else accepted).
+
+1. Central ACC-05: action `assignment.list.visible` (Authenticated scope), policy `AssignmentListPolicy` (active account, no resource). `AssignmentSubjectProvider` takes the subject from the server-side session for this action only; everything else goes to the original provider.
+2. Query validation: `400 {"code":"invalid_input"}` for anything else. `studentId` is never read from the request.
+3. `VisibleAssignmentsService` with `CourseMembershipEnrollmentCheck` (asks the central `IMembershipReader`: active `Student` of exactly that course), `IGroupMembership` and `LoggingAssignmentVisibilityLog`.
+4. Response: allowed assignments only (`id`, `courseId`, `publishedLabRevisionId`, `scope`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `status`), `no-store`. If the store is unavailable, `503 assignments_unavailable`.
+
+### Known limitations
+
+- Group membership (`InMemoryGroupMembership`) and the assignment store (`InMemoryAssignmentRepository`) exist only in Development and are lost on restart. Outside Development, `DenyAllGroupMembership` and `UnavailableAssignmentRepository` are registered: group assignments stay hidden, and the list answers `503` until a persistent store is provided (membership/storage owners).
+- Course enrollment comes from the central `IMembershipReader`; it needs real memberships in that source.
+- `SessionCheckMiddleware` does not cover `/api/assignments`; the route relies on `ISessionManager.ValidateAsync`, which itself refuses sessions of blocked and archived accounts.
+- The reason code is only logged (`ILogger`); writing it to the Audit module is not done.
 
 ### Next steps
 
-- DI registration (not done in this part):
-
-  ```csharp
-  builder.Services.AddScoped<VisibleAssignmentsService>();
-  builder.Services.AddSingleton<IGroupMembership, InMemoryGroupMembership>();   // development
-  builder.Services.AddSingleton<ICourseEnrollmentCheck, ...>();                 // real enrollment adapter
-  builder.Services.AddSingleton<IAssignmentVisibilityLog, ...>();               // adapter to ILogger / Audit
-  ```
-
-- An `IAssignmentVisibilityLog` adapter that writes to the server log (and later to the Audit module).
-- An API route for the student's assignment list that takes `studentId` from the session and returns only `GetVisibleForStudentAsync` results, with an HTTP negative test for a student of another group.
+- Done: DI registration (`AddAssignments`), the log adapter, the enrollment adapter on `IMembershipReader`, the route and its HTTP tests.
+- Persistent assignment store and persistent group membership (membership/storage owners), then replace the in-memory and deny-all registrations.
+- Writing the hidden-assignment reason to the Audit module as well as the server log.
+- A frontend list for students.
 
 ### Files
 
 - `backend/Platform.Assignments/Application/VisibleAssignmentsService.cs` (new)
 - `backend/Platform.Assignments/Contracts/IAssignmentVisibilityLog.cs` (new)
 - `backend/Platform.Tests/Assignments/VisibleAssignmentsServiceTests.cs` (new)
+- `backend/Platform.Assignments/Infrastructure/LoggingAssignmentVisibilityLog.cs` (new)
+- `backend/Platform.Assignments/Infrastructure/InMemoryAssignmentRepository.cs`, `UnavailableAssignmentRepository.cs`, `DenyAllGroupMembership.cs` (new)
+- `backend/Platform.Api/Modules/Assignments/AssignmentsModule.cs`, `AssignmentAccess.cs`, `AssignmentContracts.cs` (new)
+- `backend/Platform.Api/Program.cs` (three lines: `AddAssignments`, `MapAssignments`, a using) and `Platform.Api.csproj` (project reference)
+- `backend/Platform.Tests/Assignments/LoggingAssignmentVisibilityLogTests.cs`, `AssignmentsHttpTests.cs` (new)

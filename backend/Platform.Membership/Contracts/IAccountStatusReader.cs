@@ -7,5 +7,5 @@ namespace Platform.Membership.Contracts;
 /// </summary>
 public interface IAccountStatusReader
 {
-    ValueTask<AccountState?> GetStatusAsync(Guid accountId, CancellationToken cancellationToken = default);
+    ValueTask<ReadResult<AccountState>> GetStatusAsync(Guid accountId, CancellationToken cancellationToken = default);
 }

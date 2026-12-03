@@ -7,33 +7,67 @@ namespace Platform.Prerequisites.Tests;
 public class LabPrerequisiteTests
 {
     [Test]
-    public void Constructor_ValidLaboratories_SavesBothIds()
+    public void Create_ValidLaboratories_SavesBothIds()
     {
         Guid laboratoryId = Guid.NewGuid();
         Guid requiredId = Guid.NewGuid();
 
-        var prerequisite = new LabPrerequisite(laboratoryId, requiredId);
+        var result = LabPrerequisite.Create(laboratoryId, requiredId);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value, Is.Not.Null);
+
+        var prerequisite = result.Value!;
 
         Assert.Multiple(() =>
         {
             Assert.That(prerequisite.LaboratoryId, Is.EqualTo(laboratoryId));
             Assert.That(prerequisite.RequiredLaboratoryId, Is.EqualTo(requiredId));
+            Assert.That(result.Error, Is.Null);
         });
     }
 
     [Test]
-    public void Constructor_SameLaboratory_IsRejected()
+    public void Create_SameLaboratory_IsRejected()
     {
         Guid laboratoryId = Guid.NewGuid();
 
-        Assert.Throws<ArgumentException>(
-            () => new LabPrerequisite(laboratoryId, laboratoryId));
+        var result = LabPrerequisite.Create(laboratoryId, laboratoryId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.InvalidPrerequisite));
+        });
     }
 
     [Test]
-    public void Constructor_EmptyId_IsRejected()
+    public void Create_EmptyLaboratoryId_IsRejected()
     {
-        Assert.Throws<ArgumentException>(
-            () => new LabPrerequisite(Guid.Empty, Guid.NewGuid()));
+        var result = LabPrerequisite.Create(Guid.Empty, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.InvalidPrerequisite));
+        });
+    }
+
+    [Test]
+    public void Create_EmptyRequiredLaboratoryId_IsRejected()
+    {
+        var result = LabPrerequisite.Create(Guid.NewGuid(), Guid.Empty);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Error,
+                Is.EqualTo(PrerequisiteRepositoryError.InvalidPrerequisite));
+        });
     }
 }

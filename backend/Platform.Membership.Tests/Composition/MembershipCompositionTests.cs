@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Membership.Composition;
 using Platform.Membership.Contracts;
@@ -23,9 +23,9 @@ public sealed class MembershipCompositionTests
         var archived = await courses.FindAsync(DevelopmentCourses.ArchivedCourse);
 
         Assert.That(courses, Is.InstanceOf<DevelopmentCourseReader>());
-        Assert.That(active, Is.Not.Null);
-        Assert.That(active!.IsArchived, Is.False);
-        Assert.That(archived!.IsArchived, Is.True);
+        Assert.That(active.Status, Is.EqualTo(ReadStatus.Found));
+        Assert.That(active.Value!.IsArchived, Is.False);
+        Assert.That(archived.Value!.IsArchived, Is.True);
     }
 
     [Test]
@@ -37,7 +37,7 @@ public sealed class MembershipCompositionTests
         var course = await courses.FindAsync(DevelopmentCourses.SecurityLab);
 
         Assert.That(courses, Is.InstanceOf<UnavailableCourseReader>());
-        Assert.That(course, Is.Null);
+        Assert.That(course.Status, Is.EqualTo(ReadStatus.NotFound));
     }
 
     [Test]
@@ -56,6 +56,23 @@ public sealed class MembershipCompositionTests
         var services = Register("Development");
 
         Assert.That(services.Any(d => d.ServiceType == typeof(IMembershipReader)), Is.False);
+    }
+
+    // #323: bez okruženja modul se ne odbija izuzetkom, nego se registruje kao u produkciji (fail-closed).
+    [Test]
+    public void Without_an_environment_the_module_is_registered_as_in_production()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+
+        Assert.DoesNotThrow(() => services.AddMembershipModule(environment: null!));
+
+        Assert.That(
+            services.Single(d => d.ServiceType == typeof(ICourseReader)).ImplementationType,
+            Is.EqualTo(typeof(UnavailableCourseReader)));
+        Assert.That(
+            services.Single(d => d.ServiceType == typeof(IMembershipReader)).ImplementationType,
+            Is.EqualTo(typeof(StoreMembershipReader)));
     }
 
     private static ServiceCollection Register(string environmentName)

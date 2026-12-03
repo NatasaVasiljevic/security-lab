@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NUnit.Framework;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
@@ -10,8 +12,10 @@ using Platform.Audit.Domain;
 using Platform.Audit.Infrastructure.Persistence;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Accounts;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using static Platform.Audit.Tests.AuditDraftExamples;
@@ -70,7 +74,16 @@ public sealed class AuditBackupRestoreTests
         }
         await using (var identity = Identity(source))
         {
-            var sessions = new SessionManager(identity, Options.Create(new SessionOptions()), TimeProvider.System);
+            var sessions = new SessionManager(
+                identity,
+                Options.Create(new SessionOptions()),
+                new NeverRequireMfa(),
+                new IdentityAuditProducer(
+                    new NoOpTrustedAuditWriter(),
+                    new NoOpTransactionalAuditWriter(),
+                    NullLogger<IdentityAuditProducer>.Instance),
+                new NoCorrelationContext(),
+                TimeProvider.System);
             await using var work = await new EfAccountStatusStore(identity, sessions).BeginAsync();
             var account = await work.FindForUpdateAsync(TargetAccountId);
             Assert.That(await work.ApplyAsync(account!, AccountStatus.Blocked), Is.EqualTo(1));
@@ -87,7 +100,7 @@ public sealed class AuditBackupRestoreTests
             GRANT SELECT, INSERT ON audit.audit_events TO securitylab_audit_runtime;
             """);
         await using var original = Audit(source);
-        var expected = (await original.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain()).ToList();
+        var expected = (await original.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain().StoredEvent()).ToList();
         var expectedAuditMigrations = await original.Database.GetAppliedMigrationsAsync();
         await using var originalIdentity = Identity(source);
         var expectedIdentityMigrations = await originalIdentity.Database.GetAppliedMigrationsAsync();
@@ -112,7 +125,7 @@ public sealed class AuditBackupRestoreTests
 
         Assert.That(await DockerAsync(0, "sha256sum", archive), Is.EqualTo(checksum));
         await using var restored = Audit(destination);
-        var actual = (await restored.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain()).ToList();
+        var actual = (await restored.Events.AsNoTracking().ToListAsync()).Select(row => row.ToDomain().StoredEvent()).ToList();
         Assert.That(actual.Select(row => row.Id), Is.EquivalentTo(expected.Select(row => row.Id)));
         foreach (var record in expected)
         {
@@ -208,5 +221,34 @@ public sealed class AuditBackupRestoreTests
         await error;
         Assert.That(process.ExitCode, Is.EqualTo(expectedExitCode), $"{arguments[0]} exit status");
         return await output;
+    }
+
+    private sealed class NeverRequireMfa : IMfaPolicy
+    {
+        public bool IsRequiredFor(AccountRole role) => false;
+    }
+
+    private sealed class NoCorrelationContext : ICorrelationContext
+    {
+        public string? CorrelationId => null;
+    }
+
+    private sealed class NoOpTrustedAuditWriter : ITrustedAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
+    }
+
+    private sealed class NoOpTransactionalAuditWriter : ITransactionalAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            DbTransaction transaction,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
     }
 }
