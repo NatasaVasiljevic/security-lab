@@ -10,8 +10,10 @@ public sealed partial class BCryptPasswordHasher : IPasswordHasher
 
     private readonly int _workFactor;
 
-    // Valid hash of a random password nobody knows. Only used to burn the same time as a real check.
-    private readonly Lazy<string> _dummyHash;
+    // Valid hash of a random password nobody knows. Only used to burn the same time as a real check. Built in the
+    // constructor, not on first use: otherwise the first unknown e-mail would pay for hashing it as well as for the
+    // check. The hasher is a singleton (IdentityModule), so the cost is paid once, by whichever login comes first.
+    private readonly string _dummyHash;
 
     public BCryptPasswordHasher()
         : this(DefaultWorkFactor)
@@ -22,7 +24,7 @@ public sealed partial class BCryptPasswordHasher : IPasswordHasher
     internal BCryptPasswordHasher(int workFactor)
     {
         _workFactor = workFactor;
-        _dummyHash = new(() => BCrypt.Net.BCrypt.EnhancedHashPassword(Guid.NewGuid().ToString("N"), _workFactor));
+        _dummyHash = BCrypt.Net.BCrypt.EnhancedHashPassword(Guid.NewGuid().ToString("N"), _workFactor);
     }
 
     // Enhanced = SHA-384 pre-hash, so passwords longer than 72 bytes are not silently truncated.
@@ -36,7 +38,7 @@ public sealed partial class BCryptPasswordHasher : IPasswordHasher
 
         // No hash, one that is not shaped like BCrypt, or one BCrypt cannot parse: the same work against the dummy
         // hash, and never a match.
-        TryVerify(password, _dummyHash.Value, out _);
+        TryVerify(password, _dummyHash, out _);
         return false;
     }
 
@@ -56,8 +58,8 @@ public sealed partial class BCryptPasswordHasher : IPasswordHasher
         }
     }
 
-    // $2[abxy]$, a two-digit cost, then 22 salt and 31 hash characters. [0-9] and not \d, because \d also matches
-    // Unicode digits such as full-width ones; \z and not $, because $ also matches before a trailing newline.
+    // $2$ or $2[abxy]$, a two-digit cost, then 22 salt and 31 hash characters. [0-9] and not \d, because \d also
+    // matches Unicode digits such as full-width ones; \z and not $, because $ also matches before a trailing newline.
     [GeneratedRegex(@"^\$2[abxy]?\$[0-9]{2}\$[./A-Za-z0-9]{53}\z")]
     private static partial Regex BCryptHashShape();
 }

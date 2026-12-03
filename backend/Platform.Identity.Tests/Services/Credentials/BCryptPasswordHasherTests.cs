@@ -24,7 +24,7 @@ public sealed class BCryptPasswordHasherTests
         // Arrange
         var hasher = new BCryptPasswordHasher(workFactor: 10);
         var realHash = hasher.Hash(Password);
-        // Warm-up: JIT, and the lazy dummy hash is built here instead of inside the measurement.
+        // Warm-up, so the JIT is not part of the measurement.
         hasher.Verify(Password, malformedHash);
         hasher.Verify(WrongPassword, realHash);
         var malformedTicks = new long[Runs];
@@ -67,6 +67,50 @@ public sealed class BCryptPasswordHasherTests
 
         // Assert
         Assert.That(matches, Is.False);
+    }
+
+    [TestCase(4)]
+    [TestCase(10)]
+    public void Verify_CorrectPasswordAtWorkFactor_ShouldReturnTrue(int workFactor)
+    {
+        // Arrange
+        var hasher = new BCryptPasswordHasher(workFactor);
+        var hash = hasher.Hash(Password);
+
+        // Act
+        var matches = hasher.Verify(Password, hash);
+
+        // Assert
+        Assert.That(matches, Is.True);
+    }
+
+    [Test]
+    public void Constructor_WorkFactor10_ShouldHashTheDummyPasswordUpFront()
+    {
+        // Arrange
+        // Warm-up construction and check, so the JIT is not part of the measurement.
+        var warmUp = new BCryptPasswordHasher(workFactor: 10);
+        warmUp.Verify(WrongPassword, warmUp.Hash(Password));
+
+        // Act
+        var stopwatch = Stopwatch.StartNew();
+        var hasher = new BCryptPasswordHasher(workFactor: 10);
+        var constructorTicks = stopwatch.ElapsedTicks;
+        // Yardstick: one BCrypt check on the same hasher.
+        var realHash = hasher.Hash(Password);
+        var wrongPasswordTicks = new long[Runs];
+        for (var i = 0; i < Runs; i++)
+            wrongPasswordTicks[i] = ElapsedTicks(() => hasher.Verify(WrongPassword, realHash));
+
+        // Assert
+        // Lower bound only: hashing the dummy password cannot take less time than the work it does.
+        var wrongPasswordMedian = Median(wrongPasswordTicks);
+        Assert.That(
+            constructorTicks,
+            Is.GreaterThanOrEqualTo(0.5 * wrongPasswordMedian),
+            $"Constructor: {Milliseconds(constructorTicks):F3} ms, " +
+            $"median of a wrong password: {Milliseconds(wrongPasswordMedian):F3} ms " +
+            $"(ratio {constructorTicks / wrongPasswordMedian:F4}).");
     }
 
     private static long ElapsedTicks(Func<bool> verify)
