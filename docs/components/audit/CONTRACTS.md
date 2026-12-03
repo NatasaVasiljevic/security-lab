@@ -327,6 +327,7 @@ Those are proven by the Audit module's own tests.
 
 Planned tests in `backend/Platform.Audit.Tests`, each with its negative case:
 
+- null draft or context: `Rejected`, `InvalidContext`, no clock or storage calls;
 - unknown event type: `Rejected`, `UnknownEventType`, nothing stored;
 - outcome not allowed for the type: `OutcomeNotAllowed`;
 - missing or forbidden `CourseId`: `CourseRequired` / `CourseNotAllowed`;

@@ -45,7 +45,7 @@ using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
@@ -102,10 +102,7 @@ if (kt1Enabled)
     builder.Services.AddCourseworkKt1();
 
 // Continue with the rest of your existing registrations...
-// IDN-01: registracija naloga
-builder.Services.AddIdentityModule();
-
-// IDN-02: prijava, odjava i sesije; ACC-05 subjekat zahteva (IRequestSubjectResolver, IAccessSubjectProvider)
+// Identity (#261): one entry point for IDN-01..IDN-08, the ACC-05 request subject and the IDN-04 ASP.NET Identity store.
 builder.Services.AddIdentityModule(builder.Configuration);
 
 builder.Services.AddAudit(builder.Configuration);
@@ -385,10 +382,12 @@ app.MapAuthoringEndpoints();
 // Probni nalozi samo za lokalni razvoj
 if (app.Environment.IsDevelopment())
 {
-    // AUT-04/AUT-07 demo kurs: 1111 je nastavnik, 2222 student, 3333 nije na kursu.
+    // AUT-04/AUT-07 demo kurs: nastavnici su 1111 (X-Test-User i testovi) i 4444 (teacher@example.com,
+    // pravi nalog iz DevelopmentAccountSeeder za prijavu kroz frontend), 2222 je student, 3333 nije na kursu.
     var demoCourse = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     var membership = app.Services.GetRequiredService<InMemoryCourseMembership>();
     membership.Set(demoCourse, Guid.Parse("11111111-1111-1111-1111-111111111111"), LabVisibilityCourseRole.Teacher);
+    membership.Set(demoCourse, Guid.Parse("44444444-4444-4444-4444-444444444444"), LabVisibilityCourseRole.Teacher);
     membership.Set(demoCourse, Guid.Parse("22222222-2222-2222-2222-222222222222"), LabVisibilityCourseRole.Student);
 
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.

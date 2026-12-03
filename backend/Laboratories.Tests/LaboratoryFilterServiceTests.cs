@@ -249,7 +249,7 @@ public sealed class LaboratoryFilterServiceTests
         var reader = new LaboratoryService(_repository, _membership, TimeProvider.System,
             NullLogger<LaboratoryService>.Instance,
             _publicContent,
-            new TestLabAccessAudit());
+            new TestLabAccessAudit(), new TestLaboratoryMutationAudit());
         var opened = await reader.GetAsync(lab.Id, Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>
@@ -287,7 +287,7 @@ public sealed class LaboratoryFilterServiceTests
     public async Task LegacyLaboratoryWithoutCourse_IsNotReturnedOrReadForTags()
     {
         var legacy = Laboratory.Rehydrate(Guid.NewGuid(), "Lab legacy", LabStatus.Draft,
-            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow);
+            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow).Laboratory!;
         var service = new LaboratorySearchService(new LegacyRepository(legacy), _membership,
             new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _publicContent, _metadata);
         _metadata.Items[legacy.Id] = new(legacy.Id, "Legacy objective", LaboratoryDifficulty.Easy,
@@ -335,7 +335,7 @@ public sealed class LaboratoryFilterServiceTests
     private async Task<Laboratory> AddAsync(string title, LaboratoryDifficulty? difficulty = null,
         LaboratoryType type = LaboratoryType.LogAnalysis, string[]? tags = null, Caller? owner = null, Guid? courseId = null)
     {
-        var lab = new Laboratory(courseId ?? LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value);
+        var lab = Laboratory.Create(courseId ?? LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value).Laboratory!;
         await _repository.AddAsync(lab);
         if (difficulty is not null)
             _metadata.Items[lab.Id] = new(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []);

@@ -62,15 +62,17 @@ public static class LabVisibilityDemoSeed
         db.EvaluatorKeys.AddRange(LabVisibilityMapping.ToRows(key));
     }
 
-    // Poziva se samo u Development okruženju (Program.cs). Sa connection string-om primeni migracije
-    // i upiše demo laboratorije u PostgreSQL; bez njega ih upiše u InMemory skladište.
+    // Poziva se samo u Development okruženju (Program.cs). Demo podaci idu tamo odakle aplikacija zaista
+    // čita: sa EF skladištem primeni migracije i upiše ih u PostgreSQL, a sa InMemory skladištem u memoriju.
+    // Odluka je po registrovanom skladištu, ne po connection string-u, jer testni host (LabPreviewHostFactory)
+    // vraća InMemory i kad lokalni user-secrets ili .env ima ConnectionStrings:LabVisibility.
     public static async Task SeedLabVisibilityDemoAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(LabVisibilityDemoSeed));
         var labs = Create();
         var keys = services.GetRequiredService<IEvaluatorKeyStore>();
 
-        if (!LabVisibilityDatabase.IsConfigured(services))
+        if (keys is InMemoryEvaluatorKeyStore)
         {
             var reader = services.GetRequiredService<InMemoryLabPublicContentReader>();
             foreach (var (content, key) in labs)
