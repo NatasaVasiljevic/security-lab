@@ -81,7 +81,8 @@ Redosled provera pri kreiranju: identitet i radnja (401/403), telo (400 `INVALID
 | --- | --- | --- | --- |
 | anoniman / neispravno `X-Test-User` / vise zaglavlja | bilo koja | bilo koji | Deny, 401 |
 | Student | `laboratory.create` | nova laboratorija | Deny, 403 |
-| Student | `laboratory.read`, `laboratory.rename` | bilo koja laboratorija | Deny, 403 (bez sadrzaja) |
+| Student | `laboratory.rename` | bilo koja laboratorija | Deny, 403 |
+| Student | `laboratory.read` | nacrt ili laboratorija tudjeg kursa | Deny, 404 (isto kao nepostojeca; LAB-03, `LabOpenPolicy`) |
 | Nastavnik na kursu C | `laboratory.create` | nova laboratorija na kursu C | Allow, 201 |
 | Nastavnik koji ne predaje na kursu C | `laboratory.create` | nova laboratorija na kursu C | Deny, 403 |
 | Nastavnik, autor, na kursu laboratorije | `laboratory.read`, `laboratory.rename` | sopstvena laboratorija | Allow, 200 |
