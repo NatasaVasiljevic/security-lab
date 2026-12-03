@@ -76,6 +76,53 @@ powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
 
 It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
 
+## LAB module – running and demo (LAB-01 / LAB-07)
+
+The laboratory routes (`/api/laboratories`) accept only a real login (IDN session). The `X-Test-User` header is used only by the automated tests.
+
+### Setup
+
+1. Follow steps 2–4 above (API, frontend, PostgreSQL and `.env`). Do not set `AUDIT_RUNTIME_PASSWORD` yourself: leave it empty or as in `.env.example`, and the script below generates a strong one (at least 32 characters).
+
+2. Create the Audit database role once. Without it login fails, because every login is written to the audit log:
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts/audit/bootstrap-runtime.ps1
+   ```
+3. Teachers must use MFA (US-19). At the first login as teacher@example.com choose "Set up authenticator" and add the key to an authenticator app (Google Authenticator, Microsoft Authenticator). Later logins ask for the 6-digit code. Students do not need MFA.
+
+4. Restart the API. On start it creates the development accounts and one demo laboratory (`LabDemo:Enabled` in the launch profile, Development only).
+
+### Test accounts and demo data
+
+| Account | Password | Role on the demo course `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` |
+| --- | --- | --- |
+| teacher@example.com | value of `Seed__DevelopmentPassword` in `.env` | teacher |
+| student@example.com | value of `Seed__DevelopmentPassword` in `.env` | student |
+
+Demo laboratory: `77777777-7777-7777-7777-777777777777`, "LAB-01 demo: Kontrola pristupa", created by teacher@example.com.
+
+### Demo steps
+
+Open <http://localhost:5173/login>, then the section "Laboratorije i jezičke verzije" on the home page.
+
+1. Log in as **teacher@example.com**. In "Promena naslova" enter the demo laboratory id and a new title → success.
+2. Log out and log in as **student@example.com**. The same rename is refused with `404` ("Laboratorija ne postoji ili nemate pristup"), so a student does not even learn that the laboratory exists.
+3. Without login the laboratory routes return `401`; `X-Test-User` does not grant access.
+
+### Tests
+
+```
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj
+```
+
+Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. Demo data: `LaboratoryDemoSeedTests`.
+
+### Known limitations
+
+- In Development laboratories are kept in memory: they are lost when the API restarts, and the demo laboratory is created again.
+- The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
+- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
