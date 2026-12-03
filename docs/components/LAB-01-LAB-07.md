@@ -200,7 +200,7 @@ Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
 
 | Panel | Ruta na serveru | Identitet | Stanje |
 | --- | --- | --- | --- |
-| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | razvojni `X-Test-User` dok LAB-01 rute ne predju na pravu sesiju | uradjeno |
+| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | prava sesija (kolacic); `X-Test-User` samo ako je u razvoju izabran test korisnik | uradjeno |
 | Promena naslova (`RenameLabForm`) | `PATCH /api/laboratories/{id}/title` | isto kao kreiranje | uradjeno |
 | Prikaz po jeziku (`LabView`) | `GET /api/laboratories/{id}/content?lang=sr\|en` | prava sesija (kolacic), bez `X-Test-User` | uradjeno |
 | Engleski prevod (`TranslationForm`) | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | prava sesija | uradjeno |
@@ -221,7 +221,7 @@ flowchart LR
     SEC --> RF["RenameLabForm"]
     SEC --> LV["LabView<br/>sr/en"]
     SEC --> TF["TranslationForm"]
-    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, samo LAB-01)"]
+    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, opciono;<br/>podrazumevano prava prijava)"]
     CF --> MSG["messages.ts + ResultMessage<br/>+ SignInPrompt"]
     RF --> MSG
     LV --> MSG
@@ -238,7 +238,7 @@ flowchart LR
   L -->|"GET /{id}/content?lang"| LOC["LabLocalizationEndpoints<br/>LAB-07"]
   T -->|"POST /{id}/revisions/{rev}/translations"| LOC
   LOC --> REV[("Objavljene revizije<br/>REV")]
-  TU -.->|"uklanja se kad LAB-01 predje na sesiju"| LAB01
+  TU -.->|"X-Test-User samo kad server u razvoju<br/>izricito ukljuci test identitet"| LAB01
 ```
 
 ```mermaid
@@ -277,6 +277,7 @@ flowchart LR
 | Neispravan naslov, kurs, telo ili jezik | 400 sa nasom porukom, polje oznaceno | `labsApi.test.ts`, forme |
 | Prevod objavljenoj reviziji | 409, jasna poruka | `labTranslationsApi.test.ts`, `TranslationForm.test.tsx` |
 | LAB-07 zahtev | ide na `/content`, bez `X-Test-User` | `labsApi.test.ts`, `LabView.test.tsx` |
+| Kreiranje i promena naslova bez test korisnika | samo kolacic sesije, bez `X-Test-User` | `labsApi.test.ts` |
 | Prazna polja | nista se ne salje serveru | forme |
 
 **Pokretanje i provera:**
@@ -291,7 +292,7 @@ npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
 
 Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
 
-**Zavisnosti i preostalo:** `TestUserPicker` se uklanja kad LAB-01 rute predju na pravu sesiju (prijava i demo); posle toga kreiranje i promena naslova koriste isti kolacic kao LAB-07.
+**Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
 
 ## Dokazi rada i sledeci koraci
 
