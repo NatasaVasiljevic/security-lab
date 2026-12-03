@@ -89,6 +89,10 @@ public class MyAssignmentsWithDataTests
 
         var unlocked = items[DevelopmentLockData.UnlockedAssignmentId];
         Assert.That(unlocked.GetProperty("isLocked").GetBoolean(), Is.False);
+
+        // ASN-10: isti ishod i kao osnovni razlog za studenta.
+        Assert.That(locked.GetProperty("availability").GetString(), Is.EqualTo("locked"));
+        Assert.That(unlocked.GetProperty("availability").GetString(), Is.EqualTo("available"));
     }
 
     [Test]

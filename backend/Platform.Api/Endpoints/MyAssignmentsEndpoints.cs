@@ -5,6 +5,7 @@ using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentOverview.Infrastructure;
+using Platform.Assignments.Domain.Enums;
 using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Endpoints;
@@ -17,7 +18,33 @@ public sealed record MyAssignmentResponse(
     DateTimeOffset DueAtUtc,
     int MaxAttempts,
     bool IsLocked,
-    IReadOnlyList<Guid> MissingAssignmentIds);
+    IReadOnlyList<Guid> MissingAssignmentIds,
+    string Availability);
+
+/// <summary>
+/// ASN-10: osnovni razlog (ne)dostupnosti koji student sme da vidi. Frontend prikazuje samo ove vrednosti;
+/// nepoznatu vrednost tretira kao nedostupno, pa se nova vrednost može dodati bez lomljenja prikaza.
+/// </summary>
+public static class MyAssignmentAvailability
+{
+    public const string Available = "available";
+    public const string NotYetAvailable = "notYetAvailable";
+    public const string DeadlinePassed = "deadlinePassed";
+    public const string Locked = "locked";
+    public const string Archived = "archived";
+    public const string Unavailable = "unavailable";
+
+    // Redosled: vremenska pravila tima 15 imaju prednost, preduslovi (ASN-07) važe samo za inače dostupnu dodelu.
+    // Nepoznata vrednost je zatvorena (unavailable), nikad otvorena.
+    public static string From(AssignmentAvailability availability, bool isLocked) => availability switch
+    {
+        AssignmentAvailability.Available => isLocked ? Locked : Available,
+        AssignmentAvailability.NotStarted => NotYetAvailable,
+        AssignmentAvailability.Expired => DeadlinePassed,
+        AssignmentAvailability.Archived => Archived,
+        _ => Unavailable
+    };
+}
 
 public sealed record MyAssignmentsResponse(
     IReadOnlyList<MyAssignmentResponse> Assignments,
@@ -100,7 +127,8 @@ public static class MyAssignmentsEndpoints
                     a.DueAtUtc,
                     a.MaxAttempts,
                     lockStatuses[a.AssignmentId].IsLocked,
-                    lockStatuses[a.AssignmentId].MissingAssignmentIds))
+                    lockStatuses[a.AssignmentId].MissingAssignmentIds,
+                    MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked)))
                 .ToList(),
             correlationId));
     }

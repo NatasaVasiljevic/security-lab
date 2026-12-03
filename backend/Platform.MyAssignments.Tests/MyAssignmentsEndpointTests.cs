@@ -10,6 +10,8 @@ using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
+using Platform.Api.Endpoints;
+using Platform.Assignments.Domain.Enums;
 
 namespace Platform.MyAssignments.Tests;
 
@@ -68,7 +70,7 @@ public class MyAssignmentsEndpointTests
         _sessions.Accept(Token, StudentId, AuthLevel.Active);
         var assignmentId = Guid.NewGuid();
         var due = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
-        _service.Returns(new StudentAssignmentView(assignmentId, "course-1", "rev-1", null, due, 3));
+        _service.Returns(new StudentAssignmentView(assignmentId, "course-1", "rev-1", null, due, 3, AssignmentAvailability.Available));
 
         var response = await _client.SendAsync(Get(Route));
         var body = await response.Content.ReadAsStringAsync();
@@ -144,7 +146,7 @@ public class MyAssignmentsEndpointTests
     {
         _sessions.Accept(Token, StudentId, AuthLevel.Active);
         _service.Returns(new StudentAssignmentView(
-            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2));
+            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2, AssignmentAvailability.Available));
 
         var response = await _client.SendAsync(Get(Route));
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -155,8 +157,42 @@ public class MyAssignmentsEndpointTests
         {
             "assignmentId", "courseId", "publishedLabRevisionId",
             "availableFromUtc", "dueAtUtc", "maxAttempts",
-            "isLocked", "missingAssignmentIds"
+            "isLocked", "missingAssignmentIds", "availability"
         }));
+    }
+
+    // ASN-10: frontend (ASN-02) zavisi od ovih tačnih vrednosti; promena mora da ide i u frontend.
+    [TestCase(AssignmentAvailability.Available, false, "available")]
+    [TestCase(AssignmentAvailability.Available, true, "locked")]
+    [TestCase(AssignmentAvailability.NotStarted, false, "notYetAvailable")]
+    [TestCase(AssignmentAvailability.NotStarted, true, "notYetAvailable")]
+    [TestCase(AssignmentAvailability.Expired, false, "deadlinePassed")]
+    [TestCase(AssignmentAvailability.Expired, true, "deadlinePassed")]
+    [TestCase(AssignmentAvailability.Archived, false, "archived")]
+    public void Availability_IsMappedToStableValues(AssignmentAvailability availability, bool isLocked, string expected)
+    {
+        Assert.That(MyAssignmentAvailability.From(availability, isLocked), Is.EqualTo(expected));
+    }
+
+    // Nepoznata vrednost se nikad ne prikazuje kao dostupna.
+    [Test]
+    public void UnknownAvailability_FailsClosed()
+    {
+        Assert.That(MyAssignmentAvailability.From((AssignmentAvailability)999, false), Is.EqualTo("unavailable"));
+    }
+
+    [Test]
+    public async Task Response_ContainsServerComputedAvailability()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+        _service.Returns(new StudentAssignmentView(
+            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(-1), 2, AssignmentAvailability.Expired));
+
+        var response = await _client.SendAsync(Get(Route));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = json.RootElement.GetProperty("assignments").EnumerateArray().Single();
+
+        Assert.That(item.GetProperty("availability").GetString(), Is.EqualTo("deadlinePassed"));
     }
 
     private sealed class StubSessions : ISessionManager
