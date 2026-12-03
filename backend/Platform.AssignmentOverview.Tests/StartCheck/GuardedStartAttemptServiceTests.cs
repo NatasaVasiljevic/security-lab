@@ -1,8 +1,11 @@
 using Platform.AssignmentOverview.Prerequisites;
 using Platform.AssignmentOverview.Tests.Support;
+using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.AssignmentPrerequisites.Infrastructure;
 using Platform.Assignments.Application;
+using Platform.Assignments.Domain.Enums;
+using Platform.Assignments.Infrastructure;
 using Platform.Assignments.Domain.Models;
  
 namespace Platform.AssignmentOverview.Tests.StartCheck;
@@ -85,10 +88,88 @@ public sealed class GuardedStartAttemptServiceTests
             async () => await _service.StartAttemptAsync(Guid.NewGuid(), Ana, Guid.NewGuid()));
     }
  
+    // Negativan: prazan ili nevalidan student ne prolazi, pokusaj se NE pravi.
+    [TestCase("")]
+    [TestCase("   ")]
+    public void Start_WhenStudentIdIsEmpty_ThrowsAccessDenied_AndCreatesNoAttempt(string studentId)
+    {
+        Assert.ThrowsAsync<UnauthorizedAccessException>(
+            async () => await _service.StartAttemptAsync(_locked.Id, studentId, Guid.NewGuid()));
+
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // Negativan: preduslov je uradio DRUGI student, to ne otkljucava vezbu Ani.
+    [Test]
+    public void Start_WhenOtherStudentCompletedPrerequisite_StillLocked()
+    {
+        _outcomes.AddPassed("bojan", _first.Id);
+
+        Assert.ThrowsAsync<PrerequisitesNotMetException>(
+            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // Negativan: neuspesan ishod preduslova ne otkljucava vezbu.
+    [Test]
+    public void Start_WhenPrerequisiteOutcomeIsFailed_StillLocked()
+    {
+        _outcomes.Add(new AttemptOutcomeSnapshot(
+            Guid.NewGuid(),
+            _first.Id,
+            Ana,
+            AttemptState.Completed,
+            EvaluationStatus.Completed,
+            EvaluationOutcome.Failed));
+
+        Assert.ThrowsAsync<PrerequisitesNotMetException>(
+            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // Negativan: preduslov je ispunjen, ali dodela jos nije dostupna.
+    // Nasa provera ne sme da zaobidje proveru roka u StartAttemptService.
+    [Test]
+    public async Task Start_WhenPrerequisiteMetButAssignmentNotYetAvailable_InnerServiceStillDenies()
+    {
+        var notYetAvailable = new Assignment(
+            Guid.NewGuid(),
+            "oib",
+            "revision-" + Guid.NewGuid().ToString("N"),
+            DateTimeOffset.UtcNow.AddDays(1),
+            DateTimeOffset.UtcNow.AddDays(7),
+            3,
+            AssignmentScope.Course);
+        _assignments.Add(notYetAvailable);
+        await _store.AddAsync(new AssignmentPrerequisite(
+            "oib", notYetAvailable.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow));
+        _outcomes.AddPassed(Ana, _first.Id);
+
+        Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await _service.StartAttemptAsync(notYetAvailable.Id, Ana, Guid.NewGuid()));
+
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // Negativan: poruka greske je opsta i ne sadrzi ID studenta ni ID zadatka.
+    [Test]
+    public void Start_WhenLocked_ExceptionMessageHasNoStudentOrAssignmentIds()
+    {
+        var exception = Assert.ThrowsAsync<PrerequisitesNotMetException>(
+            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+
+        Assert.That(exception!.Message, Is.EqualTo("Prerequisites are not met."));
+        Assert.That(exception.Message, Does.Not.Contain(Ana));
+        Assert.That(exception.Message, Does.Not.Contain(_first.Id.ToString()));
+        Assert.That(exception.Message, Does.Not.Contain(_locked.Id.ToString()));
+    }
+
     private GuardedStartAttemptService Build(StartCheckAuthorization authorization)
     {
         var gate = new AssignmentPrerequisiteGate(_store, _outcomes);
-        var inner = new StartAttemptService(_assignments, _attempts, authorization);
+        var inner = new StartAttemptService(_assignments, _attempts, authorization, new InMemoryGroupMembership());
  
         return new GuardedStartAttemptService(_assignments, authorization, gate, inner);
     }
@@ -100,5 +181,6 @@ public sealed class GuardedStartAttemptServiceTests
             "revision-" + Guid.NewGuid().ToString("N"),
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(7),
-            3);
+            3,
+            AssignmentScope.Course);
 }

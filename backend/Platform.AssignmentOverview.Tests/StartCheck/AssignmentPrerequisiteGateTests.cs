@@ -2,6 +2,7 @@ using Platform.AssignmentOverview.Prerequisites;
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.AssignmentPrerequisites.Infrastructure;
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
  
 namespace Platform.AssignmentOverview.Tests.StartCheck;
@@ -135,5 +136,6 @@ public sealed class AssignmentPrerequisiteGateTests
             "revision-" + Guid.NewGuid().ToString("N"),
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(7),
-            3);
+            3,
+            AssignmentScope.Course);
 }
