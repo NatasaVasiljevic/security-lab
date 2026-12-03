@@ -151,6 +151,18 @@ public sealed class DelegatedAccessTests
         Assert.That(await LabRead(Assistant, Lab), Is.EqualTo(AccessOutcome.Deny));
     }
 
+    // #323: kad baza delegacija ne radi, delegirana radnja se odbija (fail-closed), a uloge ostaju.
+    [Test]
+    public async Task Unavailable_delegation_store_denies_delegated_access_but_keeps_roles()
+    {
+        delegations.Seed(Delegation("lab.read"));
+        clock.Now = Granted.AddHours(1);
+        delegations.SimulateUnavailable = true;
+
+        Assert.That(await LabRead(Assistant, Lab), Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(await LabRead(Student, Lab), Is.EqualTo(AccessOutcome.Allow));
+    }
+
     private static CourseDelegation Delegation(string action) =>
         CourseDelegation.Grant(Course, Assistant, action, Teacher, Granted, Expires);
 

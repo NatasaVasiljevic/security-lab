@@ -1,4 +1,5 @@
 ﻿
+using Microsoft.Extensions.Logging;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
@@ -126,6 +127,49 @@ public sealed class RevokeAndListDelegationTests
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Forbidden));
         Assert.That(result.Delegations, Is.Null);
+    }
+
+    // #323: pad baze pri opozivu ili pregledu je Unavailable (503), a ne izuzetak ni prazna lista.
+    [Test]
+    public async Task Unavailable_database_during_revoke_is_reported_and_logged()
+    {
+        var log = new RecordingLogger<RevokeDelegationService>();
+        delegations.SimulateUnavailable = true;
+
+        var result = await new RevokeDelegationService(
+                DelegationTestAccess.AllowAll(DelegationActions.Revoke), delegations, new FixedTimeProvider(Now), log)
+            .RevokeAsync(TestAccess.Subject(Teacher), Course, active.Id, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(active.RevokedAt, Is.Null);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
+    }
+
+    [Test]
+    public async Task Database_defect_during_revoke_is_reported_as_failed()
+    {
+        delegations.SimulateFailure = true;
+
+        var result = await Revoke(active.Id);
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Failed));
+        Assert.That(active.RevokedAt, Is.Null);
+    }
+
+    [Test]
+    public async Task List_from_an_unavailable_database_is_not_an_empty_list()
+    {
+        var log = new RecordingLogger<ListDelegationsService>();
+        delegations.SimulateUnavailable = true;
+        var service = new ListDelegationsService(
+            DelegationTestAccess.AllowAll(DelegationActions.Read), delegations, log);
+
+        var result = await service.ListAsync(TestAccess.Subject(Teacher), Course, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
+        Assert.That(result.Delegations, Is.Null);
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
     }
 
     private ValueTask<DelegationResult> Revoke(Guid delegationId) =>

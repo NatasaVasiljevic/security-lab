@@ -1,4 +1,6 @@
 ﻿
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -9,12 +11,16 @@ namespace Platform.Membership.Application;
 /// <summary>
 /// ACC-07-5: opoziv delegacije pre isteka. Pristup prestaje na sledećem zahtevu, a zapis ostaje
 /// (ko je i kada opozvao). Delegacija drugog kursa daje isti odgovor kao nepostojeća.
+/// Result pattern (#323): skladište vraća Unavailable/Failed umesto izuzetka, pa servis nema try/catch.
 /// </summary>
 public sealed class RevokeDelegationService(
     IAccessDecision accessDecision,
     IDelegationStore delegations,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<RevokeDelegationService>? logger = null)
 {
+    private readonly ILogger log = logger ?? NullLogger<RevokeDelegationService>.Instance;
+
     public async ValueTask<DelegationResult> RevokeAsync(
         SubjectRef? caller,
         Guid courseId,
@@ -55,11 +61,22 @@ public sealed class RevokeDelegationService(
             new AuditContext(AuditActor.ForUser(actorId), correlationId),
             cancellationToken);
 
+        if (result is RevokeDelegationResult.AuditUnavailable
+            or RevokeDelegationResult.Unavailable
+            or RevokeDelegationResult.Failed)
+        {
+            // Tehnički neuspeh se beleži sa korelacionim ID-jem, bez ID-jeva naloga (kao MembershipService).
+            log.Log(
+                result == RevokeDelegationResult.Failed ? LogLevel.Error : LogLevel.Warning,
+                "Delegation was not revoked ({Result}). CorrelationId: {CorrelationId}", result, correlationId);
+        }
+
         return DelegationResult.Of(result switch
         {
             RevokeDelegationResult.Revoked => DelegationOutcome.Revoked,
             RevokeDelegationResult.NotFound => DelegationOutcome.NotFound,
             RevokeDelegationResult.NotActive => DelegationOutcome.NotActive,
+            RevokeDelegationResult.Failed => DelegationOutcome.Failed,
             _ => DelegationOutcome.Unavailable
         });
     }

@@ -147,9 +147,19 @@ public sealed class GrantDelegationService(
                 correlationId),
             cancellationToken);
 
-        return added
-            ? new DelegationResult(DelegationOutcome.Granted, delegation)
-            : DelegationResult.Of(DelegationOutcome.Unavailable);
+        if (added != AddDelegationResult.Added)
+        {
+            // Skladište vraća rezultat bez alarma; ovde postoje radnja i korelacioni ID (kao MembershipService).
+            log.LogWarning(
+                "Delegation was not saved ({Result}). CorrelationId: {CorrelationId}", added, correlationId);
+        }
+
+        return added switch
+        {
+            AddDelegationResult.Added => new DelegationResult(DelegationOutcome.Granted, delegation),
+            AddDelegationResult.Failed => DelegationResult.Of(DelegationOutcome.Failed),
+            _ => DelegationResult.Of(DelegationOutcome.Unavailable)
+        };
     }
 
     // Izvor podataka nije dostupan (503) ili je vratio grešku koja nije nedostupnost (500).
