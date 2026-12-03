@@ -329,10 +329,18 @@ public sealed partial class AdministrationHttpTests
     {
         await EnableAttemptBoundary(); var(owner,cookie)=await Login(DemoStore.Ana);
         Assert.That((await owner.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.OK));
-        factory.Members.Offline=outage; factory.Members.Left=true;
+        var reads = factory.Attempts.Reads;
+        factory.Members.Offline = outage;
+        factory.Members.Left = !outage;
+        var membership = await factory.Services.GetRequiredService<SharedMembershipAdapter>()
+            .FindMembershipAsync(DemoStore.Ana, DemoStore.Course);
+        Assert.That(membership.Status, Is.EqualTo(outage ? PortStatus.Unavailable : PortStatus.Ok));
+        Assert.That(membership.Value?.IsActive, Is.EqualTo(outage ? (bool?)null : false));
         var replay=Client(cookie);
         Assert.That((await replay.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That((await replay.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.Reads, Is.EqualTo(reads));
+        Assert.That(factory.Attempts.DraftWriteRequests, Is.Zero);
     }
     [Test]
     public async Task Acc04CourseTeacherCanReviewSubmittedButCannotReadOrWritePrivateDraft()
@@ -377,7 +385,8 @@ internal sealed class MembershipProviderDouble : Platform.Access.Contracts.IMemb
     public bool Left { get; set; } public bool Offline { get; set; }
     public ValueTask<SharedMembership?> GetAsync(Guid account,Guid course,CancellationToken ct=default)
     {
-        if (ct.IsCancellationRequested || Offline) return ValueTask.FromResult<SharedMembership?>(null);
+        if (ct.IsCancellationRequested) return ValueTask.FromCanceled<SharedMembership?>(ct);
+        if (Offline) return ValueTask.FromCanceled<SharedMembership?>(new CancellationToken(canceled: true));
         if(course!=DemoStore.Course || account==DemoStore.Admin || account==DemoStore.DelegateUser || account==DemoStore.ForeignTeacher)
             return ValueTask.FromResult<SharedMembership?>(null);
         return ValueTask.FromResult<SharedMembership?>(new(account,course,account==DemoStore.Teacher?SharedRole.Teacher:SharedRole.Student,

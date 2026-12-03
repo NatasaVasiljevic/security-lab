@@ -20,7 +20,8 @@ Architecture and DFD: `diagrams/acc04-architecture.svg` and `diagrams/acc04-dfd.
 
 KT2 runtime progression is in `KT2.md`: real Identity sessions, the existing shared
 membership contract, central read policies, an ATT transport adapter and snapshot/CAS
-checks. Actual ATT/persistent ACC-02 providers are not on the current main revision;
-positive transport tests explicitly use contract doubles. Do not treat them as a
-completed external-provider integration. Current diagrams are
+checks. `Acc04UsesPersistentMembershipAndRejectsSameSessionAfterLeavingCourse`
+uses the real ACC-02 PostgreSQL membership provider and an ATT contract double.
+The live demo uses doubles for ATT and course membership. Integration with a
+real ATT provider remains unverified. Current diagrams are
 `diagrams/acc04-kt2-architecture.svg` and `diagrams/acc04-kt2-dfd.svg`.
