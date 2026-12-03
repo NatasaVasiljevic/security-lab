@@ -130,6 +130,31 @@ public sealed class DelegationEndpointTests
         Assert.That(response.StatusCode, Is.EqualTo(expected));
         Assert.That(delegations.All, Has.Count.EqualTo(expected == HttpStatusCode.Created ? 1 : 0));
     }
+    // Review #441 (Tim 3): HTTP ishod bez ConnectionStrings:Membership (test host ga postavlja na "").
+    // Provera prava prolazi (članstvo je u memoriji), a pravo skladište delegacija nema bazu:
+    // posle autorizacije to je 503, a ne 500 i ne izuzetak.
+    [Test]
+    public async Task Without_a_connection_string_delegations_return_503_after_authorization()
+    {
+        using var client = await ClientAsync(Teacher, realDelegationStore: true);
+        var list = await client.GetAsync(Url());
+        var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var revoke = await client.PostAsync($"{Url()}/{Guid.NewGuid()}/revoke", null);
+        Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(revoke.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+    // Ako baza ne radi već tokom provere prava (politika čita članstvo), Access odbija generičkim 403:
+    // ne otkriva da li je razlog nedostatak prava ili pad baze (fail-closed, ACC-05).
+    [Test]
+    public async Task Without_a_connection_string_authorization_fails_closed_with_403()
+    {
+        using var client = await ClientAsync(Teacher, realDelegationStore: true, realMembershipStore: true);
+        var list = await client.GetAsync(Url());
+        var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+    }
     [Test]
     public async Task Action_that_cannot_be_delegated_returns_400()
     {
@@ -199,9 +224,12 @@ public sealed class DelegationEndpointTests
         Guid? callerId,
         string environment = "Development",
         AuthLevel level = AuthLevel.Active,
-        ICourseEnrollmentPolicy? courseSource = null)
+        ICourseEnrollmentPolicy? courseSource = null,
+        bool realDelegationStore = false,
+        bool realMembershipStore = false)
     {
-        var factory = new ApiFactory(environment, callerId, level, members, delegations, courseSource);
+        var factory = new ApiFactory(
+            environment, callerId, level, members, delegations, courseSource, realDelegationStore, realMembershipStore);
         disposables.Add(factory);
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -267,7 +295,9 @@ public sealed class DelegationEndpointTests
     AuthLevel level,
     InMemoryMembershipStore members,
     InMemoryDelegationStore delegations,
-    ICourseEnrollmentPolicy? courseSource = null) : WebApplicationFactory<Program>
+    ICourseEnrollmentPolicy? courseSource = null,
+    bool realDelegationStore = false,
+    bool realMembershipStore = false) : WebApplicationFactory<Program>
     {
         public string SessionToken { get; } = Guid.NewGuid().ToString("N");
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -280,10 +310,17 @@ public sealed class DelegationEndpointTests
             }));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<IMembershipStore>();
-                services.AddSingleton<IMembershipStore>(members);
-                services.RemoveAll<IDelegationStore>();
-                services.AddSingleton<IDelegationStore>(delegations);
+                // real*Store: ostaje pravo EF skladište iz AddMembership, nad praznim connection string-om.
+                if (!realMembershipStore)
+                {
+                    services.RemoveAll<IMembershipStore>();
+                    services.AddSingleton<IMembershipStore>(members);
+                }
+                if (!realDelegationStore)
+                {
+                    services.RemoveAll<IDelegationStore>();
+                    services.AddSingleton<IDelegationStore>(delegations);
+                }
                 if (courseSource is null)
                 {
                     services.Replace(ServiceDescriptor.Scoped<ICourseReader, FixtureCourseReader>());

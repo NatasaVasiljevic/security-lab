@@ -34,6 +34,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return ReadResult<CourseDelegation>.Unavailable;
+            }
+
             var delegation = await db.CourseDelegations
                 .AsNoTracking()
                 .SingleOrDefaultAsync(d => d.Id == delegationId && d.CourseId == courseId, cancellationToken);
@@ -56,6 +61,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return ReadResult<IReadOnlyList<CourseDelegation>>.Unavailable;
+            }
+
             var delegations = await db.CourseDelegations
                 .AsNoTracking()
                 .Where(d => d.CourseId == courseId)
@@ -79,6 +89,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return ReadResult<IReadOnlySet<string>>.Unavailable;
+            }
+
             var actions = await db.CourseDelegations
                 .AsNoTracking()
                 .Where(d => d.CourseId == courseId
@@ -114,6 +129,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return AddDelegationResult.Unavailable;
+            }
+
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
             // Ista radnja istom asistentu u istom kursu ne sme da bude aktivna dvaput: opoziv jedne
@@ -182,6 +202,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return RevokeDelegationResult.Unavailable;
+            }
+
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
             var delegation = await db.CourseDelegations
@@ -255,6 +280,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return ReadResult<IReadOnlyList<CourseDelegation>>.Unavailable;
+            }
+
             var expired = await db.CourseDelegations
                 .AsNoTracking()
                 .Where(d => d.RevokedAt == null && d.ExpiryRecordedAt == null && d.ExpiresAt <= utcNow)
@@ -287,6 +317,11 @@ internal sealed class EfDelegationStore(
         try
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+            if (HasNoConnectionString(db))
+            {
+                return RecordExpiryResult.Unavailable;
+            }
+
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
             var delegation = await db.CourseDelegations
@@ -347,6 +382,11 @@ internal sealed class EfDelegationStore(
             exception.GetType().Name);
         return false;
     }
+
+    // Bez ConnectionStrings:Membership (npr. API test host) baza nije podešena: Unavailable (503) pre ikakvog
+    // pristupa bazi, umesto izuzetka iz Npgsql-a (review #441; isto kao EfMembershipStore na main-u).
+    private static bool HasNoConnectionString(MembershipDbContext db) =>
+        string.IsNullOrWhiteSpace(db.Database.GetConnectionString());
 
     // Stabilan 64-bitni ključ za pg_advisory_xact_lock po (kurs, asistent, radnja). Sudar dva ključa
     // samo serijalizuje dve nevezane dodele; ne menja ishod.

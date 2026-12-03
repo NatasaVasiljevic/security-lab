@@ -53,6 +53,25 @@ public sealed class DelegationUnavailableDatabaseTests
         Assert.That(expiry, Is.EqualTo(RecordExpiryResult.Unavailable));
     }
 
+    // Review #441 (Tim 3): bez ConnectionStrings:Membership svaka operacija je Unavailable (503),
+    // bez izuzetka iz Npgsql-a, isto kao EfMembershipStore.
+    [Test]
+    public async Task Without_a_connection_string_every_operation_is_unavailable_without_exception()
+    {
+        var store = UnreachableMembershipDatabase.DelegationStoreWithoutConnectionString();
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.That((await store.FindAsync(Course, Guid.NewGuid())).Status, Is.EqualTo(ReadStatus.Unavailable));
+        Assert.That((await store.ListForCourseAsync(Course)).Status, Is.EqualTo(ReadStatus.Unavailable));
+        Assert.That((await store.ActiveActionsAsync(Course, Assistant, now)).Status, Is.EqualTo(ReadStatus.Unavailable));
+        Assert.That((await store.ExpiredWithoutRecordAsync(now, 10)).Status, Is.EqualTo(ReadStatus.Unavailable));
+        Assert.That(await store.AddAsync(NewDelegation(now), Audit), Is.EqualTo(AddDelegationResult.Unavailable));
+        Assert.That(await store.RevokeAsync(Course, Guid.NewGuid(), Teacher, now, Audit),
+            Is.EqualTo(RevokeDelegationResult.Unavailable));
+        Assert.That(await store.RecordExpiryAsync(Guid.NewGuid(), now, Audit),
+            Is.EqualTo(RecordExpiryResult.Unavailable));
+    }
+
     [Test]
     public async Task Missing_delegation_or_audit_context_returns_unavailable_before_database_access()
     {

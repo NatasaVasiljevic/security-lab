@@ -27,6 +27,18 @@ internal static class UnreachableMembershipDatabase
     public static EfDelegationStore DelegationStore() =>
         new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
 
+    /// <summary>Kao kad ConnectionStrings:Membership nije podešen: kontekst bez connection string-a.</summary>
+    public static EfDelegationStore DelegationStoreWithoutConnectionString() =>
+        new(new NoConnectionStringFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
+
+    private sealed class NoConnectionStringFactory : IDbContextFactory<MembershipDbContext>
+    {
+        public MembershipDbContext CreateDbContext() =>
+            new(new DbContextOptionsBuilder<MembershipDbContext>()
+                .UseNpgsql((string?)null)
+                .Options);
+    }
+
     private sealed class ContextFactory : IDbContextFactory<MembershipDbContext>
     {
         public MembershipDbContext CreateDbContext() =>
