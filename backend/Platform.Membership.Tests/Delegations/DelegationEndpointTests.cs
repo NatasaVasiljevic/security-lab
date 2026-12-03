@@ -19,6 +19,8 @@ using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Membership.Tests.Testing;
+using Npgsql;
+using Team21.Acc.Core.Courses;
 namespace Platform.Membership.Tests.Delegations;
 // ACC-07-6: endpoint-i za delegacije kroz celu aplikaciju (Access middleware + servis).
 // Review #441 (Tim 3), tačka 1: pozivalac je iz prave sesije, isti za Access i za handler,
@@ -114,6 +116,20 @@ public sealed class DelegationEndpointTests
         Assert.That(json.RootElement.GetProperty("error").GetString(), Is.EqualTo("delegation_already_active"));
         Assert.That(delegations.All, Has.Count.EqualTo(1));
     }
+    // Review #441 (Tim 3), tačka 2: dodela kroz pravi Team21CourseReader iz Program.cs (ACC-01).
+    // Zamenjuje se samo izvor Tima 21 (ICourseEnrollmentPolicy), a ne naš ICourseReader.
+    // null = izvor kurseva ne odgovara (pad baze), pa dodela mora biti 503, a ne 404.
+    [TestCase(CourseEnrollmentDecision.Open, HttpStatusCode.Created)]
+    [TestCase(CourseEnrollmentDecision.Archived, HttpStatusCode.Conflict)]
+    [TestCase(CourseEnrollmentDecision.NotFound, HttpStatusCode.NotFound)]
+    [TestCase(null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Grant_follows_the_ACC01_course_state(CourseEnrollmentDecision? decision, HttpStatusCode expected)
+    {
+        using var client = await ClientAsync(Teacher, courseSource: new FixedCourseSource(decision));
+        var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        Assert.That(response.StatusCode, Is.EqualTo(expected));
+        Assert.That(delegations.All, Has.Count.EqualTo(expected == HttpStatusCode.Created ? 1 : 0));
+    }
     [Test]
     public async Task Action_that_cannot_be_delegated_returns_400()
     {
@@ -182,9 +198,10 @@ public sealed class DelegationEndpointTests
     private async Task<HttpClient> ClientAsync(
         Guid? callerId,
         string environment = "Development",
-        AuthLevel level = AuthLevel.Active)
+        AuthLevel level = AuthLevel.Active,
+        ICourseEnrollmentPolicy? courseSource = null)
     {
-        var factory = new ApiFactory(environment, callerId, level, members, delegations);
+        var factory = new ApiFactory(environment, callerId, level, members, delegations, courseSource);
         disposables.Add(factory);
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -222,6 +239,15 @@ public sealed class DelegationEndpointTests
                 : ReadResult<CourseInfo>.NotFound);
         }
     }
+    // Odgovor izvora kurseva Tima 21 (ACC-01). null: izvor baca grešku nedostupne baze, kao pravi kad baza ne radi.
+    private sealed class FixedCourseSource(CourseEnrollmentDecision? decision) : ICourseEnrollmentPolicy
+    {
+        public Task<CourseEnrollmentDecision> CheckAsync(Guid courseId, CancellationToken cancellationToken = default) =>
+            decision is { } answer
+                ? Task.FromResult(answer)
+                : Task.FromException<CourseEnrollmentDecision>(
+                    new NpgsqlException("courses database is down", new IOException("connection reset")));
+    }
     private sealed class FixtureSessions(string token, ValidateSession session) : ISessionManager
     {
         public Task<ValidateSession?> ValidateAsync(string candidate, CancellationToken ct = default) =>
@@ -240,7 +266,8 @@ public sealed class DelegationEndpointTests
     Guid? callerId,
     AuthLevel level,
     InMemoryMembershipStore members,
-    InMemoryDelegationStore delegations) : WebApplicationFactory<Program>
+    InMemoryDelegationStore delegations,
+    ICourseEnrollmentPolicy? courseSource = null) : WebApplicationFactory<Program>
     {
         public string SessionToken { get; } = Guid.NewGuid().ToString("N");
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -257,7 +284,15 @@ public sealed class DelegationEndpointTests
                 services.AddSingleton<IMembershipStore>(members);
                 services.RemoveAll<IDelegationStore>();
                 services.AddSingleton<IDelegationStore>(delegations);
-                services.Replace(ServiceDescriptor.Scoped<ICourseReader, FixtureCourseReader>());
+                if (courseSource is null)
+                {
+                    services.Replace(ServiceDescriptor.Scoped<ICourseReader, FixtureCourseReader>());
+                }
+                else
+                {
+                    // Ostaje pravi Team21CourseReader; menja se samo izvor Tima 21 ispod njega.
+                    services.Replace(ServiceDescriptor.Scoped<ICourseEnrollmentPolicy>(_ => courseSource));
+                }
                 if (callerId is { } userId)
                 {
                     // Prava sesija za Access (SessionBound) i za handler (IIdentityContext).
