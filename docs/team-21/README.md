@@ -1,5 +1,7 @@
 # Team 21: ACC-01 and ACC-06
 
+For the final candidate, see [M1 startup and submission evidence](M1-SUBMISSION.md).
+
 > This copy describes **local review branch `feature/acc-integration-review-v2`**, integration `00b3c47` plus parent `fe6507f` and the approved Access/IDN patch. Production and test sources match `TestResults/t21-refresh-fe6507f-9e35c7`; the test/build results below are reused evidence, not new executions on review-v2. The original branch and old review merge remain untouched. KT1 design approval is preserved; completing the local merge commit requires separate final authorization. Publication and deployment remain blocked. See [candidate evidence and transfer blockers](acc-integration/MERGE_CANDIDATE.md).
 
 Our two requirements from the specification:
@@ -242,6 +244,8 @@ Use a disposable local Development database. Point `ConnectionStrings__Team21`, 
 
 For a Development host using restricted database roles, apply both Identity contexts, Membership and Audit migrations with a separate deployment role. Set `Identity__Development__MigrateOnStartup=false` and `Membership__Development__MigrateOnStartup=false` before starting the host. This leaves the Development seed enabled and checks migration history using read access in the database used by each module. Use `Identity__Development__SeedOnStartup=false` or `Membership__Development__SeedOnStartup=false` to disable the corresponding seed independently. All four controls default to true in Development and do not enable startup migrations or seeding outside Development.
 
+For account creation in a fresh local demo, set `Identity__AdminAccountIds__0=11111111-1111-1111-1111-111111111111`. For an existing disposable database, verify the actual active administrator ID through the authenticated Identity session before setting the allowlist. Account creation still requires a valid administrator session, completed MFA and CSRF.
+
 1. Start the Development API with `Team21__DemoSeed__Enabled=true` to seed the sample courses and ACC-06 fixtures, and `Team21__SeedTeacherDemo=true` to seed one explicit Teacher membership. Both flags are off by default. M1-07 requires an active `OIB-2026` (`21000000-0000-0000-0000-000000000001`) and the matching active Identity accounts, including `teacher@example.com` (`44444444-4444-4444-4444-444444444444` on a fresh database). It uses the ACC-02 store and transactional Audit. Restart preserves existing membership records, including revoked or suspended memberships.
 2. Sign in as the teacher and complete MFA. With the active session and its CSRF token, enroll active students through `POST /api/courses/{courseId}/members` with `{"accountId":"<actual Identity ID>"}`. The Identity seed defines one active student, `student@example.com` (`22222222-2222-2222-2222-222222222222` on a fresh database). For a second student, use the normal authorized Identity account creation flow and use the returned ID. Set up ACC-06 group membership and audiences for those users after valid course enrollment. The existing synthetic group fixtures do not link those users automatically.
 3. The teacher can get, list and archive `OIB-2026` and receives `404` for a different course without membership. The seeded administrator can create a course and needs the appropriate membership to read or archive it. Archiving prevents new enrollments and group mutations and preserves membership history. Use a fresh disposable database to repeat the scenario from the start.
@@ -251,11 +255,9 @@ ACC-03 teacher assignment remains unavailable. The opt-in seed provides fixture 
 ### ACC-06 transactional Audit prerequisites
 
 The integrated host registers the scoped central `IGroupMutationAudit` adapter in every
-environment. `GroupService` still needs to connect its mutations to this adapter. Once
-connected, it must save the group mutation and record Audit in the same transaction, then
-commit only after the central writer confirms `IsRecorded`. The writer may report some
-internal failures as `Unavailable`. The adapter returns a safe failure using the status
-the writer provides.
+environment. `GroupService` saves each group mutation and records Audit in the same
+transaction, then commits only after the central writer confirms `IsRecorded`. The adapter
+returns a safe failure when the writer does not confirm the record.
 The central writer joins the caller's Groups connection and transaction. The Groups and Audit
 migrations must be present in the same physical PostgreSQL database, and Audit readers must
 target that database.
@@ -263,11 +265,17 @@ target that database.
 Apply migrations with a separate deployment role. The Groups runtime role needs database
 `CONNECT`, schema `USAGE` on `groups` and `audit`, and the existing group and group-member
 table permissions. Creating groups and adding members require `SELECT` and `INSERT` on
-their respective tables. Removing a member uses `UPDATE` on the soft-delete and update
-metadata columns of `groups."GroupMembers"`. Audit requires only `SELECT` and `INSERT` on
-`audit.audit_events`. Grant the runtime role neither ownership nor DDL privileges, and
-omit `UPDATE`, `DELETE` and `TRUNCATE` on Audit history. The actual production database
-and roles remain to be confirmed in BL-OPS-01.
+their respective tables. Removing a member uses only the following column-level grant
+(replace the example role with the configured Team21 runtime role):
+
+```sql
+GRANT UPDATE ("IsDeleted","DeletedAt","DeletedBy","UpdatedAt","UpdatedBy") ON groups."GroupMembers" TO demo_team21;
+```
+
+Grant Audit appenders only `SELECT` and `INSERT` on `audit.audit_events`. Keep application
+roles without schema ownership, DDL or table-wide `UPDATE` on `GroupMembers`, and without
+`UPDATE`, `DELETE` or `TRUNCATE` on Audit history. Verify the actual deployment database and
+roles separately from the disposable Production-mode verification.
 
 ## Enrollment and archival locking (M1-08)
 
