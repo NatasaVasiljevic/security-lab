@@ -127,7 +127,7 @@ For tests, `TestUsers.Create(accounts, role, status, password)` creates a user i
 
 ## MFA for `admin@example.com` and `teacher@example.com` (US-19)
 
-`appsettings.Development.json` lists `Administrator` and `Teacher` in `Identity:Mfa:RequiredForRoles`. These accounts get a `MfaPending` session after login. For an account that already has MFA enrolled, the login page asks for its six-digit authenticator code and completes sign-in only after verification. A required-role account without MFA receives an enrollment-required response and the login page explains that enrollment is required; the enrollment UI is not part of US-21.
+`appsettings.Development.json` lists `Administrator` and `Teacher` in `Identity:Mfa:RequiredForRoles`. These accounts get a `MfaPending` session after login. For an account that already has MFA enrolled, the login page asks for its six-digit authenticator code and completes sign-in only after verification. A required-role account without MFA receives an enrollment-required response, and the login page offers **Set up authenticator**: scan the QR code (or enter the key manually), confirm a code, then enter the next code from the authenticator to finish signing in. This applies to password login; see [IDN-02_LOGIN.md](components/identity/IDN-02_LOGIN.md).
 
 The required-enrollment API flow is `POST /api/auth/mfa/enroll/required`, `POST /api/auth/mfa/enroll/required/confirm`, then `POST /api/auth/mfa/verify` (see `ADR-US-19-mfa-role-policy.md`). It requires the `MfaPending` session cookie returned by login. `student@example.com` is not affected unless MFA is enabled for that account.
 

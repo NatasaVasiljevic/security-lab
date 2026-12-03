@@ -49,7 +49,13 @@ public sealed partial class AdministrationHttpTests
     public async Task BootstrapRejectsUntrustedOrInactiveProviderRecords(string mode)
     {
         await RemoveFirstRoot();
-        if(mode=="archived-course") { await using var c=CoursesDb(); var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); }
+        if (mode == "archived-course")
+        {
+            await using var catalog = CoursesDb();
+            var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+            await catalog.SaveChangesAsync();
+        }
         if(mode=="blocked-account") { await using var db=IdentityDb(); await db.Accounts.Where(a=>a.Id==DemoStore.Admin).ExecuteUpdateAsync(s=>s.SetProperty(a=>a.Status,AccountStatus.Blocked)); }
         var result = await Provisioner().BootstrapAsync(
             mode == "missing-course" ? Guid.NewGuid() : DemoStore.Course,
@@ -100,7 +106,15 @@ public sealed partial class AdministrationHttpTests
         await using(var c=CoursesDb())
         {
             if(mode=="outage") await c.Database.ExecuteSqlRawAsync("ALTER TABLE courses.\"Courses\" RENAME TO unavailable_courses");
-            else { var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); if(mode=="deleted")row.IsDeleted=true; else row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); }
+            else
+            {
+                var course = await c.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+                if (mode == "deleted")
+                    course.IsDeleted = true;
+                else
+                    Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+                await c.SaveChangesAsync();
+            }
         }
         var replay=Client(cookie);
         var present=await replay.GetAsync(Path()); var missing=await replay.GetAsync(Path(Guid.NewGuid()));
@@ -126,7 +140,7 @@ public sealed partial class AdministrationHttpTests
             }
             await using var catalog = CoursesDb();
             var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
-            course.Archive(DemoStore.Admin);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
             await catalog.SaveChangesAsync();
         };
 
@@ -155,8 +169,14 @@ public sealed partial class AdministrationHttpTests
     public async Task CourseArchivedDuringMutationRollsBackBeforeCommit()
     {
         var(root,_)=await Login(DemoStore.Admin); int n=0;
-        factory.AfterAllow=async r=> { if(r.Action!=AdministrationPolicy.Rename || ++n!=2)return;
-            await using var c=CoursesDb(); var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); };
+        factory.AfterAllow = async request =>
+        {
+            if (request.Action != AdministrationPolicy.Rename || ++n != 2) return;
+            await using var catalog = CoursesDb();
+            var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+            await catalog.SaveChangesAsync();
+        };
         Assert.That((await root.PutAsJsonAsync(Path()+"/settings",new RenameCourseRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id=@id",("id",DemoStore.Course)),Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='ALLOW'"),Is.Zero);

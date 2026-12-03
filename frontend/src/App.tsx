@@ -11,6 +11,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ProtectedApp from './components/ProtectedApp'
 import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
+import Acc06 from './components/acc06/Acc06'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
 import LabCatalog from './components/catalog/LabCatalog'
@@ -29,6 +30,8 @@ type LoginRouteProps = {
   setMfaPending: (pending: boolean) => void
   mfaEnrollmentRequired: boolean
   setMfaEnrollmentRequired: (required: boolean) => void
+  mfaEnrolled: boolean
+  setMfaEnrolled: (enrolled: boolean) => void
   verifying: boolean
   setVerifying: (verifying: boolean) => void
   signInError: string
@@ -44,6 +47,8 @@ function LoginRoute({
   setMfaPending,
   mfaEnrollmentRequired,
   setMfaEnrollmentRequired,
+  mfaEnrolled,
+  setMfaEnrolled,
   verifying,
   setVerifying,
   signInError,
@@ -75,16 +80,20 @@ function LoginRoute({
     if (isMounted.current) setSignInError('')
     setSignInCompleting(true)
     try {
-      await refreshUser()
+      const result = await refreshUser()
+      if (!result.ok) {
+        setMfaPending(false)
+        setMfaEnrollmentRequired(false)
+        setMfaError('')
+        setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+        return
+      }
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      setMfaEnrolled(false)
       setMfaError('')
       if (!isMounted.current) return
       navigate(redirectTo)
-    } catch {
-      setMfaPending(false)
-      setMfaEnrollmentRequired(false)
-      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     } finally {
       setSignInCompleting(false)
     }
@@ -98,6 +107,7 @@ function LoginRoute({
     <LoginPage
       mfaPending={mfaPending}
       mfaEnrollmentRequired={mfaEnrollmentRequired}
+      mfaEnrolled={mfaEnrolled}
       signInError={signInError}
       restarting={restarting}
       verifying={verifying}
@@ -115,20 +125,23 @@ function LoginRoute({
       onSessionExpired={() => {
         setMfaPending(false)
         setMfaEnrollmentRequired(false)
+        setMfaEnrolled(false)
         setMfaError('')
         setSignInError('Your sign-in has expired. Please sign in again.')
       }}
-      onMfaRequired={() => {
+      onMfaRequired={(enrolled = false) => {
         setSignInError('')
         setMfaError('')
         setMfaEnrollmentRequired(false)
         setMfaPending(true)
+        setMfaEnrolled(enrolled)
       }}
       onMfaEnrollmentRequired={() => {
         setSignInError('')
         setMfaError('')
         setMfaPending(false)
         setMfaEnrollmentRequired(true)
+        setMfaEnrolled(false)
       }}
       onRestart={async () => {
         if (restartInFlight.current) return
@@ -136,10 +149,12 @@ function LoginRoute({
         setRestarting(true)
         setSignInError('')
         setMfaError('')
+        setMfaEnrolled(false)
         try {
-          await logout()
-        } catch {
-          setSignInError('Could not end the previous sign-in. Please try again.')
+          const result = await logout()
+          if (!result.ok) {
+            setSignInError('Could not end the previous sign-in. Please try again.')
+          }
         } finally {
           setMfaPending(false)
           setMfaEnrollmentRequired(false)
@@ -208,6 +223,7 @@ function RevisionsSection() {
 export default function App() {
   const [mfaPending, setMfaPending] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [mfaEnrolled, setMfaEnrolled] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [signInError, setSignInError] = useState('')
   const [mfaError, setMfaError] = useState('')
@@ -223,6 +239,7 @@ export default function App() {
           <CourseworkKt1 />
           <LabsSection />
           <CoursesPage />
+          <Acc06 />
           <LabVisibilitySection />
           <AuthoringSection />
 
@@ -235,6 +252,8 @@ export default function App() {
             setMfaPending={setMfaPending}
             mfaEnrollmentRequired={mfaEnrollmentRequired}
             setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            mfaEnrolled={mfaEnrolled}
+            setMfaEnrolled={setMfaEnrolled}
             verifying={verifying}
             setVerifying={setVerifying}
             signInError={signInError}

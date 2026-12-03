@@ -18,6 +18,8 @@ type RequestFailure =
   | { kind: 'unavailable' }
   | { kind: 'error' }
 
+type NonSessionRequestFailure = Exclude<RequestFailure, { kind: 'unauthenticated' }>
+
 export type StartEnrollmentOutcome =
   | { kind: 'ok'; setup: MfaSetup }
   | { kind: 'wrong_password' }
@@ -30,8 +32,21 @@ export type ConfirmEnrollmentOutcome =
   | { kind: 'invalid_code' }
   | RequestFailure
 
+export type StartRequiredEnrollmentOutcome =
+  | { kind: 'ok'; setup: MfaSetup }
+  | { kind: 'already_enabled' }
+  | { kind: 'pending' }
+  | { kind: 'session_expired' }
+  | NonSessionRequestFailure
+
+export type ConfirmRequiredEnrollmentOutcome =
+  | { kind: 'enabled' }
+  | { kind: 'invalid_code' }
+  | { kind: 'session_expired' }
+  | NonSessionRequestFailure
+
 /** Reads the manual key from an `otpauth://totp/...?secret=...` address; any other value is an error. */
-function readSetup(uri?: string): StartEnrollmentOutcome {
+function readSetup(uri?: string): { kind: 'ok'; setup: MfaSetup } | { kind: 'error' } {
   if (typeof uri !== 'string' || !uri.startsWith('otpauth://totp/') || !uri.includes('?')) return { kind: 'error' }
   const secret = new URLSearchParams(uri.slice(uri.indexOf('?') + 1)).get('secret') ?? ''
   return /^[A-Z2-7]+=*$/i.test(secret) ? { kind: 'ok', setup: { uri, secret } } : { kind: 'error' }
@@ -61,7 +76,7 @@ async function afterUnauthorized<Refused>(refused: Refused, sessionRequest: Auth
   return { kind: status === 401 ? 'unauthenticated' : 'error' } as const
 }
 
-function failure(status: number, code?: string): RequestFailure {
+function failure(status: number, code?: string): NonSessionRequestFailure {
   if (status === 403) return { kind: code === 'csrf_invalid' ? 'csrf' : 'forbidden' }
   if (status === 503) return { kind: 'unavailable' }
   return { kind: 'error' }
@@ -90,6 +105,48 @@ export async function startMfaEnrollment(
       return { kind: 'error' }
     default:
       return failure(res.status, body.code)
+  }
+}
+
+/** Required enrollment runs inside the MfaPending session created by login. */
+export async function startRequiredMfaEnrollment(
+  request: AuthRequest = apiFetch,
+): Promise<StartRequiredEnrollmentOutcome> {
+  const res = await send(request, '/api/auth/mfa/enroll/required', { method: 'POST' })
+  const body = await readBody(res)
+
+  switch (res.status) {
+    case 200:
+      return readSetup(body.uri)
+    case 401:
+      return body.code === 'session_invalid' ? { kind: 'session_expired' } : { kind: 'forbidden' }
+    case 409:
+      if (body.code === 'mfa_already_enabled') return { kind: 'already_enabled' }
+      if (body.code === 'mfa_enrollment_pending') return { kind: 'pending' }
+      return { kind: 'error' }
+    default:
+      return failure(res.status, body.code)
+  }
+}
+
+/** Unlike active-session enrollment, a required-enrollment 401 must not be checked via /api/auth/me. */
+export async function confirmRequiredMfaEnrollment(
+  code: string,
+  request: AuthRequest = apiFetch,
+): Promise<ConfirmRequiredEnrollmentOutcome> {
+  const res = await postJson('/api/auth/mfa/enroll/required/confirm', { code }, request)
+
+  switch (res.status) {
+    case 200:
+      return { kind: 'enabled' }
+    case 400:
+      return { kind: 'invalid_code' }
+    case 401: {
+      const body = await readBody(res)
+      return body.code === 'session_invalid' ? { kind: 'session_expired' } : { kind: 'invalid_code' }
+    }
+    default:
+      return failure(res.status, (await readBody(res)).code)
   }
 }
 

@@ -3,7 +3,7 @@ using Team21.Acc.Core.Interfaces;
 namespace Team21.Acc.Api.Services;
 
 /// <summary>
-/// Nobody is signed in. Used outside Development until real login is wired in.
+/// Fail-closed module default until the host supplies a session actor.
 /// </summary>
 public sealed class AnonymousCurrentActor : ICurrentActor
 {

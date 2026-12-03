@@ -1,8 +1,7 @@
 namespace Team21.Acc.Core.Interfaces;
 
 /// <summary>
-/// Who is making the request. HeaderCurrentActor in Development, AnonymousCurrentActor everywhere
-/// else, until we use the IDN login. Every service checks IsAuthenticated itself.
+/// Provides the caller for the current request.
 /// </summary>
 public interface ICurrentActor
 {

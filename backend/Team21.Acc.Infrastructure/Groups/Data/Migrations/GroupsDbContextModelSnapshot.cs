@@ -152,6 +152,7 @@ namespace Team21.Acc.Infrastructure.Groups.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<DateTime?>("UpdatedAt")

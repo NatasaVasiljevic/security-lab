@@ -40,8 +40,9 @@ The React frontend does not persist session tokens. The API owns the session in 
 source of truth after an application load.
 
 - `AuthProvider` owns the current user, loading state, login, and logout actions.
-- `apiFetch` is the single client boundary for authenticated requests and clears
-  the local user state when the API returns `401 Unauthorized`.
+- `apiFetch` sends raw authenticated requests and clears the local user state
+  when the API returns `401 Unauthorized`; `apiRequest` returns structured
+  results and is used by `authApi` and other API modules.
 - `ProtectedApp` is rendered only after the initial `/api/auth/me` check succeeds.
 - The server remains the security boundary: hiding the frontend is not an
   authorization check, and every protected API request is validated by the

@@ -1,5 +1,6 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.LabLocalization;
+using Platform.Membership.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Access.Domain.Constants;
@@ -78,6 +79,7 @@ public static class IdentityAccessActions
             AccountStatusChange,
             AccountUnlock,
             CreateAccountPolicy.ActionId,
+            MembershipActions.EnrollMember,
             SessionRead,
             SessionList,
             SessionRevoke,
