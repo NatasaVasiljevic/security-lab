@@ -76,25 +76,25 @@ The lockout values are validated by `IdentityLockoutOptionsValidator` with `Vali
 
 | Threat | Control | Test |
 |-|-|-|
-| Online password guessing | Lockout after N failures for T minutes | `AccountLockoutTests.Reaching_the_limit_locks_the_account_for_the_configured_time` |
-| Guessing the password while locked | Refused even with the correct password | `Correct_password_is_rejected_while_the_account_is_locked` |
-| Parallel requests slipping past the limit | Attempt charged before the hash; a correct password is accepted only if the account is still not locked | `Guesses_over_the_limit_are_refused_while_earlier_guesses_are_still_running`, `Correct_password_in_flight_when_the_account_locks_is_refused` |
-| Abandoned requests as free guesses | Attempt stays charged if the check never finishes | `Checks_abandoned_midway_still_count_and_do_not_leave_the_account_stuck` |
-| An attempt that only sets the lockout (the counter was already at the limit) uses its password result after an administrator unlock | Only a charged attempt counts; setting the lockout is not reported as a charge | `Attempt_that_only_sets_the_lockout_is_not_reported_as_charged`, `Login_that_sets_the_lockout_itself_is_refused_when_an_admin_unlock_lands_before_the_read` |
-| Lost counter updates | Atomic `UPDATE` | `Parallel_failures_are_all_counted` |
-| Typos leading to a lockout | Counter resets on success | `Successful_login_resets_the_failure_counter`, `Successful_login_resets_the_counter_so_typos_do_not_add_up` |
-| Account enumeration from the response | Identical 401 status, content type, cache header and body | `LockoutEndpointTests.Unknown_wrong_and_locked_logins_get_identical_responses` |
+| Online password guessing | Lockout after N failures for T minutes | `AccountLockoutIntegrationTests.Verify_FailuresReachLimit_ShouldLockForConfiguredTime` |
+| Guessing the password while locked | Refused even with the correct password | `AccountLockoutIntegrationTests.Verify_CorrectPasswordWhileLocked_ShouldReturnLockedOut` |
+| Parallel requests slipping past the limit | Attempt charged before the hash; a correct password is accepted only if the account is still not locked | `AccountLockoutIntegrationTests.Verify_GuessesOverLimitWhileEarlierRunning_ShouldReturnLockedOut`, `Verify_CorrectPasswordInFlightWhenAccountLocks_ShouldReturnLockedOut` |
+| Abandoned requests as free guesses | Attempt stays charged if the check never finishes | `AccountLockoutIntegrationTests.Verify_AbandonedChecks_ShouldCount_AndLockUntilLockoutEnds` |
+| An attempt that only sets the lockout (the counter was already at the limit) uses its password result after an administrator unlock | Only a charged attempt counts; setting the lockout is not reported as a charge | `AccountLockoutIntegrationTests.ReserveAttempt_AtLimit_ShouldSetLockout_AndNotCharge`, `Verify_AdminUnlockAfterAttemptSetLockout_ShouldReturnLockedOut` |
+| Lost counter updates | Atomic `UPDATE` | `AccountLockoutIntegrationTests.Verify_ParallelFailures_ShouldCountEveryAttempt` |
+| Typos leading to a lockout | Counter resets on success | `AccountLockoutIntegrationTests.Verify_CorrectPasswordBelowLimit_ShouldResetFailureCounter`, `LoginLockoutIntegrationTests.Login_SuccessBetweenFailures_ShouldResetCounter_AndReturn200` |
+| Account enumeration from the response | Identical 401 status, content type, cache header and body | `LoginLockoutIntegrationTests.Login_UnknownWrongOrLockedAccount_ShouldReturnIdenticalResponses` |
 | Account enumeration from timing | Exactly one hash check and the same statements on every failure path; a missing or malformed stored hash costs a full check against the dummy hash, which is made up front | `AccountLockoutIntegrationTests.Verify_UnknownEmail_ShouldReturnInvalid_AndCheckHash_AndCreateNoAccount`, `Verify_LockedAccount_ShouldStillCheckHash`, `PasswordAndCredentialTests.Verifier_UnknownEmail_RunsTheSameStatements_SoTimingDoesNotReveal`, `Verifier_LockedAccount_IsRefused_EvenWithTheCorrectPassword_AndRunsTheSameStatements`, `CredentialVerifierTests.VerifyAsync_FailurePath_ShouldCheckOneHash_AndRunTheSameStatements`, `BCryptPasswordHasherTests.Verify_MalformedHash_ShouldTakeAsLongAsAWrongPassword`, `Constructor_WorkFactor10_ShouldHashTheDummyPasswordUpFront`, `LoginTimingIntegrationTests.Login_UnknownEmail_ShouldTakeAsLongAsAWrongPassword`, `Login_LockedAccount_ShouldTakeAsLongAsAWrongPassword`, `Login_AccountWithMalformedHash_ShouldTakeAsLongAsAWrongPassword` |
-| Insecure configuration | Startup validation | `Out_of_range_values_fail_startup_validation`, `Host_refuses_to_start_with_an_invalid_lockout_setting` |
+| Insecure configuration | Startup validation | `IdentityLockoutOptionsTests.Out_of_range_values_fail_startup_validation`, `LoginLockoutIntegrationTests.Startup_InvalidLockoutSetting_ShouldThrowOptionsValidationException` |
 | Secrets in the audit log | Account id and reason only | `LoginTests.AuditEvents_NeverContainEmailPasswordOrToken` |
 
 ### Traceability (spec §8.1)
 
 | Requirement ID | Precondition | Action | Expected | Evidence |
 |-|-|-|-|-|
-| IDN-05 | Active account, limit N | N wrong passwords | The account is locked; the next correct password gets 401 `invalid_credentials` | `AccountLockoutTests`, `LockoutEndpointTests` (Testcontainers Postgres) |
-| IDN-05 | N-1 failures | Correct password | 200; `failed_login_count = 0` | `Successful_login_resets_the_failure_counter` |
-| IDN-05 | Unknown email / wrong password / locked account | Login | The same 401 response, with no hint about the account | `LockoutEndpointTests` |
+| IDN-05 | Active account, limit N | N wrong passwords | The account is locked; the next correct password gets 401 `invalid_credentials` | `AccountLockoutIntegrationTests`, `LoginLockoutIntegrationTests` (Testcontainers Postgres) |
+| IDN-05 | N-1 failures | Correct password | 200; `failed_login_count = 0` | `AccountLockoutIntegrationTests.Verify_CorrectPasswordBelowLimit_ShouldResetFailureCounter`, `LoginLockoutIntegrationTests.Login_SuccessBetweenFailures_ShouldResetCounter_AndReturn200` |
+| IDN-05 | Unknown email / wrong password / locked account | Login | The same 401 response, with no hint about the account | `LoginLockoutIntegrationTests` |
 | IDN-05 | Unknown e-mail, locked account, or stored hash that is not BCrypt; BCrypt cost 10 | 7 alternating login pairs against a wrong password on an existing account | Every response 401; median time within 0.5–2× of the wrong password | `LoginTimingIntegrationTests` |
 
 ### Residual risks
@@ -116,7 +116,7 @@ The lockout values are validated by `IdentityLockoutOptionsValidator` with `Vali
 - **Run instructions:**
   - `dotnet test backend/SecurityLab.slnx`. Docker is required for the Testcontainers tests.
   - Development applies migration `AddAccountLockout` at startup. Other environments must apply it before deploying this version, because login reads the new columns.
-- **Tests and results:** 2026-11-06: `Platform.Identity.Tests` 214 passed, 29 of them in category `IDN-05`. The CI script `scripts/audit/test-postgres.ps1` passes for the whole solution: 1262 passed, 0 failed, 9 skipped. The new in-flight tests failed before the fix. With the reservation removed on purpose, 10 `IDN-05` tests failed; with the final "still not locked" condition removed, `Correct_password_in_flight_when_the_account_locks_is_refused` failed. A manual run in Development against a throwaway local Postgres on 2026-11-05, before this fix, confirmed the lockout and identical 401 bodies.
+- **Tests and results:** 2026-11-06: `Platform.Identity.Tests` 214 passed, 29 of them in category `IDN-05`. The CI script `scripts/audit/test-postgres.ps1` passes for the whole solution: 1262 passed, 0 failed, 9 skipped. The new in-flight tests failed before the fix. With the reservation removed on purpose, 10 `IDN-05` tests failed; with the final "still not locked" condition removed, `Correct_password_in_flight_when_the_account_locks_is_refused` (now `Verify_CorrectPasswordInFlightWhenAccountLocks_ShouldReturnLockedOut`) failed. A manual run in Development against a throwaway local Postgres on 2026-11-05, before this fix, confirmed the lockout and identical 401 bodies.
 - **2026-12-03, equal login timing** (branch `feature/IDN-05-login-timing`):
   - **Changed files:**
     - `Platform.Identity`: `BCryptPasswordHasher`. It checks the BCrypt shape before parsing, sends a missing or malformed hash to the dummy path, and makes the dummy hash in the constructor.
