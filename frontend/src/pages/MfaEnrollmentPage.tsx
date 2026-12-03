@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import MfaConfirmForm from "../components/mfa/MfaConfirmForm"
 import MfaPasswordForm from "../components/mfa/MfaPasswordForm"
 import MfaSetupKey from "../components/mfa/MfaSetupKey"
@@ -8,6 +9,13 @@ import '../components/mfa/mfa.css'
 export default function MfaEnrollmentPage() {
     const { stage, code, setCode, error, busy, start, confirm } = useMfaEnrollment()
     const confirming = stage.name === 'setup' || stage.name === 'pending'
+    const stageMessage = useRef<HTMLParagraphElement>(null)
+
+    useEffect(() => {
+        if (stage.name === 'pending' || stage.name === 'enabled' || stage.name === 'already_enabled') {
+            stageMessage.current?.focus()
+        }
+    }, [stage.name])
 
     return <main className="card mfa-page">
         <h1>Two-factor authentication</h1>
@@ -18,7 +26,7 @@ export default function MfaEnrollmentPage() {
         </>}
 
         {stage.name === 'setup' && <MfaSetupKey setup={stage.setup} />}
-        {stage.name === 'pending' && <p className="alert alert-warn" role="status">{MFA_MESSAGES.pending}</p>}
+        {stage.name === 'pending' && <p ref={stageMessage} tabIndex={-1} className="alert alert-warn" role="status">{MFA_MESSAGES.pending}</p>}
 
         {confirming &&
             <MfaConfirmForm
@@ -33,7 +41,7 @@ export default function MfaEnrollmentPage() {
                 onSubmit={password => void start(password)} />
         </>}
 
-        {stage.name === 'enabled' && <p className="alert alert-ok" role="status">{MFA_MESSAGES.enabled}</p>}
-        {stage.name === 'already_enabled' && <p role="status">{MFA_MESSAGES.alreadyEnabled}</p>}
+        {stage.name === 'enabled' && <p ref={stageMessage} tabIndex={-1} className="alert alert-ok" role="status">{MFA_MESSAGES.enabled}</p>}
+        {stage.name === 'already_enabled' && <p ref={stageMessage} tabIndex={-1} role="status">{MFA_MESSAGES.alreadyEnabled}</p>}
     </main>
 }
