@@ -1,3 +1,4 @@
+using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Tests.Support;
 using Platform.Assignments.Domain.Enums;
@@ -31,7 +32,7 @@ public sealed class MyAssignmentsServiceTests
         _courses.Enroll("ana", "oib", "mreze");
         _assignments.Add(oib, mreze);
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(
             result.Select(v => v.AssignmentId),
@@ -45,7 +46,7 @@ public sealed class MyAssignmentsServiceTests
         _courses.Enroll("ana", "oib");
         _assignments.Add(NewAssignment("baze"));
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(result, Is.Empty);
     }
@@ -59,7 +60,7 @@ public sealed class MyAssignmentsServiceTests
         _assignments.Add(own, NewAssignment("baze"));
         _assignments.ReturnAllCourses = true;
 
-        var result = await _service.GetForStudentAsync("ana");
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
 
         Assert.That(
             result.Select(v => v.AssignmentId),
@@ -68,11 +69,12 @@ public sealed class MyAssignmentsServiceTests
 
     // Negativan: prazan ID studenta se odbija.
     [Test]
-    public void EmptyStudentId_IsRejected()
+    public async Task EmptyStudentId_IsRejected()
     {
-        Assert.That(
-            async () => await _service.GetForStudentAsync(""),
-            Throws.TypeOf<ArgumentException>());
+        var result = await _service.GetForStudentAsync("");
+
+        Assert.That(result.Status, Is.EqualTo(OverviewStatus.InvalidStudent));
+        Assert.That(result.Value, Is.Null);
     }
 
     // ASN-10: dostupnost računa server po pravilu tima 15, u jednom serverskom trenutku.
@@ -84,7 +86,7 @@ public sealed class MyAssignmentsServiceTests
         _assignments.Add(assignment);
         var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now));
 
-        var result = await service.GetForStudentAsync("ana");
+        var result = (await service.GetForStudentAsync("ana")).Value!;
 
         return result.Single().Availability;
     }

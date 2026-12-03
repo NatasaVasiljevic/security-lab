@@ -1,11 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments;
-using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
-using Platform.AssignmentOverview.Infrastructure;
 using Platform.Assignments.Domain.Enums;
+using Platform.Audit.Contracts;
 using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Endpoints;
@@ -72,50 +71,40 @@ public static class MyAssignmentsEndpoints
         HttpContext context,
         IIdentityContext identity,
         [FromServices] IMyAssignmentsService service,
-        [FromServices] AssignmentLockService locks,
+        [FromServices] IAssignmentLockService locks,
+        [FromServices] ICorrelationContext correlation,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
-        var correlationId = Guid.NewGuid().ToString("N");
+        // Isti ID kao u X-Correlation-ID headeru, da se odgovor i log mogu povezati.
+        var correlationId = correlation.CorrelationId ?? context.TraceIdentifier;
         context.Response.Headers.CacheControl = "no-store";
 
         var caller = identity.Current;
         if (caller is null || !caller.IsAuthenticated || caller.UserId is null)
         {
-            return Results.Json(
-                new MyAssignmentsErrorResponse("unauthenticated", correlationId),
-                statusCode: StatusCodes.Status401Unauthorized);
+            return Unauthenticated(correlationId);
         }
 
         var studentId = caller.UserId.Value.ToString();
+        var logger = loggerFactory.CreateLogger("MyAssignments");
 
-        IReadOnlyList<StudentAssignmentView> assignments;
-        IReadOnlyDictionary<Guid, AssignmentLockStatus> lockStatuses;
-
-        try
+        var assignmentsResult = await service.GetForStudentAsync(studentId, cancellationToken);
+        if (!assignmentsResult.IsSuccess)
         {
-            assignments = await service.GetForStudentAsync(
-                studentId,
-                cancellationToken);
-
-            // ASN-07: zaključanost računa server; klijent je samo prikazuje.
-            lockStatuses = await locks.GetLockStatusesAsync(
-                studentId,
-                assignments,
-                cancellationToken);
+            return Failure(assignmentsResult.Status, assignmentsResult.UnavailableContract, correlationId, logger);
         }
-        catch (DependencyUnavailableException ex)
+
+        var assignments = assignmentsResult.Value!;
+
+        // ASN-07: zaključanost računa server; klijent je samo prikazuje.
+        var locksResult = await locks.GetLockStatusesAsync(studentId, assignments, cancellationToken);
+        if (!locksResult.IsSuccess)
         {
-            // Fail-closed, ali kontrolisano: bez podataka, bez detalja o grešci, sa ID-jem za log.
-            loggerFactory.CreateLogger("MyAssignments").LogWarning(
-                "My assignments unavailable: {Contract} is not connected. CorrelationId {CorrelationId}",
-                ex.Contract,
-                correlationId);
-
-            return Results.Json(
-                new MyAssignmentsErrorResponse("service_unavailable", correlationId),
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Failure(locksResult.Status, locksResult.UnavailableContract, correlationId, logger);
         }
+
+        var lockStatuses = locksResult.Value!;
 
         return Results.Ok(new MyAssignmentsResponse(
             assignments
@@ -131,5 +120,28 @@ public static class MyAssignmentsEndpoints
                     MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked)))
                 .ToList(),
             correlationId));
+    }
+
+    private static IResult Unauthenticated(string correlationId) =>
+        Results.Json(
+            new MyAssignmentsErrorResponse("unauthenticated", correlationId),
+            statusCode: StatusCodes.Status401Unauthorized);
+
+    // Fail-closed: bez podataka i bez detalja greške; detalj ide samo u log, uz isti correlationId.
+    private static IResult Failure(OverviewStatus status, string? contract, string correlationId, ILogger logger)
+    {
+        if (status == OverviewStatus.InvalidStudent)
+        {
+            return Unauthenticated(correlationId);
+        }
+
+        logger.LogWarning(
+            "My assignments unavailable: {Contract} is not connected. CorrelationId {CorrelationId}",
+            contract,
+            correlationId);
+
+        return Results.Json(
+            new MyAssignmentsErrorResponse("service_unavailable", correlationId),
+            statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 }
