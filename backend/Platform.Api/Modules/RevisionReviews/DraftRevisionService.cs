@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using System.Data.Common;
 using Laboratory = Platform.Api.Modules.Laboratories.Domain.Laboratory;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -24,19 +23,10 @@ public sealed class DraftRevisionService(
         if (labId == Guid.Empty || courseId == Guid.Empty)
             return ReviewService.Error(400, "invalid_input");
 
-        Laboratory? laboratory;
-        try
-        {
-            laboratory = await laboratories.GetByIdAsync(labId, ct);
-        }
-        catch (DbException)
-        {
+        // An unavailable laboratory store is an explicit result: nothing is written and the caller gets 503.
+        if (await PersistenceOperation.RunAsync(() => laboratories.GetByIdAsync(labId, ct), ct)
+            is not PersistenceResult<Laboratory?>.Success { Value: var laboratory })
             return ReviewService.Error(503, "laboratory_unavailable");
-        }
-        catch (TimeoutException)
-        {
-            return ReviewService.Error(503, "laboratory_unavailable");
-        }
         if (laboratory is null || laboratory.CreatedBy != actor ||
             laboratory.CourseId == Guid.Empty || laboratory.CourseId != courseId)
             return ReviewService.Error(404, "not_found");

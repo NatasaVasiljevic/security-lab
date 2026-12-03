@@ -118,33 +118,30 @@ public sealed class ReviewService(
             db.RevisionDecisions.Add(created.Value);
         }
         db.ReviewOperations.Add(operation);
-        try
+        // Persistence failures are explicit results. Disposing the transaction rolls back every change.
+        if (await PersistenceOperation.RunAsync(() => db.SaveChangesAsync(ct), ct) is not PersistenceResult<int>.Success)
+            return await SaveFailure(id, command.Version, ct);
+
+        var draft = RevisionAuditEventFactory.CreateCompletedEvent(command.Action, operation.Id,
+            revision.Id, revision.CourseId, revision.AuthorId, command.Hash, operation.LaboratoryId, operation.Number);
+        if (draft is not AuditMappingResult<AuditEventDraft>.Success createdDraft)
         {
-            await db.SaveChangesAsync(ct);
-            var draft = RevisionAuditEventFactory.CreateCompletedEvent(command.Action, operation.Id,
-                revision.Id, revision.CourseId, revision.AuthorId, command.Hash, operation.LaboratoryId, operation.Number);
-            if (draft is not AuditMappingResult<AuditEventDraft>.Success createdDraft)
+            var reason = draft is AuditMappingResult<AuditEventDraft>.Failure failure
+                ? failure.Reason : AuditRejectionCode.InvalidDetailValue;
+            logger.LogError("REV audit data could not be prepared. Reason: {Reason}. CorrelationId: {CorrelationId}",
+                reason, traceId);
+            return Error(503, "audit_unavailable");
+        }
+        var recorded = await audit.WriteAsync(createdDraft.Value, new AuditContext(AuditActor.ForUser(actor), traceId),
+            transaction.GetDbTransaction(), ct);
+        if (!recorded.IsRecorded)
+            return Error(503, "audit_unavailable");
+        if (await PersistenceOperation.RunAsync(async () =>
             {
-                var reason = draft is AuditMappingResult<AuditEventDraft>.Failure failure
-                    ? failure.Reason : AuditRejectionCode.InvalidDetailValue;
-                logger.LogError("REV audit data could not be prepared. Reason: {Reason}. CorrelationId: {CorrelationId}",
-                    reason, traceId);
-                return Error(503, "audit_unavailable");
-            }
-            var recorded = await audit.WriteAsync(createdDraft.Value, new AuditContext(AuditActor.ForUser(actor), traceId),
-                transaction.GetDbTransaction(), ct);
-            if (!recorded.IsRecorded)
-                return Error(503, "audit_unavailable");
-            await transaction.CommitAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Error(409, "revision_changed");
-        }
-        catch (DbUpdateException)
-        {
+                await transaction.CommitAsync(ct);
+                return true;
+            }, ct) is not PersistenceResult<bool>.Success)
             return Error(500, "storage_failure");
-        }
 
         return Results.Ok(await Detail(db, revision, subject, traceId, ct, operation));
     }
@@ -216,17 +213,11 @@ public sealed class ReviewService(
         if (definition is not null)
         {
             summary = summary with { LabId = definition.LaboratoryId, UpdatedAt = summary.UpdatedAt ?? definition.CreatedAt };
-            try
+            // Corrupt stored content has no preview; the validator rejects it on approve. Raw bytes are never exposed.
+            if (await PublicationDefinition.ReadStoredAsync(definition.Content, ct) is { } content)
             {
-                if (PublicationDefinition.Read(definition.Content) is { } content)
-                {
-                    summary = summary with { LabTitle = content.Title ?? summary.LabTitle };
-                    preview = new ReviewPreview(content.Type, content.Goal, content.Events, content.Question);
-                }
-            }
-            catch (JsonException)
-            {
-                // The validator rejects corrupt stored content. Do not expose raw bytes.
+                summary = summary with { LabTitle = content.Title ?? summary.LabTitle };
+                preview = new ReviewPreview(content.Type, content.Goal, content.Events, content.Question);
             }
         }
         return new ReviewDetail(summary, receipt?.Hash ?? revision.ContentHash,
@@ -261,6 +252,23 @@ public sealed class ReviewService(
     public static IResult Error(int status, string code) => Results.Json(new { code }, statusCode: status);
 
     /// <summary>
+    /// A failed save is a conflict when the revision moved past the expected version, otherwise a storage failure.
+    /// The row lock normally rules out the conflict; a fresh context reads the committed version.
+    /// </summary>
+    private async Task<IResult> SaveFailure(Guid id, long expectedVersion, CancellationToken ct)
+    {
+        var current = await PersistenceOperation.RunAsync(async () =>
+        {
+            await using var fresh = await contexts.CreateDbContextAsync(ct);
+            return await fresh.LabRevisions.AsNoTracking().Where(value => value.Id == id)
+                .Select(value => (long?)value.RowVersion).SingleOrDefaultAsync(ct);
+        }, ct);
+        return current is PersistenceResult<long?>.Success { Value: var version } && version != expectedVersion
+            ? Error(409, "revision_changed")
+            : Error(500, "storage_failure");
+    }
+
+    /// <summary>
     /// The account e-mail from Identity; the ID when the account does not exist, no reader is wired, or the
     /// lookup fails. Display names are not security relevant, so a failed lookup must not fail the read.
     /// </summary>
@@ -268,16 +276,13 @@ public sealed class ReviewService(
     {
         if (emails is null)
             return new Dictionary<Guid, string>();
-        try
-        {
-            return await emails.FindEmailsAsync(ids.Distinct().ToArray(), ct);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            logger.LogWarning("REV account e-mails could not be read; showing account IDs. Reason: {Reason}",
-                exception.GetType().Name);
-            return new Dictionary<Guid, string>();
-        }
+        var accountIds = ids.Distinct().ToArray();
+        var result = await PersistenceOperation.RunAsync(() => emails.FindEmailsAsync(accountIds, ct), ct);
+        if (result is PersistenceResult<IReadOnlyDictionary<Guid, string>>.Success found)
+            return found.Value;
+        if (result is PersistenceResult<IReadOnlyDictionary<Guid, string>>.Failure)
+            logger.LogWarning("REV account e-mails could not be read; showing account IDs.");
+        return new Dictionary<Guid, string>();
     }
 
     private static ReviewPerson Person(Guid id, IReadOnlyDictionary<Guid, string> names) =>

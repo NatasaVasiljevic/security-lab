@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Laboratories.Infrastructure.Persistence;
 
@@ -24,15 +23,8 @@ public sealed class StoredPublicationSource(IDbContextFactory<LaboratoriesDbCont
         if (draft is null)
             return null;
 
-        IReadOnlyList<PublicationError> errors;
-        try
-        {
-            errors = PublicationDefinition.Read(draft.Content)?.Validate() ?? InvalidDefinition();
-        }
-        catch (JsonException)
-        {
-            errors = InvalidDefinition();
-        }
+        var errors = (await PublicationDefinition.ReadStoredAsync(draft.Content, cancellationToken))?.Validate()
+            ?? InvalidDefinition();
         return new PublicationCandidate(draft.LaboratoryId, draft.Content, errors);
     }
 

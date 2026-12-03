@@ -120,6 +120,34 @@ public partial class PublicationDatabaseTests
     }
 
     [Test]
+    public async Task CorruptStoredDefinition_RejectsApproveAndHidesPreview()
+    {
+        var (id, _) = await SeedReview();
+        await using (var writer = CreateContext())
+        {
+            writer.ReviewDefinitions.Add(new ReviewDefinition(id, Guid.NewGuid(), "{not json"u8.ToArray(), DateTimeOffset.UtcNow));
+            await writer.SaveChangesAsync();
+        }
+        var reviewer = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<LaboratoriesDbContext>()
+            .UseNpgsql(database.GetConnectionString()).Options;
+        var service = CreateWorkflow(new StoredPublicationSource(new ReviewContextFactory(options)));
+
+        var approve = await Apply(service, id, reviewer, new ReviewCommand("approve", 2, ValidHash, "approve-corrupt", null));
+        var detail = (ReviewDetail)((IValueHttpResult)await service.GetAsync(id,
+            new SubjectRef(reviewer.ToString(), AccountState.Active), "test", default)).Value!;
+
+        await using var reader = CreateContext();
+        Assert.Multiple(() =>
+        {
+            Assert.That(Status(approve), Is.EqualTo(422));
+            Assert.That(detail.Preview, Is.Null);
+            Assert.That(detail.Status, Is.EqualTo(nameof(LabRevisionStatus.InReview)));
+        });
+        Assert.That(await reader.ReviewOperations.AnyAsync(value => value.RevisionId == id), Is.False);
+    }
+
+    [Test]
     public async Task Detail_ShowsAccountEmailsAndFallsBackToIdForUnknownAccount()
     {
         var (id, author) = await SeedReview();
@@ -160,11 +188,15 @@ public partial class PublicationDatabaseTests
                 accountIds.Where(emails.ContainsKey).ToDictionary(id => id, id => emails[id]));
     }
 
+    /// <summary>An Identity reader whose task faults, like an unavailable database.</summary>
     private sealed class FailingEmails : IAccountEmailReader
     {
-        public Task<IReadOnlyDictionary<Guid, string>> FindEmailsAsync(IReadOnlyCollection<Guid> accountIds,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Identity database is unavailable.");
+        public async Task<IReadOnlyDictionary<Guid, string>> FindEmailsAsync(IReadOnlyCollection<Guid> accountIds,
+            CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            return new Dictionary<Guid, string> { [Guid.Empty] = int.Parse("identity-unavailable").ToString() };
+        }
     }
 
     private sealed class SnapshotSource(PublicationCandidate? candidate) : IPublicationSource
