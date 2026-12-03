@@ -53,8 +53,14 @@ internal sealed class Team21DevelopmentTeacherSeed(
                 return;
 
             var member = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher, adminId, clock.GetUtcNow());
+            if (!member.IsSuccess)
+            {
+                logger.LogWarning("ACC-01 teacher demo membership is invalid. Error: {Error}.", member.Error);
+                return;
+            }
+
             var context = new AuditContext(AuditActor.ForUser(adminId), "team21-teacher-demo");
-            var result = await memberships.AddAsync(member, context, ct);
+            var result = await memberships.AddAsync(member.Value, context, ct);
             if (result is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
                 logger.LogWarning("ACC-01 teacher demo membership was not confirmed. Status: {Status}.", result);
         }

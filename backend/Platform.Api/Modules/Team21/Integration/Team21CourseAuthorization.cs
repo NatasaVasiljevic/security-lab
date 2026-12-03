@@ -5,6 +5,7 @@ using Npgsql;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
@@ -61,10 +62,10 @@ internal sealed class Team21CourseAuthorization(
         if (userId == Guid.Empty || courseId == Guid.Empty)
             return false;
 
-        CourseMember? membership;
+        ReadResult<CourseMember> result;
         try
         {
-            membership = await memberships.FindActiveAsync(courseId, userId, ct);
+            result = await memberships.FindActiveAsync(courseId, userId, ct);
         }
         catch (Exception error) when (IsSourceUnavailable(error))
         {
@@ -75,7 +76,12 @@ internal sealed class Team21CourseAuthorization(
         if (ct.IsCancellationRequested)
             return await Task.FromCanceled<Result<bool>>(ct);
 
-        return membership is { Status: MemberStatus.Active }
+        if (result.Status == ReadStatus.Unavailable)
+            return await SourceUnavailableAsync(ct);
+        if (result.Status == ReadStatus.Failed)
+            return Error.Internal("Course authorization could not be completed.");
+
+        return result.IsFound && result.Value is { Status: MemberStatus.Active } membership
             && membership.AccountId == userId && membership.CourseId == courseId
             && allows(membership.Role);
     }

@@ -10,6 +10,7 @@ using Platform.Api.Security.AccessAudit;
 using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
+using Platform.Api.Modules.Assignments;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
@@ -49,6 +50,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
@@ -102,7 +104,6 @@ var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
-builder.Services.AddScoped<IAccessSubjectProvider, ResolverAccessSubjectProvider>();
 
 var kt1Enabled = Kt1Endpoints.Enabled(
     builder.Environment,
@@ -115,17 +116,8 @@ if (kt1Enabled)
 // IDN-01: registracija naloga
 builder.Services.AddIdentityModule();
 
-// IDN-02: prijava, odjava i sesije
+// IDN-02: prijava, odjava i sesije; ACC-05 subjekat zahteva (IRequestSubjectResolver, IAccessSubjectProvider)
 builder.Services.AddIdentityModule(builder.Configuration);
-
-if (builder.Environment.IsDevelopment())
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, DevelopmentSubjectResolver>();
-}
-else
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, UnauthenticatedSubjectResolver>();
-}
 
 builder.Services.AddAudit(builder.Configuration);
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
@@ -140,6 +132,10 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+// AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
+var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
+if (!string.IsNullOrWhiteSpace(authoringConnectionString))
+    builder.Services.AddAuthoringPersistence(authoringConnectionString);
 builder.Services.AddLabVisibility();
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
 builder.Services.AddControllers();
@@ -161,6 +157,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddLaboratoriesPersistence(
 builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
+// ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
+builder.Services.AddAssignments(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -168,6 +166,37 @@ builder.Services
     .AddAccessAction<CreateAccountPolicy>(
         new ActionDefinition(
             CreateAccountPolicy.ActionId,
+            ActionScope.Authenticated,
+            null,
+            false))
+    //AUT-01: only an authenticated author can create a draft
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftEdit,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftList,
+            ActionScope.Authenticated,
+            null,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftRead,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftCreate,
             ActionScope.Authenticated,
             null,
             false))
@@ -189,8 +218,7 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-08: login via an external OIDC identity
-builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
+// IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
@@ -409,6 +437,20 @@ if (app.Environment.IsDevelopment())
 
         await app.SeedDevelopmentAccountsAsync();
     }
+    // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
+    // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
+    // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.
+    if (!string.IsNullOrWhiteSpace(authoringConnectionString) && builder.Configuration.GetValue<bool>("Authoring:MigrateOnStartup"))
+    {
+        try
+        {
+            await AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync(authoringConnectionString);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("The authoring schema was not migrated: {Message}", ex.Message);
+        }
+    }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
     var secondDemoCourse = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
@@ -441,6 +483,7 @@ app.MapCompetencyEndpoints();
 app.MapCatalog(app.Configuration);
 app.MapTeam21Acc();
 app.MapRevisionReviews();
+app.MapAssignments();
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/api/access/demo-deny", async (

@@ -1,4 +1,3 @@
-
 namespace Platform.Membership.Domain;
 
 /// <summary>
@@ -21,7 +20,11 @@ public sealed class CourseMember
     public DateTimeOffset? LeftAt { get; private set; }
     public Guid? LeftBy { get; private set; }
 
-    public static CourseMember Enroll(
+    /// <summary>
+    /// Novo aktivno članstvo. Neispravan ulaz se vraća kao greška (#323), ne baca se:
+    /// CourseRequired, AccountRequired, ActorRequired ili UnknownRole.
+    /// </summary>
+    public static MemberResult<CourseMember> Enroll(
         Guid courseId,
         Guid accountId,
         MemberRole role,
@@ -30,25 +33,25 @@ public sealed class CourseMember
     {
         if (courseId == Guid.Empty)
         {
-            throw new ArgumentException("Course id is required.", nameof(courseId));
+            return MemberResult<CourseMember>.Failure(MemberError.CourseRequired);
         }
 
         if (accountId == Guid.Empty)
         {
-            throw new ArgumentException("Account id is required.", nameof(accountId));
+            return MemberResult<CourseMember>.Failure(MemberError.AccountRequired);
         }
 
         if (enrolledBy == Guid.Empty)
         {
-            throw new ArgumentException("The enrolling account is required.", nameof(enrolledBy));
+            return MemberResult<CourseMember>.Failure(MemberError.ActorRequired);
         }
 
         if (!Enum.IsDefined(role))
         {
-            throw new ArgumentOutOfRangeException(nameof(role));
+            return MemberResult<CourseMember>.Failure(MemberError.UnknownRole);
         }
 
-        return new CourseMember
+        return MemberResult<CourseMember>.Success(new CourseMember
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
@@ -57,27 +60,29 @@ public sealed class CourseMember
             Status = MemberStatus.Active,
             EnrolledAt = now.ToUniversalTime(),
             EnrolledBy = enrolledBy
-        };
+        });
     }
 
     /// <summary>
     /// Ispis iz kursa. Koristi se u KT2 (ispis studenta); ovde postoji jer od njega
     /// zavisi pravilo jedinstvenosti: samo aktivan zapis blokira novi upis.
+    /// Odbijen ispis (ActorRequired, NotActive) ne menja zapis.
     /// </summary>
-    public void Leave(Guid leftBy, DateTimeOffset now)
+    public MemberResult Leave(Guid leftBy, DateTimeOffset now)
     {
         if (leftBy == Guid.Empty)
         {
-            throw new ArgumentException("The account that ends the membership is required.", nameof(leftBy));
+            return MemberResult.Failure(MemberError.ActorRequired);
         }
 
         if (Status != MemberStatus.Active)
         {
-            throw new InvalidOperationException("Only an active membership can be ended.");
+            return MemberResult.Failure(MemberError.NotActive);
         }
 
         Status = MemberStatus.Left;
         LeftAt = now.ToUniversalTime();
         LeftBy = leftBy;
+        return MemberResult.Success;
     }
 }

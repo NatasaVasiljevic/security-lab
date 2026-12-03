@@ -2,7 +2,7 @@
 
 ## Obim i zavisnosti
 
-Ovaj deo obuhvata unos i izmenu metapodataka, proveru prava preko
+Ovaj deo obuhvata citanje, unos i izmenu metapodataka, proveru prava preko
 `Platform.Access.Contracts.IAccessDecision` i HTTP testove nastavnickog API-ja.
 Zahtevi: LAB-02, ACC-05 i SEC-01.
 
@@ -14,7 +14,7 @@ pripadaju drugim delovima projekta.
 | Zavisnost | Uloga i trenutno stanje |
 | --- | --- |
 | `ILaboratoryRepository` | Provera da laboratorija postoji |
-| `ILaboratoryMetadataRepository` | Upis metapodataka; sa `ConnectionStrings:Authoring` koristi `PersistentMetadataRepository`, inace samo u Development-u memorijski stub |
+| `ILaboratoryMetadataRepository` | Citanje i upis metapodataka; sa `ConnectionStrings:Authoring` koristi `PersistentMetadataRepository`, inace samo u Development-u memorijski stub |
 | `ILaboratoryMetadataStore` | Citanje kataloga: PostgreSQL store sa istom tabelom kao metadata adapter, ili `MetadataCatalogStore` most ka istom razvojnom repozitorijumu |
 | `LaboratoryMetadataValidator` | Postojeca validacija; API vraca njene greske po poljima |
 | `IAccessSubjectProvider` | Identitet pozivaoca |
@@ -27,9 +27,9 @@ Za uspesan pristup potrebni su i podaci o clanstvu
 nastavnika i vezi laboratorije sa kursom, koje koristi Access modul.
 
 Metadata rute se mapiraju samo kada je `ILaboratoryMetadataRepository`
-registrovan u DI-ju. Bez podesene baze u Production i Testing, POST i PATCH
+registrovan u DI-ju. Bez podesene baze u Production i Testing, GET, POST i PATCH
 nisu dostupni i vracaju `404`, umesto greske `500` zbog nerazresenog servisa.
-Sa podesenom bazom, i u Production/Testing se registruju adapter i obe rute.
+Sa podesenom bazom, i u Production/Testing se registruju adapter i sve tri rute.
 `PersistentMetadataRepository` koristi isti `ILaboratoryMetadataStore` kao
 katalog za citanje i PATCH, a atomski uslovni SQL UPDATE za POST. Uslov koristi
 istu definiciju nedostajucih metapodataka kao store. Jedan upis pobedjuje i pri
@@ -38,8 +38,10 @@ Development stub koristi `ConcurrentDictionary.TryAdd`, a katalog pristupa
 tom istom stubu preko mosta koji nema zasebno stanje.
 
 HTTP test `PostThenCatalogThenPatchThenCatalog_ReturnsSavedValuesAcrossRequests`
-proverava POST -> GET `/api/catalog/{id}` -> PATCH -> ponovni GET, ukljucujuci
-cilj, tezinu, tip i oznake. Ne zamenjuje katalog ni metadata skladiste u DI-ju.
+proverava direktni GET metapodataka i GET detalja/liste kataloga posle POST-a
+i PATCH-a, ukljucujuci ID, naziv, cilj, tezinu, tip i oznake. Pre prvog upisa,
+metadata GET za postojecu laboratoriju vraca `404`. Katalog i metadata rute
+koriste zajednicko skladiste: memorijski adapter ili izolovani PostgreSQL adapter.
 Vidljivost, clanstvo, nalog i sesija su kontrolisani testni podaci.
 `ConfiguredPersistentStorage_RegistersAdapterAndBothRoutes` proverava stvarni
 Production/Testing DI i mapiranje sa konfigurisanom bazom bez kontakta sa bazom.
@@ -58,11 +60,12 @@ predstavlja proveru migracija; produkcija koristi postojece migracije tima.
 
 ## Rute i zahtevi
 
-Obe rute primaju `Content-Type: application/json`. `{id}` je GUID postojece
-laboratorije. Ove metadata rute nemaju `/api/labs` alias.
+GET nema telo zahteva. POST i PATCH primaju `Content-Type: application/json`.
+`{id}` je GUID postojece laboratorije. Metadata rute nemaju `/api/labs` alias.
 
 | Metod i ruta | Namena | Uspeh |
 | --- | --- | --- |
+| `GET /api/laboratories/{id}/metadata` | Citanje metapodataka laboratorije za ovlascenog nastavnika, nezavisno od javnog sadrzaja u katalogu | `200 OK` i JSON sa nazivom i metapodacima |
 | `POST /api/laboratories/{id}/metadata` | Prvi unos metapodataka postojece laboratorije | `201 Created`, JSON i `Location` zaglavlje |
 | `PATCH /api/laboratories/{id}/metadata` | Izmena postojecih metapodataka | `200 OK` i JSON |
 
@@ -114,6 +117,23 @@ pre deserijalizacije i kada `Content-Length` nije poslat.
 
 ## Odgovori i greske
 
+Primer odgovora na uspesan GET (`200`):
+
+```json
+{
+  "laboratoryId": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+  "title": "Primer laboratorije",
+  "objective": "Nauciti osnove kontrole pristupa",
+  "difficulty": 0,
+  "type": 0,
+  "tags": ["bezbednost", "osnove"]
+}
+```
+
+GET vraca numericke enum vrednosti. Detalji kataloga `/api/catalog/{id}`
+vracaju nazive enum-a kao stringove; to je zaseban ugovor. Za ucitavanje
+nastavnicke forme koristi se metadata GET, koji ne zahteva zapis javnog sadrzaja.
+
 Primer odgovora na uspesan POST (`201`):
 
 ```http
@@ -137,7 +157,7 @@ novog ID-a laboratorije.
 | `400 Bad Request` | Neispravan JSON, `null` telo ili neuspesna validacija |
 | `401 Unauthorized` | `IAccessSubjectProvider` nije pronasao subjekta |
 | `403 Forbidden` | Odluka Access modula nije `Allow` |
-| `404 Not Found` | Laboratorija ne postoji; za PATCH i kada metapodaci ne postoje |
+| `404 Not Found` | Laboratorija ne postoji; za GET/PATCH i kada metapodaci ne postoje, nakon uspesne provere pristupa |
 | `409 Conflict` | POST kada metapodaci vec postoje |
 | `413 Payload Too Large` | Telo zahteva prelazi 32 KiB |
 | `415 Unsupported Media Type` | Telo nije poslato kao JSON |
@@ -188,7 +208,7 @@ serverom dobijenim subjektom, akcijom `lab.draft.manage`, konkretnim resursom i
 `HttpContext.TraceIdentifier`. Svaki ishod razlicit od `Allow` se odbija.
 Podrazumevano odbijanje nepoznate akcije obezbedjuje postojeci Access modul.
 
-Uskladjivanje 26. 11. 2026: obe metadata rute koriste
+Sve tri metadata rute koriste
 `RequireAccess(AccessActions.LabDraftManage.Id, "laboratory", "id")`.
 Centralni Access middleware proverava istu radnju i konkretni resurs pre
 handlera; handleri ne ponavljaju poziv `IAccessDecision`. Stari marker delegirane
@@ -198,7 +218,7 @@ Tok metadata zahteva:
 
 ```mermaid
 flowchart TD
-    Client[Klijent nastavnika] --> API[LAB-02 POST i PATCH API]
+    Client[Klijent nastavnika] --> API[LAB-02 GET, POST i PATCH API]
     API --> Subject[IAccessSubjectProvider]
     API --> Access[IAccessDecision]
     Access --> Context[Clanstvo i kurs laboratorije]
@@ -228,8 +248,8 @@ dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration
 | `WithoutStorage_MetadataRoutesAreNotExposed` | Production/Testing, POST/PATCH: stvarni host pokrece DI validaciju, ruta nije mapirana i zahtev vraca `404` (4 slucaja) |
 | `ConcurrentPosts_CreateExactlyOneRecord_AndReturnConflictForTheOther` | Dva zahteva se susrecu pre upisa; jedan dobija `201`, drugi `409`, sacuvan je odgovor pobednika |
 | `PostThenCatalogThenPatchThenCatalog_ReturnsSavedValuesAcrossRequests` | Stvarne HTTP rute, zajednicki razvojni repozitorijum i provera svih metapolja u katalogu posle POST/PATCH; validna sesija bez CSRF tokena dobija `403 csrf_invalid` bez upisa |
-| `ConfiguredPersistentStorage_RegistersAdapterAndBothRoutes` | Production/Testing: DI bira PostgreSQL adapter i mapira obe metadata rute |
-| `PostgreSql_PostCatalogPatchCatalog_UsesOnePersistentStore` | Tri okruzenja sa pravim PostgreSQL-om; upis, konkurentni konflikt, GET kataloga, izmena i novi GET |
+| `ConfiguredPersistentStorage_RegistersAdapterAndBothRoutes` | Production/Testing: DI bira PostgreSQL adapter i mapira sve tri metadata rute (istorijski naziv testa je zadrzan) |
+| `PostgreSql_PostCatalogPatchCatalog_UsesOnePersistentStore` | Tri okruzenja sa pravim PostgreSQL-om; upis, konkurentni konflikt, direktni GET metapodataka i GET kataloga, izmena i ponovno citanje |
 | `WithoutCatalogStore_HostStartsAndCatalogIsNotMapped` | Nedostatak skladista ne rusi host niti izlaze nefunkcionalne rute kataloga |
 | `Post_WithoutPermission_DoesNotCreateMetadata` | Student i nastavnik drugog kursa: `403`; anonimni zahtev: `401`, bez upisa |
 | `Post_MissingLaboratory_DoesNotCreateMetadata` | Dozvoljen kurs, nepostojeca laboratorija: `404`, bez upisa |
@@ -273,17 +293,34 @@ istu skriptu; ne prihvata zelenu proveru sa preskocenim PostgreSQL slucajevima.
 
 Redosled demonstracije:
 
-1. Pokazati POST i PATCH handler i njihov poziv `IAccessDecision`.
-2. Pokrenuti navedenu komandu i pokazati cetiri uspesna testa.
-3. U testu kreiranja pokazati poslati JSON, status `201` i sacuvani cilj.
-4. U testu izmene pokazati status `200` i novu vrednost cilja.
-5. U negativnim testovima pokazati studenta i nastavnika drugog kursa, oba sa `403`.
-6. Objasniti stub skladista i preostalu integraciju sa Osobom 2 i Access/Identity modulima.
+1. Pokazati GET i PATCH rutu i njihove `RequireAccess` metapodatke: centralni
+   middleware odlucuje o pristupu; handler ne ponavlja odluku.
+2. Pokrenuti stvarni Development HTTP tok kreiranja, upisa, citanja, izmene i
+   ponovnog citanja nacrta, bez zamene centralne autorizacije:
 
-Testovi koriste `WebApplicationFactory`, posebno testno zaglavlje
-`X-LAB02-Test-User` i testne podatke o clanstvima i kursu laboratorije.
-To zaglavlje radi samo u ovom testnom hostu. Nije mehanizam prijave za zasebno
-pokrenut API. Obican Development host koristi drugi provider i nema ove
-testne podatke; ne treba tvrditi da isti rucni pozivi vec rade u Postman-u.
-Za rucni demo prvo treba dogovoriti razvojni identitet, clanstva i vezu resursa
-sa kursom sa vlasnicima odgovarajucih modula.
+   ```powershell
+   dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration Release --filter FullyQualifiedName~CreateSaveLoadAndEditDraftMetadata_UsesRealLaboratoryRoutesWithoutPublicContent
+   ```
+
+3. Pokrenuti metadata testove i pokazati uspesan nastavnicki PATCH/GET,
+   validacione greske i odbijanje studenta i nastavnika drugog kursa (`403`):
+
+   ```powershell
+   dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration Release --filter FullyQualifiedName~LaboratoryMetadata
+   ```
+
+4. Pokrenuti `.\scripts\test-metadata-postgres.ps1` za proveru trajnog
+   skladista. Skripta zahteva svih sedam slucajeva bez preskakanja; tri slucaja
+   proveravaju isti upis/citanje/izmenu u Development, Production i Testing.
+5. U direktnom GET odgovoru pokazati sva metapolja posle POST-a i posle PATCH-a,
+   a zatim iste podatke u detaljima i listi kataloga. Testira se i `404` pre
+   prvog unosa metapodataka postojece laboratorije.
+
+Testovi metapodataka koriste `WebApplicationFactory` i kontrolisane podatke o
+identitetu i clanstvu. `X-LAB02-Test-User` postoji samo u testnom hostu i nije
+mehanizam prijave za zasebno pokrenut API. Stvarni Development tok iz koraka 2
+koristi aplikacione adaptere i razvojni identitet, bez zamene `IAccessDecision`.
+PostgreSQL provere zamenjuju Identity i podatke clanstva testnim adapterima;
+one potvrduju metadata rute i skladiste, a ne kompletnu produkcionu prijavu.
+Zajednicki probni podaci i uklanjanje demo izvora clanstva usaglasavaju se kroz
+issue #299; ova dopuna ne menja te izvore niti Access/Identity ugovore.

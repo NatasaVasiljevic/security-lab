@@ -53,6 +53,19 @@ internal sealed partial class AuditDraftValidator
                 && (draft.Details is null || !draft.Details.ContainsKey(entry.Key))))
             return AuditRejectionCode.InvalidDetailValue;
 
+        if (draft.EventType == AuditEventTypes.AuthSessionRevoked &&
+            draft.Outcome == AuditOutcome.Success &&
+            draft.Details is not null &&
+            draft.Details.TryGetValue("revocationCause", out var cause) &&
+            cause == "mfa_policy")
+        {
+            if (context.Actor.Kind != AuditActorKind.Service)
+                return AuditRejectionCode.InvalidContext;
+            // US-32 policy revocations identify the account, never the individual session.
+            if (draft.Details.ContainsKey("revokedHandle"))
+                return AuditRejectionCode.InvalidDetailValue;
+        }
+
         return CheckDetails(schema, draft.Outcome, draft.Details);
     }
 

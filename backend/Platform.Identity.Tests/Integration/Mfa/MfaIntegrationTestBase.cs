@@ -15,6 +15,9 @@ public abstract class MfaIntegrationTestBase : IntegrationTestBase
 {
     protected const string Password = "SecurePassword123!";
 
+    protected override CustomWebApplicationFactory<Program> CreateFactory() =>
+        new("Administrator", "Teacher");
+
     // The defaults of Identity:Mfa:Lockout; the test host does not override them.
     protected static readonly int MaxFailedAttempts = new MfaLockoutOptions().MaxFailedAttempts;
     protected static readonly int LockoutMinutes = new MfaLockoutOptions().LockoutMinutes;

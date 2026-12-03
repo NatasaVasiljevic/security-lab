@@ -1,6 +1,7 @@
 # IDN-05: Ograničenje broja pokušaja (rate limiting)
 
-Limit po IP adresi klijenta za prijavu, reset lozinke i promenu statusa naloga (IDN-03, `PUT /api/admin/accounts/{id}/status`). Prekoračenje vraća `429 Too Many Requests`
+Limit po IP adresi klijenta za prijavu, reset lozinke, promenu statusa naloga (IDN-03, `PUT /api/admin/accounts/{id}/status`)
+i unos MFA koda (#270, `mfa/verify`, `mfa/enroll/confirm`, `mfa/enroll/required/confirm`). Prekoračenje vraća `429 Too Many Requests`
 sa `Retry-After` (sekunde) i generičkim telom `{ "code": "rate_limited", ... }` koje ne otkriva da li nalog postoji.
 
 ## Kako se koristi (IDN-02 / IDN-04)
@@ -31,6 +32,8 @@ app.MapPost("/api/auth/password-reset", ...).RequireRateLimiting(RateLimitPolici
 | `RateLimiting__PasswordReset__WindowSeconds` | 900 |
 | `RateLimiting__AccountStatusChange__PermitLimit` | 20 |
 | `RateLimiting__AccountStatusChange__WindowSeconds` | 60 |
+| `RateLimiting__MfaVerify__PermitLimit` | 20 |
+| `RateLimiting__MfaVerify__WindowSeconds` | 300 |
 | `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
 | `RateLimiting__KnownNetworks__0`, ... (CIDR) | prazno |
 
@@ -48,17 +51,36 @@ RateLimiting__KnownProxies__0=10.0.0.5
 
 IPv6 adrese se grupišu po /64 bloku.
 
-## AUD-01: audit prekoračenja limita prijave
+## MFA kod (#270)
 
-Za MFA HTTP politiku pripremljen je odvojen Audit ugovor iz #270:
-`IdentityAuditProducer.MfaThrottledAsync` piše `auth.mfa.throttled`, ishod `Denied`,
-akter `Anonymous`, samo serverska korelacija, bez kursa, resursa i detalja.
-Ova metoda još nije pozvana iz limitera. Pri dodavanju MFA politike povezati je u
-`OnRejected` za obje MFA rute, uz isti rok, zaseban scope i očuvanje 429 pri
-neuspjelom upisu kao za login. Predložen je jedan pokušaj Audit upisa po odbijenom
-MFA HTTP zahtjevu; vlasnik je IDN-05 uz pregled Tima 12. Ne koristiti
-`auth.login.throttled` ni `auth.mfa.verified` sa `attempt_limit` za to odbijanje.
-Posebna politika, konfiguracija, `Retry-After` i HTTP testovi ostaju dio #270.
+`POST /api/auth/mfa/verify`, `/mfa/enroll/confirm` i `/mfa/enroll/required/confirm` imaju
+`[EnableRateLimiting(RateLimitPolicies.MfaVerify)]`. Sve tri rute dele **jedan brojač po klijentu**
+(podrazumevano 20 kodova u 5 minuta), pa promena rute ne daje nove pokušaje nad istim 6-cifrenim
+prostorom. Brojač je odvojen od login brojača. Odbijen zahtev ne stiže do `MfaService`, pa ne troši
+ni brojač MFA zaključavanja naloga; to zaključavanje ostaje zaštita jednog naloga od napada sa više adresa.
+
+## Struktura
+
+- `IdentityRateLimitPolicyCatalog` je jedina lista politika: ime, prozor iz `IdentityRateLimitOptions` i
+  audit događaj odbijanja. Registracija, `Retry-After` i audit čitaju katalog, pa nova politika je jedan
+  red u katalogu, bez novog `if`/`switch` u middleware-u.
+- `ThrottledRequestAudit` vezuje politiku za metodu `IdentityAuditProducer` (`LoginThrottledAsync` ili
+  `MfaThrottledAsync`).
+- Audit odbijanja (iz #204) upisuje se sa rokom od jedne sekunde u sopstvenom scope-u, sada za svaku
+  politiku koja u katalogu ima audit, a ne samo za login. Kod ne baca izuzetke; neuspeh writer-a se
+  samo beleži i `429` ostaje isti.
+
+## AUD-01: audit prekoračenja limita
+
+| Politika | Audit događaj |
+|---|---|
+| `RateLimitPolicies.Login` | `auth.login.throttled` |
+| `RateLimitPolicies.MfaVerify` | `auth.mfa.throttled` |
+| `PasswordReset`, `AccountStatusChange` | nema |
+
+MFA odbijanje nikad ne piše `auth.login.throttled` ni `auth.mfa.verified` sa `attempt_limit`.
+Oba događaja imaju ishod `Denied`, akter `Anonymous`, samo serversku korelaciju, bez kursa,
+resursa, detalja, koda ili tokena.
 
 Za odbijanje politikom `RateLimitPolicies.Login` middleware poziva
 `IdentityAuditProducer.LoginThrottledAsync`, koji koristi postojeći javni
@@ -81,7 +103,7 @@ scope dok se ne završi, bez zadržavanja HttpContext-a i pristupa završenom za
 
 Nema automatskog ponavljanja niti outbox-a: tokom nedostupnosti audita trajni zapis
 nije garantovan. Timeout ne dokazuje da zakašnjeli upis nije uspio. Ovo povezivanje
-važi za login politiku; politika za reset lozinke ne emituje login događaj.
+važi za login i MFA politiku; reset lozinke i promena statusa naloga ne emituju audit odbijanja.
 
 ## Odluke i poznata ograničenja
 
@@ -92,6 +114,19 @@ važi za login politiku; politika za reset lozinke ne emituje login događaj.
   `CredentialVerifier` / `EfCredentialStore`, sa brojacem i krajem blokade u `identity.accounts`.
   Zakljucan nalog, pogresna lozinka i nepostojeci email vracaju isti `401 invalid_credentials`.
   `429` i `Retry-After` pripadaju ogranicenju po IP adresi, pre provere lozinke.
+- **Brojač je po IP adresi i deli ga svako iza iste adrese (NAT).** Svi korisnici iza istog
+  NAT-a (laboratorija na fakultetu, dom) dele jedan login i jedan MFA brojač, a broje se i uspešni
+  pokušaji. Zato je podrazumevani MFA limit 20 / 300 s: tek ako više od 20 pokušaja unosa koda iz
+  iste mreže stigne u istih 5 minuta, ostali dobijaju `429`.
+- **Zahtev bez sesije troši isti brojač.** `mfa/verify` i `mfa/enroll/required/confirm` nisu u
+  `IdentityAccessActions.IdentityOwned`, pa se sesija proverava tek posle limitera. Neko na istoj
+  adresi može sa 20 MFA zahteva bez sesije (ili 30 prijava) da potroši brojač svima iza te adrese
+  dok prozor ne istekne. Pogađanje koda bez sesije nije moguće (`401 session_invalid`), pa je ovo
+  rizik dostupnosti, ne pogađanja. Popravka je provera sesije pre limitera, što menja redosled u
+  zajedničkom `Program.cs` i traži dogovor tima.
+- **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
+  `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
+  ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
 - **CSRF provera (US-15) je pre limitera.** Prijava bez ispravnog `X-CSRF-TOKEN` dobija
   `403 csrf_invalid`, ne racuna se u limit i ne pravi `auth.login.throttled`, cak i kada je
   klijent vec ogranicen (tada `403`, ne `429`). Isto vazi za promenu statusa naloga. Vidi
@@ -117,6 +152,12 @@ odsustvo tajni i očuvanje 429 pri odbijenom/neuspjelom/sporom auditu.
 `IdentityAuditIntegrationTests.Login_ThrottledAccount_ShouldPersistOneAnonymousDeniedEventWithoutCredentials`
 provjerava pravi HTTP pipeline i jedan trajni zapis u novom DB kontekstu, za poznat
 i nepoznat nalog, sa stvarnim writer-om i ograničenim SELECT/INSERT audit nalogom.
+
+`MfaEndpointRateLimitingTests` isto proverava sve tri MFA rute kroz pravi pipeline: `401` pre limita,
+`429` sa `Retry-After` posle limita, zajednički brojač za tri rute, odvojen brojač po klijentu i od prijave,
+jedan `auth.mfa.throttled` bez koda i tokena i očuvanje `429` pri odbijenom, nedostupnom ili sporom auditu.
+`MfaService` i sesije su tamo zamenjeni. Deljeni host `Platform.Identity.Tests` podiže MFA limit
+(`RateLimiting:MfaVerify:PermitLimit=1000`), jer svi njegovi zahtevi dolaze sa iste adrese.
 
 `Platform.Identity.Tests.Controllers.LockoutEndpointTests` koristi pravi Identity modul,
 sesije i privremeni PostgreSQL. Testovi `ManyFailuresForOneAccount_FromDifferentClients_BlockEvenTheCorrectPassword`

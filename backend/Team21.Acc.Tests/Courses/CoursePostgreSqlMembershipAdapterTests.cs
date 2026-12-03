@@ -3,6 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Platform.Access.Contracts;
 using Platform.Membership.Domain;
+using Platform.Membership.Application;
+using Platform.Membership.Contracts;
+using Team21.Acc.Tests.Support;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
@@ -36,10 +39,10 @@ public partial class CoursePostgreSqlTests
         var otherCourseId = Guid.NewGuid();
         var teacherId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var teacher = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher, teacherId, now);
-        var student = CourseMember.Enroll(courseId, Guid.NewGuid(), MemberRole.Student, teacherId, now);
-        var assistant = CourseMember.Enroll(courseId, Guid.NewGuid(), MemberRole.Assistant, teacherId, now);
-        var other = CourseMember.Enroll(otherCourseId, teacherId, MemberRole.Student, teacherId, now);
+        var teacher = MembershipTestData.Enroll(courseId, teacherId, MemberRole.Teacher, teacherId, now);
+        var student = MembershipTestData.Enroll(courseId, Guid.NewGuid(), MemberRole.Student, teacherId, now);
+        var assistant = MembershipTestData.Enroll(courseId, Guid.NewGuid(), MemberRole.Assistant, teacherId, now);
+        var other = MembershipTestData.Enroll(otherCourseId, teacherId, MemberRole.Student, teacherId, now);
         var rows = new[] { teacher, student, assistant, other };
         var ids = rows.Select(row => row.Id).ToArray();
         var source = services.GetRequiredService<IMembershipReader>();
@@ -57,7 +60,7 @@ public partial class CoursePostgreSqlTests
             Assert.That(await adapter.FindAsync(student.AccountId, otherCourseId, ct), Is.Null);
             Assert.That(await adapter.FindAsync(Guid.NewGuid(), courseId, ct), Is.Null);
 
-            teacher.Leave(teacherId, DateTimeOffset.UtcNow);
+            Assert.That(teacher.Leave(teacherId, DateTimeOffset.UtcNow).IsSuccess, Is.True);
             await db.SaveChangesAsync(ct);
 
             Assert.That(await source.GetAsync(teacherId, courseId, ct), Is.Null);
@@ -104,16 +107,19 @@ public partial class CoursePostgreSqlTests
         var services = scope.ServiceProvider;
         var source = services.GetRequiredService<IMembershipReader>();
         var adapter = services.GetRequiredService<ICourseMembershipReader>();
+        var store = services.GetRequiredService<IMembershipStore>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var accountId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
 
-        var error = Assert.CatchAsync<Exception>(async () =>
-        {
-            await source.GetAsync(accountId, courseId, timeout.Token);
-        });
-        Assert.That(error?.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.InvalidCatalogName },
-            Is.True, "The real ACC-02 source must encounter a missing PostgreSQL database.");
+        await using var probe = new NpgsqlConnection(unavailable.ConnectionString);
+        var error = Assert.ThrowsAsync<PostgresException>(() => probe.OpenAsync(timeout.Token));
+        Assert.That(error!.SqlState, Is.EqualTo(PostgresErrorCodes.InvalidCatalogName),
+            "The real ACC-02 source must encounter a missing PostgreSQL database.");
+        var read = await store.FindActiveAsync(courseId, accountId, timeout.Token);
+        Assert.That(read.Status, Is.EqualTo(ReadStatus.Unavailable));
+        Assert.That(read.Value, Is.Null);
+        Assert.That(await source.GetAsync(accountId, courseId, timeout.Token), Is.Null);
         Assert.That(await adapter.FindAsync(accountId, courseId, timeout.Token), Is.Null);
     }
 }

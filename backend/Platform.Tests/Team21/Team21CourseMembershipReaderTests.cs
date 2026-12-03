@@ -13,6 +13,7 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Modules.Team21.Integration;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
+using Platform.Membership.Contracts;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
@@ -164,7 +165,7 @@ public class Team21CourseMembershipReaderTests
         using var cancellation = new CancellationTokenSource();
         var store = new Mock<IMembershipStore>();
         store.Setup(s => s.FindActiveAsync(CourseId, AccountId, cancellation.Token))
-            .ReturnsAsync(NewMember(role));
+            .ReturnsAsync(ReadResult<CourseMember>.Found(NewMember(role)));
 
         var result = await DevelopmentReader(store.Object).FindAsync(AccountId, CourseId, cancellation.Token);
 
@@ -176,7 +177,7 @@ public class Team21CourseMembershipReaderTests
     public async Task Development_MissingOrMismatchedMembership_IsDenied()
     {
         var store = new Mock<IMembershipStore>();
-        store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync((CourseMember?)null);
+        store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync(ReadResult<CourseMember>.NotFound);
         var reader = DevelopmentReader(store.Object);
         Assert.That(await reader.FindAsync(AccountId, CourseId), Is.Null);
 
@@ -186,7 +187,7 @@ public class Team21CourseMembershipReaderTests
             NewMember(MemberRole.Teacher, courseId: Guid.NewGuid())
         })
         {
-            store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync(member);
+            store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync(ReadResult<CourseMember>.Found(member));
             Assert.That(await reader.FindAsync(AccountId, CourseId), Is.Null);
         }
     }
@@ -203,7 +204,7 @@ public class Team21CourseMembershipReaderTests
         entry.Property(m => m.Status).CurrentValue = status;
         entry.Property(m => m.Role).CurrentValue = role;
         var store = new Mock<IMembershipStore>();
-        store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync(member);
+        store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default)).ReturnsAsync(ReadResult<CourseMember>.Found(member));
 
         Assert.That(await DevelopmentReader(store.Object).FindAsync(AccountId, CourseId), Is.Null);
     }
@@ -217,7 +218,7 @@ public class Team21CourseMembershipReaderTests
             .Returns(() =>
             {
                 cancellation.Cancel();
-                return ValueTask.FromResult<CourseMember?>(NewMember(MemberRole.Teacher));
+                return ValueTask.FromResult(ReadResult<CourseMember>.Found(NewMember(MemberRole.Teacher)));
             });
 
         var result = DevelopmentReader(store.Object).FindAsync(AccountId, CourseId, cancellation.Token);
@@ -232,7 +233,7 @@ public class Team21CourseMembershipReaderTests
     {
         var store = new Mock<IMembershipStore>();
         store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default))
-            .ReturnsAsync(NewMember(MemberRole.Teacher));
+            .ReturnsAsync(ReadResult<CourseMember>.Found(NewMember(MemberRole.Teacher)));
         using var factory = CreateDevelopmentHost("", services =>
             services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(store.Object)));
         await using var scope = factory.Services.CreateAsyncScope();
@@ -289,7 +290,7 @@ public class Team21CourseMembershipReaderTests
             Assert.That(await reader.FindAsync(student.AccountId, Guid.NewGuid(), ct), Is.Null);
             Assert.That(await reader.FindAsync(suspended.AccountId, CourseId, ct), Is.Null);
 
-            student.Leave(teacher.AccountId, DateTimeOffset.UtcNow);
+            Assert.That(student.Leave(teacher.AccountId, DateTimeOffset.UtcNow).IsSuccess, Is.True);
             await db.SaveChangesAsync(ct);
             Assert.That(await reader.FindAsync(student.AccountId, CourseId, ct), Is.Null);
             await AssertLabSourceAsync(services, reader);
@@ -325,8 +326,13 @@ public class Team21CourseMembershipReaderTests
                 builder.ConfigureTestServices(configure);
         });
 
-    private static CourseMember NewMember(MemberRole role, Guid? courseId = null, Guid? accountId = null) =>
-        CourseMember.Enroll(courseId ?? CourseId, accountId ?? AccountId, role, LabTeacherId, DateTimeOffset.UtcNow);
+    private static CourseMember NewMember(MemberRole role, Guid? courseId = null, Guid? accountId = null)
+    {
+        var enrollment = CourseMember.Enroll(courseId ?? CourseId, accountId ?? AccountId, role, LabTeacherId,
+            DateTimeOffset.UtcNow);
+        Assert.That(enrollment.IsSuccess, Is.True);
+        return enrollment.Value!;
+    }
 
     private static Team21CourseMembershipReader DevelopmentReader(IMembershipStore store) =>
         Team21CourseMembershipReader.ForDevelopment(store, NullLogger<Team21CourseMembershipReader>.Instance);

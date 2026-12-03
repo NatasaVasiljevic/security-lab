@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Platform.Access.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
@@ -31,7 +32,7 @@ internal sealed class Team21CourseMembershipReader : ICourseMembershipReader
 
     public static Team21CourseMembershipReader ForDevelopment(
         IMembershipStore store, ILogger<Team21CourseMembershipReader> logger) =>
-        new((accountId, courseId, ct) => ReadDevelopmentMembershipAsync(store, accountId, courseId, ct), logger);
+        new((accountId, courseId, ct) => ReadDevelopmentMembershipAsync(store, logger, accountId, courseId, ct), logger);
 
     public async Task<CourseMembership?> FindAsync(Guid accountId, Guid courseId, CancellationToken ct = default)
     {
@@ -75,10 +76,16 @@ internal sealed class Team21CourseMembershipReader : ICourseMembershipReader
     }
 
     private static async ValueTask<AccessMembership?> ReadDevelopmentMembershipAsync(
-        IMembershipStore store, Guid accountId, Guid courseId, CancellationToken ct)
+        IMembershipStore store, ILogger<Team21CourseMembershipReader> logger,
+        Guid accountId, Guid courseId, CancellationToken ct)
     {
-        var member = await store.FindActiveAsync(courseId, accountId, ct);
-        if (member is not { Status: MemberStatus.Active })
+        var result = await store.FindActiveAsync(courseId, accountId, ct);
+        if (!ct.IsCancellationRequested && result.Status is ReadStatus.Unavailable or ReadStatus.Failed)
+            logger.Log(result.Status == ReadStatus.Failed ? LogLevel.Error : LogLevel.Warning,
+                "The Team 21 course membership source returned {Status}.", result.Status);
+
+        // The legacy ACC-06 contract remains nullable until the separate lookup integration.
+        if (!result.IsFound || result.Value is not { Status: MemberStatus.Active } member)
             return null;
 
         var role = member.Role switch

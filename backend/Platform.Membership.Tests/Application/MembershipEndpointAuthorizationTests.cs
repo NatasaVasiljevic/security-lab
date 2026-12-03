@@ -31,6 +31,7 @@ public sealed class MembershipEndpointAuthorizationTests
     [TestCase(AddMemberResult.CourseArchived, HttpStatusCode.Conflict)]
     [TestCase(AddMemberResult.CourseNotFound, HttpStatusCode.NotFound)]
     [TestCase(AddMemberResult.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    [TestCase(AddMemberResult.Failed, HttpStatusCode.InternalServerError)]
     public async Task Locked_course_result_preserves_the_HTTP_contract(
         AddMemberResult addResult, HttpStatusCode expected)
     {
@@ -55,13 +56,14 @@ public sealed class MembershipEndpointAuthorizationTests
 
     private sealed class FixtureCourseReader : ICourseReader
     {
-        public ValueTask<CourseInfo?> FindAsync(Guid courseId, CancellationToken cancellationToken = default)
+        public ValueTask<ReadResult<CourseInfo>> FindAsync(Guid courseId, CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
-                return ValueTask.FromCanceled<CourseInfo?>(cancellationToken);
+                return ValueTask.FromCanceled<ReadResult<CourseInfo>>(cancellationToken);
 
-            return ValueTask.FromResult<CourseInfo?>(
-                courseId == CourseId ? new CourseInfo(CourseId, IsArchived: false) : null);
+            return ValueTask.FromResult(courseId == CourseId
+                ? ReadResult<CourseInfo>.Found(new CourseInfo(CourseId, IsArchived: false))
+                : ReadResult<CourseInfo>.NotFound);
         }
     }
 

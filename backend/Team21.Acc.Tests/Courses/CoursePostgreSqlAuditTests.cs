@@ -19,6 +19,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.Membership.Domain;
+using Team21.Acc.Tests.Support;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Common;
@@ -135,7 +136,7 @@ public partial class CoursePostgreSqlTests
         var accountIds = new[] { adminId, teacherId };
         var code = Guid.NewGuid().ToString("N").ToUpperInvariant();
         var existing = new Course(Guid.NewGuid().ToString("N"), "Course to archive", null, adminId);
-        var membership = CourseMember.Enroll(existing.Id, teacherId, MemberRole.Teacher, adminId, DateTimeOffset.UtcNow);
+        var membership = MembershipTestData.Enroll(existing.Id, teacherId, MemberRole.Teacher, adminId, DateTimeOffset.UtcNow);
         var request = new CreateCourseRequest(code, "Course to create", null);
         var archivePath = $"/api/courses/{existing.Id}/archive";
 
@@ -258,7 +259,7 @@ public partial class CoursePostgreSqlTests
 
         var studentId = Guid.NewGuid();
         var course = NewCourse(studentId);
-        var membership = CourseMember.Enroll(course.Id, studentId, MemberRole.Student, studentId, DateTimeOffset.UtcNow);
+        var membership = MembershipTestData.Enroll(course.Id, studentId, MemberRole.Student, studentId, DateTimeOffset.UtcNow);
         try
         {
             identity.Accounts.Add(new UserAccount(studentId, $"{studentId:N}@example.invalid"));

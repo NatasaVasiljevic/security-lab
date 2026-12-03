@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -33,7 +34,22 @@ public class Team21CourseReaderTests
         var actual = await reader.FindAsync(courseId, cancellation.Token);
         var expected = isArchived is bool archived ? new CourseInfo(courseId, archived) : null;
 
-        Assert.That(actual, Is.EqualTo(expected));
+        Assert.That(actual.Status, Is.EqualTo(expected is null ? ReadStatus.NotFound : ReadStatus.Found));
+        Assert.That(actual.Value, Is.EqualTo(expected));
+    }
+
+    [TestCase(PostgresErrorCodes.CannotConnectNow, ReadStatus.Unavailable)]
+    [TestCase(PostgresErrorCodes.UndefinedColumn, ReadStatus.Failed)]
+    public async Task FindAsync_ReportsDatabaseFailuresWithoutClaimingCourseAbsence(string sqlState, ReadStatus expected)
+    {
+        var failure = new PostgresException("Fixture database failure.", "ERROR", "ERROR", sqlState);
+        var reader = new Team21CourseReader(new TestEnrollmentPolicy(
+            (_, _) => Task.FromException<CourseEnrollmentDecision>(failure)));
+
+        var result = await reader.FindAsync(Guid.NewGuid());
+
+        Assert.That(result.Status, Is.EqualTo(expected));
+        Assert.That(result.Value, Is.Null);
     }
 
     [Test]
@@ -127,8 +143,8 @@ public class Team21CourseReaderTests
 
     private sealed class ActiveAccount : IAccountStatusReader
     {
-        public ValueTask<AccountState?> GetStatusAsync(Guid accountId, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<AccountState?>(AccountState.Active);
+        public ValueTask<ReadResult<AccountState>> GetStatusAsync(Guid accountId, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(ReadResult<AccountState>.Found(AccountState.Active));
     }
 
     private sealed class RecordingMembershipStore : IMembershipStore
@@ -137,15 +153,19 @@ public class Team21CourseReaderTests
 
         public IReadOnlyList<CourseMember> Records => _records;
 
-        public ValueTask<CourseMember?> FindActiveAsync(
+        public ValueTask<ReadResult<CourseMember>> FindActiveAsync(
             Guid courseId, Guid accountId, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(_records.Find(member =>
-                member.CourseId == courseId && member.AccountId == accountId && member.Status == MemberStatus.Active));
+                member.CourseId == courseId && member.AccountId == accountId && member.Status == MemberStatus.Active) is { } found
+                ? ReadResult<CourseMember>.Found(found)
+                : ReadResult<CourseMember>.NotFound);
 
         public ValueTask<AddMemberResult> AddAsync(
-            CourseMember member, AuditContext auditContext, CancellationToken cancellationToken = default)
+            CourseMember? member, AuditContext? auditContext, CancellationToken cancellationToken = default)
         {
-            _records.Add(member);
+            Assert.That(member, Is.Not.Null);
+            Assert.That(auditContext, Is.Not.Null);
+            _records.Add(member!);
             return ValueTask.FromResult(AddMemberResult.Added);
         }
     }

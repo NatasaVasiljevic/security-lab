@@ -102,7 +102,7 @@ public sealed class MembershipPostgresTests
         var course = NewCourse();
         var student = Guid.NewGuid();
         var old = Student(course, student);
-        old.Leave(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        Assert.That(old.Leave(Guid.NewGuid(), DateTimeOffset.UtcNow).IsSuccess, Is.True);
 
         var oldResult = await store.AddAsync(old, Audit);
         var newResult = await store.AddAsync(Student(course, student), Audit);
@@ -110,7 +110,9 @@ public sealed class MembershipPostgresTests
         Assert.That(oldResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(newResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(await CountAsync(course, student), Is.EqualTo(2));
-        Assert.That((await store.FindActiveAsync(course, student))!.Status, Is.EqualTo(MemberStatus.Active));
+        var active = await store.FindActiveAsync(course, student);
+        Assert.That(active.IsFound, Is.True);
+        Assert.That(active.Value!.Status, Is.EqualTo(MemberStatus.Active));
     }
 
     private EfMembershipStore Store() =>
@@ -132,8 +134,12 @@ public sealed class MembershipPostgresTests
         return course;
     }
 
-    private static CourseMember Student(Guid course, Guid student) =>
-        CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow);
+    private static CourseMember Student(Guid course, Guid student)
+    {
+        var enrollment = CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        Assert.That(enrollment.IsSuccess, Is.True);
+        return enrollment.Value!;
+    }
 
     private async Task<int> CountAsync(Guid course, Guid student)
     {

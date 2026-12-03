@@ -44,14 +44,19 @@ public sealed class DevelopmentDatabaseTests
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public async Task ApplyIdentityMigrations_OutsideDevelopment_ShouldThrowBeforeTouchingTheDatabase(string environmentName)
+    public async Task ApplyIdentityMigrations_OutsideDevelopment_ShouldReturnFalse_BeforeTouchingTheDatabase(string environmentName)
     {
         // Arrange
         using var host = Host(environmentName, UnreachableDatabase);
         var services = StartedServices(host);
 
-        // Act & Assert
-        await Assert.ThatAsync(() => services.ApplyIdentityMigrationsAsync(), Throws.InvalidOperationException);
+        // Act
+        var applied = await services.ApplyIdentityMigrationsAsync();
+
+        // Assert
+        Assert.That(applied, Is.False);
+        VerifyLogged(LogLevel.Information, "Identity migrations are skipped outside Development.", Times.Once());
+        VerifyLogged(LogLevel.Warning, "migrations were not applied", Times.Never());
     }
 
     [TestCase(null)]
@@ -115,6 +120,7 @@ public sealed class DevelopmentDatabaseTests
 
         return _factory.WithWebHostBuilder(builder => builder
             .UseEnvironment(environmentName)
+            .UseSetting("Identity:Mfa:RequiredForRoles", "")
             // Not UseSetting: in Development, Program.cs adds the local .env and user secrets after it, so a
             // developer's own connection string would win. A source added here comes last and wins, even as null.
             .ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(

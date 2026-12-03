@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Platform.Identity.Testing;
 using System.Net;
 using System.Net.Http.Json;
@@ -14,14 +15,21 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Platform.Audit.Contracts;
+using AuditCorrelationContext = Platform.Audit.Contracts.ICorrelationContext;
+using IdentitySessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Team21.Integration;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Audit;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Npgsql;
 using Team21.Acc.Core.Common;
@@ -38,9 +46,9 @@ using Team21.Acc.Core.Groups.Interfaces;
 using Team21.Acc.Tests.Groups;
 using Team21.Acc.Tests.Support;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
+using IAccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
 using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
@@ -324,12 +332,12 @@ public class SessionCurrentActorHostIntegrationTests
     [TestCase("status")]
     public async Task AuthorizationDeniesAnInexactOrInactiveMembership(string mismatch)
     {
-        var membership = CourseMember.Enroll(
+        var membership = MembershipTestData.Enroll(
             mismatch == "course" ? _world.OtherCourseId : _world.CourseId,
             mismatch == "account" ? _world.OtherTeacher : _world.Teacher,
             MemberRole.Teacher, _world.Teacher, DateTimeOffset.UtcNow);
         if (mismatch == "status")
-            membership.Leave(_world.Teacher, DateTimeOffset.UtcNow);
+            Assert.That(membership.Leave(_world.Teacher, DateTimeOffset.UtcNow).IsSuccess, Is.True);
         _world.MembershipOverride = membership;
 
         using var scope = _factory.Services.CreateScope();
@@ -350,6 +358,17 @@ public class SessionCurrentActorHostIntegrationTests
             Is.EqualTo(ErrorType.Unavailable));
         Assert.That((await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId)).Error?.Type,
             Is.EqualTo(ErrorType.Unavailable));
+    }
+
+    [TestCase(ReadStatus.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    [TestCase(ReadStatus.Failed, HttpStatusCode.InternalServerError)]
+    public async Task CourseReadPreservesExplicitMembershipFailure(ReadStatus status, HttpStatusCode expected)
+    {
+        await _world.SeedCoursesAsync();
+        _world.MembershipReadFailure = status;
+        using var request = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
+        using var response = await _client.SendAsync(request);
+        Assert.That(response.StatusCode, Is.EqualTo(expected));
     }
 
     [Test]
@@ -553,7 +572,18 @@ public class SessionCurrentActorHostIntegrationTests
         builder.Services.AddScoped<IIdentityContext, SessionIdentityContext>();
         builder.Services.AddScoped<ICurrentActor, SessionCurrentActor>();
         builder.Services.AddScoped(_ => new PlatformIdentityDbContext(_world.IdentityOptions));
-        builder.Services.AddScoped<ISessionManager, SessionManager>();
+        builder.Services.AddSingleton<IMfaPolicy, NeverRequireMfa>();
+        builder.Services.AddSingleton<ITrustedAuditWriter, NoOpTrustedAuditWriter>();
+        builder.Services.AddSingleton<ITransactionalAuditWriter, NoOpTransactionalAuditWriter>();
+        builder.Services.AddSingleton<AuditCorrelationContext, NoCorrelationContext>();
+        builder.Services.AddScoped<IdentityAuditProducer>();
+        builder.Services.AddScoped<ISessionManager>(provider => new SessionManager(
+            provider.GetRequiredService<PlatformIdentityDbContext>(),
+            Options.Create(new IdentitySessionOptions()),
+            provider.GetRequiredService<IMfaPolicy>(),
+            provider.GetRequiredService<IdentityAuditProducer>(),
+            provider.GetRequiredService<AuditCorrelationContext>(),
+            TimeProvider.System));
         await using var app = builder.Build();
         app.UseRouting();
         (bool IsAuthenticated, Guid? UserId)? observedActor = null;
@@ -602,6 +632,35 @@ public class SessionCurrentActorHostIntegrationTests
         if (token is not null)
             request.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
         return request;
+    }
+
+    private sealed class NeverRequireMfa : IMfaPolicy
+    {
+        public bool IsRequiredFor(AccountRole role) => false;
+    }
+
+    private sealed class NoCorrelationContext : AuditCorrelationContext
+    {
+        public string? CorrelationId => null;
+    }
+
+    private sealed class NoOpTrustedAuditWriter : ITrustedAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
+    }
+
+    private sealed class NoOpTransactionalAuditWriter : ITransactionalAuditWriter
+    {
+        public ValueTask<AuditWriteResult> WriteAsync(
+            AuditEventDraft draft,
+            AuditContext context,
+            DbTransaction transaction,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(AuditWriteResult.Recorded(draft.EventId ?? Guid.NewGuid()));
     }
 
     private sealed class SessionHostFactory(SessionWorld world) : WebApplicationFactory<Program>
@@ -663,6 +722,7 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid Admin { get; } = Guid.NewGuid();
         public CourseMember? MembershipOverride { get; set; }
         public Exception? MembershipFailure { get; set; }
+        public ReadStatus? MembershipReadFailure { get; set; }
         public Guid CourseId { get; } = Guid.NewGuid();
         public Guid OtherCourseId { get; } = Guid.NewGuid();
         public Guid GroupId { get; } = Guid.NewGuid();
@@ -763,13 +823,18 @@ public class SessionCurrentActorHostIntegrationTests
         public Task<CourseState?> GetStateAsync(Guid courseId, CancellationToken ct = default) =>
             Task.FromResult<CourseState?>(courseId == CourseId || courseId == OtherCourseId ? CourseState.Active : null);
 
-        public async ValueTask<CourseMember?> FindActiveAsync(Guid courseId, Guid accountId, CancellationToken ct)
+        public async ValueTask<ReadResult<CourseMember>> FindActiveAsync(Guid courseId, Guid accountId, CancellationToken ct)
         {
             if (MembershipFailure is { } failure)
-                return await ValueTask.FromException<CourseMember?>(failure);
+                return await ValueTask.FromException<ReadResult<CourseMember>>(failure);
+
+            if (MembershipReadFailure == ReadStatus.Unavailable)
+                return ReadResult<CourseMember>.Unavailable;
+            if (MembershipReadFailure == ReadStatus.Failed)
+                return ReadResult<CourseMember>.Failed;
 
             if (MembershipOverride is { } membership)
-                return membership;
+                return ReadResult<CourseMember>.Found(membership);
 
             var role = accountId == Assistant && courseId == CourseId
                 ? MemberRole.Assistant
@@ -780,12 +845,13 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => (MemberRole?)null
                 };
             return role is { } memberRole
-                ? CourseMember.Enroll(courseId, accountId, memberRole, Teacher, DateTimeOffset.UtcNow)
-                : null;
+                ? ReadResult<CourseMember>.Found(MembershipTestData.Enroll(courseId, accountId, memberRole, Teacher,
+                    DateTimeOffset.UtcNow))
+                : ReadResult<CourseMember>.NotFound;
         }
 
         public ValueTask<AddMemberResult> AddAsync(
-            CourseMember member, Platform.Audit.Contracts.AuditContext auditContext, CancellationToken ct) =>
+            CourseMember? member, Platform.Audit.Contracts.AuditContext? auditContext, CancellationToken ct) =>
             ValueTask.FromResult(AddMemberResult.AuditUnavailable);
     }
 }

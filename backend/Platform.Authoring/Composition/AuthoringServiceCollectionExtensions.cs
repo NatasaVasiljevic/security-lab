@@ -38,8 +38,13 @@ public static class AuthoringServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         foreach(var action in AuthoringActions.All)
         {
-            var isCopy = action == AuthoringActions.TemplateCopy;
-            services.AddAccessAction<AuthoringAuthorPolicy>(new ActionDefinition(action, isCopy ? ActionScope.Course : ActionScope.Authenticated, isCopy ? AuthoringActions.TemplateResourceType : null, false));
+            //reading a draft and copying a template target a concrete resource
+            var resourceType = action switch
+            {
+                AuthoringActions.TemplateCopy => AuthoringActions.TemplateResourceType, AuthoringActions.DraftRead or AuthoringActions.DraftResourceType => AuthoringActions.DraftResourceType, _ => null
+            };
+
+            services.AddAccessAction<AuthoringAuthorPolicy>(new ActionDefinition(action, resourceType is null ? ActionScope.Authenticated : ActionScope.Course, resourceType, false));
         }
 
         return services;

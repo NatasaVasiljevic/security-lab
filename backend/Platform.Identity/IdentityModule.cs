@@ -3,9 +3,12 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Composition;
+using Platform.Access.Middleware;  
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Login;
@@ -20,6 +23,7 @@ using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
+using Platform.Identity.Services.Access; 
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Credentials;
@@ -28,6 +32,7 @@ using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Persistence.Federation;
+using Platform.Identity.Services.Federation;
 
 namespace Platform.Identity;
 
@@ -71,7 +76,8 @@ public static class IdentityModule
         services.AddOptions<MfaPolicyOptions>()
             .Bind(configuration.GetSection(MfaPolicyOptions.Section))
             .ValidateOnStart();
-        services.AddSingleton<IValidateOptions<MfaPolicyOptions>, MfaPolicyOptionsValidator>();
+        services.AddSingleton<IValidateOptions<MfaPolicyOptions>>(provider =>
+            new MfaPolicyOptionsValidator(provider.GetRequiredService<IHostEnvironment>(), configuration));
         services.AddSingleton<IMfaPolicy, RoleMfaPolicy>();
 
         services.TryAddSingleton(TimeProvider.System);
@@ -86,6 +92,8 @@ public static class IdentityModule
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
 
+        // IDN-08: validated OIDC principal -> account -> MFA -> session and Audit.
+        services.AddScoped<IFederatedLoginService, FederatedLoginService>();
         // IDN-01: the account and its account.created Audit record are one transaction in identity.accounts.
         services.AddSingleton<IPasswordPolicy, PasswordPolicy>();
         services.AddScoped<IAccountRegistrationStore, EfAccountRegistrationStore>();
@@ -106,6 +114,15 @@ public static class IdentityModule
         // IDN-05 / login, logout
         services.AddScoped<ILoginService, LoginService>();
         services.AddScoped<ILogoutService, LogoutService>();
+
+        
+        // ACC-05: who the caller is. In Development the subject may come from Identity:DevSubjectId; everywhere else
+        // the base resolver knows no one, and the session decorators registered later in Program.cs supply the caller.
+        services.AddSingleton<IRequestSubjectResolver>(provider =>
+            provider.GetRequiredService<IHostEnvironment>().IsDevelopment()
+                ? new DevelopmentSubjectResolver(provider.GetRequiredService<IConfiguration>())
+                : new UnauthenticatedSubjectResolver());
+        services.AddScoped<IAccessSubjectProvider, ResolverAccessSubjectProvider>();
 
         return services;
     }

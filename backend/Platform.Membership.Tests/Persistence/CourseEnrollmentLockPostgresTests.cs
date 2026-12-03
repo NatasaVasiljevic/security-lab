@@ -349,8 +349,9 @@ public sealed class CourseEnrollmentLockPostgresTests
             await db.SaveChangesAsync(ct);
         }
 
-        return (CourseMember.Enroll(course.Id, Guid.NewGuid(), MemberRole.Student, actor, DateTimeOffset.UtcNow),
-            new AuditContext(AuditActor.ForUser(actor), Guid.NewGuid().ToString("N")));
+        var enrollment = CourseMember.Enroll(course.Id, Guid.NewGuid(), MemberRole.Student, actor, DateTimeOffset.UtcNow);
+        Assert.That(enrollment.IsSuccess, Is.True);
+        return (enrollment.Value!, new AuditContext(AuditActor.ForUser(actor), Guid.NewGuid().ToString("N")));
     }
 
     private static async Task<int> ArchiveAsync(

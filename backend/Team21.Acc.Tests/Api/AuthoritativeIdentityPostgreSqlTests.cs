@@ -13,6 +13,7 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 using Platform.Membership.Domain;
+using Team21.Acc.Tests.Support;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Common;
@@ -72,7 +73,7 @@ public class AuthoritativeIdentityPostgreSqlTests
 
         var account = new UserAccount(id, $"{id:N}@example.invalid");
         var course = new Course(Guid.NewGuid().ToString("N"), "Identity status fixture", null, id);
-        var membership = CourseMember.Enroll(course.Id, id, MemberRole.Student, id, DateTimeOffset.UtcNow);
+        var membership = MembershipTestData.Enroll(course.Id, id, MemberRole.Student, id, DateTimeOffset.UtcNow);
         var coursePath = $"/api/courses/{course.Id}";
 
         try

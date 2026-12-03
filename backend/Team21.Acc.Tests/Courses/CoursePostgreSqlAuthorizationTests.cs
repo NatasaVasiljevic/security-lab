@@ -16,6 +16,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.Membership.Domain;
+using Team21.Acc.Tests.Support;
 using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
@@ -64,7 +65,7 @@ public partial class CoursePostgreSqlTests
         var assignedCourse = NewCourse(admin.Id);
         var otherCourse = NewCourse(admin.Id);
         var now = DateTimeOffset.UtcNow;
-        var studentMembership = CourseMember.Enroll(assignedCourse.Id, student.Id, MemberRole.Student, admin.Id, now);
+        var studentMembership = MembershipTestData.Enroll(assignedCourse.Id, student.Id, MemberRole.Student, admin.Id, now);
 
         try
         {
@@ -74,8 +75,8 @@ public partial class CoursePostgreSqlTests
             await courses.SaveChangesAsync(ct);
             memberships.CourseMembers.AddRange(
                 studentMembership,
-                CourseMember.Enroll(assignedCourse.Id, assistant.Id, MemberRole.Assistant, admin.Id, now),
-                CourseMember.Enroll(assignedCourse.Id, teacher.Id, MemberRole.Teacher, admin.Id, now));
+                MembershipTestData.Enroll(assignedCourse.Id, assistant.Id, MemberRole.Assistant, admin.Id, now),
+                MembershipTestData.Enroll(assignedCourse.Id, teacher.Id, MemberRole.Teacher, admin.Id, now));
             await memberships.SaveChangesAsync(ct);
 
             var sessions = services.GetRequiredService<ISessionCreator>();
@@ -110,7 +111,7 @@ public partial class CoursePostgreSqlTests
             Assert.That(status, Is.EqualTo(CourseStatus.Archived));
             await AssertStatusAsync(HttpMethod.Get, assignedPath, studentToken, HttpStatusCode.OK);
 
-            studentMembership.Leave(admin.Id, DateTimeOffset.UtcNow);
+            Assert.That(studentMembership.Leave(admin.Id, DateTimeOffset.UtcNow).IsSuccess, Is.True);
             await memberships.SaveChangesAsync(ct);
             await AssertStatusAsync(HttpMethod.Get, assignedPath, studentToken, HttpStatusCode.NotFound);
             using var formerMemberList = await SendAsync(HttpMethod.Get, "/api/courses", studentToken);
