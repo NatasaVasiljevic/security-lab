@@ -26,7 +26,7 @@ public sealed class AuditRuntimePermissionsTests
         }
 
         connectionString = new NpgsqlConnectionStringBuilder(configured) { Pooling = false }.ConnectionString;
-        record = AuditEvent.Create(Guid.NewGuid(),
+        record = AuditEventExamples.ValidEvent(Guid.NewGuid(),
             new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero), StatusChange(), UserContext);
         await using var context = OpenContext();
         Assert.That(await new PostgresAuditEventStore(context).AppendAsync(record),
@@ -57,7 +57,7 @@ public sealed class AuditRuntimePermissionsTests
     public async Task Runtime_CanReadPersistedEventAcrossConnections()
     {
         await using var context = OpenContext();
-        var restored = await new PostgresAuditEventStore(context).FindAsync(record.Id);
+        var restored = await new PostgresAuditEventStore(context).FindEventAsync(record.Id);
 
         Assert.That(restored!.HasSameContentAs(record), Is.True);
         Assert.That(restored.OccurredAt, Is.EqualTo(record.OccurredAt));
@@ -66,6 +66,9 @@ public sealed class AuditRuntimePermissionsTests
     [TestCase("UPDATE audit.audit_events SET outcome = 'Failure' WHERE id = @id")]
     [TestCase("DELETE FROM audit.audit_events WHERE id = @id")]
     [TestCase("TRUNCATE audit.audit_events")]
+    [TestCase("DROP TABLE audit.audit_events")]
+    [TestCase("ALTER TABLE audit.audit_events DISABLE TRIGGER ALL")]
+    [TestCase("SET LOCAL session_replication_role = replica")]
     [TestCase("ALTER TABLE audit.audit_events ADD COLUMN permission_test_marker integer")]
     [TestCase("CREATE TABLE audit.permission_test_marker (id integer)")]
     [TestCase("SELECT * FROM audit.\"__EFMigrationsHistory\"")]
@@ -84,7 +87,7 @@ public sealed class AuditRuntimePermissionsTests
         }
 
         await using var context = OpenContext();
-        Assert.That((await new PostgresAuditEventStore(context).FindAsync(record.Id))!
+        Assert.That((await new PostgresAuditEventStore(context).FindEventAsync(record.Id))!
             .HasSameContentAs(record), Is.True);
     }
 

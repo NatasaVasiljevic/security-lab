@@ -8,19 +8,27 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Platform.Identity.Tests" />
+    <InternalsVisibleTo Include="Platform.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Platform.Access\Platform.Access.csproj" />
+    <ProjectReference Include="..\Platform.Assignments\Platform.Assignments.csproj" />
     <ProjectReference Include="..\Platform.Identity\Platform.Identity.csproj" />
     <ProjectReference Include="..\Platform.LabVisibility\Platform.LabVisibility.csproj" />
     <ProjectReference Include="..\Platform.Audit\Platform.Audit.csproj" />
+    <ProjectReference Include="..\Platform.Membership\Platform.Membership.csproj" />
+    <ProjectReference Include="..\Team21.Acc.Api\Team21.Acc.Api.csproj" />
     <ProjectReference Include="..\Platform.LaboratoryPersistence\Platform.LaboratoryPersistence.csproj" />
     <ProjectReference Include="..\Platform.Authoring\Platform.Authoring.csproj" />
     <ProjectReference Include="..\Platform.AssignmentOverview\Platform.AssignmentOverview.csproj" />
+    <ProjectReference Include="..\Platform.Competencies\Platform.Competencies.csproj" />
+    <ProjectReference Include="..\Platform.LabLocalization\Platform.LabLocalization.csproj" />
+    <ProjectReference Include="..\Platform.SessionSecurity\Platform.SessionSecurity.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.14" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -29,5 +37,10 @@
   <ItemGroup Label="Laboratories">
     <ProjectReference Include="..\Platform.Laboratories.Domain\Platform.Laboratories.Domain.csproj" />
     <ProjectReference Include="..\Platform.Laboratories.Infrastructure\Platform.Laboratories.Infrastructure.csproj" />
+    <ProjectReference Include="..\Platform.Prerequisites\Platform.Prerequisites.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Modules/Administration/Persistence/Migrations/*.sql" />
+    <EmbeddedResource Include="Modules/Administration/Persistence/runtime-permissions.sql" />
   </ItemGroup>
 </Project>

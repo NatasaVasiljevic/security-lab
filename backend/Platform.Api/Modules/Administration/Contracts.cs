@@ -18,10 +18,10 @@ public sealed record AdminWriteResult(WriteStatus Status, object? Value = null, 
 // Administrative data lives here. Membership, teaching assignments, answers and grades do not.
 public interface ICourseAdministrationStore
 {
-    PortResult<CourseSnapshot> FindCourse(Guid course);
-    PortResult<AdminGrant> FindAuthority(Guid actor, Guid course);
-    PortResult<AdministrationView> ReadAdministration(AdminGrant authority);
-    AdminWriteResult Rename(AdminGrant authority, RenameCourseRequest request);
-    AdminWriteResult Delegate(AdminGrant authority, Guid grantee, AdminCapability capabilities);
-    AdminWriteResult Revoke(AdminGrant authority, Guid grantId, int expectedVersion);
+    ValueTask<PortResult<CourseSnapshot>> FindCourseAsync(Guid course, CancellationToken ct = default);
+    ValueTask<PortResult<AdminGrant>> FindAuthorityAsync(Guid actor, Guid course, CancellationToken ct = default);
+    ValueTask<PortResult<AdministrationView>> ReadAdministrationAsync(AdminGrant authority, CancellationToken ct = default);
+    ValueTask<AdminWriteResult> RenameAsync(AdminGrant authority, RenameCourseRequest request, CancellationToken ct = default);
+    ValueTask<AdminWriteResult> DelegateAsync(AdminGrant authority, Guid grantee, AdminCapability capabilities, CancellationToken ct = default);
+    ValueTask<AdminWriteResult> RevokeAsync(AdminGrant authority, Guid grantId, int expectedVersion, CancellationToken ct = default);
 }

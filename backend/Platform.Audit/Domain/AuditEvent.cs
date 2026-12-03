@@ -7,7 +7,7 @@ namespace Platform.Audit.Domain;
 /// A stored audit record (AUD-01). Immutable once created: the module only appends new
 /// records and never changes or deletes one (ADM-07). <see cref="Application.AuditDraftValidator"/>
 /// checks the catalog rules first; this type guards the facts every record must satisfy,
-/// whoever creates it. Exception messages never contain the rejected values.
+/// whoever creates it. A broken rule is returned as a code, without the rejected value.
 /// </summary>
 internal sealed class AuditEvent
 {
@@ -62,54 +62,59 @@ internal sealed class AuditEvent
     /// <summary>Catalog schema version the event was validated against.</summary>
     public int SchemaVersion { get; }
 
-    public static AuditEvent Create(
+    /// <summary>
+    /// Builds a record, or returns the code of the first broken rule. The time and schema
+    /// version do not come from the draft and have no code of their own, so they use
+    /// <see cref="AuditRejectionCode.InvalidContext"/>.
+    /// </summary>
+    public static AuditEventResult Create(
         Guid id,
         DateTimeOffset occurredAt,
-        AuditEventDraft draft,
-        AuditContext context,
+        AuditEventDraft? draft,
+        AuditContext? context,
         int schemaVersion = AuditEventCatalog.SchemaVersion)
     {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(context.Actor);
+        if (draft is null || context?.Actor is null)
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
 
         if (id == Guid.Empty)
-            throw new ArgumentException("An audit event needs a non-empty id.", nameof(id));
+            return new AuditEventResult.Failure(AuditRejectionCode.EventIdConflict);
 
         if (occurredAt.Offset != TimeSpan.Zero)
-            throw new ArgumentException("An audit event time must be in UTC.", nameof(occurredAt));
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
 
         if (string.IsNullOrWhiteSpace(draft.EventType))
-            throw new ArgumentException("An audit event needs an event type.", nameof(draft));
+            return new AuditEventResult.Failure(AuditRejectionCode.UnknownEventType);
 
         if (!Enum.IsDefined(draft.Outcome))
-            throw new ArgumentException("An audit event needs a defined outcome.", nameof(draft));
+            return new AuditEventResult.Failure(AuditRejectionCode.OutcomeNotAllowed);
 
         if (draft.CourseId == Guid.Empty)
-            throw new ArgumentException("An empty GUID is not a valid course.", nameof(draft));
+            return new AuditEventResult.Failure(AuditRejectionCode.CourseRequired);
 
         if (!HasValidActor(context.Actor))
-            throw new ArgumentException("The actor kind and id do not match.", nameof(context));
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
 
         if (string.IsNullOrWhiteSpace(context.CorrelationId))
-            throw new ArgumentException("An audit event needs a correlation id.", nameof(context));
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
 
         if (schemaVersion < 1)
-            throw new ArgumentOutOfRangeException(nameof(schemaVersion), "Schema versions start at 1.");
+            return new AuditEventResult.Failure(AuditRejectionCode.InvalidContext);
 
-        return new AuditEvent(id, occurredAt, context.Actor, draft, context.CorrelationId, schemaVersion);
+        return new AuditEventResult.Success(
+            new AuditEvent(id, occurredAt, context.Actor, draft, context.CorrelationId, schemaVersion));
     }
 
     /// <summary>
     /// True when <paramref name="other"/> describes the same event. The time is ignored:
     /// the server assigns it when the event is written, so a retry of the same event gets a
     /// new time. Used to tell a harmless retry from a conflicting reuse of an id.
+    /// No event (null) is never the same event.
     /// </summary>
-    public bool HasSameContentAs(AuditEvent other)
+    public bool HasSameContentAs(AuditEvent? other)
     {
-        ArgumentNullException.ThrowIfNull(other);
-
-        return Id == other.Id
+        return other is not null
+            && Id == other.Id
             && ActorKind == other.ActorKind
             && ActorId == other.ActorId
             && string.Equals(EventType, other.EventType, StringComparison.Ordinal)

@@ -10,16 +10,25 @@ public class LabLocalizationTests
 {
     private static readonly Guid RevisionId = Guid.NewGuid();
 
-    private static string CodeOf(TestDelegate act) => Assert.Throws<DomainRuleException>(act)!.Code;
+    private static string? CodeOf(Func<LocalizationResult<LabLocalization>> act) => act().Error;
+
+    private static LocalizationResult<LabLocalization> Create(string? title, string? description, string? instructions) =>
+        LabLocalization.Create(RevisionId, LabLanguage.En, title, description, instructions);
 
     private static LabLocalization Valid(string? title = "Title", string? description = "", string? instructions = "") =>
-        LabLocalization.Create(RevisionId, LabLanguage.En, title, description, instructions);
+        Create(title, description, instructions).Value!;
+
+    private static string? Invalid(string? title = "Title", string? description = "", string? instructions = "") =>
+        Create(title, description, instructions).Error;
 
     [Test]
     public void Create_keeps_revision_and_language_and_trims_text()
     {
-        var localization = LabLocalization.Create(RevisionId, LabLanguage.En, "  Access control  ", " Find it. ", " Step 1 ");
+        var result = LabLocalization.Create(RevisionId, LabLanguage.En, "  Access control  ", " Find it. ", " Step 1 ");
 
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Error, Is.Null);
+        var localization = result.Value!;
         Assert.That(localization.RevisionId, Is.EqualTo(RevisionId));
         Assert.That(localization.Language, Is.EqualTo(LabLanguage.En));
         Assert.That(localization.Title, Is.EqualTo("Access control"));
@@ -51,7 +60,7 @@ public class LabLocalizationTests
     [TestCase("nul\0char")]
     public void Title_must_be_present_and_free_of_control_characters(string? title)
     {
-        Assert.That(CodeOf(() => Valid(title: title)), Is.EqualTo(LocalizationErrorCodes.InvalidTitle));
+        Assert.That(Invalid(title: title), Is.EqualTo(LocalizationErrorCodes.InvalidTitle));
     }
 
     [Test]
@@ -60,7 +69,7 @@ public class LabLocalizationTests
         Assert.That(Valid(title: new string('a', LabLocalization.MaxTitleLength)).Title.Length,
             Is.EqualTo(LabLocalization.MaxTitleLength));
 
-        Assert.That(CodeOf(() => Valid(title: new string('a', LabLocalization.MaxTitleLength + 1))),
+        Assert.That(Invalid(title: new string('a', LabLocalization.MaxTitleLength + 1)),
             Is.EqualTo(LocalizationErrorCodes.InvalidTitle));
     }
 
@@ -80,8 +89,8 @@ public class LabLocalizationTests
         Assert.That(ok.Description, Is.EqualTo("line one\r\nline two"));
         Assert.That(ok.Instructions, Is.EqualTo("1.\tOpen\n2.\tCheck"));
 
-        Assert.That(CodeOf(() => Valid(description: "bad\0text")), Is.EqualTo(LocalizationErrorCodes.InvalidDescription));
-        Assert.That(CodeOf(() => Valid(instructions: "bad\0text")), Is.EqualTo(LocalizationErrorCodes.InvalidInstructions));
+        Assert.That(Invalid(description: "bad\0text"), Is.EqualTo(LocalizationErrorCodes.InvalidDescription));
+        Assert.That(Invalid(instructions: "bad\0text"), Is.EqualTo(LocalizationErrorCodes.InvalidInstructions));
     }
 
     [Test]
@@ -89,12 +98,12 @@ public class LabLocalizationTests
     {
         Assert.That(Valid(description: new string('d', LabLocalization.MaxDescriptionLength)).Description.Length,
             Is.EqualTo(LabLocalization.MaxDescriptionLength));
-        Assert.That(CodeOf(() => Valid(description: new string('d', LabLocalization.MaxDescriptionLength + 1))),
+        Assert.That(Invalid(description: new string('d', LabLocalization.MaxDescriptionLength + 1)),
             Is.EqualTo(LocalizationErrorCodes.InvalidDescription));
 
         Assert.That(Valid(instructions: new string('i', LabLocalization.MaxInstructionsLength)).Instructions.Length,
             Is.EqualTo(LabLocalization.MaxInstructionsLength));
-        Assert.That(CodeOf(() => Valid(instructions: new string('i', LabLocalization.MaxInstructionsLength + 1))),
+        Assert.That(Invalid(instructions: new string('i', LabLocalization.MaxInstructionsLength + 1)),
             Is.EqualTo(LocalizationErrorCodes.InvalidInstructions));
     }
 

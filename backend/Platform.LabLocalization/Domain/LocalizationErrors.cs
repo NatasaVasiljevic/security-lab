@@ -1,11 +1,6 @@
 namespace Platform.LabLocalization.Domain;
 
-/// <summary>A domain rule was violated. The code is stable and machine-readable.</summary>
-public sealed class DomainRuleException(string code) : Exception(code)
-{
-    public string Code { get; } = code;
-}
-
+/// <summary>Stable, machine-readable reasons a LAB-07 operation was refused.</summary>
 public static class LocalizationErrorCodes
 {
     public const string InvalidRevisionId = "INVALID_REVISION_ID";
@@ -16,4 +11,5 @@ public static class LocalizationErrorCodes
     public const string Forbidden = "FORBIDDEN";
     public const string NotFound = "NOT_FOUND";
     public const string Conflict = "CONFLICT";
+    public const string RevisionNotDraft = "REVISION_NOT_DRAFT";
 }

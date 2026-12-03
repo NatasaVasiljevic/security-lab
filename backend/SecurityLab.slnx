@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/Competencies/">
+    <Project Path="Platform.Competencies/Platform.Competencies.csproj" />
+    <Project Path="Platform.Competencies.Tests/Platform.Competencies.Tests.csproj" />
+  </Folder>
   <Project Path="Laboratories.Tests/Laboratories.Tests.csproj" />
   <Project Path="Platform.Access/Platform.Access.csproj" />
   <Project Path="Platform.Access.Tests/Platform.Access.Tests.csproj" />
@@ -14,7 +18,12 @@
   <Project Path="Platform.LabMetadata/Platform.LabMetadata.csproj" Id="90892a49-5843-4415-a14a-1d89b684646f" />
   <Project Path="Platform.Authoring.Tests/Platform.Authoring.Tests.csproj" />
   <Project Path="Platform.Authoring/Platform.Authoring.csproj" />
+  <Project Path="Platform.Membership/Platform.Membership.csproj" />
+  <Project Path="Platform.Membership.Tests/Platform.Membership.Tests.csproj" />
   <Project Path="Platform.Kt1.Tests/Platform.Kt1.Tests.csproj" />
+  <Project Path="Platform.Coursework.Tests/Platform.Coursework.Tests.csproj" />
+  <Project Path="Platform.Coursework.AdminTool/Platform.Coursework.AdminTool.csproj" />
+  <Project Path="Platform.Coursework.Demo/Platform.Coursework.Demo.csproj" />
   <Project Path="Platform.MyAssignments.Tests/Platform.MyAssignments.Tests.csproj" />
   <Project Path="Platform.LabLocalization.Tests/Platform.LabLocalization.Tests.csproj" />
   <Project Path="Platform.LabLocalization/Platform.LabLocalization.csproj" />
@@ -24,13 +33,21 @@
   <Project Path="Platform.Prerequisites.Tests/Platform.Prerequisites.Tests.csproj" />
   <Project Path="Platform.Prerequisites/Platform.Prerequisites.csproj" />
   <Project Path="Platform.RateLimiting.Tests/Platform.RateLimiting.Tests.csproj" />
+  <Project Path="Platform.SessionSecurity/Platform.SessionSecurity.csproj" />
   <Project Path="Platform.Tests/Platform.Tests.csproj" />
   <Project Path="Platform.Identity.Tests/Platform.Identity.Tests.csproj" />
+  <Project Path="Platform.Identity.Testing/Platform.Identity.Testing.csproj" />
   <Project Path="Platform.Identity/Platform.Identity.csproj" />
   <Folder Name="/Publication/">
     <Project Path="Platform.Laboratories.Domain/Platform.Laboratories.Domain.csproj" />
     <Project Path="Platform.Laboratories.Infrastructure/Platform.Laboratories.Infrastructure.csproj" />
     <Project Path="Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj" />
     <Project Path="Platform.Laboratories.Tests/Platform.Laboratories.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Team21/">
+    <Project Path="Team21.Acc.Core/Team21.Acc.Core.csproj" />
+    <Project Path="Team21.Acc.Infrastructure/Team21.Acc.Infrastructure.csproj" />
+    <Project Path="Team21.Acc.Api/Team21.Acc.Api.csproj" />
+    <Project Path="Team21.Acc.Tests/Team21.Acc.Tests.csproj" />
   </Folder>
 </Solution>

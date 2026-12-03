@@ -1,5 +1,5 @@
-import { useNavigate, Routes, Route } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { Navigate, useLocation, useNavigate, Routes, Route } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { apiRequest } from './api/http'
 import { getMyRevisions, getPendingReviews } from './api/revisions'
@@ -10,24 +10,150 @@ import LabsSection from './components/labs/LabsSection'
 import ProtectedRoute from './components/ProtectedRoute'
 import ProtectedApp from './components/ProtectedApp'
 import LoginPage from './login/page'
+import CoursesPage from './pages/CoursesPage'
 import MyAssignmentsPage from './pages/MyAssignmentsPage'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
+import LabCatalog from './components/catalog/LabCatalog'
+import DraftsPage from './pages/DraftsPage'
+import AuthoringSection from './components/authoring/AuthoringSection'
+import LabVisibilitySection from './labs/LabVisibilitySection'
+import TeacherMetadataPage from './pages/TeacherMetadataPage'
+import CompetenciesPage from './pages/CompetenciesPage'
+import SessionsPage from './pages/SessionsPage'
+import LoginHistoryPage from './pages/LoginHistoryPage'
+import MfaEnrollmentPage from './pages/MfaEnrollmentPage'
+import PrerequisitesPage from './pages/PrerequisitesPage'
 
-function LoginRoute() {
+type LoginRouteProps = {
+  mfaPending: boolean
+  setMfaPending: (pending: boolean) => void
+  mfaEnrollmentRequired: boolean
+  setMfaEnrollmentRequired: (required: boolean) => void
+  verifying: boolean
+  setVerifying: (verifying: boolean) => void
+  signInError: string
+  setSignInError: (error: string) => void
+  mfaError: string
+  setMfaError: (error: string) => void
+  signInCompleting: boolean
+  setSignInCompleting: (completing: boolean) => void
+}
+
+function LoginRoute({
+  mfaPending,
+  setMfaPending,
+  mfaEnrollmentRequired,
+  setMfaEnrollmentRequired,
+  verifying,
+  setVerifying,
+  signInError,
+  setSignInError,
+  mfaError,
+  setMfaError,
+  signInCompleting,
+  setSignInCompleting
+}: LoginRouteProps) {
   const navigate = useNavigate()
-  const { refreshUser } = useAuth()
-  const [error, setError] = useState('')
+  const location = useLocation()
+  const { isAuthenticated, isLoading, refreshUser, logout } = useAuth()
+  const [restarting, setRestarting] = useState(false)
+  const restartInFlight = useRef(false)
+  const isMounted = useRef(false)
+  const requestedPath: unknown = location.state?.from
+  const redirectTo = typeof requestedPath === 'string'
+    && requestedPath.startsWith('/')
+    && !requestedPath.startsWith('//')
+    ? requestedPath
+    : '/access-demo'
+
+  useEffect(() => {
+    isMounted.current = true
+    return () => { isMounted.current = false }
+  }, [])
+
+  const completeSignIn = async () => {
+    if (isMounted.current) setSignInError('')
+    setSignInCompleting(true)
+    try {
+      await refreshUser()
+      setMfaPending(false)
+      setMfaEnrollmentRequired(false)
+      setMfaError('')
+      if (!isMounted.current) return
+      navigate(redirectTo)
+    } catch {
+      setMfaPending(false)
+      setMfaEnrollmentRequired(false)
+      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+    } finally {
+      setSignInCompleting(false)
+    }
+  }
+
+  if (isLoading) return <p role="status">Checking session…</p>
+  if (signInCompleting && !mfaPending) return <p role="status">Completing sign-in…</p>
+  if (isAuthenticated && !signInCompleting) return <Navigate to={redirectTo} replace />
 
   return <>
-    <LoginPage onSuccess={() => {
-      setError('')
-      void refreshUser()
-        .then(() => navigate('/access-demo'))
-        .catch(() => setError('Login succeeded, but the session could not be verified. Please try again.'))
-      return true
-    }} />
-    {error && <p className="login-error" role="alert">{error}</p>}
+    <LoginPage
+      mfaPending={mfaPending}
+      mfaEnrollmentRequired={mfaEnrollmentRequired}
+      signInError={signInError}
+      restarting={restarting}
+      verifying={verifying}
+      onVerifyingChange={setVerifying}
+      onLoginAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      onMfaAttempt={() => {
+        setSignInError('')
+        setMfaError('')
+      }}
+      mfaError={mfaError}
+      onMfaErrorChange={setMfaError}
+      onSessionExpired={() => {
+        setMfaPending(false)
+        setMfaEnrollmentRequired(false)
+        setMfaError('')
+        setSignInError('Your sign-in has expired. Please sign in again.')
+      }}
+      onMfaRequired={() => {
+        setSignInError('')
+        setMfaError('')
+        setMfaEnrollmentRequired(false)
+        setMfaPending(true)
+      }}
+      onMfaEnrollmentRequired={() => {
+        setSignInError('')
+        setMfaError('')
+        setMfaPending(false)
+        setMfaEnrollmentRequired(true)
+      }}
+      onRestart={async () => {
+        if (restartInFlight.current) return
+        restartInFlight.current = true
+        setRestarting(true)
+        setSignInError('')
+        setMfaError('')
+        try {
+          await logout()
+        } catch {
+          setSignInError('Could not end the previous sign-in. Please try again.')
+        } finally {
+          setMfaPending(false)
+          setMfaEnrollmentRequired(false)
+          setRestarting(false)
+          restartInFlight.current = false
+        }
+      }}
+      onMfaSuccess={completeSignIn}
+      onSuccess={() => {
+        void completeSignIn()
+        return true
+      }}
+    />
   </>
 }
 
@@ -64,8 +190,8 @@ function RevisionsSection() {
         ? <RevisionListPage
             key="pending"
             title="Revizije na čekanju"
-            description="Revizije koje čekaju vaše odobrenje. Sopstvene revizije se ovde ne prikazuju kada politika zahteva drugog odobravaoca."
-            emptyText="Nema revizija koje čekaju vaše odobrenje."
+            description="Revizije predate na pregled u kursevima u kojima imate pravo pregleda. Sopstvenu reviziju ne možete sami da odobrite kada politika kursa zahteva drugog odobravaoca."
+            emptyText="Nema revizija koje čekaju pregled."
             load={getPendingReviews}
             onOpen={id => setView({ tab: 'pending', revisionId: id })}
           />
@@ -81,19 +207,61 @@ function RevisionsSection() {
 }
 
 export default function App() {
+  const [mfaPending, setMfaPending] = useState(false)
+  const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const [signInError, setSignInError] = useState('')
+  const [mfaError, setMfaError] = useState('')
+  const [signInCompleting, setSignInCompleting] = useState(false)
+
   return <AuthProvider>
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<>
           <LandingPage />
           <HealthStatus />
-          {/* Komponente drugih timova sa main grane (ACC-04/ADM-08 i LAB-07) */}
+
           <CourseworkKt1 />
           <LabsSection />
+          <CoursesPage />
+          <LabVisibilitySection />
+          <AuthoringSection />
+
         </>} />
-        <Route path="login" element={<LoginRoute />} />
+        <Route path="teacher/labs/new" element={<TeacherMetadataPage />} />
+        <Route path="teacher/labs/:labId/edit" element={<TeacherMetadataPage />} />
+        <Route path="login" element={
+          <LoginRoute
+            mfaPending={mfaPending}
+            setMfaPending={setMfaPending}
+            mfaEnrollmentRequired={mfaEnrollmentRequired}
+            setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            verifying={verifying}
+            setVerifying={setVerifying}
+            signInError={signInError}
+            setSignInError={setSignInError}
+            mfaError={mfaError}
+            setMfaError={setMfaError}
+            signInCompleting={signInCompleting}
+            setSignInCompleting={setSignInCompleting}
+          />
+        } />
         <Route element={<ProtectedRoute />}>
+          <Route path="laboratories/:laboratoryId/competencies" element={<CompetenciesPage />} />
+          <Route
+            path="laboratories/:laboratoryId/prerequisites/edit"
+            element={<PrerequisitesPage />}
+          />
+          <Route path="account/sessions" element={<SessionsPage />} />
+          <Route path="account/mfa" element={<MfaEnrollmentPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
+          <Route path="catalog" element={<LabCatalog />} />
+          <Route path="login-history" element={<LoginHistoryPage />} />
+          {/*
+            AUT-01: demo stranica nacrta (samo lokalno stanje, ništa se ne čuva).
+            Ruta postoji samo u razvojnom režimu, ne i u produkcionom buildu.
+          */}
+          {import.meta.env.DEV && <Route path="drafts" element={<DraftsPage />} />}
           {/* ASN-02 (team 16) */}
           <Route path="my-assignments" element={<MyAssignmentsPage />} />
         </Route>

@@ -1,3 +1,4 @@
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
 
 namespace Platform.AssignmentOverview.Infrastructure;
@@ -26,11 +27,11 @@ public static class DevelopmentAssignmentData
 
     public static IReadOnlyList<Assignment> CreateAssignments() =>
     [
-        new Assignment(OibAssignmentId, CourseOib, "rev-sql-injection-1", null, Due, 3),
-        new Assignment(SecurityAssignmentId, CourseSecurity, "rev-xss-1", null, Due, 2),
+        new Assignment(OibAssignmentId, CourseOib, "rev-sql-injection-1", null, Due, 3, AssignmentScope.Course),
+        new Assignment(SecurityAssignmentId, CourseSecurity, "rev-xss-1", null, Due, 2, AssignmentScope.Course),
 
         // Kurs na koji student nije upisan; ne sme da se pojavi u njegovoj listi.
-        new Assignment(OtherCourseAssignmentId, CourseOther, "rev-csrf-1", null, Due, 1),
+        new Assignment(OtherCourseAssignmentId, CourseOther, "rev-csrf-1", null, Due, 1, AssignmentScope.Course),
 
         // ASN-07: dodele sa preduslovima, za prikaz „zaključano“.
         .. DevelopmentLockData.CreateAssignments()

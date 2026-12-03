@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Infrastructure;
 using Platform.Assignments.Contracts;
@@ -157,7 +157,7 @@ public class MyAssignmentsWithDataTests
     {
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default)
             => Task.FromResult<ValidateSession?>(
-                token == Token ? new ValidateSession(Guid.NewGuid(), userId, AuthenticationLevel.Active) : null);
+                token == Token ? new ValidateSession(Guid.NewGuid(), userId, AuthLevel.Active) : null);
 
         public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default)
             => Task.FromResult(0);

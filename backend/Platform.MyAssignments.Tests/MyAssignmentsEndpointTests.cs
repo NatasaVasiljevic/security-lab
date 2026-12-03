@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
 
@@ -65,7 +65,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task LoggedInStudent_GetsOwnAssignmentsAsJson()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
         var assignmentId = Guid.NewGuid();
         var due = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
         _service.Returns(new StudentAssignmentView(assignmentId, "course-1", "rev-1", null, due, 3));
@@ -88,7 +88,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task StudentWithoutAssignments_GetsEmptyList()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
 
         var response = await _client.SendAsync(Get(Route));
 
@@ -118,7 +118,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task SessionWithPendingMfa_Returns401_AndServiceIsNotCalled()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.MfaPending);
+        _sessions.Accept(Token, StudentId, AuthLevel.MfaPending);
 
         var response = await _client.SendAsync(Get(Route));
 
@@ -130,7 +130,7 @@ public class MyAssignmentsEndpointTests
     [TestCase("?userId=66666666-6666-6666-6666-666666666666")]
     public async Task ClientCannotChooseTheStudent_SessionAlwaysWins(string query)
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
 
         var response = await _client.SendAsync(Get(Route + query));
 
@@ -142,7 +142,7 @@ public class MyAssignmentsEndpointTests
     [Test]
     public async Task ResponseContainsOnlyStudentVisibleFields()
     {
-        _sessions.Accept(Token, StudentId, AuthenticationLevel.Active);
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
         _service.Returns(new StudentAssignmentView(
             Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2));
 
@@ -163,7 +163,7 @@ public class MyAssignmentsEndpointTests
     {
         private readonly Dictionary<string, ValidateSession> _accepted = new();
 
-        public void Accept(string token, Guid userId, AuthenticationLevel level)
+        public void Accept(string token, Guid userId, AuthLevel level)
             => _accepted[token] = new ValidateSession(Guid.NewGuid(), userId, level);
 
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default)

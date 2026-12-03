@@ -81,5 +81,6 @@ public sealed class MyAssignmentsServiceTests
             "rev-1",
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(7),
-            3);
+            3,
+            Platform.Assignments.Domain.Enums.AssignmentScope.Course);
 }

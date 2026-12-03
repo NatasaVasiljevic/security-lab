@@ -1,6 +1,7 @@
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.AssignmentPrerequisites.Infrastructure;
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
 
 namespace Platform.AssignmentOverview.Infrastructure;
@@ -23,8 +24,8 @@ public static class DevelopmentLockData
 
     public static IReadOnlyList<Assignment> CreateAssignments() =>
     [
-        new Assignment(LockedAssignmentId, DevelopmentAssignmentData.CourseOib, "rev-sql-injection-2", null, Due, 3),
-        new Assignment(UnlockedAssignmentId, DevelopmentAssignmentData.CourseSecurity, "rev-xss-2", null, Due, 2)
+        new Assignment(LockedAssignmentId, DevelopmentAssignmentData.CourseOib, "rev-sql-injection-2", null, Due, 3, AssignmentScope.Course),
+        new Assignment(UnlockedAssignmentId, DevelopmentAssignmentData.CourseSecurity, "rev-xss-2", null, Due, 2, AssignmentScope.Course)
     ];
 
     public static IReadOnlyList<AssignmentPrerequisite> CreatePrerequisites() =>

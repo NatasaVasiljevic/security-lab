@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
-using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
+using Platform.Access.Middleware;
+using Platform.Api.Modules.Assignments;
 using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentOverview.Infrastructure;
+using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Endpoints;
 
@@ -33,9 +34,10 @@ public static class MyAssignmentsEndpoints
 
     public static IEndpointRouteBuilder MapMyAssignmentsEndpoints(this IEndpointRouteBuilder app)
     {
+        // ACC-05: ista radnja kao za /api/assignments, pa Access uzima subjekat iz sesije.
         // Bez AllowAnonymous: SessionCheckMiddleware mora da upise sesiju, inace IIdentityContext ne vidi pozivaoca.
         app.MapGet(Route, GetAsync)
-            .DelegatesToLegacyAuthorization();
+            .RequireAccess(AssignmentActions.ListVisible);
         return app;
     }
 
