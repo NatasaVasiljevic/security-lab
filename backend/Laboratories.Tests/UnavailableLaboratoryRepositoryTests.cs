@@ -10,7 +10,7 @@ public sealed class UnavailableLaboratoryRepositoryTests
 {
     private readonly UnavailableLaboratoryRepository _repository = new();
 
-    private static Laboratory NewLaboratory() => new(Guid.NewGuid(), "SQL injection", Guid.NewGuid());
+    private static Laboratory NewLaboratory() => Laboratory.Create(Guid.NewGuid(), "SQL injection", Guid.NewGuid()).Laboratory!;
 
     [Test]
     public async Task Add_ReturnsUnavailable()
