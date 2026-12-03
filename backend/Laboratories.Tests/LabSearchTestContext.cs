@@ -16,6 +16,7 @@ internal static class LabSearchTestContext
             membership.Set(CourseId, CallerId.From(new Caller(id))!.Value, CourseRole.Teacher);
         }
 
+        membership.Set(CourseId, CallerId.From(new Caller("ana"))!.Value, CourseRole.Student);
         return membership;
     }
 

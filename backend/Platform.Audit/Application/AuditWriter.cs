@@ -20,40 +20,35 @@ internal sealed class AuditWriter : IAuditWriter, ITrustedAuditWriter
         IAuditEventStore store,
         TimeProvider timeProvider)
     {
-        _validator = validator ?? throw new ArgumentNullException(nameof(validator));
-        _contextProvider = contextProvider ?? throw new ArgumentNullException(nameof(contextProvider));
-        _store = store ?? throw new ArgumentNullException(nameof(store));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _validator = validator;
+        _contextProvider = contextProvider;
+        _store = store;
+        _timeProvider = timeProvider;
     }
 
     public ValueTask<AuditWriteResult> WriteAsync(
-        AuditEventDraft draft,
+        AuditEventDraft? draft,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(draft);
-
-        var context = _contextProvider.GetCurrentContext();
-        return context is null
+        return draft is null
             ? ValueTask.FromResult(AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext))
-            : WriteCoreAsync(draft, context, cancellationToken);
+            : WriteCoreAsync(draft, _contextProvider.GetCurrentContext(), cancellationToken);
     }
 
     public ValueTask<AuditWriteResult> WriteAsync(
-        AuditEventDraft draft,
-        AuditContext context,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(context);
-
-        return WriteCoreAsync(draft, context, cancellationToken);
-    }
+        AuditEventDraft? draft,
+        AuditContext? context,
+        CancellationToken cancellationToken = default) =>
+        WriteCoreAsync(draft, context, cancellationToken);
 
     private async ValueTask<AuditWriteResult> WriteCoreAsync(
-        AuditEventDraft draft,
-        AuditContext context,
+        AuditEventDraft? draft,
+        AuditContext? context,
         CancellationToken cancellationToken)
     {
+        if (draft is null || context is null)
+            return AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext);
+
         // This gate enforces the catalog, outcome/actor rules, detail allowlists,
         // flat string values, 20-key limit and 2048-byte UTF-8 JSON limit. It runs
         // before the clock and store so rejected input has no external side effect.

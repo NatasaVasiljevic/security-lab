@@ -1,8 +1,10 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Access;
 
 public sealed class DevelopmentSubjectResolver(IConfiguration configuration) : IRequestSubjectResolver
 {

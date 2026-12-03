@@ -5,7 +5,7 @@ using Platform.Api.Modules.Administration.Integration;
 using Platform.Api.Modules.Administration.Persistence;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
 

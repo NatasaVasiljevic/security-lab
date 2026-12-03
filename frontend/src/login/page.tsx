@@ -56,7 +56,7 @@ export default function LoginPage({
         />
       : mfaPending
       ? <>
-          <div aria-labelledby="mfa-pending-title">
+          <div role="group" aria-labelledby="mfa-pending-title">
             <h3 id="mfa-pending-title">Additional verification required</h3>
             <p role="status">Enter the code from your authenticator app to finish signing in.</p>
             {mfaEnrolled && <p role="status">{MFA_MESSAGES.verificationAfterEnrollment}</p>}

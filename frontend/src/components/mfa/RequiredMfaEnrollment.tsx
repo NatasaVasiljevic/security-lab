@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { useRequiredMfaEnrollment, REQUIRED_MFA_ERROR_MESSAGES } from '../../hooks/useRequiredMfaEnrollment'
 import MfaConfirmForm from './MfaConfirmForm'
 import MfaSetupKey from './MfaSetupKey'
@@ -22,10 +23,15 @@ export default function RequiredMfaEnrollment({
 }: Props) {
   const enrollment = useRequiredMfaEnrollment(onEnrolled, onSessionExpired, onAlreadyEnabled)
   const confirming = enrollment.stage.name === 'setup' || enrollment.stage.name === 'pending'
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
 
   return <>
     <div role="group" aria-labelledby="mfa-enrollment-required-title">
-      <h3 id="mfa-enrollment-required-title">MFA setup required</h3>
+      <h3 id="mfa-enrollment-required-title" ref={heading} tabIndex={-1}>MFA setup required</h3>
       <p role="status">Set up an authenticator to finish signing in.</p>
     </div>
     {enrollment.stage.name === 'intro' && <button type="button" disabled={enrollment.busy} onClick={() => void enrollment.start()}>

@@ -293,6 +293,8 @@ public static class AuditEventCatalog
                 ("reasonCode", ReasonCode)),
             new[] { "action", "laboratoryId" }.ToFrozenSet(StringComparer.Ordinal)),
 
+        LaboratoryMutation(AuditEventTypes.LaboratoryCreated),
+        LaboratoryMutation(AuditEventTypes.LaboratoryRenamed),
         Revision(AuditEventTypes.RevisionSubmitted),
         Revision(AuditEventTypes.RevisionApproved),
         Revision(AuditEventTypes.RevisionReturned),
@@ -303,6 +305,23 @@ public static class AuditEventCatalog
         schema = null;
         return eventType is not null && Schemas.TryGetValue(eventType, out schema);
     }
+
+    private static AuditEventSchema LaboratoryMutation(string eventType) => new(
+        eventType,
+        Outcomes((AuditOutcome.Success, User), (AuditOutcome.Denied, UserOrAnonymous),
+            (AuditOutcome.Failure, User)),
+        AuditPresence.Optional,
+        AuditPresence.Forbidden,
+        null,
+        Fields(
+            ("laboratoryId", new AuditDetailField(AuditDetailFormat.Uuid,
+                RequiredForOutcomes: new[] { AuditOutcome.Success }.ToFrozenSet())),
+            ("reasonCode", new AuditDetailField(AuditDetailFormat.Code,
+                new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
+                new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
+                ValuesByOutcome(
+                    (AuditOutcome.Denied, Codes("unauthenticated", "access_denied")),
+                    (AuditOutcome.Failure, Codes("invalid_title", "invalid_course", "not_found", "storage_failed")))))));
 
     private static AuditEventSchema Delegation(string eventType) => new(
         eventType,

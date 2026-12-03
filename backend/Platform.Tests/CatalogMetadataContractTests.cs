@@ -90,7 +90,7 @@ public sealed class CatalogMetadataContractTests
                 });
             });
 
-        var lab = new Laboratory(CourseId, "Contract test lab", TeacherId);
+        var lab = Laboratory.Create(CourseId, "Contract test lab", TeacherId).Laboratory!;
 
         await factory.Services
             .GetRequiredService<ILaboratoryRepository>()

@@ -45,8 +45,8 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var laboratoryB = new Laboratory(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
+        var laboratoryB = Laboratory.Create(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
@@ -97,8 +97,8 @@ public class PrerequisitesHttpTests
         Assert.That(authors.IsAuthor(authorA), Is.True,
             "Testni korisnik nije registrovan kao autor.");
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var requiredLaboratory = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorA, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
+        var requiredLaboratory = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorA, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(requiredLaboratory);
@@ -143,7 +143,7 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
@@ -186,7 +186,7 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
@@ -230,8 +230,8 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var laboratoryB = new Laboratory(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
+        var laboratoryB = Laboratory.Create(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
@@ -277,8 +277,8 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
-        var required = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
+        var required = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
@@ -332,8 +332,8 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
-        var required = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
+        var required = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
@@ -394,11 +394,11 @@ public class PrerequisitesHttpTests
         var laboratories = factory.Services
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(
+        var laboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Laboratory A",
             authorId,
-            TimeProvider.System);
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
