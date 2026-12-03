@@ -71,12 +71,13 @@ flowchart TB
 |---|---|
 | ACC-01 i ACC-06 endpointi, servisi, EF konteksti i migracije | IMPLEMENTIRANO, VERIFIKOVANO (InMemory, SQLite, PostgreSQL) |
 | `SessionCurrentActor` kroz pravi host | IMPLEMENTIRANO (Član 1), VERIFIKOVANO kroz HTTP (M2-08) |
-| `AssignmentGroupMembershipAdapter` | IMPLEMENTIRANO, VERIFIKOVANO sa pravim ASN servisima (M2-09); **nije registrovan u DI** |
+| `AssignmentGroupMembershipAdapter` | IMPLEMENTIRANO, VERIFIKOVANO sa pravim ASN servisima na **servisnom** nivou (M2-09; IN09 direktan pristup po ID-ju, BL-EXT-01); **nije registrovan u DI**, jer ASN nije hostovan u `Platform.Api` |
 | ACC-01 i ACC-06 frontend preko `AuthContext.request` | IMPLEMENTIRANO, VERIFIKOVANO (Vitest). Result Pattern (RP-03): svaki API poziv vraća `Team21Result<T>` (`{ ok: true, data }` ili `{ ok: false, error }`, isti oblik kao deljeni `ApiResult<T>`); u Team 21 frontend modulima nema `throw` |
-| `ICourseMembershipReader` van Development-a | `NoCourseMembershipReader` (odbija sve); **BLOKIRANO** dok ne postoji ACC-02 adapter |
-| `IAccountStatusReader` van Development-a | `DenyAllAccountStatusReader` na ovoj grani; integracija IDN statusa postoji na grani Člana 1 `acc-integration-m1-02`, nije spojena |
-| `ICourseAuthorization` van Development-a | `DenyAllCourseAuthorization`: niko ne vidi, ne kreira i ne arhivira kurs. **BLOKIRANO** (prava nad kursevima, Član 1 i ACC-02) |
-| `IAuditTrail` i `IVisibilityAuditWriter` | Pišu u log (`LoggingAuditTrail`, `LoggingVisibilityAuditWriter`); centralni AUD je **BLOKIRAN** |
+| `ICourseMembershipReader` | Host (Član 1) u **svim** okruženjima registruje `Team21CourseMembershipReader` nad ACC-02 skladištem (`Program.cs`). `FakeCourseMembershipReader` i `NoCourseMembershipReader` su samo podrazumevane registracije modula, koje host zamenjuje. **Otvoreno (BL-M1-04, Član 1 sa Team 10):** čitač vraća „nije član“ i kada izvor nije dostupan. Team 10 je prihvatio novi ugovor `ICourseMembershipLookup` (ishodi Found / NotFound / Unavailable / Failed); na ovoj osnovi još nije integrisan (HANDOFF §6) |
+| `IAccountStatusReader` | Host registruje `SessionAccountStatusReader` (IDN status iz sesije); `DenyAllAccountStatusReader` je samo podrazumevana registracija modula |
+| `ICourseAuthorization` | Host registruje `Team21CourseAuthorization` (Član 1); `DenyAllCourseAuthorization` je samo podrazumevana registracija modula |
+| Uspešne grupne izmene i audit | IMPLEMENTIRANO, VERIFIKOVANO (SQLite, PostgreSQL, automatizovani HTTP): `GroupService` → obavezna zavisnost `IGroupMutationAudit` → `TransactionalGroupAudit` (Član 1, `Program.cs`) → `audit.audit_events`, u **istoj** transakciji; commit samo posle potvrđenog upisa (BL-SH-01-M2) |
+| Odbijanja (`IAuditTrail`) i vidljivost (`IVisibilityAuditWriter`) | Pišu samo u log (`LoggingAuditTrail`, `LoggingVisibilityAuditWriter`). Mapiranje na centralni `access.denied` je odobrio Team 12 (#321, komentar 7357193135). Član 1 je centralni adapter implementirao lokalno (prijavljeno, HANDOFF §6), ali on **nije na ovoj osnovi** i M2 servisi ga ne koriste. Potvrđena grupna odbijanja dolaze posle objave adaptera, a odbijanja koja zavise od članstva i vidljivost posle BL-M1-04. Unavailable i Failed nikad nisu potvrđen `access.denied` |
 
 ## 2. DFD sa granicama poverenja
 
@@ -94,18 +95,19 @@ flowchart LR
     P4["P4 ACC-01 CourseService<br/>ICourseAuthorization"]
     P5["P5 ACC-06 GroupService<br/>samo aktivan nastavnik kursa"]
     P6["P6 MaterialVisibilityService<br/>pravilo iz baze, nikad iz zahteva"]
-    AUD["Audit<br/>log, ne centralni AUD"]
+    AUD["Lokalni audit log<br/>odbijanja i vidljivost"]
   end
 
   subgraph TB2["TB2: PostgreSQL"]
     D1[("courses.Courses")]
     D2[("groups.Groups, GroupMembers<br/>MaterialAudiences, GroupMaterialAccess")]
     D3[("Identity: sesije")]
+    D4[("audit.audit_events<br/>centralni AUD")]
   end
 
   subgraph TB3["TB3: moduli drugih timova"]
-    X1["IDN status naloga<br/>deny-all ili fake"]
-    X2["ACC-02 članstvo u kursu<br/>deny-all ili fake"]
+    X1["IDN status naloga<br/>iz sesije"]
+    X2["ACC-02 članstvo u kursu<br/>autoritativno skladište"]
     X3["ASN-05 servisi<br/>nisu hostovani"]
     X4["LAB sadržaj<br/>pristup po kursu"]
   end
@@ -123,9 +125,10 @@ flowchart LR
   P5 -->|"uloga u kursu"| X2
   P5 -->|"status naloga"| X1
   P6 --> X2
-  P4 --> AUD
-  P5 --> AUD
-  P6 --> AUD
+  P4 -->|"uspeh, ista transakcija"| D4
+  P5 -->|"uspeh, ista transakcija"| D4
+  P5 -->|"odbijanje"| AUD
+  P6 -->|"odbijanje"| AUD
   X3 -.->|"IGroupMembership"| D2
   X4 -.->|"nema ugovora o grupi"| X3
 ```
@@ -140,6 +143,21 @@ Pravila na granicama poverenja:
   - Upiti uvek filtriraju po kursu.
   - Soft delete čuva istoriju.
   - Filtrirani jedinstveni indeksi i `IsDeleted` kao concurrency token rešavaju trke (M2-02).
+- **Atomska grupna izmena (BL-SH-01-M2):**
+  - Redosled je Begin → SaveChanges → audit upis kroz istu `DbTransaction` → Commit.
+  - Ako audit ne potvrdi upis: nema commit-a; odgovor je 503 „Group change could not be recorded.“
+  - Ako pozivalac otkaže zahtev pre ili tokom commit-a: otkazivanje se propagira.
+  - Ako otkaz nastane tokom COMMIT-a:
+    - kada server izričito odbije (obična greška servera), izmena sigurno nije sačuvana i odgovor je 503;
+    - kada ishod nije siguran (prekid veze, izgubljena potvrda), odgovor je 503 „The group change could not be confirmed.“ Server ni frontend **ne ponavljaju** zahtev automatski; frontend (razlog `unconfirmed`) traži ponovno čitanje stanja.
+  - Posle neuspeha se tracker čisti. Ako čišćenje ne uspe, ta instanca servisa odbija dalje pozive sa 503.
+  - Izgubljena potvrda posle stvarnog COMMIT-a je u testovima **simulirana** interceptorom, a ne stvarnim prekidom mreže.
+- **Tehnički otkaz zavisnosti:** `GroupService` vraća `Error.Unavailable` (503, fiksna poruka; BL-M2-01); `MaterialVisibilityService` vraća `Error.Internal` (500, fiksna poruka; M2-04-FINAL). Oba su fail-closed: nikad dozvola ni prazna lista; loguje se samo tip izuzetka i korelacija; programerski defekt i otkazivanje pozivaoca se propagiraju.
+- **Najmanja prava (PostgreSQL):**
+  - Runtime uloga ima `USAGE` na šemama `groups` i `audit`; `SELECT, INSERT` na tabelama grupa; `UPDATE` samo na kolonama soft delete-a i izmene (`IsDeleted`, `DeletedAt`, `DeletedBy`, `UpdatedAt`, `UpdatedBy`); `SELECT, INSERT` na `audit.audit_events`, bez `UPDATE`, `DELETE` i `TRUNCATE`.
+  - Migracije radi poseban nalog.
+  - Grupe i audit moraju biti u istoj fizičkoj bazi da bi transakcija bila zajednička (#321, komentar 7317502509).
+  - Bez `INSERT` na auditu mutacija daje 503 i ništa nije potvrđeno (`GroupLeastPrivilegeAuditPostgreSqlTests`).
 - **TB1 → TB3:**
   - Odgovor spoljnog čitača se ne prihvata naslepo: članstvo mora pripadati traženom kursu (M2-01, M2-03).
   - Kada čitač padne, pristup se odbija (M2-03 AD10, M2-09 IN06).
@@ -162,8 +180,8 @@ U tabeli: D = dozvoljeno, N = odbijeno.
 | Nastavnik kursa | `group.read`, `group.create`, `group.member.add`, `group.member.remove` | grupe svog kursa | **D**; izmene u arhiviranom kursu ili grupi daju 409 | M2-08 H01, H07; `GroupService*Tests` |
 | Nastavnik kursa | bilo koja grupna akcija | grupa drugog kursa (zamenjen ID) | **N** 404 | M2-08 H03, `ValidTeacherCannotReadGroupFromAnotherCourseThroughSwappedId` |
 | Nastavnik kursa | `group.member.remove` | student druge grupe preko putanje pogrešne grupe | **N** 404, članstvo ostaje | M2-08 H04 |
-| Nastavnik drugog kursa, student, autsajder | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, audit Denied | M2-08 H02; `GroupService*Tests` |
-| Asistent kursa (i sa `CanReview`) | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, audit Denied: `CheckTeacherAccessAsync` traži ulogu Teacher | M2-08 H02 (asistent i asistent sa pravom pregleda), H10 (L4) |
+| Nastavnik drugog kursa, student, autsajder | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, Denied u lokalni log (centralni `access.denied` nije implementiran) | M2-08 H02; `GroupService*Tests` |
+| Asistent kursa (i sa `CanReview`) | `group.create`, `group.member.add`, `group.member.remove` | grupe kursa | **N** 404, Denied u lokalni log: `CheckTeacherAccessAsync` traži ulogu Teacher | M2-08 H02 (asistent i asistent sa pravom pregleda), H10 (L4) |
 | Student, član grupe A | `material.read` | referenca ograničena na grupu A | **D** | M2-08 H08, H09 |
 | Student, član grupe B | `material.read` (lista i direktan pristup) | referenca ograničena na grupu A | **N**; nema je u listi, direktno 404 | M2-08 H08 |
 | Student bez grupe | `material.read` | referenca za ceo kurs (`CourseWide`) | **D** | `CanAccess_CourseWideMaterial_EnrolledStudentSucceeds` |
@@ -175,7 +193,7 @@ U tabeli: D = dozvoljeno, N = odbijeno.
 | Bilo ko | `material.read` | nepoznata vrsta ili nepoznata akcija | **N** (ACC-05) | `CanAccess_UnknownAction_ReturnsNotFound` |
 | Ovlašćen korisnik (`ICourseAuthorization`) | `course.read`, `course.create`, `course.archive` | kurs | **D**; ponovno arhiviranje je idempotentno | `CourseServiceTests` |
 | Neovlašćen korisnik | `course.create` / `course.archive` | kurs | **N** 403 / 404 | `Create_UserWithoutPermission_ReturnsForbidden`, `Archive_UserWithoutPermission_ReturnsNotFound` |
-| Bilo ko van Development-a | `course.*` | kurs | **N** (`DenyAllCourseAuthorization`) | **BLOKIRANO**, vidi [HANDOFF.md](HANDOFF.md) |
-| Student grupe A / B (ASN-05, servisni nivo) | lista zadataka, pokretanje pokušaja | zadatak grupe A | A: **D**; B: **N** „Access denied.", bez pokušaja | M2-09 IN01, IN02 (ASN nije hostovan) |
+| Nastavnik kursa (svako okruženje hosta) | `course.*` | kurs | odluka `Team21CourseAuthorization` (Član 1) nad ACC-02 i IDN izvorima; deny-all je samo podrazumevana registracija modula | testovi Člana 1; vidi [HANDOFF.md](HANDOFF.md) B6 |
+| Student grupe A / B (ASN-05, servisni nivo) | lista zadataka, pokretanje pokušaja, direktan pristup po ID-ju | zadatak grupe A | A: **D**; B: **N** „Access denied.", bez pokušaja | M2-09 IN01, IN02; IN09 (BL-EXT-01). Servisni nivo, ne HTTP: ASN nije hostovan |
 
 **Reference i sadržaj nisu isto.** ACC-06 endpointi vraćaju samo **reference** materijala (vrsta i ID). Sadržaj ASN zadataka i LAB/AUT priloga isporučuju njihovi moduli. Ova matrica zato ne dokazuje zaštitu stvarnog sadržaja (vidi [HANDOFF.md](HANDOFF.md), M2-04 i M2-09). Za priloge M2-04-FINAL dokazuje ACC-06 odluku nad referencama (`AttachmentVisibilityHttpTests`) i ugovor sa budućim vlasnikom sadržaja: sadržaj se čita tek kada `CanAccessAsync` uspe (`AttachmentContentBoundaryTests`, provajder samo u testovima). Tehničku grešku pojedinačnog čitača `MaterialVisibilityService` vraća kao `Error.Internal` (500, fiksna poruka), a ne kao odbijanje ili dozvolu. Greška audita ne menja odbijanje (404). Programerski defekti i otkazivanje pozivaoca se propagiraju.
