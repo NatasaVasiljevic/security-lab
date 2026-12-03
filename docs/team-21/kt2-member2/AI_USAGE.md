@@ -72,8 +72,14 @@ Pitanja su u reviziji pred odbranu. Najmanje sledeće delove:
 - B6b: zašto drugi tab zadržava prikaz (nema sinhronizacije u `AuthContext`, 404 umesto 401) i zašto to nije curenje sa servera;
 - FLAKY-01: zašto je fokus asinhron (efekat posle zatvaranja dijaloga) i kako negativna kontrola dokazuje da `vi.waitFor` ne slabi proveru.
 
-## 6. Potvrda studenta (nije popunjeno; popunjava student lično)
-- [ ] Verzija ChatGPT modela i obim upotrebe: _______________________________
-- [ ] Delovi koda koje sam pisao ili menjao bez AI-a: _______________________________
-- [ ] Prošao sam delove iz §5 i umem da ih objasnim i izmenim bez AI-a.
-- Datum i potpis: _______________
+## 6. Potvrda studenta
+- Koristio sam ChatGPT za planiranje i organizaciju zadataka, analizu tehničkih izveštaja, pripremu instrukcija za Claude Code, pregled predloženih izmena, proveru Git commit-ova, koordinaciju integracije i pripremu završne dokumentacije. Tačne verzije svih korišćenih ChatGPT modela nisu evidentirane.
+- Koristio sam Claude Code, model Claude Opus 5.5, za implementaciju programskog koda, testova, tehničke dokumentacije, automatizovano testiranje, otklanjanje grešaka i Git operacije.
+- Delovi programskog koda koje sam samostalno pisao ili menjao bez upotrebe AI alata: nijedan.
+- Lični doprinos obuhvatao je definisanje zadataka, kontrolu obima rada, pregled rezultata, donošenje odluka o prihvatanju izmena, odobravanje Git operacija, koordinaciju sa članovima tima i ručno funkcionalno testiranje aplikacije.
+- Lično sam izvršio ručne provere ACC-01, ACC-06 i navigacije tastaturom na kandidatu `66d36b6a`, kao i provere izolacije materijala između studenata A i B, dodavanja i uklanjanja članova grupa i promene korisničkih naloga na kandidatu `ed8a6c5c`. Prijavio sam stvarne rezultate, uključujući neuspešnu proveru B6b.
+- Svjestan sam da korišćenje AI alata ne umanjuje moju odgovornost za ispravnost, bezbednost i razumevanje predatog programskog koda.
+- [x] Potvrđujem da sam prošao delove navedene u §5 i da umem da ih samostalno objasnim i izmenim bez pomoći AI alata.
+
+Datum: 03.12.2026.
+Potpis: DOPRENEDRI
