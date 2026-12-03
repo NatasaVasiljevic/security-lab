@@ -431,9 +431,9 @@ internal sealed class FakeCredentialVerifier : ICredentialVerifier
 
 internal sealed class FakeSessionCreator : ISessionCreator
 {
-    public Task<IssuedSession?> CreateAsync(Guid userId, AuthLevel level, CancellationToken ct = default) =>
-        Task.FromResult<IssuedSession?>(new IssuedSession(
-            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1)));
+    public Task<SessionCreationResult> CreateAsync(Guid userId, AuthLevel level, CancellationToken ct = default) =>
+        Task.FromResult(SessionCreationResult.Issued(new IssuedSession(
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1))));
 }
 
 internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore

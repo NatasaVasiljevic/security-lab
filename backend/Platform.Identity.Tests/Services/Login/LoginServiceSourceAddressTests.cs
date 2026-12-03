@@ -182,7 +182,7 @@ public sealed class LoginServiceSourceAddressTests
         _mfaCredentials.Setup(m => m.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
         _sessions.Setup(s => s.CreateAsync(UserId, AuthLevel.Active, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IssuedSession(
-                "synthetic-session-token", Guid.Parse("bbbbbbbb-0000-4000-8000-000000000001"), Now.AddHours(8)));
+            .ReturnsAsync(SessionCreationResult.Issued(new IssuedSession(
+                "synthetic-session-token", Guid.Parse("bbbbbbbb-0000-4000-8000-000000000001"), Now.AddHours(8))));
     }
 }

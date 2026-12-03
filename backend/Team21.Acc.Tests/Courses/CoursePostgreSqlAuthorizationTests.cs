@@ -218,7 +218,7 @@ public partial class CoursePostgreSqlTests
 
     private static async Task<string> IssueTokenAsync(ISessionCreator sessions, Guid userId, CancellationToken ct)
     {
-        var session = await sessions.CreateAsync(userId, AuthLevel.Active, ct);
+        var session = (await sessions.CreateAsync(userId, AuthLevel.Active, ct)).Session;
         Assert.That(session, Is.Not.Null);
         return session!.Token;
     }

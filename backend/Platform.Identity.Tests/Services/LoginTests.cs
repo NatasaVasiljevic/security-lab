@@ -12,7 +12,6 @@ using Platform.Identity.Models.Credentials;
 using Platform.Identity.Entities;
 using Platform.Identity.Services.Credentials;
 using Platform.Audit.Contracts;
-using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 
@@ -88,8 +87,13 @@ public class LoginTests
             .ReturnsAsync(result);
 
     private void GivenSession(IssuedSession? session) =>
+        GivenSessionCreation(session is null
+            ? SessionCreationResult.Unavailable
+            : SessionCreationResult.Issued(session));
+
+    private void GivenSessionCreation(SessionCreationResult result) =>
         _sessions.Setup(s => s.CreateAsync(It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(session);
+            .ReturnsAsync(result);
 
     private void VerifyNothingChecked() =>
         _verifier.Verify(v => v.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never());
@@ -393,7 +397,7 @@ public class LoginTests
         GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _sessions
             .Setup(s => s.CreateAsync(id, AuthLevel.Active, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new AccountNotActiveException(id));
+            .ReturnsAsync(SessionCreationResult.AccountNotActive);
 
         var result = await _login.ExecuteAsync(Email, Password, "corr-raced");
 
