@@ -85,6 +85,15 @@ internal sealed class InMemoryDelegationStore : IDelegationStore
                     SimulateUnavailable ? AddDelegationResult.Unavailable : AddDelegationResult.Failed);
             }
 
+            // Kao EfDelegationStore: ista radnja istom asistentu u kursu ne sme biti aktivna dvaput.
+            if (delegations.Any(d => d.CourseId == delegation.CourseId
+                                     && d.GranteeId == delegation.GranteeId
+                                     && string.Equals(d.Action, delegation.Action, StringComparison.Ordinal)
+                                     && d.IsActiveAt(delegation.GrantedAt)))
+            {
+                return ValueTask.FromResult(AddDelegationResult.AlreadyActive);
+            }
+
             if (SimulateAuditFailure)
             {
                 return ValueTask.FromResult(AddDelegationResult.AuditUnavailable);

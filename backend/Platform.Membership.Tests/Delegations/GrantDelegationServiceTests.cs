@@ -322,6 +322,40 @@ public sealed class GrantDelegationServiceTests
         Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
     }
 
+    // Ista radnja istom asistentu ne sme biti aktivna dvaput: opoziv jedne inače ne bi ukinuo pristup.
+    [Test]
+    public async Task Same_action_cannot_be_active_twice_for_the_same_assistant()
+    {
+        var log = new RecordingLogger<GrantDelegationService>();
+        var first = await Grant(Assistant, "lab.read", Now.AddDays(1));
+
+        var second = await Service(log).GrantAsync(
+            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(2), "corr");
+
+        Assert.That(first.Outcome, Is.EqualTo(DelegationOutcome.Granted));
+        Assert.That(second.Outcome, Is.EqualTo(DelegationOutcome.AlreadyActive));
+        Assert.That(second.Delegation, Is.Null);
+        Assert.That(delegations.All, Has.Count.EqualTo(1));
+        Assert.That(delegations.Audits, Has.Count.EqualTo(1));
+        // Poslovni ishod (409), ne tehnički problem: nema upozorenja u log-u.
+        Assert.That(log.Entries, Is.Empty);
+    }
+
+    [Test]
+    public async Task Other_action_or_revoked_delegation_does_not_block_a_new_grant()
+    {
+        var first = await Grant(Assistant, "lab.read", Now.AddDays(1));
+        var otherAction = await Grant(Assistant, "attempt.review", Now.AddDays(1));
+        await delegations.RevokeAsync(
+            Course, first.Delegation!.Id, Teacher, Now, new AuditContext(AuditActor.ForUser(Teacher), "corr"));
+
+        var again = await Grant(Assistant, "lab.read", Now.AddDays(1));
+
+        Assert.That(otherAction.Outcome, Is.EqualTo(DelegationOutcome.Granted));
+        Assert.That(again.Outcome, Is.EqualTo(DelegationOutcome.Granted));
+        Assert.That(delegations.All, Has.Count.EqualTo(3));
+    }
+
     [Test]
     public async Task Delegation_store_defect_is_reported_as_failed()
     {

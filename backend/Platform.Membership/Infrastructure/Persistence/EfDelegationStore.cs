@@ -16,6 +16,7 @@ namespace Platform.Membership.Infrastructure.Persistence;
 /// kao singleton). Dodela, opoziv i zapis o isteku su jedna transakcija sa audit zapisom
 /// (pravilo S11-06 Tima 12). Opoziv i zapis o isteku su uslovni UPDATE nad istim kolonama
 /// (RevokedAt i ExpiryRecordedAt), pa od opoziva i isteka iste delegacije uspeva tačno jedan.
+/// Dodela se pod advisory lock-om proverava protiv već aktivne delegacije iste radnje.
 /// Result pattern (#323, kao EfMembershipStore): nijedna metoda ne baca. Svaka greška baze se ovde,
 /// na granici sa bazom, prevodi u rezultat: Unavailable za nedostupnost, Failed (uz grešku u log-u)
 /// za ostalo. Otkazivanje (OperationCanceledException) se ne hvata.
@@ -114,6 +115,28 @@ internal sealed class EfDelegationStore(
         {
             await using var db = await contexts.CreateDbContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            // Ista radnja istom asistentu u istom kursu ne sme da bude aktivna dvaput: opoziv jedne
+            // inače ne bi ukinuo pristup. Lock traje do kraja transakcije, pa dve istovremene dodele
+            // proveru rade jedna posle druge (kao PostgresLaboratoryStore).
+            await db.Database.ExecuteSqlAsync(
+                $"SELECT pg_advisory_xact_lock({GrantLockKey(delegation)})", cancellationToken);
+
+            var (courseId, granteeId, action) = (delegation.CourseId, delegation.GranteeId, delegation.Action);
+            var grantedAt = delegation.GrantedAt.ToUniversalTime();
+            var alreadyActive = await db.CourseDelegations
+                .AsNoTracking()
+                .AnyAsync(d => d.CourseId == courseId
+                               && d.GranteeId == granteeId
+                               && d.Action == action
+                               && d.RevokedAt == null
+                               && d.ExpiryRecordedAt == null
+                               && d.ExpiresAt > grantedAt,
+                    cancellationToken);
+            if (alreadyActive)
+            {
+                return AddDelegationResult.AlreadyActive;
+            }
 
             db.CourseDelegations.Add(delegation);
             await db.SaveChangesAsync(cancellationToken);
@@ -321,4 +344,12 @@ internal sealed class EfDelegationStore(
         log.LogError(exception, "Delegation database error that is not an outage ({Operation}).", operation);
         return false;
     }
+
+    // Stabilan 64-bitni ključ za pg_advisory_xact_lock po (kurs, asistent, radnja). Sudar dva ključa
+    // samo serijalizuje dve nevezane dodele; ne menja ishod.
+    private static long GrantLockKey(CourseDelegation delegation) =>
+        BitConverter.ToInt64(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                $"acc07-grant:{delegation.CourseId:D}:{delegation.GranteeId:D}:{delegation.Action}")),
+            0);
 }

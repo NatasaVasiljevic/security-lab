@@ -138,6 +138,8 @@ public static class DelegationEndpoints
         Error(StatusCodes.Status404NotFound, "not_found", correlationId),
         DelegationOutcome.CourseArchived => Error(StatusCodes.Status409Conflict, "course_archived", correlationId),
         DelegationOutcome.NotActive => Error(StatusCodes.Status409Conflict, "delegation_not_active", correlationId),
+        DelegationOutcome.AlreadyActive =>
+        Error(StatusCodes.Status409Conflict, "delegation_already_active", correlationId),
         DelegationOutcome.GranteeNotEligible =>
         Error(StatusCodes.Status422UnprocessableEntity, "grantee_not_eligible", correlationId),
         DelegationOutcome.Unavailable =>

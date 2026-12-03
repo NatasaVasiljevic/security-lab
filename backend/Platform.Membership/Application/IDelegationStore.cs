@@ -29,7 +29,8 @@ public interface IDelegationStore
         Guid courseId, Guid granteeId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Upis nove delegacije i audit zapisa u jednoj transakciji. AuditUnavailable: audit nije
+    /// Upis nove delegacije i audit zapisa u jednoj transakciji. AlreadyActive: ista radnja je istom
+    /// asistentu u tom kursu već aktivna, pa se ništa ne upisuje. AuditUnavailable: audit nije
     /// sačuvan, pa nema ni upisa. Nedostajući ulaz i nedostupna baza vraćaju Unavailable.
     /// </summary>
     ValueTask<AddDelegationResult> AddAsync(
@@ -62,6 +63,7 @@ public interface IDelegationStore
 public enum AddDelegationResult
 {
     Added,
+    AlreadyActive,
     AuditUnavailable,
     Unavailable,
     Failed

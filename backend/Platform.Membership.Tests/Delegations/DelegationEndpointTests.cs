@@ -103,6 +103,18 @@ public sealed class DelegationEndpointTests
         Assert.That(delegations.All.Single().RevokedBy, Is.EqualTo(Teacher));
     }
     [Test]
+    public async Task Same_action_twice_for_the_same_assistant_returns_409()
+    {
+        using var client = await ClientAsync(Teacher);
+        var first = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var second = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        using var json = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
+        Assert.That(json.RootElement.GetProperty("error").GetString(), Is.EqualTo("delegation_already_active"));
+        Assert.That(delegations.All, Has.Count.EqualTo(1));
+    }
+    [Test]
     public async Task Action_that_cannot_be_delegated_returns_400()
     {
         using var client = await ClientAsync(Teacher);

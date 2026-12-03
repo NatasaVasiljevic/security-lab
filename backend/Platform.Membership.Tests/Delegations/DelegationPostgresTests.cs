@@ -149,6 +149,57 @@ public sealed class DelegationPostgresTests
             Does.Not.Contain(delegation.Id));
     }
 
+    [Test]
+    public async Task Second_active_grant_of_the_same_action_is_rejected_and_not_audited()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var first = NewDelegation(now, now.AddDays(1));
+        var second = TestDelegations.Grant(
+            first.CourseId, first.GranteeId, first.Action, Teacher, now.AddMinutes(1), now.AddDays(2));
+
+        var added = await store.AddAsync(first, Audit);
+        var duplicate = await store.AddAsync(second, Audit);
+
+        Assert.That(added, Is.EqualTo(AddDelegationResult.Added));
+        Assert.That(duplicate, Is.EqualTo(AddDelegationResult.AlreadyActive));
+        Assert.That((await store.FindAsync(second.CourseId, second.Id)).Status, Is.EqualTo(ReadStatus.NotFound));
+        Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationGranted, first), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Two_simultaneous_grants_of_the_same_action_store_only_one()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var course = Guid.NewGuid();
+        var grantee = Guid.NewGuid();
+        var attempts = Enumerable.Range(0, 8)
+            .Select(_ => TestDelegations.Grant(course, grantee, "lab.read", Teacher, now, now.AddDays(1)))
+            .ToList();
+
+        var results = await Task.WhenAll(attempts.Select(d => store.AddAsync(d, Audit).AsTask()));
+
+        Assert.That(results.Count(r => r == AddDelegationResult.Added), Is.EqualTo(1));
+        Assert.That(results.Count(r => r == AddDelegationResult.AlreadyActive), Is.EqualTo(attempts.Count - 1));
+        Assert.That((await store.ListForCourseAsync(course)).Value, Has.Count.EqualTo(1));
+        Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationGranted, attempts[0]), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Same_action_can_be_granted_again_after_revoke()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var first = NewDelegation(now, now.AddDays(1));
+        await store.AddAsync(first, Audit);
+        await store.RevokeAsync(first.CourseId, first.Id, Teacher, now.AddMinutes(1), Audit);
+        var again = TestDelegations.Grant(
+            first.CourseId, first.GranteeId, first.Action, Teacher, now.AddMinutes(2), now.AddDays(1));
+
+        Assert.That(await store.AddAsync(again, Audit), Is.EqualTo(AddDelegationResult.Added));
+    }
+
     // Review #441, tačka 4: opoziv sa vremenom pročitanim pre isteka ne uspeva ako je istek već upisan.
     [Test]
     public async Task Recorded_expiry_blocks_a_late_revoke()

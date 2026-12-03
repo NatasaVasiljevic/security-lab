@@ -155,7 +155,8 @@ public sealed class GrantDelegationService(
                 correlationId),
             cancellationToken);
 
-        if (added != AddDelegationResult.Added)
+        // AlreadyActive je poslovni ishod (409), ne tehnički problem, pa se ne beleži kao upozorenje.
+        if (added is not (AddDelegationResult.Added or AddDelegationResult.AlreadyActive))
         {
             // Skladište vraća rezultat bez alarma; ovde postoje radnja i korelacioni ID (kao MembershipService).
             log.LogWarning(
@@ -165,6 +166,7 @@ public sealed class GrantDelegationService(
         return added switch
         {
             AddDelegationResult.Added => new DelegationResult(DelegationOutcome.Granted, delegation),
+            AddDelegationResult.AlreadyActive => DelegationResult.Of(DelegationOutcome.AlreadyActive),
             AddDelegationResult.Failed => DelegationResult.Of(DelegationOutcome.Failed),
             _ => DelegationResult.Of(DelegationOutcome.Unavailable)
         };
