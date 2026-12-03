@@ -21,7 +21,7 @@ public partial class PublicationDatabaseTests
         var author = Guid.NewGuid();
         var course = Guid.NewGuid();
         // LAB-03: laboratorija sada zahteva kurs
-        var laboratory = new Laboratory(course, "Log exercise", author);
+        var laboratory = Laboratory.Create(course, "Log exercise", author).Laboratory!;
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratory);
         await using var db = CreateContext();

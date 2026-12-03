@@ -30,7 +30,15 @@ public abstract class LaboratoryRepositoryContract
         _repository = CreateRepository();
     }
 
-    private Laboratory NewLaboratory(string title = "SQL injection") => new(_courseId, title, _teacherId);
+    private Laboratory NewLaboratory(string title = "SQL injection") =>
+        RequireLaboratory(Laboratory.Create(_courseId, title, _teacherId));
+
+    private static Laboratory RequireLaboratory(LaboratoryResult result)
+    {
+        Assert.That(result.IsSuccess, Is.True, $"Laboratory fixture failed: {result.Error}");
+        Assert.That(result.Error, Is.Null);
+        return result.Laboratory!;
+    }
 
     private async Task<Laboratory> AddLaboratoryAsync(string title = "SQL injection")
     {
@@ -78,7 +86,7 @@ public abstract class LaboratoryRepositoryContract
     {
         Laboratory laboratory = await AddLaboratoryAsync("Stari naslov");
 
-        laboratory.Rename("Novi naslov");
+        Assert.That(laboratory.Rename("Novi naslov").IsSuccess, Is.True);
         RepositoryResult updated = await _repository.UpdateAsync(laboratory);
 
         Laboratory? stored = await Reopen().GetByIdAsync(laboratory.Id);
@@ -119,7 +127,7 @@ public abstract class LaboratoryRepositoryContract
         Laboratory laboratory = await AddLaboratoryAsync("Prva verzija");
         await AddRevisionAsync(laboratory.Id);
 
-        laboratory.Rename("Druga verzija");
+        Assert.That(laboratory.Rename("Druga verzija").IsSuccess, Is.True);
         RepositoryResult updated = await _repository.UpdateAsync(laboratory);
         await AddRevisionAsync(laboratory.Id);
 
@@ -194,8 +202,8 @@ public abstract class LaboratoryRepositoryContract
     public async Task Add_WithExistingId_ReturnsDuplicateIdAndKeepsOriginal()
     {
         Laboratory original = await AddLaboratoryAsync("Original");
-        Laboratory copy = Laboratory.Rehydrate(
-            original.Id, _courseId, "Kopija", LabStatus.Draft, _teacherId, original.CreatedAt);
+        Laboratory copy = RequireLaboratory(Laboratory.Rehydrate(
+            original.Id, _courseId, "Kopija", LabStatus.Draft, _teacherId, original.CreatedAt));
 
         RepositoryResult added = await Reopen().AddAsync(copy);
 

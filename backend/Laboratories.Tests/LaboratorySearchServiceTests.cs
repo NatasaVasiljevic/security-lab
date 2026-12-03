@@ -312,7 +312,7 @@ public sealed class LaboratorySearchServiceTests
 
     private async Task<Laboratory> AddAsync(Caller owner, string title)
     {
-        var laboratory = new Laboratory(LabSearchTestContext.CourseId, title, CallerId.From(owner)!.Value);
+        var laboratory = Laboratory.Create(LabSearchTestContext.CourseId, title, CallerId.From(owner)!.Value).Laboratory!;
         await _repository.AddAsync(laboratory);
         return laboratory;
     }

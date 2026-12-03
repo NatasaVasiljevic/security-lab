@@ -59,7 +59,7 @@ public sealed class LaboratoryMetadataIntegrationTests
             factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>());
         await factory.Services.GetRequiredService<ILaboratoryRepository>().AddAsync(
             Laboratory.Rehydrate(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
-                "Concurrent metadata", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+                "Concurrent metadata", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.TeacherId.ToString());
 
         Task<HttpResponseMessage> Post(string objective) => client.PostAsJsonAsync(
