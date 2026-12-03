@@ -1,3 +1,4 @@
+﻿using Microsoft.Extensions.Logging;
 using Platform.Access.Domain.Enums;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
@@ -141,5 +142,126 @@ public sealed class MembershipServiceTests
 
         Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
         Assert.That(store.All, Is.Empty);
+    }
+
+    // #323: nedostupna baza je rezultat Unavailable (503), a ne izuzetak koji izlazi iz servisa.
+    // Neuspeh se beleži u log samo sa tipom greške i korelacionim ID-jem (kao ACC-05).
+    [Test]
+    public async Task Unavailable_database_is_reported_as_unavailable_and_logged()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var unavailable = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            UnreachableMembershipDatabase.Store(),
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await unavailable.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(result.Member, Is.Null);
+        Assert.That(log.Entries, Has.Count.EqualTo(1));
+        Assert.That(log.Entries[0].Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(log.Entries[0].Message, Does.Contain("corr"));
+        Assert.That(log.Entries[0].Message, Does.Not.Contain(Student.ToString()));
+    }
+
+    [Test]
+    public async Task Unavailable_course_source_is_not_reported_as_missing_course()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var unavailable = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new UnavailableSourceCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await unavailable.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Message, Does.Contain("course"));
+    }
+
+    [Test]
+    public async Task Unavailable_account_source_is_not_reported_as_missing_account()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var accounts = new FakeAccountStatusReader().With(Student, AccountState.Active);
+        accounts.SimulateUnavailable = true;
+        var unavailable = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            accounts,
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await unavailable.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Message, Does.Contain("account"));
+    }
+
+    [Test]
+    public async Task Unavailable_membership_store_is_not_reported_as_not_enrolled()
+    {
+        store.SimulateUnavailable = true;
+
+        var result = await Enroll(DevelopmentCourses.SecurityLab, Student);
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(store.All, Is.Empty);
+    }
+
+    // Greška baze koja nije nedostupnost (npr. 42703) je 500 i greška u log-u, a ne 503 (PR #408).
+    [Test]
+    public async Task Database_defect_is_reported_as_failed_not_unavailable()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        store.SimulateFailure = true;
+        var failing = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            store,
+            new FixedTimeProvider(Now),
+            log);
+
+        var result = await failing.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Failed));
+        Assert.That(store.All, Is.Empty);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
+        Assert.That(log.Entries.Single().Message, Does.Contain("corr"));
+    }
+
+    [Test]
+    public async Task Enrollment_that_was_not_saved_is_logged()
+    {
+        var log = new RecordingLogger<MembershipService>();
+        var logged = new MembershipService(
+            TestAccess.WithEnrollPolicy(new AllowAllPolicy()),
+            new DevelopmentCourseReader(),
+            new FakeAccountStatusReader().With(Student, AccountState.Active),
+            store,
+            new FixedTimeProvider(Now),
+            log);
+        store.SimulateAuditFailure = true;
+
+        var result = await logged.EnrollStudentAsync(
+            TestAccess.Subject(Teacher), DevelopmentCourses.SecurityLab, Student, "corr");
+
+        Assert.That(result.Outcome, Is.EqualTo(EnrollmentOutcome.Unavailable));
+        Assert.That(log.Entries.Single().Message, Does.Contain(nameof(AddMemberResult.AuditUnavailable)));
     }
 }

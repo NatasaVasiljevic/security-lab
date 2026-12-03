@@ -3,7 +3,7 @@ using Platform.Api.Services.Identity;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
 
-namespace Platform.Identity.Tests.Integration;
+namespace Platform.Identity.Tests.Integration.Login;
 
 public class LogoutIntegrationTests : IntegrationTestBase
 {

@@ -66,6 +66,8 @@ internal sealed class LiveApiProcess : IAsyncDisposable
             start.Environment["ConnectionStrings__" + name] = connection;
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
+        // The isolated demo exercises coursework authorization, not the MFA role policy.
+        start.Environment["Identity__Mfa__RequiredForRoles"] = "";
         start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Path"] = certificateFile;
         start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Password"] = certificatePassword;
         start.Environment["Identity__DataProtection__KeysPath"] = keyRingFolder;

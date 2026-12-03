@@ -1,17 +1,21 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Moq;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Access;
 using Platform.Identity.Services.Federation;
-using Moq;
-using Platform.Audit.Contracts;
 
 namespace Platform.Identity.Tests;
 
@@ -74,6 +78,12 @@ public class IdentityModuleTests
 
         Assert.That(second, Is.SameAs(first));
         Assert.That(third, Is.Not.SameAs(first));
+    }
+
+    [Test]
+    public void Module_ResolvesSessionManager_WithAuditDependencies()
+    {
+        Assert.That(_scope.ServiceProvider.GetRequiredService<ISessionManager>(), Is.Not.Null);
     }
 
     [Test]
@@ -149,24 +159,108 @@ public class IdentityModuleTests
         Assert.Throws<CryptographicException>(() => totp.Unprotect(otherCiphertext));
     }
 
+    // ACC-05: the base IRequestSubjectResolver is chosen in the module by the host environment.
+    [TestCase("Production", typeof(UnauthenticatedSubjectResolver))]
+    [TestCase("Staging", typeof(UnauthenticatedSubjectResolver))]
+    [TestCase("Development", typeof(DevelopmentSubjectResolver))]
+    public void Module_RegistersSubjectResolver_ForTheEnvironment(string environment, Type expected)
+    {
+        using var provider = BuildProviderWithEnvironment(environment);
+
+        Assert.That(provider.GetRequiredService<IRequestSubjectResolver>(), Is.TypeOf(expected));
+    }
+
+    // Identity:DevSubjectId must never make a caller known outside Development.
+    [Test]
+    public void SubjectResolver_InProduction_IgnoresDevSubjectId()
+    {
+        using var provider = BuildProviderWithEnvironment(Environments.Production,
+            new Dictionary<string, string?> { ["Identity:DevSubjectId"] = "dev-user" });
+
+        var subject = provider.GetRequiredService<IRequestSubjectResolver>().Resolve(new DefaultHttpContext());
+
+        Assert.That(subject, Is.Null);
+    }
+
+    [Test]
+    public void SubjectResolver_InDevelopment_UsesDevSubjectId()
+    {
+        using var provider = BuildProviderWithEnvironment(Environments.Development,
+            new Dictionary<string, string?> { ["Identity:DevSubjectId"] = "dev-user" });
+
+        var subject = provider.GetRequiredService<IRequestSubjectResolver>().Resolve(new DefaultHttpContext());
+
+        Assert.That(subject?.Id, Is.EqualTo("dev-user"));
+    }
+
+    // The choice is made when the resolver is first resolved, so a container without IHostEnvironment must fail
+    // loudly instead of silently falling back to one of the two resolvers.
+    [Test]
+    public void SubjectResolver_WithoutHostEnvironment_Throws()
+    {
+        using var provider = BuildProviderWithoutEnvironment();
+        
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRequestSubjectResolver>());
+    }
+
     // US-22: persistence and encryption of the key ring are tested in MfaKeyRingTests.
 
     private IEntityType AccountEntity() => _context.Model.FindEntityType(typeof(UserAccount))!;
 
     private static ServiceProvider BuildProvider(string? connectionString)
-{
-    var configuration = new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            [$"ConnectionStrings:{IdentityModule.ConnectionStringName}"] = connectionString
-        })
-        .Build();
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"ConnectionStrings:{IdentityModule.ConnectionStringName}"] = connectionString
+            })
+            .Build();
 
-    return new ServiceCollection()
-        .AddLogging()
-        .AddSingleton(Mock.Of<ITrustedAuditWriter>())
-        .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
-        .AddIdentityModule(configuration)
-        .BuildServiceProvider();
-}
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Mock.Of<IHostEnvironment>(environment =>
+                environment.EnvironmentName == Environments.Development))
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
+            .AddIdentityModule(configuration)
+            .BuildServiceProvider();
+    }
+
+    // Like BuildProvider, but with no IHostEnvironment at all: the resolver factory must then throw instead of
+    // silently choosing one of the two resolvers.
+    private static ServiceProvider BuildProviderWithoutEnvironment()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Mock.Of<ITrustedAuditWriter>())
+            .AddSingleton(Mock.Of<ITransactionalAuditWriter>())
+            .AddSingleton(Mock.Of<ICorrelationContext>())
+            .AddIdentityModule(configuration)
+            .BuildServiceProvider();
+    }
+
+    // The environment is added AFTER the module on purpose: AddMfaKeyRing reads IHostEnvironment only if it is already
+    // registered, and outside Development it then demands a certificate and KeysPath. These tests are about the
+    // resolver, so the key ring stays out; the resolver factory reads the environment lazily from the provider.
+    private static ServiceProvider BuildProviderWithEnvironment(
+        string environment,
+        Dictionary<string, string?>? settings = null)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings ?? new Dictionary<string, string?>())
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<ITrustedAuditWriter>());
+        services.AddSingleton(Mock.Of<ITransactionalAuditWriter>());
+        services.AddSingleton(Mock.Of<ICorrelationContext>());
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddIdentityModule(configuration);
+        services.AddSingleton(Mock.Of<IHostEnvironment>(host => host.EnvironmentName == environment));
+        return services.BuildServiceProvider();
+    }
 }

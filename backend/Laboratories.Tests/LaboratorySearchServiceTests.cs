@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -130,13 +131,19 @@ public sealed class LaboratorySearchServiceTests
     }
 
     [Test]
-    public async Task Search_WhenSameUserHasStudentRole_DoesNotSeeOwnDraft()
+    public async Task Search_WhenCourseTeacherHasPlatformStudentRole_FindsOwnDraft()
     {
-        await AddAsync(Marko, "RBAC i kontrola pristupa");
+        Laboratory own = await AddAsync(Marko, "RBAC — korisničke uloge");
+        await AddAsync(Jelena, "RBAC — dozvole");
 
-        LabSearchResult result = await _service.SearchAsync("rbac", new Caller("marko", PlatformRole.Student), CancellationToken.None);
+        LabSearchResult result = await _service.SearchAsync(
+            "rbac", new Caller("marko", PlatformRole.Student), CancellationToken.None);
 
-        Assert.That(result.Items, Is.Empty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { own.Id }));
+        });
     }
 
     [Test]
@@ -266,9 +273,11 @@ public sealed class LaboratorySearchServiceTests
     [Test]
     public async Task Search_HiddenLaboratoriesDoNotAffectLimitOrTruncation()
     {
+        var visibleIds = new List<Guid>();
         for (int i = 0; i < LaboratorySearchService.MaxResults; i++)
         {
-            await AddAsync(Marko, $"Lab {i:D3}");
+            Laboratory visible = await AddAsync(Marko, $"Lab {i:D3}");
+            visibleIds.Add(visible.Id);
         }
 
         for (int i = 0; i < 10; i++)
@@ -282,7 +291,7 @@ public sealed class LaboratorySearchServiceTests
         {
             Assert.That(result.Items, Has.Count.EqualTo(LaboratorySearchService.MaxResults));
             Assert.That(result.Truncated, Is.False);
-            Assert.That(result.Items.Select(l => l.CreatedBy).Distinct(), Is.EqualTo(new[] { CallerId.From(Marko) }));
+            Assert.That(result.Items.Select(item => item.Id), Is.EquivalentTo(visibleIds));
         });
     }
 
@@ -298,7 +307,8 @@ public sealed class LaboratorySearchServiceTests
     }
 
     private LaboratorySearchService CreateService(IAccessDecision decision) =>
-        new(_repository, LabSearchTestContext.CreateMembership(), decision, NullLogger<LaboratorySearchService>.Instance);
+        new(_repository, LabSearchTestContext.CreateMembership(), decision,
+            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader());
 
     private async Task<Laboratory> AddAsync(Caller owner, string title)
     {

@@ -1,6 +1,7 @@
+using Microsoft.AspNetCore.Http;
 using Platform.Access.Domain.Models;
 
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Access;
 
 public interface IRequestSubjectResolver
 {

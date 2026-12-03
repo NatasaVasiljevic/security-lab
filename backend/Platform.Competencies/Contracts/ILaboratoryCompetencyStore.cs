@@ -7,9 +7,9 @@ namespace Platform.Competencies.Contracts;
 // and operation-specific authorization before calling this storage contract.
 public interface ILaboratoryCompetencyStore
 {
-    // Returns false if the relationship already exists; unknown competencies are rejected.
-    Task<bool> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default);
+    // An OK result carries false if the relationship already exists.
+    Task<CompetencyResult<bool>> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default);
     // Removes only this relationship, not the competency or any other laboratory's links.
-    Task<bool> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<Competency>> GetForLaboratoryAsync(Guid laboratoryId, CancellationToken cancellationToken = default);
+    Task<CompetencyResult<bool>> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default);
+    Task<CompetencyResult<IReadOnlyList<Competency>>> GetForLaboratoryAsync(Guid laboratoryId, CancellationToken cancellationToken = default);
 }

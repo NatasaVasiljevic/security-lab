@@ -1,7 +1,10 @@
 using System.Collections.Frozen;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 using AccessMembershipStatus = Platform.Access.Domain.Enums.MembershipStatus;
@@ -10,46 +13,65 @@ namespace Platform.Membership.Infrastructure.AccessControl;
 
 /// <summary>
 /// ACC-02-5 / ACC-07-7: nasa implementacija IMembershipReader (ugovor Tima 3, ACC-05).
-/// Provera pristupa (npr. lab.read) pita ovde da li je korisnik upisan u kurs i koje
-/// delegirane radnje ima. Cita se iz baze pri svakom pozivu, bez kesa, po serverskom vremenu:
-/// ispis, opoziv i istek delegacije vaze vec na sledecem zahtevu.
-/// Ne drzi DbContext (skladista otvaraju kratak kontekst), pa je bezbedan kao singleton.
+/// Cita clanstvo i delegirane radnje asistenta bez kesa, pa ispis, opoziv i istek
+/// delegacije vaze vec na sledecem zahtevu.
+/// Ne drzi DbContext: IMembershipStore (EfMembershipStore) za svaki poziv otvara
+/// kratak kontekst preko IDbContextFactory, pa je bezbedan kao singleton.
+/// Ugovor IMembershipReader (Tim 3) nema vrednost za "nedostupno" (#323), pa se
+/// nedostupna baza vraca kao null (odbijanje, fail-closed), uz upozorenje u log-u koje je razlikuje
+/// od "nije upisan". Svi potrosaci (Access, ACC-04 SharedMembershipAdapter, LabVisibility
+/// AccCourseMembership) za null odbijaju pristup, isto kao ranije za gresku baze.
 /// </summary>
 internal sealed class StoreMembershipReader(
     IMembershipStore store,
     IDelegationStore delegations,
-    TimeProvider clock) : IMembershipReader
+    TimeProvider clock,
+    ILogger<StoreMembershipReader>? logger = null) : IMembershipReader
 {
+    private readonly ILogger log = logger ?? NullLogger<StoreMembershipReader>.Instance;
+
     public async ValueTask<CourseMembership?> GetAsync(
         Guid accountId,
         Guid courseId,
         CancellationToken cancellationToken = default)
     {
         var member = await store.FindActiveAsync(courseId, accountId, cancellationToken);
-        if (member is null)
+
+        if (member.Status is ReadStatus.Unavailable or ReadStatus.Failed)
         {
-            return null; // nije upisan ili je ispisan -> Tim 3 odbija
+            // Bez ID-jeva naloga i kursa u log-u.
+            log.Log(
+                member.Status == ReadStatus.Unavailable ? LogLevel.Warning : LogLevel.Error,
+                "Course membership could not be read: the membership database returned {Status}. Access is denied.",
+                member.Status);
+            return null;
+        }
+
+        // Nije upisan, ispisan ili nepoznata uloga -> nema clanstva, pa Tim 3 odbija (fail-closed).
+        if (!member.IsFound || ToAccessRole(member.Value.Role) is not { } role)
+        {
+            return null;
         }
 
         // ACC-07: Access daje delegirane radnje samo asistentu, pa se samo za njega i citaju.
         // Vreme je serversko (TimeProvider), a ne vreme koje salje klijent.
-        IReadOnlySet<string> delegated = member.Role == MemberRole.Assistant
+        IReadOnlySet<string> delegated = role == AccessCourseRole.Assistant
             ? await delegations.ActiveActionsAsync(courseId, accountId, clock.GetUtcNow(), cancellationToken)
             : FrozenSet<string>.Empty;
 
         return new CourseMembership(
-            member.AccountId,
-            member.CourseId,
-            ToAccessRole(member.Role),
+            member.Value.AccountId,
+            member.Value.CourseId,
+            role,
             AccessMembershipStatus.Active,
             delegated);
     }
 
-    private static AccessCourseRole ToAccessRole(MemberRole role) => role switch
+    private static AccessCourseRole? ToAccessRole(MemberRole role) => role switch
     {
         MemberRole.Student => AccessCourseRole.Student,
         MemberRole.Teacher => AccessCourseRole.Teacher,
         MemberRole.Assistant => AccessCourseRole.Assistant,
-        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown course role.")
+        _ => null
     };
 }
