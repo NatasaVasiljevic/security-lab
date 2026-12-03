@@ -133,7 +133,8 @@ public sealed class AssignmentLockServiceTests
     }
 
     private static StudentAssignmentView View(Guid assignmentId) =>
-        new(assignmentId, Course, "rev-test", null, DateTimeOffset.UtcNow.AddDays(7), 3);
+        new(assignmentId, Course, "rev-test", null, DateTimeOffset.UtcNow.AddDays(7), 3,
+            Platform.Assignments.Domain.Enums.AssignmentAvailability.Available);
 
     // Lažni izvor pokušaja. Namerno vraća i tuđe pokušaje,
     // da bi test dokazao da ih servis ne računa ovom studentu.
