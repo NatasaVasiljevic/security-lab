@@ -134,6 +134,13 @@ public sealed class SessionSecurityModuleTests
         // The Audit module (Team 12) is registered by the host; here it is replaced by a recording double.
         services.AddSingleton<ITrustedAuditWriter>(trustedAuditWriter);
         services.AddScoped<IAccountLoginEventReader>(_ => new RecordingAccountLoginEventReader());
+        // IPreviousSessionRetirement and ISessionPrivilegeChangeRotation (added for the W2/W3
+        // rotation wiring) need Platform.Identity's session store and identity context; the
+        // host registers the real ones, here a no-op double is enough to satisfy ValidateOnBuild.
+        services.AddSingleton<Platform.Identity.Interfaces.Sessions.ISessionStore>(
+            new FixedSessionStore(knownToken: null, session: null));
+        services.AddSingleton<Platform.Identity.Interfaces.Sessions.IIdentityContext>(
+            new FixedIdentityContext(current: null));
         services.AddSessionSecurity();
         // These tests exercise the module's wiring in isolation, not a real store adapter.
         // AddSessionSecuritySessions() registers the same in-memory store for now; the line
