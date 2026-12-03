@@ -332,3 +332,44 @@ Ranija KT1 integraciona provera od 8.11.2026. potvrdila je
 studentski prikaz kroz stvarnu prijavu, uz blokiran nastavnički
 preview zbog demo identiteta i članstva. Ni taj istorijski rezultat
 ni aktuelne studentske provere nisu potvrda KT2 upisa ključa.
+
+## Dopuna — provera oblika API odgovora, 3.12.2026.
+
+Commit `641a53e4` dodaje proveru oblika uspešnih odgovora za
+studentski prikaz i nastavnički preview pre prosleđivanja komponentama.
+
+Proveravaju se obavezna tekstualna polja laboratorije, niz zadataka,
+tekstualna polja zadataka, konačan broj za redosled i niz tekstualnih
+opcija. Preview dodatno proverava boolean `isPreview` i stanje
+`Draft`, `Published` ili `Archived`. Prazni nizovi su dozvoljeni.
+
+Neispravan oblik, poput `tasks: null`, vraća `ApiResult` sa kodom
+`invalid_response` i fiksnom porukom:
+„Server je vratio neočekivan odgovor.“
+
+Za ovu lokalnu grešku obrade koristi se `status: 0`; to nije HTTP
+status koji vraća server. Neispravan sadržaj ne prosleđuje se
+prikazu laboratorije niti formi za evaluator ključ.
+
+Dodatna polja su dozvoljena radi kompatibilnosti sa proširenjima
+odgovora. Provera ih ne uklanja i ne zamenjuje serversku javnu
+projekciju, autorizaciju ili poslovnu validaciju.
+
+Pre ispravke testovi su reprodukovali rušenje prikaza sa
+`TypeError: lab.tasks is not iterable` za `tasks: null`.
+To nije dokaz da stvarni backend vraća takav odgovor.
+
+Dodato je 26 testova koji proveravaju prihvatanje ispravnih podataka,
+odbijanje neispravnih odgovora i kontrolisanu poruku na oba ekrana.
+
+Na lokalnom Windows okruženju potvrđeno je:
+
+- `npm --prefix frontend test -- src/labs`: 81 uspešan test u 4 fajla;
+- `npm --prefix frontend test`: 454 uspešna testa u 40 fajlova;
+- `npm --prefix frontend run build`: uspešna TypeScript provera
+  i produkcijski build.
+
+Rezultati se odnose na frontend granu sa ovom izmenom. Ne predstavljaju
+potvrdu integracije sa naknadnim izmenama na main-u, stvarne nastavničke
+prijave niti čuvanja ključa u PostgreSQL-u. Završna integraciona proba
+ostaje potrebna prema dogovorenom planu tima.
