@@ -138,8 +138,8 @@ public static class LaboratoriesEndpoints
     private static LaboratoryResponse ToResponse(Laboratory lab) =>
         new(lab.Id, lab.CourseId, lab.Title, lab.Status.ToString(), lab.CreatedBy, lab.CreatedAt);
 
-    private static LaboratorySearchItem ToSearchItem(Laboratory lab) =>
-        new(lab.Id, lab.Title, lab.Status.ToString(), lab.CreatedAt);
+    private static LaboratorySearchItem ToSearchItem(LabSearchHit hit) =>
+        new(hit.Id, hit.Title, hit.Status, hit.CreatedAt);
 
     private static IResult ToFailure(LabResultStatus status) => status switch
     {

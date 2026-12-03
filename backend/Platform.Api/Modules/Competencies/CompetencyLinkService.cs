@@ -33,10 +33,14 @@ public sealed class CompetencyLinkService(
         var guard = await GuardAsync(userId, laboratoryId, edit: false, ct);
         if (guard.Status != CompetencyOperationStatus.Ok) return guard;
         var store = services.GetService<ILaboratoryCompetencyStore>();
-        return store is null
-            ? new(CompetencyOperationStatus.StorageUnavailable)
-            : new(CompetencyOperationStatus.Ok, await store.GetForLaboratoryAsync(laboratoryId, ct),
-                guard.LaboratoryTitle, await CanManageAsync(userId, laboratoryId, ct));
+        if (store is null)
+            return new(CompetencyOperationStatus.StorageUnavailable);
+
+        var result = await store.GetForLaboratoryAsync(laboratoryId, ct);
+        return result.Status == CompetencyResultStatus.Ok
+            ? new(CompetencyOperationStatus.Ok, result.Value,
+                guard.LaboratoryTitle, await CanManageAsync(userId, laboratoryId, ct))
+            : StorageFailure(result.Status);
     }
 
     public async Task<CompetencyOperationResult> ChangeAsync(
@@ -57,22 +61,22 @@ public sealed class CompetencyLinkService(
         if (!(await catalog.ListAsync(ct)).Any(x => x.Id == competencyId))
             return new(CompetencyOperationStatus.CompetencyNotFound);
 
-        if (!add)
-        {
-            await store.RemoveAsync(laboratoryId, competencyId, ct);
-            return new(CompetencyOperationStatus.NoContent);
-        }
+        var result = add
+            ? await store.AddAsync(laboratoryId, competencyId, ct)
+            : await store.RemoveAsync(laboratoryId, competencyId, ct);
+        if (result.Status != CompetencyResultStatus.Ok)
+            return StorageFailure(result.Status);
 
-        try
-        {
-            bool created = await store.AddAsync(laboratoryId, competencyId, ct);
-            return new(created ? CompetencyOperationStatus.Created : CompetencyOperationStatus.NoContent);
-        }
-        catch (KeyNotFoundException)
-        {
-            return new(CompetencyOperationStatus.CompetencyNotFound);
-        }
+        return new(add && result.Value ? CompetencyOperationStatus.Created : CompetencyOperationStatus.NoContent);
     }
+
+    private static CompetencyOperationResult StorageFailure(CompetencyResultStatus status) => new(status switch
+    {
+        CompetencyResultStatus.InvalidLaboratoryId => CompetencyOperationStatus.InvalidLaboratoryId,
+        CompetencyResultStatus.InvalidCompetencyId => CompetencyOperationStatus.InvalidCompetencyId,
+        CompetencyResultStatus.CompetencyNotFound => CompetencyOperationStatus.CompetencyNotFound,
+        _ => CompetencyOperationStatus.StorageUnavailable
+    });
 
     private async Task<CompetencyOperationResult> GuardAsync(
         Guid userId, Guid laboratoryId, bool edit, CancellationToken ct)

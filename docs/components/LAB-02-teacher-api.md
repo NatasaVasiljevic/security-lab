@@ -159,6 +159,7 @@ novog ID-a laboratorije.
 | `403 Forbidden` | Odluka Access modula nije `Allow` |
 | `404 Not Found` | Laboratorija ne postoji; za GET/PATCH i kada metapodaci ne postoje, nakon uspesne provere pristupa |
 | `409 Conflict` | POST kada metapodaci vec postoje |
+| `409 Conflict`, `error: laboratory_archived` | POST/PATCH nad arhiviranom laboratorijom; metapodaci ostaju neizmenjeni |
 | `413 Payload Too Large` | Telo zahteva prelazi 32 KiB |
 | `415 Unsupported Media Type` | Telo nije poslato kao JSON |
 

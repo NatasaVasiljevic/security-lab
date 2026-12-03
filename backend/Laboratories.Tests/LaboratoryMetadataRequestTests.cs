@@ -148,6 +148,27 @@ public sealed class LaboratoryMetadataRequestTests
         Assert.That(stored!.Tags, Has.Count.EqualTo(LaboratoryMetadataValidator.MaxTags));
     }
 
+    [TestCase("POST")]
+    [TestCase("PATCH")]
+    public async Task ArchivedLaboratory_RejectsMetadataWriteWithoutChangingStorage(string method)
+    {
+        using var factory = MetadataTestHost.Create();
+        using var client = factory.CreateClient();
+        await SeedAsync(factory.Services, method: method, status: LabStatus.Archived);
+        Authenticate(client);
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), Path)
+        {
+            Content = JsonContent.Create(Payload())
+        };
+        using var response = await client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(body.GetProperty("error").GetString(), Is.EqualTo("laboratory_archived"));
+        await AssertUnchangedAsync(factory.Services, method);
+    }
+
     private static Dictionary<string, object> Payload() => new()
     {
         ["objective"] = "Learning access control", ["difficulty"] = 0, ["type"] = 0, ["tags"] = new[] { "security" }
@@ -156,13 +177,14 @@ public sealed class LaboratoryMetadataRequestTests
     private static void Authenticate(HttpClient client) => client.DefaultRequestHeaders.Add(
         TestMetadataSubjectProvider.HeaderName, MetadataTestData.TeacherId.ToString());
 
-    private static async Task SeedAsync(IServiceProvider services, bool laboratoryExists = true, string method = "POST")
+    private static async Task SeedAsync(IServiceProvider services, bool laboratoryExists = true, string method = "POST",
+        LabStatus status = LabStatus.Draft)
     {
         MetadataTestData.ConfigureAccess(services.GetRequiredService<InMemoryMembershipReader>(),
             services.GetRequiredService<InMemoryResourceDescriptorResolver>());
         if (laboratoryExists)
             await services.GetRequiredService<ILaboratoryRepository>().AddAsync(Laboratory.Rehydrate(
-                MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", LabStatus.Draft,
+                MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", status,
                 MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
         if (method == "PATCH")
             await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(new LaboratoryMetadata(
@@ -179,6 +201,9 @@ public sealed class LaboratoryMetadataRequestTests
         else
         {
             Assert.That(stored!.Objective, Is.EqualTo("Original objective"));
+            Assert.That(stored.LaboratoryId, Is.EqualTo(MetadataTestData.LaboratoryId));
+            Assert.That(stored.Difficulty, Is.EqualTo(LaboratoryDifficulty.Easy));
+            Assert.That(stored.Type, Is.EqualTo(LaboratoryType.AccessControl));
             Assert.That(stored.Tags, Is.EqualTo(new[] { "original" }));
         }
     }
