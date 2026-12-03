@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using Platform.Api.Modules.SessionSecurity.Rotation;
+using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using Platform.SessionSecurity.Application;
@@ -27,13 +27,16 @@ public sealed class SessionPrivilegeChangeRotationTests
     [Test]
     public async Task RotateCurrentSessionAsync_WithNoCookie_ReturnsInvalidRequestWithoutCallingTheUseCase()
     {
+        // Arrange
         var useCase = new RecordingRotateSessionUseCase();
-        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(UserId));
+        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(UserId), new FixedAntiforgery());
         var httpContext = new DefaultHttpContext();
 
+        // Act
         var result = await rotation.RotateCurrentSessionAsync(
             httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
 
+        // Assert
         Assert.Multiple(() =>
         {
             Assert.That(result.Rotated, Is.False);
@@ -45,13 +48,16 @@ public sealed class SessionPrivilegeChangeRotationTests
     [Test]
     public async Task RotateCurrentSessionAsync_WithNoAuthenticatedUser_ReturnsInvalidRequestWithoutCallingTheUseCase()
     {
+        // Arrange
         var useCase = new RecordingRotateSessionUseCase();
-        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(current: null));
+        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(current: null), new FixedAntiforgery());
         var httpContext = RequestWithCookie(CurrentToken);
 
+        // Act
         var result = await rotation.RotateCurrentSessionAsync(
             httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
 
+        // Assert
         Assert.Multiple(() =>
         {
             Assert.That(result.Rotated, Is.False);
@@ -61,22 +67,44 @@ public sealed class SessionPrivilegeChangeRotationTests
     }
 
     [Test]
-    public async Task RotateCurrentSessionAsync_WhenRotationSucceeds_SetsANewCookieWithTheOriginalAbsoluteExpiry()
+    public async Task RotateCurrentSessionAsync_WithACookie_SendsTheSubjectOfTheIdentityContext()
     {
-        var fixture = new RealUseCaseFixture();
-        fixture.Seed(CurrentToken, SubjectId, SessionPrivilegeLevel.Authenticated);
-        var rotation = new SessionPrivilegeChangeRotation(fixture.Service, FixedIdentity(UserId));
+        // Arrange
+        var useCase = new RecordingRotateSessionUseCase();
+        var rotation = new SessionPrivilegeChangeRotation(useCase, FixedIdentity(UserId), new FixedAntiforgery());
         var httpContext = RequestWithCookie(CurrentToken);
 
+        // Act
+        await rotation.RotateCurrentSessionAsync(
+            httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
+
+        // Assert
+        var request = useCase.Calls.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(request?.SubjectId, Is.EqualTo(SubjectId));
+            Assert.That(request?.CurrentToken, Is.EqualTo(CurrentToken));
+        });
+    }
+
+    [Test]
+    public async Task RotateCurrentSessionAsync_WhenRotationSucceeds_SetsANewCookieWithTheOriginalAbsoluteExpiry()
+    {
+        // Arrange
+        var fixture = new RealUseCaseFixture();
+        fixture.Seed(CurrentToken, SubjectId, SessionPrivilegeLevel.Authenticated);
+        var rotation = new SessionPrivilegeChangeRotation(fixture.Service, FixedIdentity(UserId), new FixedAntiforgery());
+        var httpContext = RequestWithCookie(CurrentToken);
+
+        // Act
         var result = await rotation.RotateCurrentSessionAsync(
             httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
 
-        Assert.That(result.Rotated, Is.True);
-
-        var setCookie = SetCookieHeaderValue.ParseList(httpContext.Response.Headers.SetCookie!).Single();
+        // Assert
+        var setCookie = ResponseCookie(httpContext, SessionCookie.Name);
         Assert.Multiple(() =>
         {
-            Assert.That(setCookie.Name.ToString(), Is.EqualTo(SessionCookie.Name));
+            Assert.That(result.Rotated, Is.True);
             Assert.That(setCookie.Value.ToString(), Is.Not.EqualTo(CurrentToken).And.Not.Empty);
             Assert.That(setCookie.HttpOnly, Is.True);
             Assert.That(setCookie.Secure, Is.True);
@@ -86,24 +114,52 @@ public sealed class SessionPrivilegeChangeRotationTests
     }
 
     [Test]
-    public async Task RotateCurrentSessionAsync_WhenRotationFails_DeletesTheCookie()
+    public async Task RotateCurrentSessionAsync_WhenRotationSucceeds_IssuesACsrfTokenForTheNewSession()
     {
+        // Arrange
         var fixture = new RealUseCaseFixture();
-        // No session seeded: the store rejects the unknown current token.
-        var rotation = new SessionPrivilegeChangeRotation(fixture.Service, FixedIdentity(UserId));
+        fixture.Seed(CurrentToken, SubjectId, SessionPrivilegeLevel.Authenticated);
+        var antiforgery = new FixedAntiforgery();
+        var rotation = new SessionPrivilegeChangeRotation(fixture.Service, FixedIdentity(UserId), antiforgery);
         var httpContext = RequestWithCookie(CurrentToken);
 
+        // Act
+        await rotation.RotateCurrentSessionAsync(
+            httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
+
+        // Assert
+        var newToken = ResponseCookie(httpContext, SessionCookie.Name).Value.ToString();
+        Assert.Multiple(() =>
+        {
+            Assert.That(antiforgery.IssuedCount, Is.EqualTo(1));
+            Assert.That(httpContext.Items[CsrfSessionBinding.SessionOverrideKey], Is.EqualTo(newToken));
+            Assert.That(ResponseCookie(httpContext, CsrfToken.ReadableCookieName).Value.ToString(),
+                Is.EqualTo(FixedAntiforgery.RequestToken));
+        });
+    }
+
+    [Test]
+    public async Task RotateCurrentSessionAsync_WhenRotationFails_DeletesTheSessionAndCsrfCookies()
+    {
+        // Arrange: no session seeded, so the store rejects the unknown current token.
+        var fixture = new RealUseCaseFixture();
+        var antiforgery = new FixedAntiforgery();
+        var rotation = new SessionPrivilegeChangeRotation(fixture.Service, FixedIdentity(UserId), antiforgery);
+        var httpContext = RequestWithCookie(CurrentToken);
+
+        // Act
         var result = await rotation.RotateCurrentSessionAsync(
             httpContext, RotationTrigger.ReauthenticatedForSensitiveChange, SessionPrivilegeLevel.Elevated);
 
-        Assert.That(result.Rotated, Is.False);
-
-        var setCookie = SetCookieHeaderValue.ParseList(httpContext.Response.Headers.SetCookie!).Single();
+        // Assert
+        var sessionCookie = ResponseCookie(httpContext, SessionCookie.Name);
         Assert.Multiple(() =>
         {
-            Assert.That(setCookie.Name.ToString(), Is.EqualTo(SessionCookie.Name));
-            Assert.That(setCookie.Value.ToString(), Is.Empty);
-            Assert.That(setCookie.Expires, Is.EqualTo(DateTimeOffset.UnixEpoch));
+            Assert.That(result.Rotated, Is.False);
+            Assert.That(sessionCookie.Value.ToString(), Is.Empty);
+            Assert.That(sessionCookie.Expires, Is.EqualTo(DateTimeOffset.UnixEpoch));
+            Assert.That(ResponseCookie(httpContext, CsrfToken.ReadableCookieName).Value.ToString(), Is.Empty);
+            Assert.That(antiforgery.IssuedCount, Is.Zero);
         });
     }
 
@@ -119,15 +175,19 @@ public sealed class SessionPrivilegeChangeRotationTests
         return httpContext;
     }
 
-    /// <summary>Confirms the hook never calls the use case when the request is already invalid.</summary>
+    private static SetCookieHeaderValue ResponseCookie(HttpContext httpContext, string name) =>
+        SetCookieHeaderValue.ParseList(httpContext.Response.Headers.SetCookie.OfType<string>().ToList())
+            .Single(cookie => cookie.Name == name);
+
+    /// <summary>Records the requests, so a test can check what the hook sent and that it sent nothing.</summary>
     private sealed class RecordingRotateSessionUseCase : IRotateSessionUseCase
     {
-        public List<RotateSessionRequest> Calls { get; } = [];
+        public List<RotateSessionRequest?> Calls { get; } = [];
 
         public ValueTask<SessionRotationResult> RotateAsync(
             RotateSessionRequest? request, CancellationToken cancellationToken = default)
         {
-            Calls.Add(request!);
+            Calls.Add(request);
             return ValueTask.FromResult(SessionRotationResult.Rejected(SessionRotationCodes.InvalidRequest));
         }
     }
