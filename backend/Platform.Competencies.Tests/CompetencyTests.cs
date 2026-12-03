@@ -22,35 +22,43 @@ public sealed class CompetencyTests
     public void Competency_KeepsIdentityAndNormalizesOptionalDescription()
     {
         Guid id = Guid.NewGuid();
-        var competency = new Competency(id, "  Analiza logova  ", "  Opis  ");
+        var created = Competency.Create(id, "  Analiza logova  ", "  Opis  ");
+        Assert.That(created.Status, Is.EqualTo(CompetencyResultStatus.Ok));
+        var competency = created.Value!;
         Assert.That(competency.Id, Is.EqualTo(id));
         Assert.That(competency.Name, Is.EqualTo("Analiza logova"));
         Assert.That(competency.Description, Is.EqualTo("Opis"));
-        Assert.That(new Competency(id, "Name", "  ").Description, Is.Null);
+        Assert.That(Competency.Create(id, "Name", "  ").Value!.Description, Is.Null);
     }
 
     [TestCase(null)]
     [TestCase("")]
     [TestCase("  ")]
     public void Competency_RejectsMissingName(string? name) =>
-        Assert.Throws<ArgumentException>(() => new Competency(Guid.NewGuid(), name!));
+        Assert.That(Competency.Create(Guid.NewGuid(), name).Status, Is.EqualTo(CompetencyResultStatus.InvalidName));
 
     [Test]
     public void Competency_RejectsEmptyIdOrOverlongFields()
     {
-        Assert.Throws<ArgumentException>(() => new Competency(Guid.Empty, "Name"));
-        Assert.Throws<ArgumentException>(() => new Competency(Guid.NewGuid(), new string('n', Competency.MaxNameLength + 1)));
-        Assert.Throws<ArgumentException>(() => new Competency(Guid.NewGuid(), "Name", new string('d', Competency.MaxDescriptionLength + 1)));
+        Assert.That(Competency.Create(Guid.Empty, "Name").Status, Is.EqualTo(CompetencyResultStatus.InvalidCompetencyId));
+        Assert.That(Competency.Create(Guid.NewGuid(), new string('n', Competency.MaxNameLength + 1)).Status,
+            Is.EqualTo(CompetencyResultStatus.InvalidName));
+        Assert.That(Competency.Create(Guid.NewGuid(), "Name", new string('d', Competency.MaxDescriptionLength + 1)).Status,
+            Is.EqualTo(CompetencyResultStatus.InvalidDescription));
     }
 
     [Test]
     public void Link_ReferencesStableLaboratoryAndCompetencyIds()
     {
         Guid laboratoryId = Guid.NewGuid();
-        var link = new LaboratoryCompetency(laboratoryId, BuiltInCompetencies.AccessControlId);
+        var created = LaboratoryCompetency.Create(laboratoryId, BuiltInCompetencies.AccessControlId);
+        Assert.That(created.Status, Is.EqualTo(CompetencyResultStatus.Ok));
+        var link = created.Value!;
         Assert.That(link.LaboratoryId, Is.EqualTo(laboratoryId));
         Assert.That(link.CompetencyId, Is.EqualTo(BuiltInCompetencies.AccessControlId));
-        Assert.Throws<ArgumentException>(() => new LaboratoryCompetency(Guid.Empty, link.CompetencyId));
-        Assert.Throws<ArgumentException>(() => new LaboratoryCompetency(laboratoryId, Guid.Empty));
+        Assert.That(LaboratoryCompetency.Create(Guid.Empty, link.CompetencyId).Status,
+            Is.EqualTo(CompetencyResultStatus.InvalidLaboratoryId));
+        Assert.That(LaboratoryCompetency.Create(laboratoryId, Guid.Empty).Status,
+            Is.EqualTo(CompetencyResultStatus.InvalidCompetencyId));
     }
 }

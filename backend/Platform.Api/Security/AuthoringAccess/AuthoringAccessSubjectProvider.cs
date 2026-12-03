@@ -1,6 +1,6 @@
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Authoring.Application;
 
 namespace Platform.Api.Security.AuthoringAccess;
@@ -10,7 +10,7 @@ internal sealed class AuthoringAccessSubjectProvider(IAccessSubjectProvider prev
     public static bool AppliesTo(HttpContext context)
     {
         var action = context.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action;
-        return action is AuthoringActions.TemplateList or AuthoringActions.TemplateCopy;
+        return action is AuthoringActions.TemplateList or AuthoringActions.TemplateCopy or AuthoringActions.DraftCreate or AuthoringActions.DraftRead or AuthoringActions.DraftList or AuthoringActions.DraftEdit;
     }
 
     public ValueTask<SubjectRef?> GetSubjectAsync(HttpContext context, CancellationToken cancellationToken = default)

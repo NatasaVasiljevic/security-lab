@@ -8,6 +8,9 @@ rezultati i scenariji u [TEST-EVIDENCE](TEST-EVIDENCE.md).
 Dijagram tokova podataka, granice povjerenja i negativni tokovi prikazani su u
 [DATA-FLOW](DATA-FLOW.md).
 
+Sažeti horizontalni prikaz individualnog doprinosa, sa slikom i vektorskim
+izvorom, nalazi se u [DFD: Lukin doprinos](DFD-LUKA.md).
+
 Aktuelni obim i zavisnosti su u [KT2-STATUS](KT2-STATUS.md), a ponovljiva
 demonstracija u [KT2-DEMO](KT2-DEMO.md). TEST-EVIDENCE i ACCESS-ALIGNMENT su
 istorijski izvjestaji za datume i commit-e koje navode.
@@ -163,6 +166,9 @@ nad njegovom Authoring konekcijom, kroz migracioni postupak LAB/persistence vlas
 Runtime nalog ne dobija DDL prava radi ove pripreme.
 
 ## Provjere i granice
+
+Za obradu ocekivanih gresaka bez poslovnih izuzetaka vidjeti
+[Result Pattern i Audit rezultati](RESULT-PATTERN.md) (issue #323).
 
 Pozitivni HTTP test ne zamjenjuje sesije, prava, publication source ili audit writer
 fake servisima: koristi produkcioni host, stvarne PostgreSQL adaptere, validirane

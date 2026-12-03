@@ -7,7 +7,11 @@ namespace Platform.Membership.Contracts;
 /// </summary>
 public interface ICourseReader
 {
-    ValueTask<CourseInfo?> FindAsync(Guid courseId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Kurs (Found), NotFound kada kurs ne postoji, Unavailable kada izvor kurseva ne radi.
+    /// Ne baca izuzetke (#323): adapter sam hvata grešku svog izvora.
+    /// </summary>
+    ValueTask<ReadResult<CourseInfo>> FindAsync(Guid courseId, CancellationToken cancellationToken = default);
 }
 
 public sealed record CourseInfo(Guid Id, bool IsArchived);

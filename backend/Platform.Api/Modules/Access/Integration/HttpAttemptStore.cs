@@ -58,7 +58,7 @@ public sealed class HttpAttemptStore(HttpClient client) : IAttemptStore
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, io);
             if (!response.IsSuccessStatusCode) return ((int)response.StatusCode, null);
             if (response.StatusCode != HttpStatusCode.OK || !response.Headers.TryGetValues(ContractHeader, out var version) ||
-                version.SingleOrDefault() != Contract || response.Content.Headers.ContentLength > 65536) return (503, null);
+                !version.SequenceEqual([Contract], StringComparer.Ordinal) || response.Content.Headers.ContentLength > 65536) return (503, null);
             await using var stream = await response.Content.ReadAsStreamAsync(io);
             await using var buffer = new MemoryStream();
             var chunk = new byte[4096];
@@ -71,8 +71,8 @@ public sealed class HttpAttemptStore(HttpClient client) : IAttemptStore
             }
             return (200, JsonSerializer.Deserialize<T>(buffer.ToArray(), new JsonSerializerOptions(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow }));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or OperationCanceledException or InvalidOperationException)
+        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidOperationException ||
+            (e is OperationCanceledException && !ct.IsCancellationRequested))
         { return (503, null); }
     }
 }

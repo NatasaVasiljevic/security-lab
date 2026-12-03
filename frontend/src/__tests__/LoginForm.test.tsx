@@ -23,8 +23,19 @@ const rateLimited = (seconds: string) => new Response(
   JSON.stringify({ code: 'rate_limited', message: 'Previse pokusaja. Pokusajte ponovo kasnije.' }),
   { status: 429, headers: { 'Retry-After': seconds, 'Content-Type': 'application/json' } })
 
-async function renderForm(onSuccess = () => true) {
-  render(<AuthProvider><LoginForm onSuccess={onSuccess} /></AuthProvider>)
+async function renderForm(
+  onSuccess = () => true,
+  onMfaRequired = () => {},
+  onMfaEnrollmentRequired = () => {}
+) {
+  render(<AuthProvider>
+    <LoginForm
+      onSuccess={onSuccess}
+      onMfaRequired={onMfaRequired}
+      onMfaEnrollmentRequired={onMfaEnrollmentRequired}
+      onLoginAttempt={() => {}}
+    />
+  </AuthProvider>)
   await act(async () => {})
 }
 
@@ -39,7 +50,10 @@ describe('LoginForm (IDN-05 UI)', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
   it('401 i dalje prikazuje genericku poruku', async () => {
-    backend(() => new Response(JSON.stringify({ code: 'invalid_credentials' }), { status: 401 }))
+    backend(() => new Response(JSON.stringify({
+      code: 'invalid_credentials',
+      message: '<img src=x onerror="alert(1)"> Account not found.'
+    }), { status: 401 }))
     await renderForm()
     await submit()
     expect(screen.getByRole('alert').textContent).toBe('Incorrect email or password.')
@@ -83,11 +97,75 @@ describe('LoginForm (IDN-05 UI)', () => {
   })
 
   it('uspesna prijava poziva onSuccess', async () => {
-    backend(() => new Response(JSON.stringify({ userId: '00000000-0000-0000-0000-000000000001' }), { status: 200 }))
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: false
+    }), { status: 200 }))
     const onSuccess = vi.fn(() => true)
     await renderForm(onSuccess)
     await submit()
     expect(onSuccess).toHaveBeenCalledOnce()
+  })
+
+  it('MFA zahtev ne poziva onSuccess pre nego sto MFA bude zavrsen', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: true
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired)
+    await submit()
+    expect(onMfaRequired).toHaveBeenCalledOnce()
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('required enrollment shows the enrollment state instead of asking for a TOTP code', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: true,
+      mfaEnrollmentRequired: true
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    const onMfaEnrollmentRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired, onMfaEnrollmentRequired)
+    await submit()
+
+    expect(onMfaEnrollmentRequired).toHaveBeenCalledOnce()
+    expect(onMfaRequired).not.toHaveBeenCalled()
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('rejects a malformed MFA enrollment flag', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001',
+      mfaRequired: false,
+      mfaEnrollmentRequired: 'true'
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    const onMfaEnrollmentRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired, onMfaEnrollmentRequired)
+    await submit()
+
+    expect(screen.getByRole('alert').textContent).toBe('Login could not be verified. Please try again.')
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onMfaRequired).not.toHaveBeenCalled()
+    expect(onMfaEnrollmentRequired).not.toHaveBeenCalled()
+  })
+
+  it('neispravan login odgovor ne oznacava prijavu kao uspesnu', async () => {
+    backend(() => new Response(JSON.stringify({
+      userId: '00000000-0000-0000-0000-000000000001'
+    }), { status: 200 }))
+    const onSuccess = vi.fn(() => true)
+    const onMfaRequired = vi.fn()
+    await renderForm(onSuccess, onMfaRequired)
+    await submit()
+    expect(screen.getByRole('alert').textContent).toBe('Login could not be verified. Please try again.')
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onMfaRequired).not.toHaveBeenCalled()
   })
 
   // US-15: 403 csrf_invalid comes before the password is read; csrfFetch has already retried once with a new token.

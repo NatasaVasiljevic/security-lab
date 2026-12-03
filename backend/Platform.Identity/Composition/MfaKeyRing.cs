@@ -17,6 +17,27 @@ public static class MfaKeyRingRegistration
     public const string ApplicationName = "SecurityLab";
 
     /// <summary>
+    /// Adds the key ring for the environment of the host, which the host adds to the services before any module is
+    /// registered. A container without a host (Platform.Coursework.AdminTool) has no <see cref="IHostEnvironment"/>
+    /// and does not use MFA, so it gets no key ring. An environment that is registered but is not an instance cannot
+    /// be read here; it throws, because skipping would start the host with unprotected keys and without an error.
+    /// </summary>
+    internal static IServiceCollection AddMfaKeyRing(this IServiceCollection services, IConfiguration configuration)
+    {
+        var registration = services.LastOrDefault(service =>
+            service.ServiceType == typeof(IHostEnvironment) && !service.IsKeyedService);
+        if (registration is null)
+            return services;
+
+        if (registration.ImplementationInstance is not IHostEnvironment environment)
+            throw new InvalidOperationException(
+                $"{nameof(IHostEnvironment)} must be registered as an instance before the Identity module. Without it " +
+                "the MFA key ring cannot be set up, and the host would start with unprotected keys.");
+
+        return services.AddMfaKeyRing(configuration, environment);
+    }
+
+    /// <summary>
     /// Persists the key ring to <see cref="MfaKeyRingOptions.KeysPath"/> and encrypts it with the certificate.
     /// Outside Development missing or broken settings throw, so the host does not start. Development without any
     /// setting keeps the default local key ring.

@@ -1,23 +1,27 @@
-# LAB-01 / LAB-07: KT1 kostur modula Laboratories
+# LAB-01 / LAB-07: modul laboratorija, KT2
 
-**Grana:** `feature/LAB-01-skeleton`
+**Tim:** 14. **Obuhvat pregleda:** lokalna grana `feature/LAB-01-kt2-audit`, osnova `0b929f67`, 3. decembar 2026.
 
-**Dodeljeni zahtevi:** LAB-01 (trajni identitet laboratorije), LAB-07 (lokalizacija i pristupacne varijante).
+Dokument povezuje stvarne implementacije i navodi preostale integracije. Odeljci o frontendu i skladistu zadrzavaju doprinose Marije i Gordane. Ovo nije potvrda da je ceo KT2 zavrsen niti da su lokalne izmene objavljene na GitHub-u.
 
 ## Odgovornosti i trenutno stanje
 
-Ovaj dokument opisuje trenutno implementiran kostur. Ne predstavlja dokaz zavrsenog LAB-01 ili LAB-07.
+| Deo | Implementacija i granica odgovornosti |
+| --- | --- |
+| Host | `Program.cs` registruje Laboratories, LabLocalization, Identity, Access, Audit i skladista. `LaboratoriesModule` povezuje LAB-01 servise i rute. |
+| LAB-01 domen | `Laboratory.Create` generise `Guid` i UTC vreme. `Rehydrate` obnavlja sacuvani identitet. Naslov je obavezan, trimovan, do 200 znakova. `Rename` menja samo naslov; ID, kurs, status, autor i vreme ostaju isti. Validacija vraca `LaboratoryResult`, bez bacanja izuzetaka. |
+| LAB-01 aplikacija | `LaboratoryService` proverava clanstvo na kursu, vlasnistvo, domen i rezultat upisa; zatim belezi ishod kreiranja/preimenovanja kroz `ILaboratoryMutationAudit`. Citanje za studente zavisi i od objavljenog javnog sadrzaja. |
+| LAB-01 HTTP | `LaboratoriesEndpoints`: kreiranje, citanje, preimenovanje, pretraga i razvojno listanje. Centralni ACC middleware i lokalni filter prethode servisu. Kanonska putanja je `/api/laboratories`, alias LAB-01 je `/api/labs`. |
+| Skladiste | `ILaboratoryRepository`: memorija ili PostgreSQL adapter preko `Platform.LaboratoryPersistence` (Tim 20). Izbor u hostu zavisi od `ConnectionStrings:Authoring`; bez nje je memorija samo u Development-u, inace odbijajuce skladiste. |
+| LAB-07 | `GetLabContent`, `AddLabLocalization`, `StoredLabRevisionReader` i centralne politike. Tekst na srpskom dolazi iz REV snapshot-a; prevod na engleski je vezan za istu reviziju i evaluator. Prevodi su jos u memoriji. |
+| Audit | `IAuditWriter` je postojeci centralni writer. Novi LAB adapter salje dva kataloska dogadjaja, samo sa identifikatorima i kodom ishoda. Aktera, vreme i korelaciju odredjuje centralni Audit. |
+| Frontend | React forme i prikaz sadrzaja koriste postojece API klijente i CSRF. Podrazumevano se salje prava sesija. Detalji i individualni doprinos su u odeljku ispod. |
 
-- `Domain/Laboratory` cuva trajni `Id` i validiran `Title`. Konstruktor za novu laboratoriju generise `Guid` na serveru; konstruktor sa postojecim ID-jem namenjen je rekonstrukciji na serveru. Buduci API ne sme mapirati klijentski ID u taj konstruktor.
-- `Rename()` cuva ID. Naslov je obavezan, normalizuje se uklanjanjem okolnih razmaka i ima najvise 200 znakova.
-- `Application` definise lokalne portove `IIdentityContext`, `IAccessDecision` i poznate radnje `laboratory.list` i `laboratory.create`.
-- `Api` sadrzi pocetne endpoint-e i serverski filter pristupa. Domen jos nije povezan sa endpoint-ima niti skladistem.
-- `Infrastructure` sadrzi razvojne fake implementacije i implementacije koje odbijaju pristup van Development okruzenja.
-- `LaboratoriesModule` registruje servise kroz `AddLaboratories` i rute kroz `MapLaboratories`, uz ocuvane registracije ostalih modula u `Program.cs`.
-- `backend/Laboratories.Tests` je ukljucen u zajednicki `backend/SecurityLab.slnx`.
+### Prijava: stvarno stanje i granica integracije
 
-Nisu implementirani: stvarno kreiranje/citanje/preimenovanje preko API-ja, repozitorijum, veza sa kursom, revizije, prevodi, evaluator i frontend laboratorije. `Status`, `CreatedBy` i `CreatedAt` iz timskog plana takodje ostaju naredni korak domena.
+LAB-07 i katalog koriste proverenu IDN sesiju i `LabCaller`/centralni Access. LAB-01 trenutno registruje `FakeIdentityContext` i `FakeAccessDecision` u Development-u, a anonimni identitet i odbijanje van njega. `LaboratorySubjectProvider` za `laboratory.*` radnje i dalje koristi taj lokalni identitet. Frontendovo slanje kolacica samo po sebi ne povezuje LAB-01 sa IDN sesijom.
 
+<<<<<<< HEAD
 ## Rute i statusni kodovi (stanje KT2)
 
 Ova sekcija opisuje stanje posle KT2 i ima prednost nad starijim opisima KT1 kostura u ostatku dokumenta (npr. POST danas ne vraca 501).
@@ -70,184 +74,330 @@ Frontend (`frontend/src/api/labs.ts`) prevodi kod u nasu poruku i ne prikazuje t
 `/api/catalog` (katalog laboratorija) je poseban modul i nije u ovoj tabeli.
 
 ## Dijagram arhitekture
+=======
+Prelazak LAB-01 na pravu sesiju pripada Natasinom delu i nije uveden ovom izmenom. Fake nije pouzdan izvor revizorskog aktera: `ServerAuditContextProvider` cita iskljucivo stvarnu IDN sesiju. Zato uspesan razvojni fake zahtev bez prave sesije ne daje validan centralni zapis uspeha; writer ga odbija i adapter to prijavljuje u tehnicki log. Ne prepisujemo identitet iz `X-Test-User` u Audit.
+>>>>>>> origin/main
 
-Puna strelica oznacava postojecu vezu, isprekidana planiranu integraciju.
+## Arhitektura stvarne implementacije
 
 ```mermaid
 flowchart TB
-  HOST["Platform.Api / Program.cs"] --> MOD["LaboratoriesModule"]
-  MOD --> DI["AddLaboratories: registracija servisa"]
-  MOD --> ROUTES["MapLaboratories: endpointi"]
-  ROUTES --> FILTER["AccessCheckFilter"]
-  FILTER --> ID["Lokalni IIdentityContext"]
-  FILTER --> ACC["Lokalni IAccessDecision"]
-  DI --> DEV["Development: FakeIdentityContext i FakeAccessDecision"]
-  DI --> SAFE["Ostala okruzenja: AnonymousIdentityContext i DenyAllAccessDecision"]
-  DEV --> ID
-  DEV --> ACC
-  SAFE --> ID
-  SAFE --> ACC
-  TEST["Laboratories.Tests"] --> DOMAIN["Domain / Laboratory"]
-  TEST --> DEV
-  ROUTES -.-> SVC["Buduci aplikacioni servis"]
-  SVC -.-> DOMAIN
-  SVC -.-> STORE["Buduci port repozitorijuma"]
-  ID -.-> IDN["Planirani Identity adapter"]
-  ACC -.-> ACCESS["Planirani Platform.Access adapter"]
+  UI["React: forme i prikaz"] --> API["Platform.Api: routing, CSRF, Access"]
+  API --> LAB["LaboratoriesEndpoints i lokalni LAB filter"]
+  LAB --> SVC["LaboratoryService"]
+  SVC --> MEMBERS["ICourseMembership / LAB-03 politike"]
+  SVC --> DOMAIN["Laboratory / LaboratoryResult"]
+  SVC --> REPO["ILaboratoryRepository"]
+  REPO --> MEM["InMemoryLaboratoryRepository"]
+  REPO --> PG["PostgresLaboratoryRepository / Tim 20"]
+  PG --> AUTHORING[("Authoring baza: laboratorije i interni LAB brojac")]
+  SVC --> MA["ILaboratoryMutationAudit / LAB adapter"]
+  SVC --> DA["ILabAccessAudit / postojeca odbijanja LAB-03"]
+  MA --> AUD["IAuditWriter: katalog, akter, vreme, korelacija"]
+  DA --> AUD
+  AUD --> AUDDB[("Audit baza")]
+  API --> LOC["LabLocalizationEndpoints"]
+  LOC --> LC["LabCaller / proverena sesija i Access"]
+  LOC --> USE["GetLabContent / AddLabLocalization"]
+  USE --> RR["StoredLabRevisionReader"]
+  RR --> REV[("Laboratories baza: REV snapshot i objava")]
+  USE --> TR[("Prevodi: InMemoryLabLocalizationRepository")]
+  IDN["IDN sesija"] --> LC
+  IDN --> AUD
+  IDN -.->|"preostala LAB-01 integracija"| LAB
 ```
 
-Lokalni interfejsi su portovi ovog modula, a ne nove zamene za zajednicke ugovore. `Platform.Access.Contracts.IAccessDecision` koristi asinhroni `AccessRequest`; Identity ima odvojene ugovore za pozivaoca zahteva i za pronalazenje naloga. Potrebni su eksplicitni adapteri, mapiranje identifikatora i konteksta kursa. Samo podudaranje imena interfejsa nije integracija.
+Domen ne zavisi od HTTP-a, Audit-a ili baze. Servis orkestrira slucaj upotrebe preko portova; adapteri pozivaju centralne ugovore. Dodavanje audit-a ne menja `ILaboratoryRepository`, URL-ove ni JSON ugovor API-ja.
 
-## DFD: trenutni zahtev i granica poverenja
+## DFD: prijava, kreiranje, prevod i prikaz
 
 ```mermaid
 flowchart LR
-  CLIENT["Klijent / nepouzdana zona"] -->|"HTTP zahtev; u razvoju X-Test-User"| P1
+  U["Nastavnik ili student"] --> B["Browser: nepouzdan unos"]
+  B -->|"prijava"| LOGIN
   subgraph SERVER["Serverska granica poverenja"]
-    P1["1. Procitaj identitet"] -->|"Identitet ili anonimno"| P2["2. Proveri poznatu radnju i dozvolu"]
-    P2 -->|"Odbijeno"| DENY["401 ili 403"]
-    P2 -->|"Dozvoljeno"| P3["3. Pocetni endpoint"]
-    P3 -->|"GET"| LIST["200 i prazna lista"]
-    P3 -->|"POST"| STUB["501: kreiranje jos nije implementirano"]
-    P2 -->|"Odbijena radnja, korisnik i razlog"| LOG[("Serverski log")]
+    LOGIN["IDN: proveri prijavu i sesiju"] --> SESSION[("Sesije i nalozi")]
+    GUARD["CSRF, identitet, Access i kurs"] -->|"dozvoljeno"| CREATE["LAB-01: validacija, serverski ID, cuvanje"]
+    GUARD -->|"odbijeno"| ERROR["401 / 403 ili skriveni resurs 404"]
+    CREATE --> LABDB[("Skladiste laboratorija")]
+    LABDB -.->|"isti LaboratoryId; zaseban REV postupak"| PUBLISH["REV: snapshot, odobravanje i objava"]
+    PUBLISH --> REVDB[("Revizije i objave")]
+    GUARD -->|"nastavnik kursa"| TRANSLATE["LAB-07: prevod nacrta, validacija"]
+    TRANSLATE --> TEXT[("Prevodi po RevisionId i jeziku")]
+    GUARD -->|"dozvoljeno citanje"| READ["LAB-07: objavljena revizija, izbor sr/en"]
+    REVDB --> READ
+    TEXT --> READ
+    CREATE --> AUDIT["Centralni audit: ishod i identifikatori"]
+    GUARD -->|"odbijanje kroz Access / LAB-03"| AUDIT
+    AUDIT --> EVENTS[("Zasticeno audit skladiste")]
   end
-  DENY --> CLIENT
-  LIST --> CLIENT
-  STUB --> CLIENT
+  B -->|"zahtev i kolacic; izmene sa CSRF tokenom"| GUARD
+  READ -->|"tekst, isti RevisionId i evaluator"| B
+  ERROR --> B
+  CREATE -->|"201 ili kontrolisana greska"| B
+  TRANSLATE -->|"201 ili 400/403/404/409"| B
+  B -->|"tekst i poruke"| U
 ```
 
-Trenutno nema skladista laboratorija niti upisa u bazu; serverski log je jedino prikazano odrediste zapisa. Domen se proverava direktno kroz testove. U buducem toku aplikacioni servis posle autorizacije validira podatke, menja domen i upisuje kroz repozitorijum.
+Dijagram povezuje procese, ne predstavlja jedan atomski poziv: kreiranje LAB-01 ne pravi automatski REV reviziju. Prevod je dozvoljen za nacrt; `GET /content` bira objavljenu reviziju. Veza IDN -> LAB-01 guard jos zahteva Natasinu integraciju opisanu iznad. Streljice ka odvojenim skladistima prolaze iskljucivo kroz njihove serverske adaptere; browser nema direktan pristup bazama.
 
-`X-Test-User` je simulacija, ne dokaz stvarnog identiteta: klijent moze sam poslati `marko:Teacher`. Fake prihvata sintakticki ispravan identifikator i poznatu ulogu, bez provere registra korisnika. Nepostojece ime sa poznatom ulogom zato nije dokazano odbijeno. Bez zaglavlja, sa neispravnim formatom ili nepoznatom ulogom identitet ostaje anoniman. Test `Decide_WhenUserIsUnknown_Denies` proverava anonimni subjekat, ne pretragu korisnickih naloga. Fake se registruje samo u Development okruzenju; van njega pristup laboratorijama se odbija.
+## Rute i statusni kodovi
 
-## Granice prema drugim timovima
+Ovo je pregled postojecih handlera; Predrag dopunjava svoj API doprinos i demonstraciju sa pravom prijavom. Provere pristupa mogu prethoditi validaciji tela/jezika. Zajednicki middleware moze vratiti sopstvene CSRF i tehnicke greske.
 
-| Modul / zahtev | Vlasnistvo i dogovor za povezivanje |
+| Ruta | Zahtev / rezultat | Statusi |
+| --- | --- | --- |
+| `GET /api/laboratories/` | Trenutni handler vraca praznu listu; nije katalog laboratorija | 200, 401, 403 |
+| `POST /api/laboratories/` | `{ title, courseId }`; 201 sa serverskim ID-em i `Location`. Klijentski ID, autor i status ne postaju domenski podaci | 201, 400, 401, 403, 500 |
+| `GET /api/laboratories/{id}` | Laboratorija posle provere kursa/objavljenosti; tudja i nepostojeca imaju isti odgovor | 200, 401, 403, 404, 500 |
+| `PATCH /api/laboratories/{id}/title` | `{ title }`; isti ID i nepromenljivi podaci o nastanku | 200, 400, 401, 403, 404, 500 |
+| `GET /api/laboratories/search?q=...` | Dozvoljeni rezultati i filteri `difficulty`, `type`, `tag` | 200, 400, 401, 403, 503, 500 |
+| `GET /api/laboratories/{id}/content?lang=sr` ili `en` | Ista objavljena revizija i evaluator; bez prevoda povratak na srpski | 200, 400, 401, 403, 404, 500 |
+| `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | `{ language, title, description, instructions }`; nastavnik kursa, samo prevod na en za nacrt | 201, 400, 401, 403, 404, 409, 500 |
+
+LAB-01 registruje iste handlere i na `/api/labs`. LAB-07 rute su na kanonskoj putanji. Ne mesati alias sa drugim modulima koji takodje imaju rute pod `/api/labs`.
+
+## Revizorski zapis kreiranja i preimenovanja (Visnja)
+
+- `laboratory.created` i `laboratory.renamed`: `Success` posle uspesnog upisa; `Denied` za odbijanje identiteta/prava; `Failure` za validaciju, nedostajuci cilj ili neuspesan upis.
+- Draft sadrzi opcioni kurs, `laboratoryId` kada postoji i fiksni `reasonCode` za neuspeh. Uspesni dogadjaj zahteva ID laboratorije. Nema naslova, starog/novog teksta, lozinke, tokena ni identiteta iz klijentskog tela.
+- Aktera, UTC vreme i correlation ID dodaje `IAuditWriter` iz proverenog serverskog konteksta. Pozivalac ih ne moze zadati u draft-u.
+- Postojeci `access.denied` ostaje zaseban bezbednosni dogadjaj. Odbijanje u LAB-03 servisu zato moze imati i Access zapis i zapis ishoda mutacije; to nisu dva zapisa uspeha. Ako centralni middleware odbije pre servisa, nema poziva novog LAB adaptera.
+- `Rejected` i `Unavailable` iz writer-a prijavljuju se tehnickim upozorenjem, bez sadrzaja zahteva. Ne predstavljaju se kao sacuvan audit. HTTP rezultat i vec zavrsena promena se ne prepravljaju, u skladu sa postojecim LAB-03 pristupom; nema automatskog ponavljanja mutacije.
+- Zapis nije u istoj transakciji sa laboratorijom: prekid procesa izmedju upisa laboratorije i audit-a moze izgubiti audit. Za strogu atomarnost potreban je usaglasen transactional/outbox tok; to nije implementirano ovim dodatkom.
+- Po donetoj odluci upis koristi `CancellationToken.None`, po ugovoru centralnog audit-a. Otkazivanje pre zavrsetka skladisne operacije ne predstavlja uspesnu mutaciju.
+
+## Povezani moduli i ogranicenja
+
+| Modul | Veza i trenutno ogranicenje |
 | --- | --- |
-| Tim 11, AUT-01 / AUT-06 | `Platform.Authoring` poseduje nacrte, njihove izmene i kopiranje sablona. LAB-01 poseduje trajni identitet laboratorije. Planirana veza nacrta sa `LaboratoryId` mora biti dogovorena sa timom 11; trenutno je nema. Ne uvoditi drugi authoring servis u LAB modul. |
-| Tim 11, verzije i naslov | `LabDraft.Version` je kontrola konkurentnih izmena, ne broj objavljene revizije. Njihov naslov sadrzaja ima limit 120, a trenutni LAB naslov 200 znakova. Pre povezivanja dogovoriti jedinstvena pravila prenosa i izvor naslova; ne kopirati tekst automatski u dva nezavisna modela. |
-| LAB-02, PR #43 | `Platform.LabMetadata.Laboratory` takodje sadrzi ID i preimenovanje. Pre integracije usaglasiti zajednicki model ili vezu metapodataka preko trajnog `LaboratoryId`; ne stvarati drugi identitet za istu laboratoriju. PR nije ukljucen u ovu granu. |
-| LAB-06, PR #41 | Preduslovi treba da referenciraju trajni `LaboratoryId`. Ovaj modul ne preuzima proveru zavrsenosti i ciklusa. PR nije ukljucen u ovu granu. |
-| Identity i Access | Koristiti njihove javne ugovore kroz adaptere. Razvojna globalna uloga nije zamena za proveru clanstva i prava nad konkretnim kursom/resursom. Ne menjati registracije drugih timova da bi fake laboratorije radio. |
-| REV | Izdavanje broja i nepromenljivog snapshot-a pripada objavljivanju (REV-01). Eventualna minimalna revizija za KT1 mora biti jasno oznacena kao demonstraciona dok se ne dogovori zajednicki ugovor. |
-| AUT-04, PR #44 | LAB-07 bira prevod dozvoljenog javnog sadrzaja. Ne preuzima kontrolu pristupa evaluator kljucevima. PR nije ukljucen u ovu granu. |
-| LAB-07 | Buduci sr/en tekst referencira isti `RevisionId` i isti evaluator. Promena jezika ne stvara novu reviziju niti menja ocenjivanje. Implementacija jos ne postoji. |
+| IDN / Natasa | LAB-07 cita pravu sesiju; LAB-01 jos zahteva adapter. Razvojni fake nije izvor audit aktera. |
+| ACC / LAB-03 | Prava nad kursom i resursom proverava server. `ICourseMembership` je port; konkretan izvor clanstva i demo podaci moraju biti usaglaseni sa pravom prijavom. |
+| AUD (Tim 12) | Koristi se javni `IAuditWriter`; katalog je prosiren sa dva LAB dogadjaja, bez izmene starih pravila, context provider-a ili skladista. Baza Audit mora biti podesena da bi zapis zaista bio trajan. |
+| Tim 20 / Gordana | Postojeci store i PostgreSQL adapter ostaju izvor laboratorija. Nema migracija baze u ovoj izmeni. Stari red bez kursa se obnavlja, ali LAB politike mu odbijaju pristup. |
+| REV (Tim 4) | Objavljeni snapshot i zvanicni broj ostaju u REV-u. LAB brojac je odvojen interni dokaz trajnog ID-a; ne koristi se kao izvor lokalizovanog javnog sadrzaja. |
+| AUT / Tim 11 | Nacrti i njihovo verzionisanje ostaju u Authoring-u. Ova izmena ne stvara drugi servis nacrta, ne menja njihove ugovore ni limite teksta. |
+| LAB-02 i ostali LAB timovi | Metapodaci i preduslovi referenciraju trajni ID. Prilagodjene su samo postojece test-fixture fabrike novom domenskom Result povratnom tipu. |
+| LAB-07 / Lana | Postojeci prevodi su u memoriji, a srpski tekst i evaluator u REV snapshot-u. Audit uspeha prevoda nije deo ovog LAB-01 dodatka. |
 
-Navedene granice su predlog integracije na osnovu postojeceg koda, a ne potvrda saglasnosti drugih timova. Njihovi fajlovi nisu menjani radi ove dokumentacije.
+Adapter citanja trenutno koristi nullable/list ugovor repozitorijuma: neispravan sacuvani red ne postaje vazeca laboratorija, vec se tretira kao odsutan/izostavljen. PostgreSQL adapter sada prijavljuje odbijen red tehnickim Error zapisom sa ID-em i kontrolisanim LaboratoryError kodom, bez teksta reda, sirovog statusa ili podataka autora. Sam povratni ugovor i dalje ne razlikuje ostecene podatke od nepostojeceg reda. Ovo ostaje ogranicenje koje treba resavati kroz zajednicki Result ugovor citanja, bez skrivenog sirenja trenutne promene na sve potrosace.
 
-## Bezbednosne provere i ogranicenja
+## Testovi i pokretanje
 
-- Filter radi na serveru pre endpoint-a. Anonimni identitet dobija 401, nedozvoljena radnja 403.
-- Nepoznata radnja se odbija; student ne moze da prodje proveru kreiranja, nastavnik moze da dodje do jos neimplementiranog POST-a (501).
-- `LaboratoryTests` proverava generisanje ID-ja, ocuvanje ID-ja pri preimenovanju, prazne/preduge naslove, granicnu duzinu i ocuvanje stanja pri odbijenoj promeni.
-- `LaboratoriesHttpTests` pokrece stvarni API host u memoriji: proverava 200/401/403/501, odbijanje neispravnog i visestrukog identitetskog zaglavlja, izolaciju identiteta izmedju zahteva i odbijanje test nastavnika u Production i Staging okruzenju. Host koristi postojece registracije modula; testovi ne zamenjuju LAB provere prava.
-- Kontrola pristupa trenutno je razvojna simulacija, bez stvarne sesije, kursa, vlasnistva ili provere statusa naloga. Testovi tog stvarnog integracionog toka ostaju naredni korak.
-- Putanja kostura je `/api/laboratories/`. Timski plan za API navodi `/api/labs`; kanonsku putanju treba usaglasiti pre dodavanja narednih endpoint-a i frontenda.
-
-## Pokretanje i kratka demonstracija
-
-Potreban je .NET SDK 10. Komande se pokrecu iz korena repozitorijuma. Za ovaj kostur nije potrebna baza laboratorija niti Docker. Ostali moduli mogu zahtevati svoju konfiguraciju.
+Potreban je .NET SDK 10; Docker Desktop je potreban za izolovane PostgreSQL provere. Komande su iz korena repozitorijuma. README pokretanje aplikacije i demo korisnici ostaju Natasin doprinos; ovde su komande provere modula.
 
 ```powershell
 dotnet build backend/SecurityLab.slnx --configuration Release
-dotnet test backend/SecurityLab.slnx --configuration Release --no-build
-
-$env:ASPNETCORE_ENVIRONMENT = 'Development'
-dotnet run --project backend/Platform.Api/Platform.Api.csproj --no-launch-profile --urls http://localhost:5080
+# Domen, servisi, HTTP i novi audit adapter; tri LAB-02 PostgreSQL slucaja zahtevaju zasebnu skriptu:
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration Release --no-build --filter "TestCategory!=Integration"
+# AUD katalog, validacija i writer bez testova koji zahtevaju posebno AUD runtime okruzenje:
+dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj --configuration Release --no-build --filter "TestCategory!=AuditRuntime&TestCategory!=AuditPostgres"
+# Gocini isti ugovorni testovi nad memorijom i zasebnim PostgreSQL kontejnerom:
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --configuration Release --no-build --filter "TestCategory=LAB-01"
+# LAB-02 HTTP tok sa privremenom, izolovanom bazom; kontejner se potom uklanja:
+./scripts/test-metadata-postgres.ps1 -NoBuild
 ```
 
-U drugom terminalu, uz slobodan port 5080:
+`LaboratoryTests` proverava domenska pravila i nepromenljive podatke, `LaboratoryServiceTests` stvarne ishode slucajeva upotrebe, `LaboratoryMutationAuditTests` adapter i nedostupan writer, a `LaboratoryAuditContractTests` prihvatanje dogadjaja, zabranu sadrzaja i pouzdani akter/vreme/korelaciju. Lokalni test nije GitHub CI odobrenje niti demonstracija celog toka sa prijavom.
 
-```powershell
-# Bez identiteta: 401
-curl.exe -i http://localhost:5080/api/laboratories/
+## Izvrsene lokalne provere KT2
 
-# Razvojni student cita pocetnu praznu listu: 200
-curl.exe -i -H "X-Test-User: ana:Student" http://localhost:5080/api/laboratories/
+3. decembra 2026. nakon uskladjivanja grane sa main osnovom `59483226` (ukljucujuci PR #432). Pre objavljivanja ukljucen je i `0b929f67` (PR #434, samo login/MFA frontend); provereni backend kod ostao je isti:
 
-# Razvojni student ne sme da kreira: 403
-curl.exe -i -X POST -H "X-Test-User: ana:Student" http://localhost:5080/api/laboratories/
+| Provera | Ishod |
+| --- | --- |
+| Build `SecurityLab.slnx`, Release | prosao, 0 gresaka; 17 postojecih upozorenja |
+| Sira LAB regresija | 476 proslo; 3 LAB-02 PostgreSQL slucaja proverena zasebnom skriptom |
+| AUD bez zasebnih `AuditRuntime` / `AuditPostgres` okruzenja | 483 proslo, bez preskakanja u izabranom skupu |
+| Gocini ugovorni testovi: memorija i PostgreSQL | 28 proslo, bez preskakanja |
+| Nova dijagnostika neispravnih sacuvanih redova | 9 proslo; ovaj skup je ukljucen i u siru LAB regresiju |
+| Zasebna LAB-02 PostgreSQL skripta, ukljucujuci prethodno preskocena 3 slucaja | 7 proslo, bez preskakanja; privremeni kontejner uklonjen |
 
-# Razvojni nastavnik prolazi proveru, ali kreiranje jos ne postoji: 501
-curl.exe -i -X POST -H "X-Test-User: marko:Teacher" http://localhost:5080/api/laboratories/
-```
+Izvestaji su u lokalnom `TestResults/` (`lab01-kt2-final-*.trx`; metadata izvestaj u `metadata-cd6b6e5836cd457a82d0a8b857278469/`). Ovo nije izvrsavanje svih testova celog projekta, PostgreSQL audit runtime provera ili potvrda celog HTTP toka sa pravom prijavom. GitHub CI i review ostaju naredna provera nakon objavljivanja PR-a.
 
-### Izvrsena lokalna provera
+### Napomene uz sacuvane timske odeljke
 
-Provera je izvrsena 3. novembra 2026. nad trenutnim lokalnim izmenama, u Development okruzenju, na `http://127.0.0.1:5080`, sa .NET SDK 10.0.403. API je pokrenut iz Release builda sa `--no-build --no-restore --no-launch-profile`. Koriscena je postojeca razvojna konfiguracija, bez `X-Stub-User` zaglavlja i bez konekcije sa bazom laboratorija. API je posle provere zaustavljen.
+Izbor "Bez test korisnika" pripada frontendu. Trenutni LAB-01 server u svakom Development okruzenju cita `X-Test-User`; dodatni serverski opt-in prekidac jos nije implementiran. To ogranicenje vazi i uz sacuvani Marijin opis podrazumevane prave prijave.
 
-| Zahtev | X-Test-User | Dobijeno | Tumacenje |
+Za Gocine ugovorne testove proverena NUnit/VSTest komanda je `--filter "TestCategory=LAB-01"`, kao u odeljku testova iznad. Gocin originalni tekst i novi dodatak iz PR-a #432 zadrzani su.
+
+## Frontend i pristupacnost (LAB-07, stanje KT2)
+
+**Autor dela:** Marija Krsmanovic / PR 45/2023 (GitHub: marijjak). Starija KT1 verzija: `LAB-07-frontend.md`.
+
+**Odgovornost:** ekran laboratorija u `frontend/src/components/labs/` i pozivi ka serveru u `frontend/src/api/`. Frontend samo pomaze korisniku; prava i validaciju proverava server. Frontend nije bezbednosna granica.
+
+| Panel | Ruta na serveru | Identitet | Stanje |
 | --- | --- | --- | --- |
-| GET `/api/health` | nema | 200 | API je dostupan. |
-| GET `/api/laboratories/` | nema | 401 | Anonimni zahtev je odbijen. |
-| GET `/api/laboratories/` | `ana:Student` | 200, `[]` | Pocetni prikaz, bez podataka iz skladista. |
-| POST `/api/laboratories/` | `ana:Student` | 403 | Student je odbijen na serveru. |
-| POST `/api/laboratories/` | `marko:Teacher` | 501 | Provera prava prolazi, kreiranje nije implementirano. |
-| GET `/api/laboratories/` | `ana:Unknown` | 401 | Nepoznata uloga je odbijena. |
-| GET `/api/laboratories/` | `invalid` | 401 | Neispravan format identiteta je odbijen. |
-| POST `/api/laboratories/` | `not-a-real-account:Teacher` | 501 | Potvrdjeno ogranicenje fake-a: ne proverava postojanje naloga. |
+| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | prava sesija (kolacic); `X-Test-User` samo ako je u razvoju izabran test korisnik | uradjeno |
+| Promena naslova (`RenameLabForm`) | `PATCH /api/laboratories/{id}/title` | isto kao kreiranje | uradjeno |
+| Prikaz po jeziku (`LabView`) | `GET /api/laboratories/{id}/content?lang=sr\|en` | prava sesija (kolacic), bez `X-Test-User` | uradjeno |
+| Engleski prevod (`TranslationForm`) | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | prava sesija | uradjeno |
+| Pretraga (`LabSearch`, LAB-05 tim) | `GET /api/laboratories/search` | kao LAB-01 | nije deo ovog zadatka |
 
-Frontend je proveren komandama `npm ci --no-audit --no-fund` i `npm run build` iz `frontend/`: TypeScript provera i Vite build su prosli. Ovo nije dokaz funkcionalnog LAB frontenda: taj deo jos nije implementiran, niti je radjena provera pristupacnosti u browseru.
+**Kako je kod podeljen (jedna odgovornost po delu):**
 
-HTTP provere su rucni lokalni smoke testovi, nisu automatizovani integracioni testovi niti GitHub CI rezultat. Zajednicki middleware drugih modula i njihova razvojna konfiguracija mogu uticati na zahteve u drugim okruzenjima.
-
-## Konkretan predlog Identity/Access integracije
-
-Ovo je predlog naredne izmene, jos nije implementiran niti usaglasen sa vlasnicima ugovora. Postojeci kod Identity/Access modula ostaje nepromenjen.
-
-### Postojeci ugovori koje treba koristiti
-
-| Potreba | Postojeci ugovor | Ogranicenje trenutnog stanja |
-| --- | --- | --- |
-| Identitet pozivaoca | `Platform.Api.Services.Identity.IIdentityContext.Current` | Development koristi `X-Stub-User`, ostala okruzenja anonimnu implementaciju. To jos nije stvarna autentifikovana sesija. |
-| Postojanje i status naloga | `Platform.Identity.Contracts.IIdentityContext.FindByIdAsync(Guid, CancellationToken)` | Deklaracija postoji; u pregledanom kodu nije nadjena implementacija ni DI registracija ovog ugovora. Samo registrovanje Identity modula ne obezbedjuje ovaj lookup. |
-| Odluka o pristupu | `Platform.Access.Contracts.IAccessDecision.DecideAsync(AccessRequest, CancellationToken)` | Centralni servis vec odbija anonimnog/neaktivnog subjekta, nepoznatu radnju, nedostajucu politiku i gresku politike. |
-| Kontekst zahteva | `AccessRequest(Subject, Action, Resource, CorrelationId)` | `SubjectRef` ima ID i status, bez uloge. `ResourceRef` ima samo tip i ID, bez posebnog `CourseId` polja. |
-| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, kao postojeci `RegisterIdentityAccess`; oba registra odbijaju duplikate. |
-
-`IRequestSubjectResolver` trenutno koristi razvojni ID iz konfiguracije ili vraca anonimnog subjekta; ne daje ulogu niti proveru naloga. Zato se ne koristi kao dovoljan dokaz stvarnog identiteta. Takodje, sinhroni LAB port `Decide` ne treba povezivati sa asinhronim Access servisom preko `.Result` ili `.GetAwaiter().GetResult()`.
-
-### Predlozene izmene samo unutar LAB modula
-
-1. Dodati scoped adapter u LAB `Infrastructure` koji cita pozivaoca kroz Identity ugovor, zatim asinhrono proverava postojanje i status naloga. Prazan/nepoznat ID, neautentifikovana sesija ili nedostupan podatak ne smeju dati dozvolu. Status mapirati eksplicitno (`Active`, `Blocked`, `Archived`), bez cast-a izmedju enum-a i bez podrazumevanog `Active`.
-2. Prevesti lokalni LAB port i filter na asinhroni tok i proslediti `HttpContext.RequestAborted`. Uloga iz klijentskog zaglavlja se ne prenosi u stvarnu politiku. Adapter poziva postojeci `Platform.Access.Contracts.IAccessDecision` sa korelacionim ID-jem iz `HttpContext.TraceIdentifier`.
-3. Dodati LAB implementacije `IAccessPolicy` za `laboratory.list` i `laboratory.create`. Jednokratnu registraciju radnji/politika obaviti kroz LAB composition metodu posle `builder.Build()`, uz jednu dodatnu liniju u hostu. Ne menjati centralne Access registre, postojece politike ili njihove registracije.
-4. Za listanje i kreiranje vezano za kurs koristiti `ResourceRef("course", courseId)` i serverski izvor clanstva. Za citanje/preimenovanje postojece laboratorije koristiti `ResourceRef("laboratory", laboratoryId)`; politika preko javnog porta pronalazi kurs i proverava prava. Klijent moze zahtevati ID kursa/resursa, ali server proverava da taj kontekst stvarno pripada resursu i pozivaocu.
-5. Ako ugovor za clanstvo/kontekst kursa jos nije dostupan, LAB politika ostaje odbijajuca. Ne dozvoljavati svim korisnicima samo zato sto je nalog aktivan. Naziv i potpis porta za clanstvo usaglasiti sa Access/Course timom; postojeci ugovori nemaju taj podatak.
-6. HTTP mapiranje: odsutan/neprihvatljiv identitet vraca 401; autentifikovan pozivalac bez dozvole 403. Detaljne Access razloge zadrzati na serveru. Gresku infrastrukture ne prikazivati kao uspesnu autorizaciju; bezbedan odgovor i eventualni 503 usaglasiti sa API pravilima.
-7. Fake implementacije izdvojiti iza eksplicitne razvojne konfiguracije, uz zabranu njihovog ukljucivanja van Development okruzenja. Integracioni rezim nema automatski povratak na fake ako nedostaje pravi servis. Dok zavisnosti nisu dostupne, trenutni KT1 demo ostaje jasno oznacen kao simulacija.
-
-Centralni Access servis je singleton. Registrovana politika ne sme direktno zadrzati scoped Identity/DbContext ili trenutni HTTP zahtev. Lifetime buduce politike i nacina pristupa clanstvo/resurs podacima treba usaglasiti sa Access timom pre implementacije; ukljuciti DI scope validation test. Ne menjati centralni servis u scoped niti koristiti root provider za scoped servise bez tog dogovora.
-
-### Predlozeni tok posle integracije
+- `api/labs.ts`: LAB-01 pozivi (`createLab`, `renameLab`), citanje LAB-07 sadrzaja (`getLabContent`) i prevod odgovora u ishod (`toFailure`). Ne baca izuzetke: svaka greska postaje vrednost (`invalid`, `unauthenticated`, `forbidden`, `notFound`...), isto kao Result obrazac na serveru.
+- `api/labTranslations.ts`: samo dodavanje prevoda (`addTranslation`), sa posebnim ishodom `notDraft` za 409 `REVISION_NOT_DRAFT`.
+- Komponente ne zovu `fetch` direktno; svaka forma radi jednu stvar. `messages.ts` je jedino mesto gde se ishod pretvara u poruku, `ResultMessage` jedino mesto gde se poruka prikazuje, `SignInPrompt` vodi na postojeci login ekran (IDN).
+- Lazni sadrzaj (`fakeLabContent.ts`) se ukljucuje samo izricito (`VITE_LAB07_FAKE_CONTENT=true`) i u testovima glumi server.
 
 ```mermaid
 flowchart LR
-  REQ["HTTP zahtev"] --> CALLER["Identity: provereni pozivalac"]
-  CALLER --> ACCOUNT["Identity: nalog i status"]
-  ACCOUNT --> ADAPTER["Scoped LAB adapter"]
-  ADAPTER --> ACCESS["Centralni IAccessDecision"]
-  ACCESS --> POLICY["LAB politika za radnju"]
-  POLICY --> CONTEXT["Serverski port: kurs, clanstvo i resurs"]
-  POLICY --> RESULT["Dozvoli ili odbij"]
-  RESULT --> ENDPOINT["LAB filter i endpoint"]
+  subgraph FE["frontend/src (React)"]
+    SEC["LabsSection<br/>samo slaze panele"]
+    SEC --> CF["CreateLabForm"]
+    SEC --> RF["RenameLabForm"]
+    SEC --> LV["LabView<br/>sr/en"]
+    SEC --> TF["TranslationForm"]
+    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, opciono;<br/>podrazumevano prava prijava)"]
+    CF --> MSG["messages.ts + ResultMessage<br/>+ SignInPrompt"]
+    RF --> MSG
+    LV --> MSG
+    TF --> MSG
+    CF --> L["api/labs.ts"]
+    RF --> L
+    LV --> L
+    TF --> T["api/labTranslations.ts"]
+    T --> L
+    L --> CS["auth/csrf.ts (US-15)"]
+    T --> CS
+  end
+  L -->|"POST /, PATCH /{id}/title"| LAB01["LaboratoriesEndpoints<br/>LAB-01"]
+  L -->|"GET /{id}/content?lang"| LOC["LabLocalizationEndpoints<br/>LAB-07"]
+  T -->|"POST /{id}/revisions/{rev}/translations"| LOC
+  LOC --> REV[("Objavljene revizije<br/>REV")]
+  TU -.->|"X-Test-User samo kad server u razvoju<br/>izricito ukljuci test identitet"| LAB01
 ```
 
-Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
+```mermaid
+flowchart LR
+  U["Nastavnik / student"] -->|"ID, naslov, jezik, prevod"| P1
+  subgraph B["Browser - nepouzdana zona"]
+    P1(("1 Unos i pomocna provera<br/>(samo pomoc)")) --> P2(("2 API sloj<br/>kolacic sesije + CSRF"))
+    P5(("5 Prikaz kao TEKST<br/>bez HTML-a"))
+  end
+  P2 -->|"zahtev"| G
+  subgraph S["Server - granica poverenja"]
+    G(("3 Sesija i pravo<br/>401 / 403 / 404")) -->|"dozvoljeno"| V(("4 Validacija i slucaj upotrebe<br/>400 / 409"))
+    V --> D[("Laboratorije, revizije, prevodi")]
+  end
+  G -->|"401, 403, 404"| P5
+  V -->|"200 / 201 ili 400 / 409"| P5
+  P5 -->|"poruka ili sadrzaj"| U
+```
 
-### Kriterijumi pre ukljucivanja adaptera
+**Bezbednost i pristupacnost:**
 
-- Identity tim potvrdi izvor pozivaoca, proveru sesije/statusa i obezbedi account lookup implementaciju ili dogovoreni ekvivalent.
-- Access/Course tim potvrdi izvor clanstva, resource kontekst i lifetime politika. Bez tih podataka integracija ostaje odbijajuca.
-- Automatizovani HTTP testovi dokazuju: anonimni/nepoznat nalog se odbija; blokiran/arhiviran nalog se odbija; student ne kreira; nastavnik dozvoljenog kursa moze; nastavnik drugog kursa ne moze; nepoznata radnja i nedostajuca politika se odbijaju.
-- Dodatno proveriti: pokusaj slanja `X-Test-User` u integracionom rezimu ne daje privilegije, otkazivanje zahteva se propagira, nema dvostruke registracije radnji, DI scope validation prolazi i testovi drugih timova ostaju zeleni.
-- Endpoint za stvarno kreiranje ima svoj pozitivan kriterijum (201 i serverski ID); danasnji 501 nije taj dokaz.
+- Sav tekst sa servera (naslov, opis, uputstvo, prevod) prikazuje se kao tekst; nigde nema `dangerouslySetInnerHTML` (SEC-05).
+- Poruke o greskama su nase i fiksne: prevode se samo poznati kodovi (`INVALID_TITLE`, `INVALID_COURSE`, `INVALID_BODY`, `INVALID_LANGUAGE`...), tekst sa servera se ne prikazuje (OPS-07). Tudja i nepostojeca laboratorija daju istu poruku, kao i na serveru.
+- LAB-07 pozivi ne salju `X-Test-User`; nose samo kolacic sesije. Izmene idu kroz `csrfFetch` (US-15).
+- Klijent ne salje ID laboratorije, autora ni status; pri prevodu salje samo `en`, jer je srpski tekst deo revizije.
+- Svako polje ima `label`, opisi su vezani preko `aria-describedby`, neispravno polje dobija `aria-invalid`, uspeh je `role="status"`, greska `role="alert"`, engleska polja i prikazan tekst imaju `lang`. Sve radi tastaturom (Tab, strelice, Enter), bez `tabindex` vecih od 0; fokus ima vidljiv okvir; kontrast je iznad 4.5:1.
 
-## Dokazi rada i sledeci koraci
+**Negativni scenariji i testovi** (`frontend/src/components/labs/`):
 
-- Kod: `backend/Platform.Api/Modules/Laboratories/`, testovi: `backend/Laboratories.Tests/`.
-- Zajednicki CI koristi `backend/SecurityLab.slnx`; LAB test projekat je sada ukljucen.
-- Lokalna provera 3. novembra 2026, .NET SDK 10.0.403: `dotnet test backend/SecurityLab.slnx --configuration Release` je prosao. Izvrseno je 199 testova: Laboratories 31 (ukljucujuci 13 HTTP slucajeva), Authoring 55, Audit 71 i Platform.Tests 42; nema neuspesnih ili preskocenih testova. To je rezultat trenutnih lokalnih izmena, ne GitHub CI provere.
-- Individualni doprinos prikazati stvarnim commit-ima/PR-om svakog clana. Ovaj dokument ne pripisuje nepotvrdjeno autorstvo.
-- Pre push-a izvrsiti build/test, proveriti diff i dogovoriti preostale integracione ugovore. PR jos nije otvoren.
-- Naredno: adapteri i HTTP testovi stvarnog identiteta i konteksta kursa, usaglasavanje modela sa LAB-02 i timom 11, repozitorijum, revizije i LAB-07 prevodi/pristupacnost.
+| Scenario | Ocekivano | Test |
+| --- | --- | --- |
+| Naslov `<script>alert(1)</script>` | prikazan kao tekst, nista se ne izvrsava | `LabView.test.tsx` (SEC-05) |
+| Bez prijave | 401, poruka i link na prijavu, bez sadrzaja | `LabView`, `RenameLabForm`, `TranslationForm` testovi |
+| Tudja ili nepostojeca laboratorija | ista poruka 404 | `LabView.test.tsx`, `RenameLabForm.test.tsx` |
+| Student menja naslov ili dodaje prevod | 403 sa servera | `RenameLabForm.test.tsx`, `TranslationForm.test.tsx` |
+| Neispravan naslov, kurs, telo ili jezik | 400 sa nasom porukom, polje oznaceno | `labsApi.test.ts`, forme |
+| Prevod objavljenoj reviziji | 409, jasna poruka | `labTranslationsApi.test.ts`, `TranslationForm.test.tsx` |
+| LAB-07 zahtev | ide na `/content`, bez `X-Test-User` | `labsApi.test.ts`, `LabView.test.tsx` |
+| Kreiranje i promena naslova bez test korisnika | samo kolacic sesije, bez `X-Test-User` | `labsApi.test.ts` |
+| Prazna polja | nista se ne salje serveru | forme |
+
+**Pokretanje i provera:**
+
+```powershell
+cd frontend
+npm ci
+npm test
+npm run build
+npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
+```
+
+Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
+
+**Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
+
+
+## KT2: Skladiste i PostgreSQL (LAB-01, Gordana)
+
+Detaljan opis: [LAB-01-storage.md](LAB-01-storage.md).
+
+- **Ugovor:** `ILaboratoryRepository` je jedini ulaz u skladiste. Greske se ne bacaju kao izuzeci, nego se vraca `RepositoryResult` sa statusom `Ok`, `NotFound`, `DuplicateId` ili `InvalidInput`.
+- **Dve implementacije:** `InMemoryLaboratoryRepository` (memorija) i `PostgresLaboratoryRepository` (adapter Tima 20, tabele `authoring.laboratories` i `authoring.lab_revisions`).
+- **Testovi ugovora:** isti skup od 14 testova (`backend/Platform.Laboratories.IntegrationTests/Lab01Storage/`) prolazi nad obe implementacije, ukljucujuci kriterijum LAB-01: ID ostaje isti kroz revizije i promenu naslova. PostgreSQL deo radi nad privremenom bazom u Docker-u (Testcontainers); u CI-ju se izvrsava u proveri "REV-05 domain and persistence".
+- **Revizije i REV (Tim 4):** zvanicni broj revizije daje REV pri objavi; LAB-01 brojac je interni dokaz trajnog ID-a. Oba koriste isti `LaboratoryId`, bez izmene koda u bilo kom modulu.
+
+Pokretanje (potreban pokrenut Docker Desktop):
+
+```powershell
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
+```
+
+### Arhitektura skladista sa PostgreSQL-om
+
+Puna strelica: postojeca veza u kodu. Isprekidana: koristi se samo u testovima.
+
+```mermaid
+flowchart LR
+  SVC["LaboratoryService (LAB-01 API)"] --> REPO[["ILaboratoryRepository"]]
+  REPO --> MEM["InMemoryLaboratoryRepository"]
+  REPO --> PGR["PostgresLaboratoryRepository (Tim 20)"]
+  PGR --> STORE["PostgresLaboratoryStore"]
+  STORE --> CTX["LaboratoryDbContext (migracije Tima 20)"]
+  CTX --> DB[("PostgreSQL, sema authoring: laboratories, lab_revisions")]
+  CONTRACT["Testovi ugovora (Lab01Storage)"] -.-> MEM
+  CONTRACT -.-> PGR
+  CONTRACT -.->|"privremena baza (Testcontainers)"| DB
+```
+
+Koja implementacija radi u aplikaciji bira se konfiguracijom: sa `ConnectionStrings:Authoring` koristi se PostgreSQL, bez nje u Development okruzenju memorija, a van Development-a `UnavailableLaboratoryRepository` (bez tihog upisa u memoriju).
+
+### DFD skladista sa granicom poverenja
+
+```mermaid
+flowchart LR
+  C["Klijent (nepouzdana zona)"] -->|"HTTP zahtev"| P1
+  subgraph S["Server: granica poverenja"]
+    P1["1. Identitet i provera prava"] -->|"odbijeno"| X["401 / 403, skladiste se ne poziva"]
+    P1 -->|"dozvoljeno"| P2["2. LaboratoryService"]
+    P2 -->|"laboratorija, izmena, nova revizija"| P3["3. ILaboratoryRepository"]
+    P3 -->|"SQL preko EF Core, parametri"| D1[("authoring.laboratories")]
+    P3 -->|"sledeci broj u transakciji"| D2[("authoring.lab_revisions")]
+    D1 -->|"red po ID-u"| P3
+    D2 -->|"revizije po broju"| P3
+    P3 -->|"RepositoryResult: Ok / NotFound / DuplicateId / InvalidInput"| P2
+  end
+  P2 -->|"odgovor bez internih detalja baze"| C
+  X --> C
+```
+
+Klijent nikad ne bira ID laboratorije ni broj revizije; oba dodeljuje server. Lozinka baze je samo u lokalnom `.env` / konfiguraciji, nikad u Git-u. Baza slusa samo na `127.0.0.1`.
+
+### Pokretanje sa bazom (docker compose)
+
+Za testove ugovora nista od ovoga nije potrebno: oni sami podizu i brisu privremenu bazu. Za rucno pokretanje aplikacije sa PostgreSQL skladistem:
+
+```powershell
+# 1) lokalna konfiguracija (ne ide u Git); zameniti CHANGE_ME vrednosti
+copy .env.example .env
+
+# 2) podici bazu i proveriti da je zdrava
+docker compose up -d db
+docker compose ps
+
+# 3) API koristi PostgreSQL skladiste kada postoji connection string (vrednosti iz .env)
+$env:ConnectionStrings__Authoring = "Host=127.0.0.1;Port=5432;Database=<POSTGRES_DB>;Username=<POSTGRES_USER>;Password=<POSTGRES_PASSWORD>"
+
+# 4) zaustavljanje (dodati -v za brisanje podataka)
+docker compose down
+```
+
+Semu `authoring` kreiraju migracije `LaboratoryDbContext` (Tim 20, `Platform.LaboratoryPersistence`). Testovi ugovora ih primenjuju sami nad privremenom bazom.
+
+**Poznato ogranicenje (istovremene revizije u PostgreSQL-u):** provereno je da 10 istovremenih zahteva za reviziju iste laboratorije ne moze da dobije dupli broj, jer `PostgresLaboratoryStore` (Tim 20) broj dodeljuje u serijalizovanoj transakciji uz jedinstveni indeks `(laboratory_id, number)`. Zahtev koji izgubi trku medjutim ne dobija rezultat, nego PostgreSQL gresku serijalizacije (`40001`) koja se propusta kao izuzetak, bez ponovnog pokusaja. Integritet je sacuvan, ali takav zahtev ne uspeva. Ispravka (ponovni pokusaj ili `RepositoryResult` za konflikt) pripada vlasniku adaptera (Tim 20) i prijavljena im je; LAB-01 kod se ne menja. Test istovremenih revizija za PostgreSQL bice dodat u ugovor kada ispravka bude u `main`-u. U memoriji isti scenario pokriva `ConcurrentRevisions_GetUniqueConsecutiveNumbers` (`Laboratories.Tests`).

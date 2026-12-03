@@ -171,7 +171,7 @@ public sealed class LaboratoryMetadataApiTests
             "Test laboratorija",
             LabStatus.Draft,
             MetadataTestData.TeacherId,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow).Laboratory!;
 
         await laboratoryRepository.AddAsync(laboratory);
 
@@ -309,7 +309,7 @@ public sealed class LaboratoryMetadataApiTests
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
-            LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+            LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
             new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
                 LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
@@ -332,7 +332,7 @@ public sealed class LaboratoryMetadataApiTests
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
-            LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+            LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
             new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
                 LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
@@ -367,7 +367,7 @@ public sealed class LaboratoryMetadataApiTests
             "Test laboratorija za POST",
             LabStatus.Draft,
             MetadataTestData.TeacherId,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow).Laboratory!;
 
         await laboratoryRepository.AddAsync(laboratory);
 

@@ -1,6 +1,7 @@
 import { getStudentLab } from './api'
 import type { LabDevUser } from './api'
 import LabView from './LabView'
+import StudentPrerequisites from '../components/prerequisites/StudentPrerequisites'
 
 type StudentLabPageProps = {
   labId: string
@@ -19,6 +20,7 @@ export default function StudentLabPage({
         user={user}
         load={getStudentLab}
       />
+      <StudentPrerequisites laboratoryId={labId} />
     </section>
   )
 }

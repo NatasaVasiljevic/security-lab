@@ -3,12 +3,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
+using Platform.Api.Modules.SessionSecurity.Rotation;
 using Platform.Api.Services.Identity;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
+using Platform.Identity.Enums.Mfa;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
@@ -44,6 +47,15 @@ public class AuthController(
         switch (result.Outcome)
         {
             case LoginOutcome.Success:
+                // IDN-11 (D7): the session of the cookie this browser brought is revoked, so a token planted before
+                // the login stops working. If that cannot be audited, the new session is revoked and the login refused.
+                // Success always carries the session and the user ID, as the cookie line below relies on too.
+                if (HttpContext.RequestServices?.GetRequiredService<IPreviousSessionRetirement>() is { } retirement
+                    && !(await retirement.RetireAsync(Request.Cookies[SessionCookie.Name], result.Session!.Token,
+                        result.UserId!.Value, HttpContext.TraceIdentifier, ct)).Succeeded)
+                {
+                    return StatusCode(503, new { code = "login_unavailable" });
+                }
                 // The token goes only into the cookie, never into the body.
                 Response.Cookies.Append(SessionCookie.Name, result.Session!.Token, SessionCookie.Options(result.Session.ExpiresAt));
                 // US-15: the CSRF token is bound to the session, so the old one stops working now. Issue one for
@@ -125,6 +137,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaEnrollConfirm)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/enroll/confirm")]
     public async Task<IActionResult> MfaEnrollConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
@@ -160,6 +173,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaEnrollRequiredConfirm)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/enroll/required/confirm")]
     public async Task<IActionResult> MfaEnrollRequiredConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
@@ -176,6 +190,7 @@ public class AuthController(
     }
 
     [RequireAccess(IdentityAccessActions.MfaVerify)]
+    [EnableRateLimiting(RateLimitPolicies.MfaVerify)] // IDN-05 / SEC-04 (#270): limited per client before MfaService.
     [HttpPost("mfa/verify")]
     public async Task<IActionResult> MfaVerify([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {

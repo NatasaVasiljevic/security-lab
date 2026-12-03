@@ -16,8 +16,6 @@ public static class AuditServiceCollectionExtensions
 {
     public static IServiceCollection AddAudit(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
         services.AddScoped<CorrelationContext>();
         services.AddScoped<ICorrelationContext>(provider => provider.GetRequiredService<CorrelationContext>());
 
@@ -31,8 +29,6 @@ public static class AuditServiceCollectionExtensions
     public static IServiceCollection AddMfaBackupCodeAudit(
         this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
         services.AddScoped<IMfaBackupCodeAuditService, MfaBackupCodeAuditService>();
 
         return services;
@@ -47,10 +43,9 @@ public static class AuditServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
         services.AddAudit();
 
-        var connectionString = configuration.GetConnectionString("Audit");
+        var connectionString = configuration?.GetConnectionString("Audit");
         services.AddDbContext<AuditDbContext>(options =>
             options.UseNpgsql(connectionString, postgres =>
                 postgres.MigrationsHistoryTable("__EFMigrationsHistory", "audit")));
@@ -60,6 +55,8 @@ public static class AuditServiceCollectionExtensions
         services.AddScoped<AuditWriter>();
         services.AddScoped<IAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
         services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
+        // IDN-22 (Team 09): read-only login events of one account for the personal login history.
+        services.AddScoped<IAccountLoginEventReader, PostgresAccountLoginEventReader>();
         // Transactional producers (for example REV-05) supply the caller-owned
         // PostgreSQL transaction, so this registration is independent of the
         // regular Audit connection string above.

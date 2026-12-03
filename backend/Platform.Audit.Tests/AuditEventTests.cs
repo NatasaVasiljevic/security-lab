@@ -17,7 +17,7 @@ public sealed class AuditEventTests
     {
         var draft = StatusChange();
 
-        var record = AuditEvent.Create(EventId, Now, draft, UserContext);
+        var record = AuditEventExamples.ValidEvent(EventId, Now, draft, UserContext);
 
         using (Assert.EnterMultipleScope())
         {
@@ -41,7 +41,7 @@ public sealed class AuditEventTests
     {
         var draft = new AuditEventDraft(AuditEventTypes.AuthLoginThrottled, AuditOutcome.Denied);
 
-        var record = AuditEvent.Create(EventId, Now, draft, AnonymousContext);
+        var record = AuditEventExamples.ValidEvent(EventId, Now, draft, AnonymousContext);
 
         Assert.That(record.ActorId, Is.Null);
     }
@@ -51,48 +51,72 @@ public sealed class AuditEventTests
     {
         var draft = new AuditEventDraft(AuditEventTypes.AuthLogout, AuditOutcome.Success);
 
-        var record = AuditEvent.Create(EventId, Now, draft, UserContext);
+        var record = AuditEventExamples.ValidEvent(EventId, Now, draft, UserContext);
 
         Assert.That(record.Details, Is.Empty);
     }
 
     [Test]
-    public void Create_WhenIdIsEmpty_Throws()
+    public void Create_WhenDraftIsNull_ReturnsInvalidContext()
     {
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(Guid.Empty, Now, StatusChange(), UserContext));
+        AssertFailure(AuditEvent.Create(EventId, Now, null, UserContext), AuditRejectionCode.InvalidContext);
     }
 
     [Test]
-    public void Create_WhenTimeIsNotUtc_Throws()
+    public void Create_WhenContextIsNull_ReturnsInvalidContext()
+    {
+        AssertFailure(AuditEvent.Create(EventId, Now, StatusChange(), null), AuditRejectionCode.InvalidContext);
+    }
+
+    [Test]
+    public void Create_WhenActorIsNull_ReturnsInvalidContext()
+    {
+        var context = new AuditContext(null!, CorrelationId);
+
+        AssertFailure(AuditEvent.Create(EventId, Now, StatusChange(), context), AuditRejectionCode.InvalidContext);
+    }
+
+    [Test]
+    public void Create_WhenIdIsEmpty_ReturnsEventIdConflict()
+    {
+        AssertFailure(
+            AuditEvent.Create(Guid.Empty, Now, StatusChange(), UserContext),
+            AuditRejectionCode.EventIdConflict);
+    }
+
+    [Test]
+    public void Create_WhenTimeIsNotUtc_ReturnsInvalidContext()
     {
         var local = new DateTimeOffset(2026, 11, 3, 13, 0, 0, TimeSpan.FromHours(1));
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, local, StatusChange(), UserContext));
+        AssertFailure(
+            AuditEvent.Create(EventId, local, StatusChange(), UserContext),
+            AuditRejectionCode.InvalidContext);
     }
 
     [TestCase("")]
     [TestCase("   ")]
-    public void Create_WhenEventTypeIsBlank_Throws(string eventType)
+    public void Create_WhenEventTypeIsBlank_ReturnsUnknownEventType(string eventType)
     {
         var draft = StatusChange() with { EventType = eventType };
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, draft, UserContext));
+        AssertFailure(AuditEvent.Create(EventId, Now, draft, UserContext), AuditRejectionCode.UnknownEventType);
     }
 
     [Test]
-    public void Create_WhenOutcomeIsUndefined_Throws()
+    public void Create_WhenOutcomeIsUndefined_ReturnsOutcomeNotAllowed()
     {
         var draft = StatusChange((AuditOutcome)99);
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, draft, UserContext));
+        AssertFailure(AuditEvent.Create(EventId, Now, draft, UserContext), AuditRejectionCode.OutcomeNotAllowed);
     }
 
     [Test]
-    public void Create_WhenCourseIsEmptyGuid_Throws()
+    public void Create_WhenCourseIsEmptyGuid_ReturnsCourseRequired()
     {
         var draft = StatusChange() with { CourseId = Guid.Empty };
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, draft, UserContext));
+        AssertFailure(AuditEvent.Create(EventId, Now, draft, UserContext), AuditRejectionCode.CourseRequired);
     }
 
     [TestCase(AuditActorKind.User, null)]
@@ -100,46 +124,48 @@ public sealed class AuditEventTests
     [TestCase(AuditActorKind.User, "00000000-0000-0000-0000-000000000000")]
     [TestCase(AuditActorKind.Anonymous, "11111111-1111-1111-1111-111111111111")]
     [TestCase((AuditActorKind)99, "11111111-1111-1111-1111-111111111111")]
-    public void Create_WhenActorKindAndIdDoNotMatch_Throws(AuditActorKind kind, string? id)
+    public void Create_WhenActorKindAndIdDoNotMatch_ReturnsInvalidContext(AuditActorKind kind, string? id)
     {
         var actor = new AuditActor(kind, id is null ? null : Guid.Parse(id));
         var context = new AuditContext(actor, CorrelationId);
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, StatusChange(), context));
+        AssertFailure(AuditEvent.Create(EventId, Now, StatusChange(), context), AuditRejectionCode.InvalidContext);
     }
 
     [TestCase("")]
     [TestCase(" ")]
-    public void Create_WhenCorrelationIdIsBlank_Throws(string correlationId)
+    public void Create_WhenCorrelationIdIsBlank_ReturnsInvalidContext(string correlationId)
     {
         var context = new AuditContext(AuditActor.ForUser(UserId), correlationId);
 
-        Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, StatusChange(), context));
+        AssertFailure(AuditEvent.Create(EventId, Now, StatusChange(), context), AuditRejectionCode.InvalidContext);
     }
 
     [Test]
-    public void Create_WhenSchemaVersionIsZero_Throws()
+    public void Create_WhenSchemaVersionIsZero_ReturnsInvalidContext()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => AuditEvent.Create(EventId, Now, StatusChange(), UserContext, schemaVersion: 0));
+        AssertFailure(
+            AuditEvent.Create(EventId, Now, StatusChange(), UserContext, schemaVersion: 0),
+            AuditRejectionCode.InvalidContext);
     }
 
     [Test]
-    public void Create_WhenThrowing_DoesNotEchoRejectedValue()
+    public void Create_WhenInputIsRefused_DoesNotEchoRejectedValue()
     {
         var context = new AuditContext(AuditActor.ForUser(UserId), " ");
         var draft = StatusChange() with { EventType = "  secret-looking-type " };
 
-        var exception = Assert.Throws<ArgumentException>(() => AuditEvent.Create(EventId, Now, draft, context));
+        var result = AuditEvent.Create(EventId, Now, draft, context);
 
-        Assert.That(exception!.Message, Does.Not.Contain("secret-looking-type"));
+        AssertFailure(result, AuditRejectionCode.InvalidContext);
+        Assert.That(result.ToString(), Does.Not.Contain("secret-looking-type"));
     }
 
     [Test]
     public void Details_WhenSourceDictionaryChangesLater_StayUnchanged()
     {
         var source = new Dictionary<string, string> { ["oldStatus"] = "active", ["newStatus"] = "blocked" };
-        var record = AuditEvent.Create(EventId, Now, StatusChange(details: source), UserContext);
+        var record = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(details: source), UserContext);
 
         source["newStatus"] = "archived";
         source["extra"] = "added";
@@ -154,7 +180,7 @@ public sealed class AuditEventTests
     [Test]
     public void Details_CannotBeModifiedThroughTheRecord()
     {
-        var record = AuditEvent.Create(EventId, Now, StatusChange(), UserContext);
+        var record = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
 
         Assert.Throws<NotSupportedException>(
             () => ((IDictionary<string, string>)record.Details)["newStatus"] = "archived");
@@ -163,8 +189,8 @@ public sealed class AuditEventTests
     [Test]
     public void HasSameContentAs_WhenOnlyTimeDiffers_ReturnsTrue()
     {
-        var first = AuditEvent.Create(EventId, Now, StatusChange(), UserContext);
-        var retry = AuditEvent.Create(EventId, Now.AddSeconds(5), StatusChange(), UserContext);
+        var first = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
+        var retry = AuditEventExamples.ValidEvent(EventId, Now.AddSeconds(5), StatusChange(), UserContext);
 
         Assert.That(first.HasSameContentAs(retry), Is.True);
     }
@@ -172,8 +198,8 @@ public sealed class AuditEventTests
     [Test]
     public void HasSameContentAs_WhenOutcomeDiffers_ReturnsFalse()
     {
-        var first = AuditEvent.Create(EventId, Now, StatusChange(), UserContext);
-        var other = AuditEvent.Create(
+        var first = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
+        var other = AuditEventExamples.ValidEvent(
             EventId,
             Now,
             StatusChange(AuditOutcome.Failure, Details(("reasonCode", "not_found"))),
@@ -185,8 +211,8 @@ public sealed class AuditEventTests
     [Test]
     public void HasSameContentAs_WhenOneDetailValueDiffers_ReturnsFalse()
     {
-        var first = AuditEvent.Create(EventId, Now, StatusChange(), UserContext);
-        var other = AuditEvent.Create(
+        var first = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
+        var other = AuditEventExamples.ValidEvent(
             EventId,
             Now,
             StatusChange(details: Details(("oldStatus", "active"), ("newStatus", "archived"))),
@@ -198,8 +224,8 @@ public sealed class AuditEventTests
     [Test]
     public void HasSameContentAs_WhenActorDiffers_ReturnsFalse()
     {
-        var first = AuditEvent.Create(EventId, Now, StatusChange(), UserContext);
-        var other = AuditEvent.Create(
+        var first = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
+        var other = AuditEventExamples.ValidEvent(
             EventId,
             Now,
             StatusChange(),
@@ -207,4 +233,15 @@ public sealed class AuditEventTests
 
         Assert.That(first.HasSameContentAs(other), Is.False);
     }
+
+    [Test]
+    public void HasSameContentAs_WhenOtherIsNull_ReturnsFalse()
+    {
+        var record = AuditEventExamples.ValidEvent(EventId, Now, StatusChange(), UserContext);
+
+        Assert.That(record.HasSameContentAs(null), Is.False);
+    }
+
+    private static void AssertFailure(AuditEventResult result, AuditRejectionCode expectedCode) =>
+        Assert.That(result, Is.EqualTo(new AuditEventResult.Failure(expectedCode)));
 }

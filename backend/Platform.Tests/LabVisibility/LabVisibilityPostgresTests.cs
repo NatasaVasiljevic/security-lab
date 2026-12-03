@@ -125,13 +125,14 @@ public class LabVisibilityPostgresTests
     public async Task Store_SaveThenGet_RoundTripsKey()
     {
         var dbFactory = new PostgresDbFactory();
-        var content = PublishedLab();
+        var content = DraftLab();
         await SeedAsync(dbFactory, content, answers: null);
         var store = new EfEvaluatorKeyStore(dbFactory);
 
-        await store.SaveAsync(EvaluatorKey.Create(content, Answers()));
+        var saved = await store.SaveAsync(EvaluatorKey.Create(content, Answers()));
         var key = await store.GetAsync(content.LabId);
 
+        Assert.That(saved, Is.EqualTo(LabVisibilityResult.Ok));
         Assert.That(key, Is.Not.Null);
         Assert.That(
             key!.Answers.Select(a => (a.TaskId, a.ExpectedAnswer)),
@@ -142,16 +143,52 @@ public class LabVisibilityPostgresTests
     public async Task Store_Save_ReplacesWholeKey()
     {
         var dbFactory = new PostgresDbFactory();
-        var content = PublishedLab();
+        var content = DraftLab();
         await SeedAsync(dbFactory, content, Answers());
 
-        await new EfEvaluatorKeyStore(dbFactory).SaveAsync(
+        var saved = await new EfEvaluatorKeyStore(dbFactory).SaveAsync(
             EvaluatorKey.Create(content, [new TaskAnswerKey("t1", "NEW-1"), new TaskAnswerKey("t2", "NEW-2")]));
 
         await using var db = dbFactory.CreateDbContext();
         var rows = await db.EvaluatorKeys.Where(x => x.LabId == content.LabId).ToListAsync();
 
+        Assert.That(saved, Is.EqualTo(LabVisibilityResult.Ok));
         Assert.That(rows.Select(r => r.ExpectedAnswer), Is.EquivalentTo(new[] { "NEW-1", "NEW-2" }));
+    }
+
+    [Test]
+    public async Task Store_SaveForPublishedLab_ReturnsStateChangedAndKeepsOldKey()
+    {
+        // NEGATIVNI TEST (T27): skladište ponovo čita stanje pod lock-om. Laboratorija je u bazi već
+        // Published (npr. objavljena posle provere u SaveEvaluatorKey), pa se ključ ne sme promeniti.
+        var dbFactory = new PostgresDbFactory();
+        var content = PublishedLab();
+        await SeedAsync(dbFactory, content, Answers());
+
+        var saved = await new EfEvaluatorKeyStore(dbFactory).SaveAsync(
+            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", "NEW-1"), new TaskAnswerKey("t2", "NEW-2")]));
+
+        await using var db = dbFactory.CreateDbContext();
+        var rows = await db.EvaluatorKeys.Where(x => x.LabId == content.LabId).ToListAsync();
+
+        Assert.That(saved, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.StateChanged)));
+        Assert.That(rows.Select(r => r.ExpectedAnswer), Is.EquivalentTo(new[] { SecretAnswer, "C" }));
+        Assert.That(
+            dbFactory.Sql.Any(sql => sql.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase)), Is.True,
+            "Stanje mora da se čita uz zaključavanje reda.");
+    }
+
+    [Test]
+    public async Task Store_SaveForUnknownLab_ReturnsNotFoundAndWritesNothing()
+    {
+        var dbFactory = new PostgresDbFactory();
+        var content = DraftLab(); // namerno nije upisana u bazu
+
+        var saved = await new EfEvaluatorKeyStore(dbFactory).SaveAsync(EvaluatorKey.Create(content, Answers()));
+
+        await using var db = dbFactory.CreateDbContext();
+        Assert.That(saved, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.LabNotFound)));
+        Assert.That(await db.EvaluatorKeys.AnyAsync(x => x.LabId == content.LabId), Is.False);
     }
 
     [Test]
@@ -161,7 +198,7 @@ public class LabVisibilityPostgresTests
         // Novi ključ pokazuje na zadatak koji ne postoji u bazi, pa upis pada na stranom ključu
         // posle brisanja; stari ključ mora da ostane ceo.
         var dbFactory = new PostgresDbFactory();
-        var content = PublishedLab();
+        var content = DraftLab();
         await SeedAsync(dbFactory, content, Answers());
 
         var notInDatabase = LabPublicContent.Create(
@@ -198,7 +235,8 @@ public class LabVisibilityPostgresTests
 
         await using (var db = dbFactory.CreateDbContext())
         {
-            LabVisibilityDemoSeed.AddLabWithKey(db, content, EvaluatorKey.Create(content, Answers()));
+            var added = LabVisibilityDemoSeed.AddLabWithKey(db, content, EvaluatorKey.Create(content, Answers()));
+            Assert.That(added, Is.EqualTo(LabVisibilityResult.Ok));
             await db.SaveChangesAsync();
         }
 
@@ -231,15 +269,35 @@ public class LabVisibilityPostgresTests
         Assert.That(await check.EvaluatorKeys.AnyAsync(x => x.LabId == content.LabId), Is.False);
     }
 
+    [Test]
+    public async Task NewLab_KeyForOtherLab_ReturnsFailureAndAddsNothing()
+    {
+        // #323: ključ druge laboratorije je očekivana greška (rezultat, ne izuzetak) i ništa se ne dodaje u kontekst.
+        var dbFactory = new PostgresDbFactory();
+        var content = PublishedLab();
+        var otherLab = DraftLab();
+
+        await using var db = dbFactory.CreateDbContext();
+        var added = LabVisibilityDemoSeed.AddLabWithKey(db, content, EvaluatorKey.Create(otherLab, Answers()));
+
+        Assert.That(added, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.KeyLabMismatch)));
+        Assert.That(db.ChangeTracker.Entries().Any(), Is.False);
+    }
+
     // ---- Pomoćne metode ----
 
-    private LabPublicContent PublishedLab()
+    private LabPublicContent PublishedLab() => Lab(LabVisibilityState.Published);
+
+    // Ključ se menja samo dok je laboratorija Draft (T27), pa testovi upisa koriste nacrt.
+    private LabPublicContent DraftLab() => Lab(LabVisibilityState.Draft);
+
+    private LabPublicContent Lab(LabVisibilityState state)
     {
         var labId = Guid.NewGuid();
         createdLabs.Add(labId);
 
         return LabPublicContent.Create(
-            labId, CourseId, TeacherId, LabVisibilityState.Published,
+            labId, CourseId, TeacherId, state,
             "Analiza dnevnika", "Pronađi povezane događaje",
             [
                 new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"]),

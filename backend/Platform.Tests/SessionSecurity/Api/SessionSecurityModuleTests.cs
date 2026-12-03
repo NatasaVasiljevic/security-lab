@@ -133,6 +133,15 @@ public sealed class SessionSecurityModuleTests
         services.AddSingleton<TimeProvider>(new FixedTimeProvider(Now));
         // The Audit module (Team 12) is registered by the host; here it is replaced by a recording double.
         services.AddSingleton<ITrustedAuditWriter>(trustedAuditWriter);
+        services.AddScoped<IAccountLoginEventReader>(_ => new RecordingAccountLoginEventReader());
+        // IPreviousSessionRetirement and ISessionPrivilegeChangeRotation need Platform.Identity's
+        // session store and identity context and ASP.NET Core antiforgery (US-15); the host
+        // registers the real ones, here doubles are enough to satisfy ValidateOnBuild.
+        services.AddSingleton<Platform.Identity.Interfaces.Sessions.ISessionStore>(
+            new FixedSessionStore(knownToken: null, session: null));
+        services.AddSingleton<Platform.Identity.Interfaces.Sessions.IIdentityContext>(
+            new FixedIdentityContext(current: null));
+        services.AddAntiforgery();
         services.AddSessionSecurity();
         // These tests exercise the module's wiring in isolation, not a real store adapter.
         // AddSessionSecuritySessions() registers the same in-memory store for now; the line

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -50,33 +51,36 @@ public static class LabVisibilityDemoSeed
     // Dodaje sadržaj i ključ nove laboratorije u ISTI DbContext. Upis se dešava tek na SaveChanges,
     // koji EF radi u jednoj transakciji (i sam poređa INSERT-e po stranim ključevima): ako ključ
     // ne može da se upiše, ne upisuje se ni sadržaj, pa laboratorija nikad ne ostane bez ključa.
-    public static void AddLabWithKey(LabVisibilityDbContext db, LabPublicContent content, EvaluatorKey key)
+    // #323: ključ za drugu laboratoriju je očekivana greška, pa se vraća kao rezultat i ništa se ne dodaje.
+    public static LabVisibilityResult AddLabWithKey(LabVisibilityDbContext db, LabPublicContent content, EvaluatorKey key)
     {
-        ArgumentNullException.ThrowIfNull(db);
-        ArgumentNullException.ThrowIfNull(content);
-        ArgumentNullException.ThrowIfNull(key);
         if (key.LabId != content.LabId)
-            throw new ArgumentException("Ključ i sadržaj moraju biti za istu laboratoriju.", nameof(key));
+            return new LabVisibilityResult.Failure(LabVisibilityErrorCodes.KeyLabMismatch);
 
         db.PublicContents.Add(LabVisibilityMapping.ToRow(content));
         db.EvaluatorKeys.AddRange(LabVisibilityMapping.ToRows(key));
+        return LabVisibilityResult.Ok;
     }
 
-    // Poziva se samo u Development okruženju (Program.cs). Sa connection string-om primeni migracije
-    // i upiše demo laboratorije u PostgreSQL; bez njega ih upiše u InMemory skladište.
+    // Poziva se samo u Development okruženju (Program.cs). Demo podaci idu tamo odakle aplikacija zaista
+    // čita: sa EF skladištem primeni migracije i upiše ih u PostgreSQL, a sa InMemory skladištem u memoriju.
+    // Odluka je po registrovanom skladištu, ne po connection string-u, jer testni host (LabPreviewHostFactory)
+    // vraća InMemory i kad lokalni user-secrets ili .env ima ConnectionStrings:LabVisibility.
     public static async Task SeedLabVisibilityDemoAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(LabVisibilityDemoSeed));
         var labs = Create();
         var keys = services.GetRequiredService<IEvaluatorKeyStore>();
 
-        if (!LabVisibilityDatabase.IsConfigured(services))
+        if (keys is InMemoryEvaluatorKeyStore)
         {
             var reader = services.GetRequiredService<InMemoryLabPublicContentReader>();
             foreach (var (content, key) in labs)
             {
                 reader.Save(content);
-                await keys.SaveAsync(key, cancellationToken);
+                var saved = await keys.SaveAsync(key, cancellationToken);
+                if (!saved.IsSuccess)
+                    logger.LogWarning("LabVisibility: demo ključ za {LabId} nije upisan u memoriju.", content.LabId);
             }
 
             logger.LogInformation("LabVisibility: nema ConnectionStrings:LabVisibility, demo laboratorije su u memoriji.");
@@ -92,8 +96,16 @@ public static class LabVisibilityDemoSeed
 
                 foreach (var (content, key) in labs)
                 {
-                    if (!await db.PublicContents.AnyAsync(x => x.LabId == content.LabId, cancellationToken))
-                        AddLabWithKey(db, content, key);
+                    if (await db.PublicContents.AnyAsync(x => x.LabId == content.LabId, cancellationToken))
+                        continue;
+
+                    var added = AddLabWithKey(db, content, key);
+                    if (!added.IsSuccess)
+                    {
+                        // Ništa se ne čuva: SaveChanges ispod se ne poziva, pa ni ranije dodate laboratorije.
+                        logger.LogWarning("LabVisibility: demo laboratorija {LabId} nije ispravna, demo podaci nisu upisani.", content.LabId);
+                        return;
+                    }
                 }
 
                 // Jedan SaveChanges = jedna transakcija: sadržaj i ključ se upišu zajedno ili ništa.
@@ -102,8 +114,10 @@ public static class LabVisibilityDemoSeed
 
             logger.LogInformation("LabVisibility: migracije primenjene, demo laboratorije upisane u PostgreSQL.");
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException && !cancellationToken.IsCancellationRequested)
         {
+            // #323: hvataju se samo tehničke greške baze (Npgsql, EF, timeout) na granici modula;
+            // API se i bez baze pokreće (InMemory nije moguć jer je connection string zadat, pa se samo upozorava).
             // Bez sadržaja ključa u poruci: loguje se samo razlog greške baze.
             logger.LogWarning("LabVisibility: baza nije spremna, demo podaci nisu upisani: {Message}", ex.Message);
         }

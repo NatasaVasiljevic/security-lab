@@ -10,29 +10,55 @@ public sealed class LabRevisionTests
     {
         Guid laboratoryId = Guid.NewGuid();
 
-        var revision = new LabRevision(laboratoryId, 1);
+        LabRevisionResult result = LabRevision.Create(laboratoryId, 1);
 
-        Assert.That(revision.Id, Is.Not.EqualTo(Guid.Empty));
-        Assert.That(revision.LaboratoryId, Is.EqualTo(laboratoryId));
-        Assert.That(revision.Number, Is.EqualTo(1));
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Error, Is.Null);
+        Assert.That(result.Revision!.Id, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(result.Revision.LaboratoryId, Is.EqualTo(laboratoryId));
+        Assert.That(result.Revision.Number, Is.EqualTo(1));
     }
 
     [Test]
-    public void Create_WithEmptyLaboratoryId_Throws()
+    public void Create_WithExistingId_KeepsThatId()
     {
-        Assert.Throws<ArgumentException>(() => new LabRevision(Guid.Empty, 1));
+        Guid id = Guid.NewGuid();
+
+        LabRevisionResult result = LabRevision.Create(id, Guid.NewGuid(), 3);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Revision!.Id, Is.EqualTo(id));
+        Assert.That(result.Revision.Number, Is.EqualTo(3));
     }
 
     [Test]
-    public void Create_WithEmptyRevisionId_Throws()
+    public void Create_WithEmptyLaboratoryId_IsRejected()
     {
-        Assert.Throws<ArgumentException>(() => new LabRevision(Guid.Empty, Guid.NewGuid(), 1));
+        LabRevisionResult result = LabRevision.Create(Guid.Empty, 1);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Revision, Is.Null);
+        Assert.That(result.Error, Is.EqualTo(LabRevisionError.EmptyLaboratoryId));
+    }
+
+    [Test]
+    public void Create_WithEmptyRevisionId_IsRejected()
+    {
+        LabRevisionResult result = LabRevision.Create(Guid.Empty, Guid.NewGuid(), 1);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Revision, Is.Null);
+        Assert.That(result.Error, Is.EqualTo(LabRevisionError.EmptyId));
     }
 
     [TestCase(0)]
     [TestCase(-1)]
-    public void Create_WithNumberBelowOne_Throws(int number)
+    public void Create_WithNumberBelowOne_IsRejected(int number)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new LabRevision(Guid.NewGuid(), number));
+        LabRevisionResult result = LabRevision.Create(Guid.NewGuid(), number);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Revision, Is.Null);
+        Assert.That(result.Error, Is.EqualTo(LabRevisionError.NumberBelowOne));
     }
 }

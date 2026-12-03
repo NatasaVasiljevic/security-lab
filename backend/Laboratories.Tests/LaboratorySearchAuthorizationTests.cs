@@ -11,6 +11,7 @@ using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -148,7 +149,8 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private static LaboratorySearchService CreateService(
         SearchRepository repository, MetadataStore metadata, IAccessDecision access) =>
-        new(repository, LabSearchTestContext.CreateMembership(), access, NullLogger<LaboratorySearchService>.Instance, metadata);
+        new(repository, LabSearchTestContext.CreateMembership(), access,
+            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader(), metadata);
 
     private sealed class Caller : IIdentityContext
     {
@@ -180,7 +182,7 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private sealed class SearchRepository : ILaboratoryRepository
     {
-        public Laboratory Laboratory { get; } = new(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value);
+        public Laboratory Laboratory { get; } = Laboratory.Create(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value).Laboratory!;
         public int ListCalls { get; private set; }
 
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default)
@@ -189,11 +191,11 @@ public sealed class LaboratorySearchAuthorizationTests
             return Task.FromResult<IReadOnlyList<Laboratory>>([Laboratory]);
         }
 
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class MetadataStore : ILaboratoryMetadataStore
