@@ -1,15 +1,17 @@
-import { useEffect, useRef } from 'react'
 import LoginForm from '../components/LoginForm'
 import MfaVerificationForm from '../components/MfaVerificationForm'
+import RequiredMfaEnrollment from '../components/mfa/RequiredMfaEnrollment'
+import { MFA_MESSAGES } from '../components/mfa/mfaMessages'
 import { OidcFailureNotice, OidcLoginButton } from '../components/OidcLogin'
 
 type Props = {
   onSuccess: () => boolean
   onMfaSuccess: () => Promise<void>
-  onMfaRequired: () => void
+  onMfaRequired: (enrolled?: boolean) => void
   onMfaEnrollmentRequired: () => void
   mfaPending: boolean
   mfaEnrollmentRequired: boolean
+  mfaEnrolled: boolean
   onRestart: () => void
   restarting: boolean
   signInError: string
@@ -29,6 +31,7 @@ export default function LoginPage({
   onMfaEnrollmentRequired,
   mfaPending,
   mfaEnrollmentRequired,
+  mfaEnrolled,
   onRestart,
   restarting,
   signInError,
@@ -40,30 +43,23 @@ export default function LoginPage({
   mfaError,
   onMfaErrorChange
 }: Props) {
-  const enrollmentHeading = useRef<HTMLHeadingElement>(null)
-
-  useEffect(() => {
-    if (mfaEnrollmentRequired) enrollmentHeading.current?.focus()
-  }, [mfaEnrollmentRequired])
-
   return <section className="login-page">
     <h2>Log in</h2>
     {mfaEnrollmentRequired
-      ? <>
-          <div role="group" aria-labelledby="mfa-enrollment-required-title">
-            <h3 id="mfa-enrollment-required-title" ref={enrollmentHeading} tabIndex={-1}>MFA setup required</h3>
-            <p role="status">Your account must be enrolled in an authenticator before you can sign in. MFA enrollment through this screen is not available yet.</p>
-          </div>
-          {signInError && <p className="login-error" role="alert">{signInError}</p>}
-          <button type="button" className="secondary" disabled={restarting} onClick={onRestart}>
-            {restarting ? 'Restarting…' : 'Start sign-in again'}
-          </button>
-        </>
+      ? <RequiredMfaEnrollment
+          onEnrolled={() => onMfaRequired(true)}
+          onAlreadyEnabled={() => onMfaRequired()}
+          onSessionExpired={onSessionExpired}
+          onRestart={onRestart}
+          restarting={restarting}
+          signInError={signInError}
+        />
       : mfaPending
       ? <>
           <div role="group" aria-labelledby="mfa-pending-title">
             <h3 id="mfa-pending-title">Additional verification required</h3>
             <p role="status">Enter the code from your authenticator app to finish signing in.</p>
+            {mfaEnrolled && <p role="status">{MFA_MESSAGES.verificationAfterEnrollment}</p>}
           </div>
           <MfaVerificationForm
             onSuccess={onMfaSuccess}
@@ -76,7 +72,7 @@ export default function LoginPage({
           />
           {signInError && <p className="login-error" role="alert">{signInError}</p>}
           <button type="button" className="secondary" disabled={restarting || verifying} onClick={onRestart}>
-            {restarting ? 'Restarting…' : 'Start sign-in again'}
+            {restarting ? 'Restarting...' : 'Start sign-in again'}
           </button>
         </>
       : <>

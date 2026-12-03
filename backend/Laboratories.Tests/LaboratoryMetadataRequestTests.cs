@@ -185,7 +185,7 @@ public sealed class LaboratoryMetadataRequestTests
         if (laboratoryExists)
             await services.GetRequiredService<ILaboratoryRepository>().AddAsync(Laboratory.Rehydrate(
                 MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", status,
-                MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+                MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         if (method == "PATCH")
             await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(new LaboratoryMetadata(
                 MetadataTestData.LaboratoryId, "Original objective", LaboratoryDifficulty.Easy,

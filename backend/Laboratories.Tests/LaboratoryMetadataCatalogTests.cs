@@ -139,7 +139,7 @@ public sealed class LaboratoryMetadataCatalogTests
             }
             await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(
                 Laboratory.Rehydrate(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
-                    "Catalog integration", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow));
+                    "Catalog integration", LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         }
         content.Save(LabPublicContent.Create(MetadataTestData.LaboratoryId, MetadataTestData.CourseId,
             MetadataTestData.TeacherId, LabVisibilityState.Draft, "Catalog integration", "Public goal", []));

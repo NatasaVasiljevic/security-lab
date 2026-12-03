@@ -8,225 +8,159 @@ public class LaboratoryTests
     private static readonly Guid CourseId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly DateTimeOffset CreatedAt = new(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
 
+    private static Laboratory RequireLaboratory(LaboratoryResult result)
+    {
+        Assert.That(result.IsSuccess, Is.True, $"Unexpected domain failure: {result.Error}");
+        Assert.That(result.Error, Is.Null);
+        return result.Laboratory!;
+    }
+
+    private static void AssertFailure(LaboratoryResult result, LaboratoryError expected)
+    {
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Error, Is.EqualTo(expected));
+        Assert.That(result.Laboratory, Is.Null);
+    }
+
     [Test]
-    public void Create_AssignsCreatorDraftStatusAndServerTimeInUtc()
+    public void Create_AssignsServerIdentityCourseCreatorStatusAndUtcTime()
     {
         var clock = new FixedTimeProvider(CreatedAt.ToOffset(TimeSpan.FromHours(2)));
-
-        var lab = new Laboratory(CourseId, "Title", CreatorId, clock);
-
+        var lab = RequireLaboratory(Laboratory.Create(CourseId, "  Title  ", CreatorId, clock));
+        var other = RequireLaboratory(Laboratory.Create(CourseId, "Title", CreatorId, clock));
+        Assert.That(lab.Id, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(other.Id, Is.Not.EqualTo(lab.Id));
+        Assert.That(lab.CourseId, Is.EqualTo(CourseId));
+        Assert.That(lab.CreatedBy, Is.EqualTo(CreatorId));
         Assert.That(lab.Status, Is.EqualTo(LabStatus.Draft));
+        Assert.That(lab.CreatedAt, Is.EqualTo(CreatedAt));
+        Assert.That(lab.CreatedAt.Offset, Is.EqualTo(TimeSpan.Zero));
+        Assert.That(lab.Title, Is.EqualTo("Title"));
+    }
+
+    [Test]
+    public void Create_UsesSystemClockByDefault()
+    {
+        var before = DateTimeOffset.UtcNow;
+        var lab = RequireLaboratory(Laboratory.Create(CourseId, "Title", CreatorId));
+        Assert.That(lab.CreatedAt, Is.InRange(before, DateTimeOffset.UtcNow));
+    }
+
+    [Test]
+    public void Create_WithEmptyCourse_ReturnsFailure() =>
+        AssertFailure(Laboratory.Create(Guid.Empty, "Title", CreatorId), LaboratoryError.EmptyCourseId);
+
+    [Test]
+    public void Create_WithEmptyCreator_ReturnsFailure() =>
+        AssertFailure(Laboratory.Create(CourseId, "Title", Guid.Empty), LaboratoryError.EmptyCreatorId);
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public void Create_WithMissingTitle_ReturnsFailure(string? title) =>
+        AssertFailure(Laboratory.Create(CourseId, title, CreatorId), LaboratoryError.EmptyTitle);
+
+    [Test]
+    public void Create_WithOverlongTitle_ReturnsFailure() =>
+        AssertFailure(Laboratory.Create(CourseId, new string('a', Laboratory.MaxTitleLength + 1), CreatorId), LaboratoryError.TitleTooLong);
+
+    [Test]
+    public void Rehydrate_PreservesStoredDataAndNormalizesTime()
+    {
+        var id = Guid.NewGuid();
+        var lab = RequireLaboratory(Laboratory.Rehydrate(id, CourseId, "Title", LabStatus.Archived, CreatorId,
+            CreatedAt.ToOffset(TimeSpan.FromHours(2))));
+        Assert.That(lab.Id, Is.EqualTo(id));
+        Assert.That(lab.CourseId, Is.EqualTo(CourseId));
+        Assert.That(lab.Status, Is.EqualTo(LabStatus.Archived));
         Assert.That(lab.CreatedBy, Is.EqualTo(CreatorId));
         Assert.That(lab.CreatedAt, Is.EqualTo(CreatedAt));
         Assert.That(lab.CreatedAt.Offset, Is.EqualTo(TimeSpan.Zero));
     }
 
     [Test]
-    public void Create_WithEmptyCreator_Throws()
+    public void Rehydrate_LegacyRowHasNoCourse()
     {
-        Assert.Throws<ArgumentException>(() => new Laboratory(CourseId, "Title", Guid.Empty));
-    }
-
-    // ---------- LAB-03: kurs ----------
-
-    [Test]
-    public void Create_AssignsCourse()
-    {
-        var lab = new Laboratory(CourseId, "Title", CreatorId);
-
-        Assert.That(lab.CourseId, Is.EqualTo(CourseId));
-    }
-
-    [Test]
-    public void Create_WithEmptyCourse_Throws()
-    {
-        var exception = Assert.Throws<ArgumentException>(() => new Laboratory(Guid.Empty, "Title", CreatorId));
-
-        Assert.That(exception!.ParamName, Is.EqualTo("courseId"));
-    }
-
-    [Test]
-    public void Rehydrate_WithEmptyCourse_Throws()
-    {
-        Assert.Throws<ArgumentException>(() =>
-            Laboratory.Rehydrate(Guid.NewGuid(), Guid.Empty, "Title", LabStatus.Draft, CreatorId, CreatedAt));
-    }
-
-    [Test]
-    public void Rehydrate_WithoutCourseColumn_LeavesCourseEmpty()
-    {
-        // Privremeni put za skladiste bez kolone CourseId: laboratorija nema kurs.
-        var lab = Laboratory.Rehydrate(Guid.NewGuid(), "Title", LabStatus.Draft, CreatorId, CreatedAt);
-
+        var lab = RequireLaboratory(Laboratory.Rehydrate(Guid.NewGuid(), "Title", LabStatus.Draft, CreatorId, CreatedAt));
         Assert.That(lab.CourseId, Is.EqualTo(Guid.Empty));
     }
 
-    // ---------- Rekonstrukcija ----------
+    [Test]
+    public void Rehydrate_WithEmptyCourse_ReturnsFailure() =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), Guid.Empty, "Title", LabStatus.Draft, CreatorId, CreatedAt), LaboratoryError.EmptyCourseId);
 
     [Test]
-    public void Rehydrate_PreservesStoredIdentityStatusAndCreationData()
-    {
-        Guid id = Guid.NewGuid();
-
-        var lab = Laboratory.Rehydrate(id, CourseId, "Title", LabStatus.Archived, CreatorId,
-            CreatedAt.ToOffset(TimeSpan.FromHours(2)));
-
-        Assert.That(lab.Id, Is.EqualTo(id));
-        Assert.That(lab.CourseId, Is.EqualTo(CourseId));
-        Assert.That(lab.Status, Is.EqualTo(LabStatus.Archived));
-        Assert.That(lab.CreatedBy, Is.EqualTo(CreatorId));
-        Assert.That(lab.CreatedAt, Is.EqualTo(CreatedAt));
-        Assert.That(lab.CreatedAt.Offset, Is.EqualTo(TimeSpan.Zero));
-    }
+    public void Rehydrate_WithEmptyId_ReturnsFailure() =>
+        AssertFailure(Laboratory.Rehydrate(Guid.Empty, CourseId, "Title", LabStatus.Draft, CreatorId, CreatedAt), LaboratoryError.EmptyId);
 
     [Test]
-    public void Rehydrate_WithEmptyCreator_Throws()
-    {
-        Assert.Throws<ArgumentException>(() =>
-            Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", LabStatus.Draft, Guid.Empty, CreatedAt));
-    }
+    public void Rehydrate_WithEmptyCreator_ReturnsFailure() =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", LabStatus.Draft, Guid.Empty, CreatedAt), LaboratoryError.EmptyCreatorId);
 
     [TestCase(-1)]
     [TestCase(99)]
-    public void Rehydrate_WithUndefinedStatus_Throws(int status)
+    public void Rehydrate_WithUndefinedStatus_ReturnsFailure(int status) =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", (LabStatus)status, CreatorId, CreatedAt), LaboratoryError.InvalidStatus);
+
+    [Test]
+    public void Rehydrate_WithMissingTime_ReturnsFailure() =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", LabStatus.Draft, CreatorId, default), LaboratoryError.MissingCreationTime);
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public void Rehydrate_WithMissingTitle_ReturnsFailure(string? title) =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), CourseId, title, LabStatus.Draft, CreatorId, CreatedAt), LaboratoryError.EmptyTitle);
+
+    [Test]
+    public void Rehydrate_WithOverlongTitle_ReturnsFailure() =>
+        AssertFailure(Laboratory.Rehydrate(Guid.NewGuid(), CourseId, new string('a', 201), LabStatus.Draft, CreatorId, CreatedAt), LaboratoryError.TitleTooLong);
+
+    [TestCase(LabStatus.Draft)]
+    [TestCase(LabStatus.Archived)]
+    public void Rename_PreservesAllPermanentData(LabStatus status)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", (LabStatus)status, CreatorId, CreatedAt));
+        var id = Guid.NewGuid();
+        var lab = RequireLaboratory(Laboratory.Rehydrate(id, CourseId, "Original", status, CreatorId, CreatedAt));
+        var renamed = RequireLaboratory(lab.Rename("  Updated  "));
+        Assert.That(renamed, Is.SameAs(lab));
+        Assert.That(lab.Title, Is.EqualTo("Updated"));
+        AssertPermanentData(lab, id, status);
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    [TestCase("overlong")]
+    public void Rename_InvalidTitle_ReturnsFailureAndPreservesAllState(string? title)
+    {
+        var id = Guid.NewGuid();
+        var lab = RequireLaboratory(Laboratory.Rehydrate(id, CourseId, "Original", LabStatus.Draft, CreatorId, CreatedAt));
+        bool overlong = title == "overlong";
+        AssertFailure(lab.Rename(overlong ? new string('a', 201) : title),
+            overlong ? LaboratoryError.TitleTooLong : LaboratoryError.EmptyTitle);
+        Assert.That(lab.Title, Is.EqualTo("Original"));
+        AssertPermanentData(lab, id, LabStatus.Draft);
     }
 
     [Test]
-    public void Rehydrate_WithMissingCreationTime_Throws()
+    public void MaximumLengthTitle_IsAcceptedByCreateRestoreAndRename()
     {
-        Assert.Throws<ArgumentException>(() =>
-            Laboratory.Rehydrate(Guid.NewGuid(), CourseId, "Title", LabStatus.Draft, CreatorId, default));
+        string title = new string('a', Laboratory.MaxTitleLength);
+        var lab = RequireLaboratory(Laboratory.Create(CourseId, " " + title + " ", CreatorId));
+        var restored = RequireLaboratory(Laboratory.Rehydrate(lab.Id, CourseId, title, lab.Status, lab.CreatedBy, lab.CreatedAt));
+        RequireLaboratory(lab.Rename(title));
+        Assert.That(lab.Title, Is.EqualTo(title));
+        Assert.That(restored.Title, Is.EqualTo(title));
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void Rename_PreservesIdentityStatusAndCreationData(bool invalidTitle)
+    private static void AssertPermanentData(Laboratory lab, Guid id, LabStatus status)
     {
-        Guid id = Guid.NewGuid();
-        var lab = Laboratory.Rehydrate(id, CourseId, "Original title", LabStatus.Archived, CreatorId, CreatedAt);
-
-        if (invalidTitle)
-        {
-            Assert.Throws<ArgumentException>(() => lab.Rename(" "));
-        }
-        else
-        {
-            lab.Rename("Updated title");
-        }
-
         Assert.That(lab.Id, Is.EqualTo(id));
         Assert.That(lab.CourseId, Is.EqualTo(CourseId));
-        Assert.That(lab.Status, Is.EqualTo(LabStatus.Archived));
+        Assert.That(lab.Status, Is.EqualTo(status));
         Assert.That(lab.CreatedBy, Is.EqualTo(CreatorId));
         Assert.That(lab.CreatedAt, Is.EqualTo(CreatedAt));
-        Assert.That(lab.Title, Is.EqualTo(invalidTitle ? "Original title" : "Updated title"));
-    }
-    [Test]
-    public void Create_GeneratesDistinctNonEmptyIds()
-    {
-        var first = new Laboratory(CourseId, "SQL injection", CreatorId);
-        var second = new Laboratory(CourseId, "SQL injection", CreatorId);
-
-        Assert.That(first.Id, Is.Not.EqualTo(Guid.Empty));
-        Assert.That(second.Id, Is.Not.EqualTo(Guid.Empty));
-        Assert.That(second.Id, Is.Not.EqualTo(first.Id));
-    }
-
-    [TestCase(null)]
-    [TestCase("")]
-    [TestCase("   ")]
-    public void Create_WithMissingTitle_Throws(string? title)
-    {
-        Assert.Throws<ArgumentException>(() => new Laboratory(CourseId, title!, CreatorId));
-    }
-
-    [Test]
-    public void Create_WithOverlongTitle_Throws()
-    {
-        Assert.Throws<ArgumentException>(() =>
-            new Laboratory(CourseId, new string('a', Laboratory.MaxTitleLength + 1), CreatorId));
-    }
-
-    [Test]
-    public void Create_WithMaximumLengthTitle_Accepts()
-    {
-        string title = new string('a', Laboratory.MaxTitleLength);
-
-        var lab = new Laboratory(CourseId, title, CreatorId);
-
-        Assert.That(lab.Title, Is.EqualTo(title));
-    }
-
-    [Test]
-    public void Create_WithEmptyExistingId_Throws()
-    {
-        Assert.Throws<ArgumentException>(() => Laboratory.Rehydrate(Guid.Empty, CourseId, "SQL injection", LabStatus.Draft, CreatorId, CreatedAt));
-    }
-
-    [Test]
-    public void Rename_KeepsSameId()
-    {
-        Guid id = Guid.NewGuid();
-        Laboratory lab = Laboratory.Rehydrate(id, CourseId, "SQL injection", LabStatus.Draft, CreatorId, CreatedAt);
-
-        lab.Rename("SQL injection - napredno");
-
-        Assert.That(lab.Id, Is.EqualTo(id));
-        Assert.That(lab.Title, Is.EqualTo("SQL injection - napredno"));
-    }
-
-    [TestCase(null)]
-    [TestCase("")]
-    [TestCase("   ")]
-    public void Rename_WithMissingTitle_ThrowsAndPreservesState(string? title)
-    {
-        var lab = new Laboratory(CourseId, "Original title", CreatorId);
-        Guid originalId = lab.Id;
-
-        Assert.Throws<ArgumentException>(() => lab.Rename(title!));
-
-        Assert.That(lab.Id, Is.EqualTo(originalId));
-        Assert.That(lab.Title, Is.EqualTo("Original title"));
-    }
-
-    [Test]
-    public void Rename_WithOverlongTitle_ThrowsAndPreservesState()
-    {
-        var lab = new Laboratory(CourseId, "Original title", CreatorId);
-        Guid originalId = lab.Id;
-
-        Assert.Throws<ArgumentException>(() =>
-            lab.Rename(new string('a', Laboratory.MaxTitleLength + 1)));
-
-        Assert.That(lab.Id, Is.EqualTo(originalId));
-        Assert.That(lab.Title, Is.EqualTo("Original title"));
-    }
-
-    [Test]
-    public void Rename_WithMaximumLengthTitle_AcceptsAndKeepsId()
-    {
-        var lab = new Laboratory(CourseId, "Original title", CreatorId);
-        Guid originalId = lab.Id;
-        string title = new string('a', Laboratory.MaxTitleLength);
-
-        lab.Rename(title);
-
-        Assert.That(lab.Id, Is.EqualTo(originalId));
-        Assert.That(lab.Title, Is.EqualTo(title));
-    }
-
-    [Test]
-    public void CreateAndRename_TrimSurroundingWhitespace()
-    {
-        var lab = new Laboratory(CourseId, "  Original title  ", CreatorId);
-        Assert.That(lab.Title, Is.EqualTo("Original title"));
-
-        lab.Rename("  Updated title  ");
-
-        Assert.That(lab.Title, Is.EqualTo("Updated title"));
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

@@ -12,7 +12,7 @@ public sealed record AdministrationDatabase(string ConnectionString)
 
 /// <summary>A singleton policy opens a fresh, short-lived database session per decision.</summary>
 public sealed class PersistentAdministrationPolicy(AdministrationDatabase database, IAccountReader accounts,
-    ITrustedCourseDirectory? courses = null) : IAccessPolicy
+    ILogger<PersistentAdministrationPolicy> logger, ITrustedCourseDirectory? courses = null) : IAccessPolicy
 {
     public string Id => "adm08.persisted.scoped.delegation";
     public string Version => "v1"; // central Access audit metadata format
@@ -24,8 +24,18 @@ public sealed class PersistentAdministrationPolicy(AdministrationDatabase databa
             await courses.FindAsync(id, cancellationToken) is not { Status: PortStatus.Ok, Value.Active: true } trusted || trusted.Value.Id != id))
             return false;
         var opened = await PostgresAdministrationSession.OpenAsync(database.ConnectionString, accounts, cancellationToken);
-        if (opened.Value is null) return false;
+        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (opened.Value is null)
+        {
+            logger.LogWarning("ADM-08 policy could not open the administration store. CorrelationId: {CorrelationId}",
+                request.CorrelationId);
+            return false;
+        }
         await using var session = opened.Value;
-        return await new AdministrationPolicy(accounts, session).EvaluateAsync(request, cancellationToken);
+        var allowed = await new AdministrationPolicy(accounts, session).EvaluateAsync(request, cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (!session.HasStorageFailure) return allowed;
+        logger.LogWarning("ADM-08 administration query unavailable. CorrelationId: {CorrelationId}", request.CorrelationId);
+        return false;
     }
 }

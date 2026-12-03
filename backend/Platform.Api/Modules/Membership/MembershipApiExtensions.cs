@@ -70,7 +70,7 @@ public static class MembershipApiExtensions
         // Samo lokalno: probni nastavnici u probnim kursevima (ako je baza podesena).
         if (app.Environment.IsDevelopment())
         {
-            await app.Services.SeedMembershipDevelopmentDataAsync();
+            await app.Services.SeedMembershipDevelopmentDataAsync(app.Lifetime.ApplicationStopping);
         }
     }
 }

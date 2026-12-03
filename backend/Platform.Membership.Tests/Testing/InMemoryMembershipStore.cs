@@ -1,4 +1,4 @@
-﻿using Platform.Audit.Contracts;
+using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
@@ -20,6 +20,8 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
 
     /// <summary>Simulira da Audit nije mogao da sačuva zapis.</summary>
     public bool SimulateAuditFailure { get; set; }
+
+    public AddMemberResult? ForcedAddResult { get; init; }
 
     /// <summary>Simulira nedostupnu bazu: čitanje vraća Unavailable, kao EfMembershipStore kad baza ne radi.</summary>
     public bool SimulateUnavailable { get; set; }
@@ -67,10 +69,16 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
     }
 
     public ValueTask<AddMemberResult> AddAsync(
-        CourseMember member,
-        AuditContext auditContext,
+        CourseMember? member,
+        AuditContext? auditContext,
         CancellationToken cancellationToken = default)
     {
+        if (member is null || auditContext is null)
+            return ValueTask.FromResult(AddMemberResult.Unavailable);
+
+        if (ForcedAddResult is { } result)
+            return ValueTask.FromResult(result);
+
         lock (gate)
         {
             if (SimulateConcurrentInsert)

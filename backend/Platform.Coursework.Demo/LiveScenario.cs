@@ -113,7 +113,12 @@ internal static class LiveScenario
             await identity.Accounts.Where(a => a.Id == f.Viewer).ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, AccountStatus.Blocked), ct);
         if (await viewer.SendAsync("Blocked account loses access with an existing cookie", HttpMethod.Get, Path(f.CourseA), null, [401], ct) is null) return false;
         await using (var catalog = f.Catalog())
-        { var course = await catalog.Courses.SingleAsync(c => c.Id == f.CourseB, ct); course.Archive(f.RootB); await catalog.SaveChangesAsync(ct); }
+        {
+            var course = await catalog.Courses.SingleAsync(c => c.Id == f.CourseB, ct);
+            if (course.Archive(f.RootB).IsFailure)
+                return report.Fail("CatalogArchiveFailed");
+            await catalog.SaveChangesAsync(ct);
+        }
         if (await rootB.SendAsync("Archived catalog course denies its existing administrator", HttpMethod.Get, Path(f.CourseB), null, [404], ct) is null) return false;
 
         report.Stage = "relay-actual-producer-events";

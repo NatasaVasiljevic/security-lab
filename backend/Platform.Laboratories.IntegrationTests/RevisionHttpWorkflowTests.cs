@@ -91,7 +91,7 @@ public sealed partial class RevisionHttpWorkflowTests
         await identity.SaveChangesAsync();
         authorClient = Client(authorToken); reviewerClient = Client(reviewerToken);
 
-        var laboratory = new Laboratory(course, "HTTP revision", author);
+        var laboratory = Laboratory.Create(course, "HTTP revision", author).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         lab = laboratory.Id;
         var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();

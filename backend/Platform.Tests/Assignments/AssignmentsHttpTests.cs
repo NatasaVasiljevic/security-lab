@@ -217,6 +217,101 @@ public sealed class AssignmentsHttpTests
         Assert.That(body.ToLowerInvariant(), Does.Not.Contain("groupid"));
     }
 
+    // ASN-05 acceptance, direct call: a student of another group cannot open the private assignment by ID.
+    [Test]
+    public async Task GetById_GroupMember_OpensOwnGroupAssignment()
+    {
+        var response = await _client.SendAsync(ById(StudentAId, GroupAAssignmentId));
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(JsonDocument.Parse(body).RootElement.GetProperty("id").GetGuid(), Is.EqualTo(GroupAAssignmentId));
+        Assert.That(body.ToLowerInvariant(), Does.Not.Contain("groupid"));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+    }
+
+    [Test]
+    public async Task GetById_StudentOfAnotherGroup_GetsSameAnswerAsForMissingAssignment()
+    {
+        var hidden = await _client.SendAsync(ById(StudentBId, GroupAAssignmentId));
+        var missing = await _client.SendAsync(ById(StudentBId, Guid.NewGuid()));
+
+        var hiddenBody = await hidden.Content.ReadAsStringAsync();
+        Assert.That(hidden.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(hiddenBody, Is.EqualTo(await missing.Content.ReadAsStringAsync()));
+        Assert.That(hiddenBody, Does.Not.Contain("group-a").And.Not.Contain("NotGroupMember"));
+    }
+
+    [Test]
+    public async Task GetById_HiddenAssignment_ReasonIsOnlyInServerLog()
+    {
+        await _client.SendAsync(ById(StudentBId, GroupAAssignmentId));
+
+        Assert.That(
+            _factory.Log.Entries,
+            Has.Some.Matches<(string StudentId, Guid AssignmentId, string Reason)>(e =>
+                e.StudentId == StudentBId && e.AssignmentId == GroupAAssignmentId && e.Reason == "NotGroupMember"));
+    }
+
+    [Test]
+    public async Task GetById_CourseAssignment_OpensForEnrolledStudent()
+    {
+        var response = await _client.SendAsync(ById(StudentBId, CourseAssignmentId));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [TestCase(OutsiderId)]
+    [TestCase(TeacherId)]
+    public async Task GetById_NotEnrolledStudentOrTeacher_Gets404(string user)
+    {
+        var response = await _client.SendAsync(ById(user, CourseAssignmentId));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task GetById_AssignmentOfForeignCourse_Gets404()
+    {
+        var response = await _client.SendAsync(ById(StudentAId, CourseYAssignmentId));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [TestCase(null)]
+    [TestCase("ffffffff-0000-0000-0000-00000000000f")]
+    [TestCase(BlockedStudentId)]
+    public async Task GetById_WithoutValidSession_Returns401(string? user)
+    {
+        var response = await _client.SendAsync(ById(user, GroupAAssignmentId));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [TestCase("not-a-guid")]
+    [TestCase("00000000-0000-0000-0000-000000000000")]
+    public async Task GetById_WithMalformedId_Gets404(string id)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assignments/{id}");
+        request.Headers.Add("Cookie", $"{SessionCookie.Name}={StudentAId}");
+
+        var response = await _client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    private static HttpRequestMessage ById(string? user, Guid assignmentId)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assignments/{assignmentId:D}");
+        if (user is not null)
+        {
+            request.Headers.Add("Cookie", $"{SessionCookie.Name}={user}");
+        }
+
+        return request;
+    }
+
     private static HttpRequestMessage Request(string? user, params Guid[] courses)
     {
         var query = string.Join("&", courses.Select(c => $"courseId={c:D}"));

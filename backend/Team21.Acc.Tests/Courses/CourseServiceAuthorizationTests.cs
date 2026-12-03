@@ -1,10 +1,15 @@
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Team21.Acc.Api.Courses;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Interfaces;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Team21.Acc.Infrastructure.Courses.Services;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Courses;
 
@@ -160,7 +165,8 @@ public class CourseServiceAuthorizationTests
         var service = CreateService(_manager, serviceDb);
         await using var missingDb = NewDb();
         var allowedEverywhere = new CourseService(
-            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true }, _audit);
+            missingDb, new TestActor(_manager), new CourseAuthorization { ArchiveAnything = true },
+            new TestCourseAudit(_audit));
 
         var result = await service.ArchiveAsync(courseB.Id);
         var missing = await allowedEverywhere.ArchiveAsync(Guid.NewGuid());
@@ -174,7 +180,7 @@ public class CourseServiceAuthorizationTests
         // The missing course is not audited, so the only record is the denied attempt on B
         Assert.That(_audit.Records, Is.EqualTo(new[]
         {
-            new AuditRecord("course.archive", courseB.Id, AuditOutcome.Denied)
+            new AuditRecord("course.archive", Guid.Empty, AuditOutcome.Denied)
         }));
     }
 
@@ -194,6 +200,75 @@ public class CourseServiceAuthorizationTests
         Assert.That(await StoredCoursesAsync(), Is.Empty);
     }
 
+    [Test]
+    public async Task Create_MissingNameTakesPrecedenceOverOverlongCode()
+    {
+        _authorization.CanCreate = true;
+        await using var db = NewDb();
+        var service = CreateService(_manager, db);
+
+        var result = await service.CreateAsync(new CreateCourseRequest(new string('C', Course.MaxCodeLength + 1), "", null));
+
+        Assert.That(result.Error, Is.EqualTo(Error.Validation("Course name is required.")));
+        Assert.That(await StoredCoursesAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task MissingCourseAuditPreventsCourseServiceResolution()
+    {
+        var existing = await SeedCourseAsync("EXISTING");
+        _authorization.CanCreate = true;
+        _authorization.ArchivableCourses.Add(existing.Id);
+        await using var db = NewDb();
+        var services = new ServiceCollection();
+        services.AddScoped<ICoursesDbContext>(_ => db);
+        services.AddScoped<ICurrentActor>(_ => new TestActor(_manager));
+        services.AddScoped<ICourseAuthorization>(_ => _authorization);
+        services.AddScoped<IAuditTrail>(_ => _audit);
+        services.AddCourses();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            scope.ServiceProvider.GetRequiredService<ICourseService>());
+
+        Assert.That(error!.Message, Does.Contain(typeof(ICourseAudit).FullName));
+        Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(_audit.Records, Is.Empty);
+        AssertStillActiveAndUnchanged((await StoredCoursesAsync()).Single(), existing);
+    }
+
+    [Test]
+    public async Task CancellationAtCommitPropagatesAndDiscardsPendingCourse()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var interceptor = new CancelAtCommit(cancellation);
+        var options = new DbContextOptionsBuilder<CoursesDbContext>(_options).AddInterceptors(interceptor).Options;
+        await using var db = new CoursesDbContext(options);
+        _authorization.CanCreate = true;
+        var service = CreateService(_manager, db);
+
+        var cancelled = Assert.CatchAsync<OperationCanceledException>(async () =>
+            await service.CreateAsync(new CreateCourseRequest("CANCEL", "Cancelled course", null), cancellation.Token));
+
+        Assert.That(cancelled?.CancellationToken, Is.EqualTo(cancellation.Token));
+        Assert.That(cancellation.IsCancellationRequested, Is.True);
+        Assert.That(_audit.Records, Has.Count.EqualTo(1), "Commit is attempted only after Audit confirms the write.");
+        Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        Assert.That(await StoredCoursesAsync(), Is.Empty);
+    }
+
+    private sealed class CancelAtCommit(CancellationTokenSource cancellation) : DbTransactionInterceptor
+    {
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            return ValueTask.FromCanceled<InterceptionResult>(cancellationToken);
+        }
+    }
+
     private static IEnumerable<TestCaseData> InvalidRequests()
     {
         yield return new TestCaseData(new CreateCourseRequest("", "OIB", null))
@@ -211,12 +286,12 @@ public class CourseServiceAuthorizationTests
     private CoursesDbContext NewDb() => new(_options);
 
     private CourseService CreateService(Guid? userId, CoursesDbContext db) =>
-        new(db, new TestActor(userId), _authorization, _audit);
+        new(db, new TestActor(userId), _authorization, new TestCourseAudit(_audit));
 
     private async Task<Course> SeedCourseAsync(string code)
     {
         await using var db = NewDb();
-        var course = new Course(code, "Course " + code, "Istorija kursa", Guid.NewGuid());
+        var course = CourseFixture.Create(code, "Course " + code, "Istorija kursa", Guid.NewGuid());
         db.Courses.Add(course);
         await db.SaveChangesAsync();
         return course;
@@ -273,13 +348,13 @@ public class CourseServiceAuthorizationTests
         public bool ArchiveAnything { get; init; }
         public HashSet<Guid> ArchivableCourses { get; } = new();
 
-        public Task<bool> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(CanCreate);
+        public Task<Result<bool>> CanCreateAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(CanCreate);
 
-        public Task<bool> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ArchiveAnything || ArchivableCourses.Contains(courseId));
+        public Task<Result<bool>> CanArchiveAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(ArchiveAnything || ArchivableCourses.Contains(courseId));
 
-        public Task<bool> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
+        public Task<Result<bool>> CanViewAsync(Guid userId, Guid courseId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Result<bool>>(false);
     }
 }
