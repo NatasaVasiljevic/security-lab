@@ -14,11 +14,15 @@ dotnet build backend/Team21.Acc.slnx
 dotnet test backend/Team21.Acc.Tests/Team21.Acc.Tests.csproj
 ```
 
-Očekivano: **399 prošlo, 0 palo, 50 preskočeno**. Preskočeni su opt-in PostgreSQL testovi (`Category=PostgreSql`).
+Na zajedničkoj osnovi `71e54728` Član 1 je prijavio **542 prošlo, 0 palo, 81 preskočeno** (očekivano preskočeni opt-in PostgreSQL testovi; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)). Istorijski na `1357fef7` (izvršio Član 2): 541 prošlo, 1 palo (M1 test, kasnije ispravljen), 81 preskočeno.
 
 ## 2. Backend testovi sa privremenim PostgreSQL-om
 
-PostgreSQL testovi rade samo kada je postavljen `TEAM21_ACC_TEST_POSTGRES`.
+**Zvaničan put je M1 runner** (vidi [`../README.md`](../README.md)): `./scripts/test-team21-postgres.ps1 -Profile Acc06` i `-Profile LeastPrivilegeAudit` (ili `-Profile All`). Runner sam pravi označen privremeni kontejner, baze i uloge, i proverava inventar slučajeva. Na `71e54728` Član 1 je prijavio `All` **104/104 na Windows-u** (Acc06 63/63, LeastPrivilegeAudit 4/4). Linux izvršavanje i CI još nisu urađeni. Ručni postupak ispod ostaje samo za ciljane lokalne provere.
+
+Testovi najmanjih prava (`Category=LeastPrivilegeAuditPostgreSql`) rade samo kada su, pored `TEAM21_ACC_TEST_POSTGRES` (vlasnik `team21_m109_*` baze), postavljeni i `TEAM21_ACC_TEST_AUDIT_RUNTIME`, `TEAM21_ACC_TEST_AUDIT_NO_INSERT` i `TEAM21_ACC_TEST_AUDIT_READER` (uloge bez vlasništva nad šemom); u suprotnom se preskaču.
+
+Ostali PostgreSQL testovi rade samo kada je postavljen `TEAM21_ACC_TEST_POSTGRES`.
 
 **Ta promenljiva sme da pokazuje samo na disposable test server čiji nalog ima `CREATEDB`, nikad na aplikacioni, deljeni ni produkcioni server.**
 - Testovi prave baze `t21_acc06_<guid>` i brišu samo njih (`Groups/DisposableGroupsDatabases.cs`).
@@ -47,7 +51,7 @@ docker exec "$NAME" psql -U t21_test -d t21_test_admin -Atc "SELECT count(*) FRO
 docker stop "$NAME"; unset PGPW
 ```
 
-Očekivano: **449 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
+Istorijski na `1357fef7` (izvršio Član 2, ručni postupak): **623 otkrivena, 618 prošlo, 1 palo (M1 test, kasnije ispravljen na `71e54728`), 4 preskočena (najmanja prava)**; najmanja prava posebno 4/4. Za zajedničku osnovu važe rezultati runner-a iznad. Posle svakog pokretanja proveri da nije ostala nijedna test baza (korak 3). Ako je port 55432 zauzet, izaberi drugi slobodan port i promeni ga na oba mesta. Ne zaustavljaj i ne briši kontejnere drugih projekata.
 
 **Mutaciona provera:** posle privremene izmene koda **ponovo izgradi projekat** pre `dotnet test --no-build`. U suprotnom se izvršavaju stari DLL-ovi (M2-08).
 
@@ -56,7 +60,7 @@ Očekivano: **449 prošlo, 0 palo, 0 preskočeno**, i 0 zaostalih test baza. Ako
 ```bash
 cd frontend
 npm ci          # tačne verzije iz package-lock.json
-npm test        # očekivano: 36 fajlova, 428 prošlo
+npm test        # istorijski na 1357fef7: 50 fajlova, 638 prošlo (posle integracije nije ponovo pokretano)
 npm run build   # tsc --noEmit && vite build
 ```
 
@@ -84,7 +88,15 @@ Razvojne baze koje su seed-ovane pre M2-05 već sadrže demo grupe i članstva. 
 
 Bez opt-in-a log prikazuje `ACC-06 demo seed is off (Development and Team21:DemoSeed:Enabled=true required)`.
 
-**Ograničenje live demo-a:** frontend više ne šalje `X-Test-User`. Odgovor 200 zahteva pravu prijavu i sesiju za nalog koji čitači prepoznaju. Demo ID-jevi iz `DemoIds.cs` nisu provizionisani IDN nalozi, a čitači članstva i statusa van Development-a odbijaju sve. **Pouzdana demonstracija bezbednosnih pravila su zato imenovani automatizovani testovi ispod**, koji idu kroz pravi HTTP pipeline.
+**Ograničenje live demo-a:** frontend više ne šalje `X-Test-User`. Odgovor 200 zahteva pravu prijavu i sesiju za nalog koji čitači prepoznaju. Host u svim okruženjima koristi autoritativne čitače (IDN status iz sesije, ACC-02 članstvo), ali demo ID-jevi iz `DemoIds.cs` nisu provizionisani IDN nalozi.
+
+Dogovoren demo ugovor (BL-DEP-01) je u [HANDOFF.md](HANDOFF.md) §6:
+- kurs OIB-2026 i nalozi admin, nastavnik, Student A i blokiran nalog `5555…` imaju fiksne ID-jeve; `5555…` se koristi samo u negativnim scenarijima;
+- Student B i outsider se prave kao pravi aktivni Student nalozi kroz `POST /api/admin/accounts` (koristi se ID iz odgovora 201);
+- nastavnik upisuje Student A i B kroz pravi Membership tok, a outsider ostaje neupisan;
+- konfiguracija: `Team21__DemoSeed__Enabled=true`, `Team21__SeedTeacherDemo=true` i lokalni `Seed__DevelopmentPassword`, koji se ne upisuje u dokumentaciju.
+
+Implementacija tog demo-a još nije završena (prvo pregled M1 `c8d8f15c`). **Ručna demonstracija u pregledaču zato još nije izvršena**, a pouzdana demonstracija bezbednosnih pravila su imenovani automatizovani testovi ispod. HTTP testovi idu kroz pravi `Platform.Api` pipeline, ali nisu zamena za ručnu proveru.
 
 ## 5. Scenariji za demonstraciju
 
@@ -116,6 +128,12 @@ Svaki scenario se pokreće sa `dotnet test backend/Team21.Acc.Tests/Team21.Acc.T
 | N10 | Neovlašćeno kreiranje i arhiviranje kursa | `Name~Create_UserWithoutPermission_ReturnsForbidden\|Name~Archive_UserWithoutPermission_ReturnsNotFound` |
 | N11 | Prilozi: druga grupa, bez grupe, drugi kurs, lista, uklanjanje, blokiran nalog, arhiviran kurs, nepoznat prilog (M2-04-FINAL) | `FullyQualifiedName~AttachmentVisibilityHttpTests` |
 | N12 | Prilozi: sadržaj se ne čita bez ACC-06 odobrenja (provajder samo u testovima) | `FullyQualifiedName~AttachmentContentBoundaryTests` |
-| N13 | Otkaz zavisnosti: tehnička greška čitača daje 500 sa fiksnom porukom, greška audita zadržava 404, defekt i otkazivanje pozivaoca se propagiraju | `FullyQualifiedName~MaterialVisibilityDependencyFailureTests` |
+| N13 | Otkaz zavisnosti vidljivosti: tehnička greška čitača daje 500 sa fiksnom porukom, greška audita zadržava 404, defekt i otkazivanje pozivaoca se propagiraju | `FullyQualifiedName~MaterialVisibilityDependencyFailureTests` |
+| N14 | Otkaz zavisnosti grupa: 503 sa fiksnom porukom, bez izmene (BL-M2-01) | `Name~GroupServiceDependencyFailure_Returns503WithoutChange\|FullyQualifiedName~GroupServiceDependencyFailureTests` |
+| N15 | Audit ne potvrdi upis: 503, ništa nije sačuvano (BL-SH-01-M2) | `Name~AuditNotConfirmed_Returns503AndCommitsNothing\|Name~MutationAuditFailure_PreventsCommit` |
+| N16 | Nepotvrđen ishod COMMIT-a: 503 „could not be confirmed“, bez ponavljanja (simulirano interceptorom) | `Name~CommitOutcomeUnknown_Returns503UnconfirmedWithoutRetry` |
+| N17 | Otkazivanje pozivaoca tokom COMMIT-a se propagira | `Name~CallerCancellationDuringCommit_Propagates` |
+| N18 | Najmanja prava: bez `INSERT` na auditu mutacija daje 503 i rollback (posebne uloge, §2) | `Name~GroupMutationsEnforceLeastPrivilege` |
+| N19 | ASN: direktan pristup zadatku po ID-ju prati članstvo u grupi (servisni nivo) | `Name~DirectAccessById_FollowsGroupMembership` |
 
 Frontend scenariji (sesija, CSRF, brisanje podataka posle 401 i odjave, kasni odgovori, dvostruko slanje) nalaze se u `frontend/src/components/acc06/Acc06.test.tsx` i `frontend/src/pages/CoursesPage.test.tsx`; pokreću se sa `npm test`.

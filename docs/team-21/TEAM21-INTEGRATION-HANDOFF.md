@@ -2,6 +2,15 @@
 
 Pripremio: Team 21 Član 2, 2026-12-01 (INT-PREP-01 do INT-PREP-04). Dokument opisuje konsolidovanu M2 isporuku Članu 1, pre interne M1 + M2 integracije i pre spajanja sa `main`-om.
 
+**Dopuna 2026-12-02 (BL-DOC-01):** sekcije 1–13 ostaju istorijski snimak od 2026-12-01, uz ispravke označene „Stanje 2026-12-02“.
+- **Trenutno stanje:**
+  - Član 1 je spojio M2 isporuku u `feature/team21-final-integration` (`6d97bdcd`).
+  - Završni M2 BL zadaci su na `fix/team21-m2-final` (`4e5f0b79`) i `fix/team21-m2-sh-01` (`1357fef7`).
+  - Najnovija zajednička grana je `feature/team21-bl-sh-01-verified` (`71e54728e14adfb771ffa941a44f19cb9ee6295c`), koju je napravio i formalno potvrdio Član 1. Prema njegovom izveštaju, integracija BL-SH-01 i transakcioni audit grupa su provereni (runner `All` 104/104 na Windows-u, §11.0). Član 1 je odobrio i dokumentacionu granu `fix/team21-m2-doc-01` od ove osnove.
+  - Prijavljeni lokalni rad Člana 1 (BL-M1-04, centralni audit odbijanja, BL-M1-06) nije na ovoj osnovi; vidi [`kt2-member2/HANDOFF.md`](kt2-member2/HANDOFF.md) §6.
+  - Ništa od toga nije u `main`-u.
+- **Važeći M2 dokazi i blokeri:** [`kt2-member2/README.md`](kt2-member2/README.md) i [`kt2-member2/HANDOFF.md`](kt2-member2/HANDOFF.md).
+
 ## 0. Oznake pouzdanosti
 
 | Oznaka | Značenje |
@@ -105,7 +114,7 @@ Ostaje otvoren. Njegov sadržaj je zamenjen autorovim PR #367 (isti autor, novij
 |---|---|---|
 | „Razvojni i testni podaci" | registracija API-ja ne poziva seed; poziv je eksplicitan | M2-05: `DemoSeedHostedService` poziva `CourseDevelopmentSeed.SeedAsync` samo u Development-u uz `Team21:DemoSeed:Enabled=true` |
 | „Kreiranje" i „Arhiviranje" | konstruktor i `Archive` odbijaju neispravan ulaz izuzecima | tačno za trenutni `Course.cs`, ali u sukobu sa otvorenom odlukom o Result Pattern-u (RP-BE) |
-| „Granice integracije" | identitet i politika kursa imaju razvojne implementacije | M1 dodaje `SessionAccountStatusReader`, `Team21CourseMembershipReader` i `Team21CourseAuthorization`; audit je i dalje samo log (B8) |
+| „Granice integracije" | identitet i politika kursa imaju razvojne implementacije | M1 dodaje `SessionAccountStatusReader`, `Team21CourseMembershipReader` i `Team21CourseAuthorization`. Stanje 2026-12-02: uspešne izmene grupa pišu centralni audit u istoj transakciji (za kurseve PRIJAVLJENO, §6.1); odbijanja su i dalje samo log (B8) |
 | „Granice integracije" | servis za upis mora proveriti status kursa | raniji nalaz: ACC-02 ne koristi `CourseEnrollmentPolicy`; ovde NEPROVERENO |
 | „Rezultati provera" | 95 testova (2026-11-25) | istorijski; trenutni brojevi su u §11 |
 
@@ -113,6 +122,12 @@ Ostaje otvoren. Njegov sadržaj je zamenjen autorovim PR #367 (isti autor, novij
 
 ### 6.1 M1-09 AUD katalog još nije u M1 baseline-u
 `4598c583` ne nalazi se u `1d7dacd3` (POTVRĐENO). Dok se ne spoji i ne poveže adapter, `IAuditTrail` i `IVisibilityAuditWriter` pišu samo u log (B8).
+
+**Stanje 2026-12-02:**
+- Uspešne ACC-06 grupne izmene pišu centralni audit u istoj transakciji: Član 1 `TransactionalGroupAudit` (registrovan u `Program.cs`); Član 2 `1357fef7`, gde `GroupService` zahteva `IGroupMutationAudit` i radi commit tek posle potvrđenog upisa (POTVRĐENO u kodu `71e54728` i testovima na `1357fef7`).
+- Za ACC-01 Član 1 registruje `TransactionalCourseAudit` (POTVRĐENO u `Program.cs`); atomičnost kursa i audita je PRIJAVLJENA u #321 (komentar 7321552124) i ovde nije ponovo proverena.
+- `IAuditTrail` (Denied) i `IVisibilityAuditWriter` i dalje pišu samo u log.
+- Mapiranje na `access.denied` je odobreno u #321 (komentar 7357193135), ali nije implementirano (B8).
 
 ### 6.2 Adapter članstva pretvara svaku grešku u `null`
 `Team21CourseMembershipReader.cs` na `1d7dacd3`, linije 27–30 (POTVRĐENO): `catch (Exception error) when (error is not OperationCanceledException) { … membership = null; }`.
@@ -122,6 +137,11 @@ Ostaje otvoren. Njegov sadržaj je zamenjen autorovim PR #367 (isti autor, novij
 
 **Predlog:** propustiti tehničke izuzetke izvora; ACC-06 ih obrađuje na granici čitača.
 
+**Stanje 2026-12-02:**
+- Isti obrazac (`catch (Exception)` → `null`) postoji i na `71e54728` (POTVRĐENO u kodu).
+- Stavka se vodi kao BL-M1-04 (Član 1, u koordinaciji sa Team 10; #321, komentar 7357475115) i **na zajedničkoj osnovi nije rešena**. Team 10 je prihvatio ugovor `ICourseMembershipLookup` (PR #408, komentar 7358144956); implementacija je PRIJAVLJENA samo lokalno (`feature/team21-bl-m1-04`, `1790f36e`) i nije integrisana.
+- `GroupService` za tehnički otkaz sada vraća 503 (`ed49b356`), ali ovaj izvor otkaz i dalje ne javlja, pa se ovde ništa ne menja dok BL-M1-04 ne uvede poseban ishod „nedostupno“.
+
 ### 6.3 `CanReview` je uvek `false`
 Isti adapter, linija 51 (POTVRĐENO). Asistent sa pravom pregleda (L4) van testova nikad ne vidi ograničene materijale. Ponašanje je zatvoreno, ali odstupa od ACC-06 pravila iz M2-08 H10. **Potrebna je potvrda ugovora sa ACC-07.**
 
@@ -130,6 +150,9 @@ Isti adapter, linija 51 (POTVRĐENO). Asistent sa pravom pregleda (L4) van testo
 - Uzrok je u skladu sa kodom M2 baseline-a (POTVRĐENO u kodu, ne izvršavanjem). Na M2 grani Team 21 čitač statusa naloga u Development-u je `FakeAccountStatusReader`, koji poznaje samo demo ID-jeve, a van Development-a je `DenyAllAccountStatusReader`. `Team21AccessSubjectProvider` zato pravi IDN nalog vidi kao neaktivan.
 - Pravi čitači (`SessionAccountStatusReader`, `Team21CourseMembershipReader`, `Team21CourseAuthorization`) i M1 demo nastavnika (`8c5a9740`, `Team21DevelopmentTeacherSeed.cs`) postoje samo na M1 baseline-u.
 - **Ne zaobilaziti autorizaciju.** Pozitivni end-to-end tok se proverava tek posle interne M1 + M2 integracije (§11, ručne provere). Do tada je NA ČEKANJU.
+- **Stanje 2026-12-02:**
+  - Host na zajedničkoj grani u svim okruženjima koristi prave čitače (POTVRĐENO u kodu).
+  - Ručni pozitivni tok i dalje nije izvršen. Član 1 je dostavio ugovor o demo identitetima i konfiguraciji (`kt2-member2/HANDOFF.md` §6): `5555…` je samo blokiran nalog za negativne scenarije, a Student B i outsider se prave kao pravi nalozi kroz `POST /api/admin/accounts`. Implementacija demo-a (BL-DEP-01) i ručna provera su na čekanju.
 
 ## 7. Promene na `main`-u koje traže prilagođavanje
 
@@ -147,12 +170,12 @@ POTVRĐENO na `main`-u u INT-PREP-01/02. Git ih ne prijavljuje kao konflikt, ali
 
 | Zavisnost | Stanje |
 |---|---|
-| AUT-05 / AUT-10 (prilozi) | tim nije dodeljen; odobren test double po pojašnjenju asistenta; u aplikaciji nema lažne implementacije |
-| ACC-02 članstvo, IDN status, ACC-01 autorizacija | pravi adapteri u M1 (§6.2, §6.4); na M2 grani deny-all ili razvojni |
+| AUT-05 / AUT-10 (prilozi) | tim nije dodeljen (potvrđeno u #320, komentar 7289483895); odobren test double po pojašnjenju asistenta i pravilima §2.5; u aplikaciji nema lažne implementacije |
+| ACC-02 članstvo, IDN status, ACC-01 autorizacija | pravi adapteri Člana 1 (§6.2, §6.4); stanje 2026-12-02: host ih registruje u svim okruženjima; BL-M1-04 otvoren (ugovor `ICourseMembershipLookup` prihvaćen, implementacija prijavljena samo lokalno) |
 | ACC-02 spisak studenata kursa (B5) | ne postoji; ACC-06 UI traži ID naloga |
 | ACC-07 delegacija (`CanReview`) | čeka potvrdu ugovora (§6.3) |
-| ASN-05 (B1, B2), LAB (B3) | ASN nije hostovan; LAB vidljivost po grupi je pitanje tumačenja, ne potvrđen defekt |
-| AUD (B8) | samo log dok se ne spoje M1-09 i adapter |
+| ASN-05 (B1, B2), LAB (B3) | ASN nije hostovan; adapter verifikovan samo na servisnom nivou (IN01–IN09). LAB vidljivost po grupi je pitanje tumačenja, ne potvrđen defekt. Mišljenje LAB vlasnika u #319 (komentar 7273215978) nije formalno odobrenje tumačenja ACC-06 |
+| AUD (B8) | stanje 2026-12-02: uspešne izmene centralno i transakciono; odbijanja i vidljivost samo log (odobreno mapiranje #321/7357193135; centralni adapter Član 1 je implementirao lokalno, nije integrisan) |
 | API za prava nad kursevima (B7), PostgreSQL u CI-u (B9) | otvoreno |
 
 Detalji: [`kt2-member2/HANDOFF.md`](kt2-member2/HANDOFF.md).
@@ -190,7 +213,35 @@ Pravila: bez force push-a, bez rebase-a deljenih grana, samo merge; nijedna izvo
 
 ## 11. Build, testovi, publish i ručne provere
 
-### 11.1 Izvršeno na konsolidovanoj M2 isporuci (POTVRĐENO 2026-12-01)
+### 11.0 Stanje 2026-12-02
+
+- **Zajednička osnova `71e54728`** (PRIJAVLJENO od Člana 1; Član 2 nije ponovio, TRX nije dostavljen; redovi se ne sabiraju):
+
+  | Skup | Rezultat |
+  |---|---|
+  | Runner, po profilu | Course 12, Identity 2, Acc06 63, LeastPrivilegeAudit 4, DevelopmentMembership 1, GroupAudit 1, EnrollmentLock 21; svi bez pada i preskakanja |
+  | Runner `All` (Windows) | **104/104** |
+  | Host testovi | 36/36 |
+  | Backend bez PostgreSQL konfiguracije | 542 prošlo, 0 palo, 81 očekivano preskočen |
+  | Release build | 0 grešaka, 19 upozorenja |
+  | Ranije pali `ValidatedTeacherReachesRealServiceAndSuppliesCreatedBy` | rešen |
+  | Frontend | nije ponovo pokretan |
+
+- **Poslednji izmereni M2 rezultati (istorijski, na `1357fef7`, izvršio Član 2):**
+
+  | Skup | Rezultat |
+  |---|---|
+  | `Team21.Acc.Tests` sa PostgreSQL-om | 623 otkrivena, 618 prošlo, 1 palo (M1 `SessionCurrentActorHostIntegrationTests.ValidatedTeacherReachesRealServiceAndSuppliesCreatedBy`), 4 preskočena |
+  | Najmanja prava, posebno | 4/4 |
+  | Bez PostgreSQL-a | 541 prošlo, 1 palo, 81 preskočeno |
+  | `Platform.Tests` Team 21 sa PostgreSQL-om | 64/64 |
+  | Frontend | **638 prošlo** u 50 fajlova; build uspeo |
+  | Negativne kontrole | 5/5 otkriveno |
+
+  Detalji: [`kt2-member2/README.md`](kt2-member2/README.md).
+- **I dalje NA ČEKANJU:** Linux runner i Team 21 izvršavanje u CI-u (BL-M1-09), `dotnet publish` i pokretanje iz čistog okruženja, ručne provere iz §11.2.
+
+### 11.1 Izvršeno na konsolidovanoj M2 isporuci (POTVRĐENO 2026-12-01, istorijski)
 
 | Provera | Rezultat |
 |---|---|
@@ -230,10 +281,11 @@ Posle spajanja broj testova ne sme biti manji od zbira jedinstvenih testova M1 i
 |---|---|
 | SOLID: Team 21 servisi zavise od interfejsa; adapteri drugih timova su u Integration sloju Člana 1; frontend API funkcije primaju `send: Send` | POTVRĐENO u kodu |
 | SOLID: napomene iz §4.2 (`getInvalidField`, traženje dugmeta preko DOM-a) | nisu blokeri; predlog autoru |
-| Result Pattern, M2 backend: očekivane greške su `Result`; tehnički otkaz čitača je `Error.Internal`; defekt i otkazivanje se propagiraju | POTVRĐENO testovima (`MaterialVisibilityDependencyFailureTests`) |
+| Result Pattern, M2 backend: očekivane greške su `Result`; tehnički otkaz čitača vidljivosti je `Error.Internal` (500); tehnički otkaz u `GroupService` je `Error.Unavailable` (503), a nepotvrđen commit 503 „could not be confirmed“; defekt i otkazivanje se propagiraju | POTVRĐENO testovima (`MaterialVisibilityDependencyFailureTests`, `GroupServiceDependencyFailureTests`, `GroupServiceTransactionTests`) |
 | Result Pattern, Team 21 frontend: `Team21Result<T>` ugovor | POTVRĐENO testovima ugovora (`team21Http.test.ts`); odsustvo `throw` je dopunska, ne dovoljna provera |
-| Result Pattern, ACC-01 domen (`Course.cs`) | OTVORENO (RP-BE), Član 1 |
-| Result Pattern, M1 adapter članstva | OTVORENO (§6.2) |
+| Result Pattern, ACC-01 domen (`Course.cs`) | OTVORENO (RP-BE, BL-M1-06), Član 1 |
+| Result Pattern, M1 adapter članstva | OTVORENO (§6.2, BL-M1-04) |
+| Granica izuzetaka u host-u (`AddProblemDetails`, `UseExceptionHandler`) | OTVORENO (BL-M1-07), Član 1; ne postoji na `71e54728`. Odluka Člana 1: ne uvoditi preventivno, nego prvo utvrditi konkretan obavezni zahtev i uskladiti izmenu host-a sa vlasnicima |
 | Autentikacija i CSRF: bez `X-Test-User`, POST/DELETE sa CSRF tokenom, 401 → odjava | POTVRĐENO testovima |
 | Zaštita od zastarelih podataka (T1, ACC-06 `fail`, `key`) | POTVRĐENO testovima |
 | Upotreba AI alata | Član 2: `kt2-member2/AI_USAGE.md`; ostali članovi: NEPROVERENO |
