@@ -260,9 +260,25 @@ public sealed class ReviewService(
 
     public static IResult Error(int status, string code) => Results.Json(new { code }, statusCode: status);
 
-    /// <summary>The account e-mail from Identity; the ID when the account does not exist (or no reader is wired).</summary>
-    private async Task<IReadOnlyDictionary<Guid, string>> Names(IEnumerable<Guid> ids, CancellationToken ct) =>
-        emails is null ? new Dictionary<Guid, string>() : await emails.FindEmailsAsync(ids.Distinct().ToArray(), ct);
+    /// <summary>
+    /// The account e-mail from Identity; the ID when the account does not exist, no reader is wired, or the
+    /// lookup fails. Display names are not security relevant, so a failed lookup must not fail the read.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, string>> Names(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        if (emails is null)
+            return new Dictionary<Guid, string>();
+        try
+        {
+            return await emails.FindEmailsAsync(ids.Distinct().ToArray(), ct);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning("REV account e-mails could not be read; showing account IDs. Reason: {Reason}",
+                exception.GetType().Name);
+            return new Dictionary<Guid, string>();
+        }
+    }
 
     private static ReviewPerson Person(Guid id, IReadOnlyDictionary<Guid, string> names) =>
         new(id, names.TryGetValue(id, out var email) && !string.IsNullOrWhiteSpace(email) ? email : id.ToString());

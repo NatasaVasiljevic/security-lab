@@ -79,6 +79,47 @@ public partial class PublicationDatabaseTests
     }
 
     [Test]
+    public async Task ApproveWithComment_StoresCommentAndShowsItInDecisionHistory()
+    {
+        var (id, _) = await SeedReview();
+        var reviewer = Guid.NewGuid();
+        var source = new SnapshotSource(new PublicationCandidate(Guid.NewGuid(), "abc"u8.ToArray(), []));
+        var service = CreateWorkflow(source);
+        Assert.That(Status(await Apply(service, id, reviewer,
+            new ReviewCommand("approve", 2, ValidHash, "approve-comment", "Sve je u redu"))), Is.EqualTo(200));
+
+        await using var reader = CreateContext();
+        var receipt = await reader.ReviewOperations.SingleAsync(value => value.RevisionId == id);
+        var result = await service.GetAsync(id, new SubjectRef(reviewer.ToString(), AccountState.Active), "test", default);
+        var decision = ((ReviewDetail)((IValueHttpResult)result).Value!).Decisions.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(receipt.Comment, Is.EqualTo("Sve je u redu"));
+            Assert.That(decision.Type, Is.EqualTo("Approved"));
+            Assert.That(decision.Comment, Is.EqualTo("Sve je u redu"));
+            Assert.That(decision.RevisionNumber, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Detail_EmailLookupFails_FallsBackToIdsInsteadOfFailing()
+    {
+        var (id, author) = await SeedReview();
+        var reviewer = Guid.NewGuid();
+        var service = CreateWorkflow(new SnapshotSource(null), new FailingEmails());
+        Assert.That(Status(await Apply(service, id, reviewer,
+            new ReviewCommand("return", 2, ValidHash, "return-failing-email", "Popravi šemu"))), Is.EqualTo(200));
+
+        var result = await service.GetAsync(id, new SubjectRef(reviewer.ToString(), AccountState.Active), "test", default);
+        var detail = (ReviewDetail)((IValueHttpResult)result).Value!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(detail.Author.DisplayName, Is.EqualTo(author.ToString()));
+            Assert.That(detail.Decisions.Single().Actor.DisplayName, Is.EqualTo(reviewer.ToString()));
+        });
+    }
+
+    [Test]
     public async Task Detail_ShowsAccountEmailsAndFallsBackToIdForUnknownAccount()
     {
         var (id, author) = await SeedReview();
@@ -117,6 +158,13 @@ public partial class PublicationDatabaseTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyDictionary<Guid, string>>(
                 accountIds.Where(emails.ContainsKey).ToDictionary(id => id, id => emails[id]));
+    }
+
+    private sealed class FailingEmails : IAccountEmailReader
+    {
+        public Task<IReadOnlyDictionary<Guid, string>> FindEmailsAsync(IReadOnlyCollection<Guid> accountIds,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Identity database is unavailable.");
     }
 
     private sealed class SnapshotSource(PublicationCandidate? candidate) : IPublicationSource
