@@ -15,18 +15,22 @@ public sealed class DelegationFoundationTests
     private static readonly Guid Teacher = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
 
-    [TestCase("lab.read")]
-    [TestCase("attempt.read.course")]
-    [TestCase("attempt.review")]
-    [TestCase("audit.events.read")]
-    public void Assistant_actions_supported_by_Access_and_Audit_can_be_delegated(string action)
+    // Review #441, tačka 3: delegira se samo radnja čija prava operacija prihvata delegaciju.
+    // Za sada je to audit.events.read (politika Tima 12); LAB i ACC-04 dodaju svoju kad je podrže.
+    [Test]
+    public void Only_actions_whose_operation_accepts_a_delegation_can_be_delegated()
     {
-        Assert.That(DelegationActions.IsDelegable(action), Is.True);
+        Assert.That(DelegationActions.Delegable, Is.EquivalentTo(new[] { "audit.events.read" }));
+        Assert.That(DelegationActions.IsDelegable("audit.events.read"), Is.True);
     }
 
     [TestCase("course.member.enroll")]
     [TestCase("course.member.delegation.grant")]
     [TestCase("lab.draft.manage")]
+    [TestCase("lab.read")]
+    [TestCase("attempt.read.course")]
+    [TestCase("attempt.review")]
+    [TestCase("AUDIT.EVENTS.READ")]
     [TestCase("")]
     [TestCase(null)]
     public void Other_actions_cannot_be_delegated(string? action)

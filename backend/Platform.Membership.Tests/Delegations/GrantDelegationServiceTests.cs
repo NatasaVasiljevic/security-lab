@@ -53,7 +53,7 @@ public sealed class GrantDelegationServiceTests
     public async Task Teacher_grants_a_delegable_action_to_an_assistant()
     {
         var result = await Grant(
-            Assistant, "attempt.review", Now.AddDays(7));
+            Assistant, "audit.events.read", Now.AddDays(7));
 
         Assert.That(result.Outcome,
             Is.EqualTo(DelegationOutcome.Granted));
@@ -61,7 +61,7 @@ public sealed class GrantDelegationServiceTests
         var delegation = delegations.All.Single();
 
         Assert.That(delegation.GranteeId, Is.EqualTo(Assistant));
-        Assert.That(delegation.Action, Is.EqualTo("attempt.review"));
+        Assert.That(delegation.Action, Is.EqualTo("audit.events.read"));
         Assert.That(delegation.GrantedBy, Is.EqualTo(Teacher));
         Assert.That(delegation.GrantedAt, Is.EqualTo(Now));
         Assert.That(delegation.ExpiresAt, Is.EqualTo(Now.AddDays(7)));
@@ -70,7 +70,7 @@ public sealed class GrantDelegationServiceTests
     [Test]
     public async Task Grant_is_audited_with_the_server_side_actor_and_correlation_id()
     {
-        await Grant(Assistant, "lab.read", Now.AddDays(1));
+        await Grant(Assistant, "audit.events.read", Now.AddDays(1));
 
         var audit = delegations.Audits.Single();
 
@@ -89,7 +89,7 @@ public sealed class GrantDelegationServiceTests
         delegations.SimulateAuditFailure = true;
 
         var result = await Grant(
-            Assistant, "lab.read", Now.AddDays(1));
+            Assistant, "audit.events.read", Now.AddDays(1));
 
         Assert.That(result.Outcome,
             Is.EqualTo(DelegationOutcome.Unavailable));
@@ -99,6 +99,10 @@ public sealed class GrantDelegationServiceTests
 
     [TestCase("course.member.enroll")]
     [TestCase("course.member.delegation.grant")]
+    // Review #441, tačka 3: LAB i ACC-04 rute još ne prihvataju ove delegacije.
+    [TestCase("lab.read")]
+    [TestCase("attempt.read.course")]
+    [TestCase("attempt.review")]
     [TestCase("")]
     [TestCase(null)]
     public async Task Action_that_cannot_be_delegated_is_rejected(
@@ -117,20 +121,20 @@ public sealed class GrantDelegationServiceTests
     public async Task Expiry_in_the_past_or_too_far_is_rejected()
     {
         var past = await Grant(
-            Assistant, "lab.read", Now.AddMinutes(-1));
+            Assistant, "audit.events.read", Now.AddMinutes(-1));
 
         var now = await Grant(
-            Assistant, "lab.read", Now);
+            Assistant, "audit.events.read", Now);
 
         var tooLate =
             Now + DelegationActions.MaxDuration
             + TimeSpan.FromSeconds(1);
 
         var tooFar = await Grant(
-            Assistant, "lab.read", tooLate);
+            Assistant, "audit.events.read", tooLate);
 
         var missing = await Grant(
-            Assistant, "lab.read", null);
+            Assistant, "audit.events.read", null);
 
         Assert.That(past.Outcome,
             Is.EqualTo(DelegationOutcome.InvalidInput));
@@ -149,7 +153,7 @@ public sealed class GrantDelegationServiceTests
     public async Task Teacher_cannot_delegate_to_self()
     {
         var result = await Grant(
-            Teacher, "lab.read", Now.AddDays(1));
+            Teacher, "audit.events.read", Now.AddDays(1));
 
         Assert.That(result.Outcome,
             Is.EqualTo(DelegationOutcome.InvalidInput));
@@ -159,10 +163,10 @@ public sealed class GrantDelegationServiceTests
     public async Task Student_or_outsider_cannot_receive_a_delegation()
     {
         var student = await Grant(
-            Student, "lab.read", Now.AddDays(1));
+            Student, "audit.events.read", Now.AddDays(1));
 
         var outsider = await Grant(
-            Guid.NewGuid(), "lab.read", Now.AddDays(1));
+            Guid.NewGuid(), "audit.events.read", Now.AddDays(1));
 
         Assert.That(student.Outcome,
             Is.EqualTo(DelegationOutcome.GranteeNotEligible));
@@ -177,7 +181,7 @@ public sealed class GrantDelegationServiceTests
         accounts.With(Assistant, AccountState.Blocked);
 
         var result = await Grant(
-            Assistant, "lab.read", Now.AddDays(1));
+            Assistant, "audit.events.read", Now.AddDays(1));
 
         Assert.That(result.Outcome,
             Is.EqualTo(DelegationOutcome.GranteeNotEligible));
@@ -193,13 +197,13 @@ public sealed class GrantDelegationServiceTests
 
         var archived = await Grant(
             Assistant,
-            "lab.read",
+            "audit.events.read",
             Now.AddDays(1),
             DevelopmentCourses.ArchivedCourse);
 
         var unknown = await Grant(
             Assistant,
-            "lab.read",
+            "audit.events.read",
             Now.AddDays(1),
             Guid.NewGuid());
 
@@ -225,7 +229,7 @@ public sealed class GrantDelegationServiceTests
             TestAccess.Subject(Teacher),
             Course,
             Assistant,
-            "lab.read",
+            "audit.events.read",
             Now.AddDays(1),
             "corr");
 
@@ -242,7 +246,7 @@ public sealed class GrantDelegationServiceTests
             null,
             Course,
             Assistant,
-            "lab.read",
+            "audit.events.read",
             Now.AddDays(1),
             "corr");
 
@@ -258,7 +262,7 @@ public sealed class GrantDelegationServiceTests
         var log = new RecordingLogger<GrantDelegationService>();
 
         var result = await Service(log, new UnavailableSourceCourseReader()).GrantAsync(
-            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+            TestAccess.Subject(Teacher), Course, Assistant, "audit.events.read", Now.AddDays(1), "corr");
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
         Assert.That(delegations.All, Is.Empty);
@@ -271,7 +275,7 @@ public sealed class GrantDelegationServiceTests
     {
         members.SimulateUnavailable = true;
 
-        var result = await Grant(Assistant, "lab.read", Now.AddDays(1));
+        var result = await Grant(Assistant, "audit.events.read", Now.AddDays(1));
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
         Assert.That(delegations.All, Is.Empty);
@@ -284,7 +288,7 @@ public sealed class GrantDelegationServiceTests
         accounts.SimulateUnavailable = true;
 
         var result = await Service(log).GrantAsync(
-            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+            TestAccess.Subject(Teacher), Course, Assistant, "audit.events.read", Now.AddDays(1), "corr");
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
         Assert.That(delegations.All, Is.Empty);
@@ -301,7 +305,7 @@ public sealed class GrantDelegationServiceTests
         members.SimulateFailure = true;
 
         var result = await Service(log).GrantAsync(
-            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+            TestAccess.Subject(Teacher), Course, Assistant, "audit.events.read", Now.AddDays(1), "corr");
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Failed));
         Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
@@ -314,7 +318,7 @@ public sealed class GrantDelegationServiceTests
         delegations.SimulateUnavailable = true;
 
         var result = await Service(log).GrantAsync(
-            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(1), "corr");
+            TestAccess.Subject(Teacher), Course, Assistant, "audit.events.read", Now.AddDays(1), "corr");
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Unavailable));
         Assert.That(result.Delegation, Is.Null);
@@ -327,10 +331,10 @@ public sealed class GrantDelegationServiceTests
     public async Task Same_action_cannot_be_active_twice_for_the_same_assistant()
     {
         var log = new RecordingLogger<GrantDelegationService>();
-        var first = await Grant(Assistant, "lab.read", Now.AddDays(1));
+        var first = await Grant(Assistant, "audit.events.read", Now.AddDays(1));
 
         var second = await Service(log).GrantAsync(
-            TestAccess.Subject(Teacher), Course, Assistant, "lab.read", Now.AddDays(2), "corr");
+            TestAccess.Subject(Teacher), Course, Assistant, "audit.events.read", Now.AddDays(2), "corr");
 
         Assert.That(first.Outcome, Is.EqualTo(DelegationOutcome.Granted));
         Assert.That(second.Outcome, Is.EqualTo(DelegationOutcome.AlreadyActive));
@@ -341,17 +345,23 @@ public sealed class GrantDelegationServiceTests
         Assert.That(log.Entries, Is.Empty);
     }
 
+    // Sada postoji samo jedna radnja za delegaciju, pa se "druga radnja" proverava u
+    // DelegationPostgresTests (skladište); ovde: drugi asistent i opozvana delegacija.
     [Test]
-    public async Task Other_action_or_revoked_delegation_does_not_block_a_new_grant()
+    public async Task Other_assistant_or_revoked_delegation_does_not_block_a_new_grant()
     {
-        var first = await Grant(Assistant, "lab.read", Now.AddDays(1));
-        var otherAction = await Grant(Assistant, "attempt.review", Now.AddDays(1));
+        var otherAssistant = Guid.NewGuid();
+        members.Seed(Course, otherAssistant, MemberRole.Assistant);
+        accounts.With(otherAssistant, AccountState.Active);
+
+        var first = await Grant(Assistant, "audit.events.read", Now.AddDays(1));
+        var otherGrantee = await Grant(otherAssistant, "audit.events.read", Now.AddDays(1));
         await delegations.RevokeAsync(
             Course, first.Delegation!.Id, Teacher, Now, new AuditContext(AuditActor.ForUser(Teacher), "corr"));
 
-        var again = await Grant(Assistant, "lab.read", Now.AddDays(1));
+        var again = await Grant(Assistant, "audit.events.read", Now.AddDays(1));
 
-        Assert.That(otherAction.Outcome, Is.EqualTo(DelegationOutcome.Granted));
+        Assert.That(otherGrantee.Outcome, Is.EqualTo(DelegationOutcome.Granted));
         Assert.That(again.Outcome, Is.EqualTo(DelegationOutcome.Granted));
         Assert.That(delegations.All, Has.Count.EqualTo(3));
     }
@@ -361,7 +371,7 @@ public sealed class GrantDelegationServiceTests
     {
         delegations.SimulateFailure = true;
 
-        var result = await Grant(Assistant, "lab.read", Now.AddDays(1));
+        var result = await Grant(Assistant, "audit.events.read", Now.AddDays(1));
 
         Assert.That(result.Outcome, Is.EqualTo(DelegationOutcome.Failed));
     }

@@ -186,6 +186,21 @@ public sealed class DelegationPostgresTests
         Assert.That(await AuditCountAsync(AuditEventTypes.CourseDelegationGranted, attempts[0]), Is.EqualTo(1));
     }
 
+    // Pravilo važi po radnji: kad vlasnik rute doda svoju radnju u DelegationActions.Delegable,
+    // druga radnja istog asistenta se ne blokira (ključ zaključavanja i provera uključuju radnju).
+    [Test]
+    public async Task Other_action_of_the_same_assistant_is_not_blocked()
+    {
+        var store = Store();
+        var now = DateTimeOffset.UtcNow;
+        var first = NewDelegation(now, now.AddDays(1));
+        var other = TestDelegations.Grant(
+            first.CourseId, first.GranteeId, "audit.events.read", Teacher, now, now.AddDays(1));
+
+        Assert.That(await store.AddAsync(first, Audit), Is.EqualTo(AddDelegationResult.Added));
+        Assert.That(await store.AddAsync(other, Audit), Is.EqualTo(AddDelegationResult.Added));
+    }
+
     [Test]
     public async Task Same_action_can_be_granted_again_after_revoke()
     {

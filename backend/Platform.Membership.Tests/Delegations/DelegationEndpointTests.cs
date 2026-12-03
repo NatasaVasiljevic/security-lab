@@ -60,7 +60,7 @@ public sealed class DelegationEndpointTests
     public async Task Unauthenticated_request_returns_401(string environment)
     {
         using var client = await ClientAsync(callerId: null, environment);
-        var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var response = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(delegations.All, Is.Empty);
     }
@@ -68,7 +68,7 @@ public sealed class DelegationEndpointTests
     public async Task Session_waiting_for_MFA_cannot_grant()
     {
         using var client = await ClientAsync(Teacher, level: AuthLevel.MfaPending);
-        var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var response = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(delegations.All, Is.Empty);
     }
@@ -77,8 +77,8 @@ public sealed class DelegationEndpointTests
     {
         using var student = await ClientAsync(Student);
         using var assistant = await ClientAsync(Assistant);
-        var byStudent = await student.PostAsJsonAsync(Url(), GrantBody("lab.read"));
-        var byAssistant = await assistant.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var byStudent = await student.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
+        var byAssistant = await assistant.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(byStudent.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(byAssistant.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(delegations.All, Is.Empty);
@@ -89,11 +89,11 @@ public sealed class DelegationEndpointTests
     public async Task Teacher_grants_lists_and_revokes_with_a_real_session(string environment)
     {
         using var client = await ClientAsync(Teacher, environment);
-        var granted = await client.PostAsJsonAsync(Url(), GrantBody("attempt.review"));
+        var granted = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(granted.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         using var json = JsonDocument.Parse(await granted.Content.ReadAsStringAsync());
         Assert.That(json.RootElement.GetProperty("granteeId").GetGuid(), Is.EqualTo(Assistant));
-        Assert.That(json.RootElement.GetProperty("action").GetString(), Is.EqualTo("attempt.review"));
+        Assert.That(json.RootElement.GetProperty("action").GetString(), Is.EqualTo("audit.events.read"));
         Assert.That(json.RootElement.GetProperty("state").GetString(), Is.EqualTo("Active"));
         var delegation = delegations.All.Single();
         // Akter je iz sesije koju je proverio Access, ne iz tela zahteva.
@@ -108,8 +108,8 @@ public sealed class DelegationEndpointTests
     public async Task Same_action_twice_for_the_same_assistant_returns_409()
     {
         using var client = await ClientAsync(Teacher);
-        var first = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
-        var second = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var first = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
+        var second = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         using var json = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
@@ -126,7 +126,7 @@ public sealed class DelegationEndpointTests
     public async Task Grant_follows_the_ACC01_course_state(CourseEnrollmentDecision? decision, HttpStatusCode expected)
     {
         using var client = await ClientAsync(Teacher, courseSource: new FixedCourseSource(decision));
-        var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var response = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(response.StatusCode, Is.EqualTo(expected));
         Assert.That(delegations.All, Has.Count.EqualTo(expected == HttpStatusCode.Created ? 1 : 0));
     }
@@ -138,7 +138,7 @@ public sealed class DelegationEndpointTests
     {
         using var client = await ClientAsync(Teacher, realDelegationStore: true);
         var list = await client.GetAsync(Url());
-        var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var grant = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         var revoke = await client.PostAsync($"{Url()}/{Guid.NewGuid()}/revoke", null);
         Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
@@ -151,7 +151,7 @@ public sealed class DelegationEndpointTests
     {
         using var client = await ClientAsync(Teacher, realDelegationStore: true, realMembershipStore: true);
         var list = await client.GetAsync(Url());
-        var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var grant = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
     }
@@ -168,7 +168,7 @@ public sealed class DelegationEndpointTests
     {
         using var client = await ClientAsync(OtherTeacher);
         var list = await client.GetAsync(Url());
-        var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        var grant = await client.PostAsJsonAsync(Url(), GrantBody("audit.events.read"));
         Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
     }

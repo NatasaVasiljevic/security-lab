@@ -24,7 +24,8 @@ using Testcontainers.PostgreSql;
 
 namespace Platform.Membership.Tests.Delegations;
 
-// ACC-07-9: kriterijum specifikacije, na pravoj PostgreSQL bazi i sa pravim pravilima Tima 3:
+// ACC-07-9: kriterijum specifikacije, na pravoj PostgreSQL bazi i sa pravim pravilima Tima 3 (Access)
+// i Tima 12 (politika za audit.events.read):
 // "Po isteku delegacije pristup prestaje i postoji zapis o promeni."
 // Ceo put: dodela -> pristup -> istek -> pristup prestaje -> zapis o isteku (tacno jednom).
 [TestFixture]
@@ -34,7 +35,6 @@ public sealed class DelegationAcceptancePostgresTests
 {
     private static readonly Guid Course = DevelopmentCourses.SecurityLab;
     private static readonly DateTimeOffset Granted = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
-    private static readonly ResourceRef Lab = new("laboratory", "acceptance-lab");
 
     private readonly PostgreSqlContainer database = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("delegation_acceptance")
@@ -80,7 +80,7 @@ public sealed class DelegationAcceptancePostgresTests
         Assert.That(teacherAdded, Is.EqualTo(AddMemberResult.Added));
         Assert.That(assistantAdded, Is.EqualTo(AddMemberResult.Added));
 
-        // 1. Nastavnik daje asistentu lab.read na jedan dan (pravi servis, prava baza).
+        // 1. Nastavnik daje asistentu audit.events.read na jedan dan (pravi servis, prava baza).
         var grant = await new GrantDelegationService(
                 DelegationTestAccess.AllowAll(DelegationActions.Grant),
                 new DevelopmentCourseReader(),
@@ -89,16 +89,17 @@ public sealed class DelegationAcceptancePostgresTests
                 delegations,
                 clock)
             .GrantAsync(
-                TestAccess.Subject(teacher), Course, assistant, "lab.read", Granted.AddDays(1), "acc07-acceptance");
+                TestAccess.Subject(teacher), Course, assistant, "audit.events.read", Granted.AddDays(1), "acc07-acceptance");
         Assert.That(grant.Outcome, Is.EqualTo(DelegationOutcome.Granted));
         var delegation = grant.Delegation!;
 
-        // 2. Provera pristupa Tima 3 kroz nas citac (baza, serversko vreme, bez kesa).
-        var access = Access(new StoreMembershipReader(members, delegations, clock));
+        // 2. Provera pristupa kroz pravu kompoziciju Access-a (Tim 3) sa politikom Tima 12,
+        // nad nasim citacem (baza, serversko vreme, bez kesa).
+        await using var access = RealAccess.WithAuditPolicy(new StoreMembershipReader(members, delegations, clock));
         clock.Now = Granted.AddHours(1);
-        var during = await LabRead(access, assistant);
+        var during = await AuditRead(access.Decision, assistant);
         clock.Now = Granted.AddDays(1);
-        var afterExpiry = await LabRead(access, assistant);
+        var afterExpiry = await AuditRead(access.Decision, assistant);
 
         Assert.That(during, Is.EqualTo(AccessOutcome.Allow));
         Assert.That(afterExpiry, Is.EqualTo(AccessOutcome.Deny));
@@ -125,25 +126,13 @@ public sealed class DelegationAcceptancePostgresTests
                 : ValueTask.FromResult(CourseEnrollmentLockResult.Open);
     }
 
-    // Prava pravila Tima 3 (CourseRolePolicies) nad nasim citacem clanstva.
-    private static IAccessDecision Access(IMembershipReader reader)
-    {
-        var resources = new InMemoryResourceDescriptorResolver();
-        resources.SetCourse(Lab, Course);
-        var registry = new InMemoryAccessPolicyRegistry();
-        foreach (var definition in CourseRolePolicies.All)
-        {
-            registry.Register(definition.Action.Id, new CourseRoleAccessPolicy(definition, reader, resources));
-        }
-
-        return new DefaultDenyAccessDecision(
-            new InMemoryActionCatalog(), registry, new NoAuditWriter(), new AccessDecisionOptions());
-    }
-
-    private static async Task<AccessOutcome> LabRead(IAccessDecision access, Guid accountId)
+    private static async Task<AccessOutcome> AuditRead(IAccessDecision access, Guid accountId)
     {
         var decision = await access.DecideAsync(new AccessRequest(
-            new SubjectRef(accountId.ToString("D"), AccountState.Active), AccessActions.LabRead.Id, Lab, "corr"));
+            new SubjectRef(accountId.ToString("D"), AccountState.Active),
+            AccessActions.AuditEventsRead.Id,
+            new ResourceRef(DelegationActions.CourseResourceType, Course.ToString("D")),
+            "corr"));
         return decision.Outcome;
     }
 

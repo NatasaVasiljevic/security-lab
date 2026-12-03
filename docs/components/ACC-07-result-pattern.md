@@ -64,6 +64,7 @@ aplikaciju, što #323 dozvoljava za neispravnu konfiguraciju.
 |---|---|---|
 | 1. Validna sesija ne prolazi na ACC-07 rutama | `course.member.delegation.grant/revoke/read` su u `IdentityAccessActions.SessionBound`; `IdentitySessionSubjectProvider` čuva potvrđenu sesiju za radnje iz `HandlerReadsSession`, a `DelegationEndpoints` čita pozivaoca iz `IIdentityContext` (isto kao ACC-02 na `main`-u). Access i handler vide isti identitet u svim okruženjima. | `DelegationEndpointTests` (prava sesija + CSRF, Development i Production; MFA na čekanju → 401) |
 | 2. Dodela van Development-a vraća 404 | Rešeno na `main`-u: `Program.cs` koristi `Team21CourseReader` nad `ICourseEnrollmentPolicy` (ACC-01). | `DelegationEndpointTests.Grant_follows_the_ACC01_course_state`: kroz pravi `Team21CourseReader` aktivan kurs → 201, arhiviran → 409, nepostojeći → 404, nedostupan izvor → 503 |
+| 3. Delegirane radnje se ne proveravaju na pravim operacijama | `DelegationActions.Delegable` je sužen na `audit.events.read`, jedinu radnju čiju pravu proveru (`CourseAuditReadPolicy`, Tim 12) asistent sa delegacijom prolazi. `lab.read`, `attempt.read.course` i `attempt.review` se odbijaju (400 `invalid_input`), jer LAB i ACC-04 rute delegaciju još ne prihvataju. Vidi „Kako se dodaje nova radnja" ispod. | `DelegationFoundationTests`, `GrantDelegationServiceTests`; `DelegationAcceptancePostgresTests`: dodela → odluka kroz pravu kompoziciju Access-a i politiku Tima 12 → istek → odbijanje → audit |
 | 4. Opoziv i istek oba u auditu | Opoziv traži `ExpiryRecordedAt IS NULL` (kao što zapis isteka traži `RevokedAt IS NULL`); u domenu je upisan istek konačan (`StateAt`). Provera pristupa ima donju granicu `GrantedAt <= now` (`GrantsAccessAt`, `ActiveActionsAsync`). | `DelegationPostgresTests`: kasni opoziv posle upisanog isteka, istovremeni opoziv i istek (tačno jedan audit događaj), pristup od `GrantedAt`; `DelegationFoundationTests` |
 | Log bez sirovog izuzetka | `EfDelegationStore` i `EfMembershipStore` beleže samo operaciju i tip greške (kao `Team21CourseReader`). | — |
 | HTTP ishod bez connection string-a | `EfDelegationStore` bez `ConnectionStrings:Membership` vraća `Unavailable` pre pristupa bazi (kao `EfMembershipStore`), bez izuzetka iz Npgsql-a. | `DelegationUnavailableDatabaseTests` (svih 7 operacija); `DelegationEndpointTests`: 503 posle autorizacije, 403 tokom nje |
@@ -75,8 +76,21 @@ opoziv jedne inače ne bi ukinuo pristup. `EfDelegationStore.AddAsync` proverava
 što je HTTP 409 `delegation_already_active`. Testovi: `GrantDelegationServiceTests`,
 `DelegationPostgresTests` (i osam istovremenih dodela), `DelegationEndpointTests`.
 
-Tačka 3 (koje radnje smeju da se delegiraju i provera vlasništva u `AttemptPolicy`) traži dogovor sa
-vlasnicima LAB i ACC-04/ATT i nije deo ove izmene.
+### Kako se dodaje nova radnja (tačka 3)
+
+ACC-07 nudi samo radnju čija prava operacija prihvata delegaciju, da nastavnik ne bi dao pravo koje
+ništa ne otvara. Danas je to samo `audit.events.read`: politika Tima 12 pušta asistenta sa tačno tom
+delegacijom, a ruta je u #450 i na grani `feature/AUD-06-course-audit-endpoint`.
+
+| Radnja | Zašto još nije ponuđena |
+|---|---|
+| `lab.read` | `GET /api/laboratories/{id}` traži `laboratory.read` (`LaboratoriesEndpoints.cs`), a ne `lab.read`. |
+| `attempt.read.course`, `attempt.review` | `SharedMembershipAdapter` (ACC-04) pretvara članstvo u `MembershipSnapshot` bez `DelegatedActions`, pa `AttemptPolicy` ne vidi delegaciju; `attempt.review` nema rutu. |
+
+Kad vlasnik rute omogući da njegova provera prihvati delegaciju asistenta (preko
+`CourseMembership.DelegatedActions` iz `IMembershipReader`), dodaje svoju radnju u
+`DelegationActions.Delegable` i u `DelegationFoundationTests`, uz test svoje rute sa delegacijom.
+Ostatak ACC-07 (dodela, opoziv, istek, audit, 409 za duplikat) radi za svaku radnju bez izmena.
 
 ## HTTP odgovori kad baza ne radi
 
@@ -153,13 +167,15 @@ upozorenje u log-u i API se normalno pokreće.
 Prikaz: prijava kao `teacher@example.com` (sa MFA), pa sa sesijom i CSRF tokenom, kao za ACC-02:
 
 1. `POST /api/courses/21000000-0000-0000-0000-000000000002/delegations` sa
-   `{"granteeId":"22222222-2222-2222-2222-222222222222","action":"lab.read","expiresAt":"<za 7 dana, UTC>"}` daje `201`.
+   `{"granteeId":"22222222-2222-2222-2222-222222222222","action":"audit.events.read","expiresAt":"<za 7 dana, UTC>"}` daje `201`.
 2. Isti zahtev još jednom daje `409 delegation_already_active`.
 3. `GET /api/courses/21000000-0000-0000-0000-000000000002/delegations` prikazuje delegaciju.
 4. `POST .../delegations/{delegationId}/revoke` daje `204`, a lista je prikazuje kao opozvanu.
 
-Delegirana radnja još ne otvara rute LAB/ACC-04 (tačka 3 review-a #441, zavisi od tih timova).
-Kad ACC-03 dobije vlasnika, seed i njegova registracija u `MembershipApiExtensions` se brišu.
+Probni podaci služe samo ACC-07 rutama. U Development-u centralni Access čita LAB-ov probni
+`IMembershipReader`, koji ne zna za delegacije, pa se delegirani pristup lokalno ne vidi; van
+Development-a ga daje `StoreMembershipReader`. Kad ACC-03 dobije vlasnika, seed i njegova
+registracija u `MembershipApiExtensions` se brišu.
 
 ## Provera
 
@@ -175,6 +191,9 @@ Kad ACC-03 dobije vlasnika, seed i njegova registracija u `MembershipApiExtensio
   otkazani krug staje bez izuzetka; bez connection string-a posao se ne pokreće i ne dira bazu;
   servis se i dalje čisto zaustavlja.
 - `DelegationPostgresTests`, `DelegationAcceptancePostgresTests`: novi tipovi rezultata na pravoj bazi.
+- `DelegationFoundationTests`, `GrantDelegationServiceTests`: delegira se samo `audit.events.read`;
+  `lab.read` i `attempt.*` se odbijaju. Test prihvatanja koristi pravu kompoziciju Access-a sa
+  politikom Tima 12 (`RealAccess`), kao `CourseAuditAccessDecisionTests` Tima 12.
 - `DelegationDevelopmentDemoSeedTests`: probni seed postoji samo u Development-u, bez zastavice ne radi ništa,
   koristi prave probne naloge, otkazivanje prosleđuje, a pad baze i nedostajući connection string samo beleži.
 

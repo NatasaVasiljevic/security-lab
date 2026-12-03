@@ -5,9 +5,9 @@ namespace Platform.Membership.Application;
 
 /// <summary>
 /// ACC-07: radnje kojima se upravlja delegacijama i radnje koje smeju da se delegiraju.
-/// Delegirati se smeju samo radnje za koje Access (Tim 3) i Audit (Tim 12) već dozvoljavaju
-/// asistentu sa delegacijom: AllowAssistantDelegation u CourseRolePolicies i audit.events.read.
-/// Sve ostalo se odbija, pa nastavnik ne može da preda npr. upis studenata.
+/// Delegirati se sme samo radnja čija prava operacija prihvata delegaciju asistenta, da nastavnik
+/// ne bi dao pravo koje ništa ne otvara (review #441, tačka 3). Sve ostalo se odbija, pa nastavnik
+/// ne može da preda npr. upis studenata.
 /// </summary>
 public static class DelegationActions
 {
@@ -19,11 +19,15 @@ public static class DelegationActions
     /// <summary>Najduže trajanje jedne delegacije (odluka tima).</summary>
     public static readonly TimeSpan MaxDuration = TimeSpan.FromDays(90);
 
+    /// <summary>
+    /// Za sada samo audit.events.read: politika Tima 12 (CourseAuditReadPolicy) pušta asistenta
+    /// sa tačno ovom delegacijom. lab.read, attempt.read.course i attempt.review jesu u katalogu
+    /// Tima 3 sa AllowAssistantDelegation, ali ih LAB i ACC-04 rute još ne prihvataju
+    /// (LAB traži laboratory.read, ACC-04 ne prenosi DelegatedActions do AttemptPolicy).
+    /// Vlasnik rute dodaje svoju radnju ovde kada njegova ruta prihvati delegaciju, uz test.
+    /// </summary>
     public static IReadOnlySet<string> Delegable { get; } = new[]
     {
-        AccessActions.LabRead.Id,
-        AccessActions.AttemptReadCourse.Id,
-        AccessActions.AttemptReview.Id,
         AccessActions.AuditEventsRead.Id
     }.ToFrozenSet(StringComparer.Ordinal);
 
