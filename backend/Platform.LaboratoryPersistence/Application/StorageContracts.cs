@@ -8,13 +8,36 @@ public sealed record StoredLaboratory(Guid Id, string Title, string Status, Guid
     DateTimeOffset CreatedAt, Guid? CourseId = null);
 public sealed record StoredRevision(Guid Id, Guid LaboratoryId, int Number);
 
+
+public enum RevisionWriteStatus
+{
+    Created,
+    NotFound,
+    Conflict
+}
+
+public sealed record RevisionWriteResult(
+    RevisionWriteStatus Status,
+    StoredRevision? Revision = null)
+{
+    public static RevisionWriteResult Success(StoredRevision revision) =>
+        new(RevisionWriteStatus.Created, revision);
+
+    public static readonly RevisionWriteResult NotFound =
+        new(RevisionWriteStatus.NotFound);
+
+    public static readonly RevisionWriteResult Conflict =
+        new(RevisionWriteStatus.Conflict);
+}
+
+
 public interface ILaboratoryStore
 {
     Task AddAsync(StoredLaboratory laboratory, CancellationToken ct = default);
     Task<StoredLaboratory?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<StoredLaboratory>> ListAsync(CancellationToken ct = default);
     Task<bool> UpdateAsync(StoredLaboratory laboratory, CancellationToken ct = default);
-    Task<StoredRevision?> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default);
+    Task<RevisionWriteResult> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default);
     Task<IReadOnlyList<StoredRevision>?> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default);
 }
 

@@ -81,8 +81,12 @@ public sealed class PostgresLaboratoryRepositoryMappingTests
             Task.FromResult<IReadOnlyList<StoredLaboratory>>(rows);
         public Task AddAsync(StoredLaboratory laboratory, CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> UpdateAsync(StoredLaboratory laboratory, CancellationToken ct = default) => Task.FromResult(false);
-        public Task<StoredRevision?> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default) =>
-            Task.FromResult<StoredRevision?>(null);
+
+        public Task<RevisionWriteResult> AddRevisionAsync(
+            Guid laboratoryId,
+            CancellationToken ct = default) =>
+            Task.FromResult(RevisionWriteResult.NotFound);
+
         public Task<IReadOnlyList<StoredRevision>?> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<StoredRevision>?>(null);
     }

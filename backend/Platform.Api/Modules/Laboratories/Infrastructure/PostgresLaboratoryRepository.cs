@@ -54,19 +54,40 @@ public sealed class PostgresLaboratoryRepository(
             : RepositoryResult.NotFound;
     }
 
-    public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default)
-    {
-        var revision = await store.AddRevisionAsync(laboratoryId, ct);
-        if (revision is null)
-        {
-            return RepositoryResult<LabRevision>.NotFound;
-        }
+public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(
+    Guid laboratoryId,
+    CancellationToken ct = default)
+{
+    RevisionWriteResult result =
+        await store.AddRevisionAsync(laboratoryId, ct);
 
-        LabRevisionResult created = LabRevision.Create(revision.Id, revision.LaboratoryId, revision.Number);
-        return created.IsSuccess
-            ? RepositoryResult<LabRevision>.Success(created.Revision)
-            : RepositoryResult<LabRevision>.InvalidInput;
+    if (result.Status == RevisionWriteStatus.NotFound)
+    {
+        return RepositoryResult<LabRevision>.NotFound;
     }
+
+    if (result.Status == RevisionWriteStatus.Conflict)
+    {
+        return RepositoryResult<LabRevision>.Unavailable;
+    }
+
+    if (result.Revision is null)
+    {
+        return RepositoryResult<LabRevision>.Unavailable;
+    }
+
+    StoredRevision revision = result.Revision;
+
+    LabRevisionResult created = LabRevision.Create(
+        revision.Id,
+        revision.LaboratoryId,
+        revision.Number);
+
+    return created.IsSuccess
+        ? RepositoryResult<LabRevision>.Success(created.Revision)
+        : RepositoryResult<LabRevision>.InvalidInput;
+}
+
 
     public async Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default)
     {
