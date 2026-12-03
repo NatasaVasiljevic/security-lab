@@ -21,7 +21,6 @@ using Platform.Membership.Tests.Testing;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Access.Domain.Enums;
 using Platform.Membership.Contracts;
-using Platform.Access.Middleware;
 
 namespace Platform.Membership.Tests.Application;
 
@@ -93,7 +92,7 @@ public sealed class MembershipEndpointAuthorizationTests
     {
         private readonly string _sessionToken = Guid.NewGuid().ToString("N");
 
-        public async Task<HttpResponseMessage> EnrollWithSessionAsync(Guid accountId)
+        public async Task<HttpResponseMessage> EnrollWithSessionAsync(Guid accountId, Guid? spoofedEnrolledBy = null)
         {
             using var client = CreateClient(new WebApplicationFactoryClientOptions
             {
@@ -114,7 +113,8 @@ public sealed class MembershipEndpointAuthorizationTests
 
             client.DefaultRequestHeaders.Add("Cookie", $"{sessionCookie}; {csrfCookie}");
             client.DefaultRequestHeaders.Add(CsrfToken.HeaderName, csrf!.Token);
-            return await client.PostAsJsonAsync($"/api/courses/{CourseId}/members", new { accountId });
+            return await client.PostAsJsonAsync(
+                $"/api/courses/{CourseId}/members", new { accountId, enrolledBy = spoofedEnrolledBy });
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -126,7 +126,6 @@ public sealed class MembershipEndpointAuthorizationTests
                 configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
-                        ["Identity:DevSubjectId"] = callerId?.ToString(),
             ["Identity:AdminAccountIds:0"] = adminId?.ToString(),
                         ["ConnectionStrings:Membership"] = ""
                     });
@@ -144,10 +143,6 @@ public sealed class MembershipEndpointAuthorizationTests
                         new FixtureSessions(_sessionToken, session)));
                 }
 
-
-            // Isti pozivalac za Access middleware (RequireAccess) i za servis.
-            services.RemoveAll<IAccessSubjectProvider>();
-            services.AddSingleton<IAccessSubjectProvider>(new TestAccessSubjectProvider(callerId));
 
             services.RemoveAll<IAccountStatusReader>();
                 services.AddSingleton<IAccountStatusReader>(
@@ -187,11 +182,7 @@ public sealed class MembershipEndpointAuthorizationTests
         using var factory = new ApiFactory(
             "Development", StudentId, store);
 
-        using var client = factory.CreateClient();
-
-        var response = await client.PostAsJsonAsync(
-            $"/api/courses/{CourseId}/members",
-            new { accountId = OtherStudentId });
+        using var response = await factory.EnrollWithSessionAsync(OtherStudentId);
 
         Assert.That(response.StatusCode,
             Is.EqualTo(HttpStatusCode.Forbidden));
@@ -208,16 +199,8 @@ public sealed class MembershipEndpointAuthorizationTests
         using var factory = new ApiFactory(
             "Development", StudentId, store);
 
-        using var client = factory.CreateClient();
-
-        var response = await client.PostAsJsonAsync(
-            $"/api/courses/{CourseId}/members",
-            new
-            {
-                accountId = OtherStudentId,
-                enrolledBy = Guid.Parse(
-                    "11111111-1111-1111-1111-111111111111")
-            });
+        using var response = await factory.EnrollWithSessionAsync(
+            OtherStudentId, Guid.Parse("11111111-1111-1111-1111-111111111111"));
 
         Assert.That(response.StatusCode,
             Is.EqualTo(HttpStatusCode.Forbidden));
@@ -243,8 +226,9 @@ public sealed class MembershipEndpointAuthorizationTests
 
     private sealed record CorrelationBody(string CorrelationId);
 
-    [Test]
-public async Task Teacher_of_own_course_can_enroll_student()
+    [TestCase("Development")]
+    [TestCase("Production")]
+public async Task Teacher_of_own_course_can_enroll_student(string environment)
 {
     var teacherId = Guid.NewGuid();
     var store = new InMemoryMembershipStore();
@@ -252,7 +236,7 @@ public async Task Teacher_of_own_course_can_enroll_student()
     store.Seed(CourseId, teacherId, MemberRole.Teacher);
 
     using var factory = new ApiFactory(
-        "Development", teacherId, store);
+        environment, teacherId, store);
 
     using var response = await factory.EnrollWithSessionAsync(StudentId);
 
@@ -292,14 +276,10 @@ public async Task Teacher_of_another_course_is_forbidden()
     using var factory = new ApiFactory(
         "Development", teacherId, store);
 
-    using var client = factory.CreateClient();
-
-    var response = await client.PostAsJsonAsync(
-        $"/api/courses/{CourseId}/members",
-        new { accountId = StudentId });
-
+    using var response = await factory.EnrollWithSessionAsync(StudentId);
     Assert.That(response.StatusCode,
         Is.EqualTo(HttpStatusCode.Forbidden));
+    Assert.That(store.All, Has.Count.EqualTo(1));
 }
 
 
