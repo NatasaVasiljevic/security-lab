@@ -9,34 +9,39 @@ public class AssignmentPrerequisiteTests
     [Test]
     public void ValidPrerequisite_KeepsAllValues()
     {
-        var prerequisite = new AssignmentPrerequisite(
+        PrerequisiteResult result = AssignmentPrerequisite.Create(
             Course, AssignmentB, AssignmentA, CompletionRequirement.PassedOrPartial, Teacher, Now);
 
+        Assert.That(result.IsSuccess, Is.True);
         Assert.Multiple(() =>
         {
-            Assert.That(prerequisite.CourseId, Is.EqualTo(Course));
-            Assert.That(prerequisite.AssignmentId, Is.EqualTo(AssignmentB));
-            Assert.That(prerequisite.RequiredAssignmentId, Is.EqualTo(AssignmentA));
-            Assert.That(prerequisite.CompletionRequirement, Is.EqualTo(CompletionRequirement.PassedOrPartial));
-            Assert.That(prerequisite.CreatedById, Is.EqualTo(Teacher));
-            Assert.That(prerequisite.CreatedAtUtc, Is.EqualTo(Now));
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Value!.CourseId, Is.EqualTo(Course));
+            Assert.That(result.Value.AssignmentId, Is.EqualTo(AssignmentB));
+            Assert.That(result.Value.RequiredAssignmentId, Is.EqualTo(AssignmentA));
+            Assert.That(result.Value.CompletionRequirement, Is.EqualTo(CompletionRequirement.PassedOrPartial));
+            Assert.That(result.Value.CreatedById, Is.EqualTo(Teacher));
+            Assert.That(result.Value.CreatedAtUtc, Is.EqualTo(Now));
         });
     }
 
     [Test]
     public void AssignmentCannotRequireItself()
     {
-        Assert.Throws<ArgumentException>(() => Requires(AssignmentA, AssignmentA));
+        AssertRejected(
+            AssignmentPrerequisite.Create(Course, AssignmentA, AssignmentA, CompletionRequirement.Passed, Teacher, Now),
+            PrerequisiteError.SelfReference);
     }
 
     [Test]
     public void EmptyAssignmentIds_AreRejected()
     {
-        Assert.Multiple(() =>
-        {
-            Assert.Throws<ArgumentException>(() => Requires(Guid.Empty, AssignmentA));
-            Assert.Throws<ArgumentException>(() => Requires(AssignmentA, Guid.Empty));
-        });
+        AssertRejected(
+            AssignmentPrerequisite.Create(Course, Guid.Empty, AssignmentA, CompletionRequirement.Passed, Teacher, Now),
+            PrerequisiteError.MissingAssignmentId);
+        AssertRejected(
+            AssignmentPrerequisite.Create(Course, AssignmentA, Guid.Empty, CompletionRequirement.Passed, Teacher, Now),
+            PrerequisiteError.MissingRequiredAssignmentId);
     }
 
     [TestCase(null)]
@@ -47,8 +52,9 @@ public class AssignmentPrerequisiteTests
     [TestCase("course-oib\n")]
     public void InvalidCourseId_IsRejected(string? courseId)
     {
-        Assert.Throws<ArgumentException>(() => new AssignmentPrerequisite(
-            courseId!, AssignmentB, AssignmentA, CompletionRequirement.Passed, Teacher, Now));
+        AssertRejected(
+            AssignmentPrerequisite.Create(courseId, AssignmentB, AssignmentA, CompletionRequirement.Passed, Teacher, Now),
+            PrerequisiteError.InvalidCourseId);
     }
 
     [Test]
@@ -56,7 +62,9 @@ public class AssignmentPrerequisiteTests
     {
         string courseId = new('c', Identifiers.MaxLength + 1);
 
-        Assert.Throws<ArgumentException>(() => Requires(AssignmentB, AssignmentA, course: courseId));
+        AssertRejected(
+            AssignmentPrerequisite.Create(courseId, AssignmentB, AssignmentA, CompletionRequirement.Passed, Teacher, Now),
+            PrerequisiteError.InvalidCourseId);
     }
 
     [TestCase(null)]
@@ -64,15 +72,17 @@ public class AssignmentPrerequisiteTests
     [TestCase("teacher@example.com")]
     public void InvalidCreatorId_IsRejected(string? creatorId)
     {
-        Assert.Throws<ArgumentException>(() => new AssignmentPrerequisite(
-            Course, AssignmentB, AssignmentA, CompletionRequirement.Passed, creatorId!, Now));
+        AssertRejected(
+            AssignmentPrerequisite.Create(Course, AssignmentB, AssignmentA, CompletionRequirement.Passed, creatorId, Now),
+            PrerequisiteError.InvalidCreatorId);
     }
 
     [Test]
     public void UnknownCompletionRequirement_IsRejected()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new AssignmentPrerequisite(
-            Course, AssignmentB, AssignmentA, (CompletionRequirement)99, Teacher, Now));
+        AssertRejected(
+            AssignmentPrerequisite.Create(Course, AssignmentB, AssignmentA, (CompletionRequirement)99, Teacher, Now),
+            PrerequisiteError.UnknownCompletionRequirement);
     }
 
     [Test]
@@ -80,10 +90,21 @@ public class AssignmentPrerequisiteTests
     {
         var local = new DateTimeOffset(2026, 11, 8, 13, 0, 0, TimeSpan.FromHours(1));
 
-        var prerequisite = new AssignmentPrerequisite(
-            Course, AssignmentB, AssignmentA, CompletionRequirement.Passed, Teacher, local);
+        AssignmentPrerequisite prerequisite = AssignmentPrerequisite.Create(
+            Course, AssignmentB, AssignmentA, CompletionRequirement.Passed, Teacher, local).Value!;
 
         Assert.That(prerequisite.CreatedAtUtc.Offset, Is.EqualTo(TimeSpan.Zero));
         Assert.That(prerequisite.CreatedAtUtc, Is.EqualTo(local));
+    }
+
+    // Neispravan unos daje grešku kao vrednost: nema objekta i nema izuzetka.
+    private static void AssertRejected(PrerequisiteResult result, PrerequisiteError expected)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Error, Is.EqualTo(expected));
+        });
     }
 }

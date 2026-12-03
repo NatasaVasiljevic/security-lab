@@ -20,12 +20,13 @@ internal static class TestData
 
     public static readonly DateTimeOffset Now = new(2026, 11, 8, 12, 0, 0, TimeSpan.Zero);
 
+    // Ispravna veza za testove. Neispravan unos se testira direktno kroz AssignmentPrerequisite.Create.
     public static AssignmentPrerequisite Requires(
         Guid assignment,
         Guid required,
         CompletionRequirement requirement = CompletionRequirement.Passed,
         string course = Course) =>
-        new(course, assignment, required, requirement, Teacher, Now);
+        AssignmentPrerequisite.Create(course, assignment, required, requirement, Teacher, Now).Value!;
 
     public static AttemptOutcomeSnapshot Attempt(
         Guid assignment,

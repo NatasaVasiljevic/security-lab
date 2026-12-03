@@ -87,7 +87,7 @@ public sealed class PostgresAssignmentPrerequisiteStore : IAssignmentPrerequisit
         CreatedAtUtc = prerequisite.CreatedAtUtc
     };
 
-    private static AssignmentPrerequisite ToDomain(AssignmentPrerequisiteRow row) => new(
+    private static AssignmentPrerequisite ToDomain(AssignmentPrerequisiteRow row) => AssignmentPrerequisite.Restore(
         row.CourseId,
         row.AssignmentId,
         row.RequiredAssignmentId,

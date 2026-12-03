@@ -125,13 +125,16 @@ public sealed class AssignmentLockServiceTests
 
     private async Task RequireAsync(Guid assignmentId, Guid requiredAssignmentId)
     {
-        await _prerequisites.AddAsync(new AssignmentPrerequisite(
+        PrerequisiteResult created = AssignmentPrerequisite.Create(
             Course,
             assignmentId,
             requiredAssignmentId,
             CompletionRequirement.Passed,
             Teacher,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow);
+
+        Assert.That(created.IsSuccess, Is.True);
+        await _prerequisites.AddAsync(created.Value!);
     }
 
     private static StudentAssignmentView View(Guid assignmentId) =>
