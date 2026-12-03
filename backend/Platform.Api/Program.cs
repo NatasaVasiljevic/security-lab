@@ -420,22 +420,30 @@ if (app.Environment.IsDevelopment())
     await app.Services.SeedLabVisibilityDemoAsync();
     await app.Services.SeedLaboratorySearchDemoAsync();
 
-    // US-02 and US-09: migrate and seed the identity database (skipped without a connection string).
-    if (await app.ApplyIdentityMigrationsAsync())
+    // US-02 and US-09: keep local automatic setup by default and allow externally applied migrations.
+    var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
+    var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
+    var startupCancellation = app.Lifetime.ApplicationStopping;
+    if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,
         // so the audit schema must exist in the same database.
         try
         {
             await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(
-                builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!);
+                builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!, startupCancellation);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!startupCancellation.IsCancellationRequested)
         {
             app.Logger.LogWarning("The audit schema was not migrated: {Message}", ex.Message);
         }
 
-        await app.SeedDevelopmentAccountsAsync();
+        if (seedIdentity)
+            await app.SeedDevelopmentAccountsAsync(startupCancellation);
+    }
+    else if (!migrateIdentity && seedIdentity && await app.IdentitySeedDatabaseReadyAsync(startupCancellation))
+    {
+        await app.SeedDevelopmentAccountsAsync(startupCancellation);
     }
     // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
     // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call

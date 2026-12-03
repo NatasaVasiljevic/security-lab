@@ -31,8 +31,13 @@ public static class MembershipDevelopmentSeed
 
         var logger = services.GetRequiredService<ILoggerFactory>()
             .CreateLogger("Platform.Membership.DevelopmentSeed");
-        var connectionString = services.GetRequiredService<IConfiguration>()
-            .GetConnectionString(MembershipConnection.Name);
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var migrate = configuration.GetValue("Membership:Development:MigrateOnStartup", true);
+        var seed = configuration.GetValue("Membership:Development:SeedOnStartup", true);
+        if (!migrate && !seed)
+            return;
+
+        var connectionString = configuration.GetConnectionString(MembershipConnection.Name);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             logger.LogWarning("ConnectionStrings:{Name} is not set; development memberships were not seeded.",
@@ -46,15 +51,31 @@ public static class MembershipDevelopmentSeed
         try
         {
             var contexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
+            await using (var db = await contexts.CreateDbContextAsync(cancellationToken))
+            {
+                if (migrate)
+                    await db.Database.MigrateAsync(cancellationToken);
+                else if ((await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any())
+                {
+                    logger.LogWarning("Development memberships were not seeded because Membership has pending migrations.");
+                    return;
+                }
+            }
+
+            if (migrate)
+                await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, cancellationToken);
+            else if (await AuditPersistenceExtensions.HasPendingAuditMigrationsAsync(connectionString, cancellationToken))
+            {
+                logger.LogWarning("Development memberships were not seeded because Audit has pending migrations.");
+                return;
+            }
+
+            if (!seed)
+                return;
+
             // Only this seed can authorize its fixed fixtures, including the archived demo course.
             var store = new EfMembershipStore(contexts, services.GetRequiredService<ITransactionalAuditWriter>(),
                 new DevelopmentSeedCourseLock());
-            await using (var db = await contexts.CreateDbContextAsync(cancellationToken))
-            {
-                await db.Database.MigrateAsync(cancellationToken);
-            }
-
-            await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(connectionString, cancellationToken);
 
             foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
             {
@@ -88,7 +109,9 @@ public static class MembershipDevelopmentSeed
                 }
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is not OperationCanceledException
+            && (migrate || exception is DbException or TimeoutException))
         {
             // Izuzetak biblioteke iz migracija (MigrateAsync nema verziju sa rezultatom) se samo beleži:
             // API se lokalno pokreće i bez baze. Ovaj kod radi samo u Development-u.
