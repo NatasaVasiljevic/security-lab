@@ -30,6 +30,12 @@ public static class LaboratoriesModule
         services.AddScoped<ILaboratoryMutationAudit, AuditLaboratoryMutationAudit>();
         services.AddScoped<LaboratorySearchService>();
 
+        // LAB-01 demo podaci (KT2): samo Development i samo kad je LabDemo:Enabled (launch profil), kao LAB-05 demo.
+        if (environment.IsDevelopment() && configuration?.GetValue<bool>(LaboratoryDemoSeed.EnabledSetting) == true)
+        {
+            services.AddHostedService<LaboratoryDemoSeed>();
+        }
+
         if (environment.IsDevelopment())
         {
             // Metadata routes use the central course-role policy. Bridge only the local demo
