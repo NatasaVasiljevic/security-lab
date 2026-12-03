@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthContext'
@@ -33,8 +34,11 @@ describe('LoginPage MFA transition', () => {
       />
     </AuthProvider>)
 
+    expect(screen.getByRole('group', { name: 'Additional verification required' })).not.toBeNull()
     expect(screen.getByRole('status').textContent).toContain('Enter the code from your authenticator app')
-    expect(screen.getByLabelText('Authenticator code digit 1 of 6')).not.toBeNull()
+    const firstDigit = screen.getByLabelText('Authenticator code digit 1 of 6')
+    expect(firstDigit).not.toBeNull()
+    expect(document.activeElement).toBe(firstDigit)
     expect(screen.queryByLabelText('Password:')).toBeNull()
   })
 
@@ -71,15 +75,48 @@ describe('LoginPage MFA transition', () => {
     expect(screen.queryByText('Stale sign-in error')).toBeNull()
   })
 
-  it('explains required MFA enrollment instead of asking for a code', () => {
+  it('moves focus to the required-enrollment notice when it replaces the login form', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })))
-    render(<AuthProvider>
+    const props = {
+      mfaPending: false,
+      mfaEnrollmentRequired: false,
+      onRestart: vi.fn(),
+      restarting: false,
+      signInError: '',
+      onLoginAttempt: vi.fn(),
+      onMfaAttempt: vi.fn(),
+      onSessionExpired: vi.fn(),
+      verifying: false,
+      onVerifyingChange: vi.fn(),
+      mfaError: '',
+      onMfaErrorChange: vi.fn(),
+      onMfaSuccess: async () => {},
+      onMfaRequired: vi.fn(),
+      onMfaEnrollmentRequired: vi.fn(),
+      onSuccess: () => true
+    }
+    const { rerender } = render(<MemoryRouter><AuthProvider><LoginPage {...props} /></AuthProvider></MemoryRouter>)
+    expect(screen.getByLabelText('Password:')).not.toBeNull()
+
+    rerender(<MemoryRouter><AuthProvider><LoginPage {...props} mfaEnrollmentRequired /></AuthProvider></MemoryRouter>)
+
+    const heading = screen.getByRole('heading', { name: 'MFA setup required' })
+    expect(screen.getByRole('group', { name: 'MFA setup required' })).not.toBeNull()
+    expect(document.activeElement).toBe(heading)
+    expect(screen.getByRole('status').textContent).toContain('not available yet')
+    expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+    expect(screen.queryByLabelText('Password:')).toBeNull()
+  })
+
+  it('renders sign-in errors as text rather than HTML', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })))
+    render(<MemoryRouter><AuthProvider>
       <LoginPage
         mfaPending={false}
-        mfaEnrollmentRequired
+        mfaEnrollmentRequired={false}
         onRestart={vi.fn()}
         restarting={false}
-        signInError=""
+        signInError={'<img src=x onerror="alert(1)">'}
         onLoginAttempt={vi.fn()}
         onMfaAttempt={vi.fn()}
         onSessionExpired={vi.fn()}
@@ -92,11 +129,9 @@ describe('LoginPage MFA transition', () => {
         onMfaEnrollmentRequired={vi.fn()}
         onSuccess={() => true}
       />
-    </AuthProvider>)
+    </AuthProvider></MemoryRouter>)
 
-    expect(screen.getByRole('heading', { name: 'MFA setup required' })).not.toBeNull()
-    expect(screen.getByRole('group', { name: 'MFA setup required' })).not.toBeNull()
-    expect(screen.getByRole('status').textContent).toContain('not available yet')
-    expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('<img src=x onerror="alert(1)">')
+    expect(screen.queryByRole('img')).toBeNull()
   })
 })
