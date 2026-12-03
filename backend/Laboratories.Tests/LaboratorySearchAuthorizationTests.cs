@@ -11,6 +11,7 @@ using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -148,7 +149,8 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private static LaboratorySearchService CreateService(
         SearchRepository repository, MetadataStore metadata, IAccessDecision access) =>
-        new(repository, LabSearchTestContext.CreateMembership(), access, NullLogger<LaboratorySearchService>.Instance, metadata);
+        new(repository, LabSearchTestContext.CreateMembership(), access,
+            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader(), metadata);
 
     private sealed class Caller : IIdentityContext
     {

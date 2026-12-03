@@ -68,10 +68,11 @@ Nesklad starog `marko`/`ana` identifikatora i GUID članstava je razvojna integr
 | --- | --- | --- | --- |
 | anoniman / neispravno `X-Test-User` / više zaglavlja | `laboratory.search` | pretraga | Deny, 401 (pre servisa) |
 | Student, Nastavnik, Asistent, Administrator | `laboratory.search` | pretraga | Allow: poziv je dozvoljen, ali rezultat se filtrira po laboratoriji |
-| Nastavnik, autor i nastavnik na kursu laboratorije | `laboratory.read` | sopstvena laboratorija | u rezultatu, ako naziv odgovara upitu |
+| Nastavnik na kursu i autor, uključujući platformsku ulogu `Student` | `laboratory.read` | sopstvena laboratorija | u rezultatu, ako naziv odgovara upitu |
 | Autor bez članstva na kursu / laboratorija bez kursa | `laboratory.read` | sopstvena laboratorija | nije u rezultatu; njene oznake nisu u opcijama filtera |
 | Nastavnik, nije autor | `laboratory.read` | tuđa laboratorija | nije u rezultatu (ni naslov ni ID se ne pojavljuju) |
-| Student (ista osoba i kad je autor u drugoj ulozi) | `laboratory.read` | nacrt | nije u rezultatu (LAB-04) |
+| Student na kursu laboratorije | `laboratory.read` | objavljena laboratorija | u rezultatu sa objavljenim naslovom i statusom `Published`, ako objavljeni naslov odgovara upitu |
+| Student na kursu laboratorije | `laboratory.read` | nacrt ili arhivirana laboratorija | nije u rezultatu; njene oznake nisu u opcijama filtera |
 | Asistent, Administrator (i kad je ista osoba autor) | `laboratory.read` | nacrt | nije u rezultatu; tehnička uloga ne daje automatski pristup sadržaju (specifikacija, pogl. 2) |
 | bilo ko, posle oduzimanja prava | `laboratory.read` | ta laboratorija | u sledećoj pretrazi više nije u rezultatu; prava se proveravaju u svakom zahtevu |
 | bilo ko, van Development okruženja | bilo koja | bilo koji | Deny, 401 |
@@ -159,7 +160,7 @@ Sve što dolazi preko granice poverenja je nepouzdano: parametar `q`, eventualni
 | Imovina | Moguća zloupotreba | Kontrola | Test |
 | --- | --- | --- | --- |
 | Tuđi nacrti (naslov, ID) | nastavnik pretragom „prelista” tuđe laboratorije (IDOR preko liste) | `LabOpenPolicy`, članstvo i `laboratory.read` pre poređenja | `Search_DoesNotReturnLabsOfAnotherTeacher` (HTTP i servis) |
-| Nacrti pred studentima (LAB-04) | student pretragom otkrije nacrt | ista politika `laboratory.read` kao za `GET /{id}`: student ne čita nacrt | `Search_WhenStudentSearches_DoesNotSeeDrafts`, `Search_WhenSameUserHasStudentRole_DoesNotSeeOwnDraft` |
+| Nacrti pred studentima (LAB-04) | student pretragom otkrije nacrt | student može da pronađe samo objavljeni naslov laboratorije koju sme da otvori | `Search_WhenStudentSearches_DoesNotSeeDrafts`, `Search_WhenStudentIsEnrolled_ReturnsOnlyPublishedCourseLabWithPublicTitle` |
 | Doslednost prava | pretraga pokaže nešto što se ne može otvoriti | zajedničko pravilo vidljivosti i ista radnja čitanja | `Search_EveryResultCanBeOpenedBySameCaller`, `Search_ChecksReadPermissionForEachLaboratory` |
 | Razvojni identitet | `X-Test-User: marko:Teacher` u produkciji | fake samo u Development-u; drugde `Anonymous` + `DenyAll` | `OutsideDevelopment_TestTeacherHeaderDoesNotGrantSearch` |
 | Integritet upita | `?q=a&q=b`, prazan, predug ili upit sa `\n`/`\0` | tačno jedan `q`, 1–200 znakova posle `Trim()`, kontrolni znakovi se odbijaju | `Search_WithMissingBlankOrInvalidQuery_Returns400WithoutInternalDetails`, `LabTitleSearchTests` |
@@ -282,5 +283,5 @@ Provera: Release build API-ja i test projekta prolazi; svih **134 odabrana LAB-0
 ## Sledeći koraci
 
 - Kombinovanje i uklanjanje postojećih filtera proširuje isti endpoint i servis; detalji su u [LAB-05-filtering.md](LAB-05-filtering.md). Novi kriterijumi i definisanje osobina nisu deo ovog proširenja.
-- Pozitivan scenario objavljene laboratorije za studenta, kada postojeći ugovori čitanja i vidljivosti obezbede tu dozvolu.
+- Provera sa stvarnom REV objavom kada se poveže sa `ILabPublicContentReader`.
 - Dogovor sa timom za skladište oko pretrage u bazi i sa Identity timom oko rate limit politike za pretragu (SEC-04).
