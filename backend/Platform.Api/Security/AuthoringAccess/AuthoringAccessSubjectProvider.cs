@@ -1,6 +1,6 @@
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Authoring.Application;
 
 namespace Platform.Api.Security.AuthoringAccess;

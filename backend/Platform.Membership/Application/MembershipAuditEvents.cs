@@ -9,26 +9,35 @@ namespace Platform.Membership.Application;
 /// </summary>
 public static class MembershipAuditEvents
 {
-	public static AuditEventDraft Enrolled(CourseMember member)
-	{
-		ArgumentNullException.ThrowIfNull(member);
-		return new AuditEventDraft(
-			AuditEventTypes.CourseMemberRoleChanged,
-			AuditOutcome.Success,
-			CourseId: member.CourseId,
-			Resource: new AuditResourceRef(AuditResourceTypes.Account, member.AccountId.ToString("D")),
-			Details: new Dictionary<string, string>
-			{
-				["oldRole"] = "none",
-				["newRole"] = RoleName(member.Role)
-			});
-	}
+    /// <summary>
+    /// Vraća null kada članstvo nije zadato ili mu uloga nije poznata (#323: bez izuzetka).
+    /// Bez audit zapisa nema ni upisa: EfMembershipStore tada vraća Unavailable.
+    /// </summary>
+    public static AuditEventDraft? Enrolled(CourseMember? member)
+    {
+        if (member is null || RoleName(member.Role) is not { } newRole)
+        {
+            return null;
+        }
 
-	public static string RoleName(MemberRole role) => role switch
-	{
-		MemberRole.Student => "student",
-		MemberRole.Teacher => "teacher",
-		MemberRole.Assistant => "assistant",
-		_ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown course role.")
-	};
+        return new AuditEventDraft(
+            AuditEventTypes.CourseMemberRoleChanged,
+            AuditOutcome.Success,
+            CourseId: member.CourseId,
+            Resource: new AuditResourceRef(AuditResourceTypes.Account, member.AccountId.ToString("D")),
+            Details: new Dictionary<string, string>
+            {
+                ["oldRole"] = "none",
+                ["newRole"] = newRole
+            });
+    }
+
+    /// <summary>Naziv uloge iz Audit kataloga; null za nepoznatu ulogu.</summary>
+    public static string? RoleName(MemberRole role) => role switch
+    {
+        MemberRole.Student => "student",
+        MemberRole.Teacher => "teacher",
+        MemberRole.Assistant => "assistant",
+        _ => null
+    };
 }

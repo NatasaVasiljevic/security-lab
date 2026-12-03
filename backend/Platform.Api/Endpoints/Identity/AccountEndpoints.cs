@@ -54,7 +54,8 @@ public static class AccountEndpoints
                 new { error = "identifier_taken", correlationId }),
             RegistrationOutcome.InvalidInput => Results.BadRequest(
                 new { error = "invalid_input", errors = result.Errors, correlationId }),
-            // Database or Audit failure: nothing was stored, the client may try again. No internal detail is sent.
+             // Database or Audit failure: success is not confirmed. If the commit itself failed the account may exist,
+             // so the client checks before trying again. No internal detail is sent.
             _ => Results.Json(
                 new { error = "unavailable", correlationId },
                 statusCode: StatusCodes.Status503ServiceUnavailable)

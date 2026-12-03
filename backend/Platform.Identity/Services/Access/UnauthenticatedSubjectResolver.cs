@@ -1,7 +1,8 @@
+using Microsoft.AspNetCore.Http;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Access;
 
 public sealed class UnauthenticatedSubjectResolver : IRequestSubjectResolver
 {

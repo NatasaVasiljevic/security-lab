@@ -6,10 +6,24 @@ public sealed class LaboratoryCompetency
     public Guid LaboratoryId { get; }
     public Guid CompetencyId { get; }
 
-    public LaboratoryCompetency(Guid laboratoryId, Guid competencyId)
+    public static CompetencyResult<LaboratoryCompetency> Create(Guid laboratoryId, Guid competencyId)
     {
-        if (laboratoryId == Guid.Empty) throw new ArgumentException("Laboratory ID is required.", nameof(laboratoryId));
-        if (competencyId == Guid.Empty) throw new ArgumentException("Competency ID is required.", nameof(competencyId));
+        CompetencyResultStatus status = ValidateIds(laboratoryId, competencyId);
+        return status == CompetencyResultStatus.Ok
+            ? new(status, new LaboratoryCompetency(laboratoryId, competencyId))
+            : new(status);
+    }
+
+    internal static CompetencyResultStatus ValidateIds(Guid laboratoryId, Guid competencyId)
+    {
+        if (laboratoryId == Guid.Empty)
+            return CompetencyResultStatus.InvalidLaboratoryId;
+
+        return competencyId == Guid.Empty ? CompetencyResultStatus.InvalidCompetencyId : CompetencyResultStatus.Ok;
+    }
+
+    private LaboratoryCompetency(Guid laboratoryId, Guid competencyId)
+    {
         LaboratoryId = laboratoryId;
         CompetencyId = competencyId;
     }

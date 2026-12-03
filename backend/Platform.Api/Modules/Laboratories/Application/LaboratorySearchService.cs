@@ -2,6 +2,7 @@ using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
@@ -14,9 +15,11 @@ public enum LabSearchStatus
     Forbidden
 }
 
-public sealed record LabSearchResult(LabSearchStatus Status, IReadOnlyList<Laboratory> Items, bool Truncated)
+public sealed record LabSearchHit(Guid Id, string Title, string Status, DateTimeOffset CreatedAt);
+
+public sealed record LabSearchResult(LabSearchStatus Status, IReadOnlyList<LabSearchHit> Items, bool Truncated)
 {
-    public static LabSearchResult Ok(IReadOnlyList<Laboratory> items, bool truncated) =>
+    public static LabSearchResult Ok(IReadOnlyList<LabSearchHit> items, bool truncated) =>
         new(LabSearchStatus.Ok, items, truncated);
 
     public static readonly LabSearchResult InvalidQuery = new(LabSearchStatus.InvalidQuery, [], false);
@@ -29,6 +32,7 @@ public sealed class LaboratorySearchService(
     ICourseMembership courseMembership,
     IAccessDecision accessDecision,
     ILogger<LaboratorySearchService> logger,
+    ILabPublicContentReader publicContent,
     ILaboratoryMetadataStore? metadataStore = null)
 {
     public const int MaxResults = 50;
@@ -73,16 +77,18 @@ public sealed class LaboratorySearchService(
 
         IReadOnlyList<Laboratory> laboratories = await repository.ListAsync(cancellationToken);
 
-        var candidates = new List<(Laboratory Lab, string Folded)>();
+        var candidates = new List<(LabSearchHit Hit, string Folded)>();
         foreach (Laboratory laboratory in laboratories)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!await CanReadAsync(caller, callerId.Value, laboratory, cancellationToken))
+            var (allowed, publishedContent) = await CheckReadAccessAsync(caller, callerId.Value, laboratory, cancellationToken);
+            if (!allowed)
             {
                 continue;
             }
 
-            string folded = LabTitleSearch.Fold(laboratory.Title);
+            string title = publishedContent?.Title ?? laboratory.Title;
+            string folded = LabTitleSearch.Fold(title);
             if (!folded.Contains(key, StringComparison.Ordinal))
             {
                 continue;
@@ -97,16 +103,17 @@ public sealed class LaboratorySearchService(
                 }
             }
 
-            candidates.Add((laboratory, folded));
+            string status = publishedContent?.State.ToString() ?? laboratory.Status.ToString();
+            candidates.Add((new LabSearchHit(laboratory.Id, title, status, laboratory.CreatedAt), folded));
         }
 
-        List<Laboratory> matches = candidates
+        List<LabSearchHit> matches = candidates
             .OrderBy(x => x.Folded.StartsWith(key, StringComparison.Ordinal) ? 0 : 1)
             .ThenBy(x => x.Folded, StringComparer.Ordinal)
-            .ThenBy(x => x.Lab.CreatedAt)
-            .ThenBy(x => x.Lab.Id)
+            .ThenBy(x => x.Hit.CreatedAt)
+            .ThenBy(x => x.Hit.Id)
             .Take(MaxResults + 1)
-            .Select(x => x.Lab)
+            .Select(x => x.Hit)
             .ToList();
 
         bool truncated = matches.Count > MaxResults;
@@ -148,7 +155,8 @@ public sealed class LaboratorySearchService(
         foreach (Laboratory laboratory in await repository.ListAsync(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!await CanReadAsync(caller, callerId.Value, laboratory, cancellationToken))
+            var (allowed, _) = await CheckReadAccessAsync(caller, callerId.Value, laboratory, cancellationToken);
+            if (!allowed)
             {
                 continue;
             }
@@ -172,22 +180,41 @@ public sealed class LaboratorySearchService(
             : LabSearchStatus.Forbidden;
     }
 
-    private async ValueTask<bool> CanReadAsync(
+    private async ValueTask<(bool Allowed, LabPublicContent? PublishedContent)> CheckReadAccessAsync(
         IIdentityContext caller, Guid callerId, Laboratory laboratory, CancellationToken cancellationToken)
     {
-        // LAB-03: pretraga za platformskog studenta zadrzava ponasanje od pre dozvole laboratory.read
-        // za studenta, dok LAB-05 ne odluci o ulozi po kursu.
         if (!accessDecision.Decide(caller, LabActions.Read, laboratory.Id.ToString()).Allowed
-            || caller.Role == PlatformRole.Student
             || laboratory.CourseId == Guid.Empty)
         {
-            return false;
+            return (false, null);
         }
 
         CourseRole role = await courseMembership.GetRoleAsync(laboratory.CourseId, callerId, cancellationToken);
-        // LAB-03: objavljenost jos nije povezana sa pretragom (LAB-05), pa student ovde ne vidi
-        // laboratorije, isto kao do sada.
-        return LabOpenPolicy.DecideOpen(laboratory.CourseId, role,
-            isCreator: laboratory.CreatedBy == callerId, isPublished: false).Allowed;
+        LabPublicContent? publishedContent = role == CourseRole.Student
+            ? await GetPublishedContentAsync(laboratory, cancellationToken)
+            : null;
+        LabOpenDecision decision = LabOpenPolicy.DecideOpen(laboratory.CourseId, role,
+            isCreator: laboratory.CreatedBy == callerId, isPublished: publishedContent is not null);
+        return (decision.Allowed, publishedContent);
+    }
+
+    private async ValueTask<LabPublicContent?> GetPublishedContentAsync(
+        Laboratory laboratory, CancellationToken cancellationToken)
+    {
+        if (laboratory.Status == LabStatus.Archived)
+        {
+            return null;
+        }
+
+        LabPublicContent? content = await publicContent.GetAsync(laboratory.Id, cancellationToken);
+        if (content is null
+            || content.LabId != laboratory.Id
+            || content.CourseId != laboratory.CourseId
+            || content.State != LabVisibilityState.Published)
+        {
+            return null;
+        }
+
+        return content;
     }
 }
