@@ -144,9 +144,15 @@ public sealed class SaveEvaluatorKey(
             return Invalid(keyFailure.Code);
 
         var key = ((LabVisibilityResult<EvaluatorKey>.Success)keyResult).Value;
-        await keys.SaveAsync(key, cancellationToken);
+        var saved = await keys.SaveAsync(key, cancellationToken);
 
-        return new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Saved);
+        // T27: skladište ponovo proverava stanje pod lock-om. Ako je laboratorija objavljena između
+        // provere iznad i upisa, ključ se ne menja i odgovor je isti kao za objavljenu (409).
+        return saved.Match(
+            () => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Saved),
+            code => code == LabVisibilityErrorCodes.LabNotFound
+                ? new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.NotFound)
+                : new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Published));
     }
 
     private static SaveEvaluatorKeyResult Invalid(string code) =>
