@@ -56,7 +56,7 @@ flowchart LR
 
 Blok sa plavim okvirom je moj deo. Pune strelice postoje u kodu, isprekidane su planirane. Kutije sa duplim ivicama su ugovori (interfejsi) na granici modula. Servis ne piše svoje pravilo „urađeno“, nego koristi Jovanov `CompletionPolicy`, isto kao provera pri startu.
 
-Ko implementira ugovore zavisi od okruženja (`MyAssignmentsModule`): u Developmentu `DevelopmentLockData` (preduslovi u memoriji) i `DevelopmentAttemptOutcomeReader` (privremeni pokušaji), a u ostalim okruženjima `UnavailableAssignmentPrerequisiteStore` i `UnavailableAttemptOutcomeReader`, koji odbijaju rad (fail-closed) dok se ne povežu pravi moduli.
+Ko implementira ugovore zavisi od okruženja (`MyAssignmentsModule`): u Developmentu `DevelopmentLockData` (preduslovi u memoriji) i `DevelopmentAttemptOutcomeReader` (privremeni pokušaji), a u ostalim okruženjima `UnavailableAssignmentLockService`, koji bez izuzetka vraća ishod „nedostupno“ (fail-closed) dok se ne povežu pravi moduli.
 
 ## Data flow diagram
 
@@ -93,7 +93,7 @@ Klijent ne šalje ID studenta ni spisak dodela. Server uzima studenta iz sesije,
 ## Security requirements
 
 - Server-side access checks: zaključanost računa samo server, za studenta iz sesije. Pokušaji se traže samo za tog studenta, a `CompletionPolicy` ponovo proverava da pokušaj pripada baš njemu. Prikaz „zaključano“ nije kontrola pristupa: zabranu pokretanja radi provera pri startu (Kristina), pa uklanjanje oznake u browseru ne otključava zadatak.
-- Input validation and sensitive data: prazan ID studenta se odbija. Odgovor ne sadrži pokušaje, bodove ni ishode, samo `isLocked` i ID-jeve preduslova koje student već vidi. Van Developmenta nema izmišljenih podataka: `UnavailableAttemptOutcomeReader` i `UnavailableAssignmentPrerequisiteStore` bacaju `DependencyUnavailableException`, a endpoint za taj slučaj vraća kontrolisan `503 service_unavailable` sa `correlationId`, bez podataka i detalja greške (fail-closed). Lista se nikad ne vraća bez zaključavanja.
+- Input validation and sensitive data: prazan ID studenta se odbija. Odgovor ne sadrži pokušaje, bodove ni ishode, samo `isLocked` i ID-jeve preduslova koje student već vidi. Van Developmenta nema izmišljenih podataka: `UnavailableAssignmentLockService` vraća `OverviewResult` sa statusom `DependencyUnavailable` (result pattern, bez izuzetaka), a endpoint za taj slučaj vraća kontrolisan `503 service_unavailable` sa `correlationId`, bez podataka i detalja greške (fail-closed). Lista se nikad ne vraća bez zaključavanja.
 - Negative scenarios:
 
 | Pretnja | Kontrola | Test |

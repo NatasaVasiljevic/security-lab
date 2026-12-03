@@ -195,6 +195,18 @@ public class MyAssignmentsEndpointTests
         Assert.That(item.GetProperty("availability").GetString(), Is.EqualTo("deadlinePassed"));
     }
 
+    [Test]
+    public async Task CorrelationIdInBody_MatchesResponseHeader()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+
+        var response = await _client.SendAsync(Get(Route));
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var header = response.Headers.GetValues("X-Correlation-ID").Single();
+        Assert.That(json.RootElement.GetProperty("correlationId").GetString(), Is.EqualTo(header));
+    }
+
     private sealed class StubSessions : ISessionManager
     {
         private readonly Dictionary<string, ValidateSession> _accepted = new();
@@ -223,11 +235,12 @@ public class MyAssignmentsEndpointTests
 
         public void Returns(params StudentAssignmentView[] items) => _result.AddRange(items);
 
-        public ValueTask<IReadOnlyList<StudentAssignmentView>> GetForStudentAsync(
+        public ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
             string studentId, CancellationToken cancellationToken = default)
         {
             Calls.Add(studentId);
-            return ValueTask.FromResult<IReadOnlyList<StudentAssignmentView>>(_result.ToList());
+            return ValueTask.FromResult(
+                OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(_result.ToList()));
         }
     }
 }

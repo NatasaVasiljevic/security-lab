@@ -25,14 +25,14 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
         _clock = clock ?? TimeProvider.System;
     }
 
-    public async ValueTask<IReadOnlyList<StudentAssignmentView>> GetForStudentAsync(
+    public async ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
         string studentId,
         CancellationToken cancellationToken = default)
     {
         // 1. Prazan ID studenta se odbija.
         if (string.IsNullOrWhiteSpace(studentId))
         {
-            throw new ArgumentException("Student ID is required.", nameof(studentId));
+            return OverviewResult<IReadOnlyList<StudentAssignmentView>>.InvalidStudent();
         }
 
         // 2. Kursevi na kojima je student aktivno upisan.
@@ -42,7 +42,7 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
         // 3. Nije upisan nigde: prazna lista.
         if (courseIds.Count == 0)
         {
-            return Array.Empty<StudentAssignmentView>();
+            return OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(Array.Empty<StudentAssignmentView>());
         }
 
         var allowedCourses = new HashSet<string>(courseIds);
@@ -76,6 +76,6 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
                 assignment.GetAvailability(now, null)));
         }
 
-        return result;
+        return OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(result);
     }
 }

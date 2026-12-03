@@ -8,6 +8,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Infrastructure;
 using Platform.Assignments.Contracts;
@@ -130,10 +131,13 @@ public class MyAssignmentsWithDataTests
             Guid.Parse(DevelopmentAssignmentData.StudentId),
             services =>
             {
+                // Lista radi (pravi servis nad privremenim podacima), a zaključavanje ostaje nedostupno.
                 services.RemoveAll<IStudentCourseReader>();
                 services.AddSingleton<IStudentCourseReader, DevelopmentStudentCourseReader>();
                 services.RemoveAll<IAssignmentRepository>();
                 services.AddSingleton<IAssignmentRepository, DevelopmentAssignmentRepository>();
+                services.RemoveAll<IMyAssignmentsService>();
+                services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
             });
         using var client = factory.CreateClient();
 

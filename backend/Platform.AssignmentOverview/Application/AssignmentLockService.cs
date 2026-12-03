@@ -1,3 +1,4 @@
+using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
@@ -6,7 +7,7 @@ namespace Platform.AssignmentOverview.Application;
 
 // ASN-07: prikaz „zaključano“
 // Za svaku dodelu iz studentove liste računa da li je zaključana.
-public sealed class AssignmentLockService
+public sealed class AssignmentLockService : IAssignmentLockService
 {
     private readonly IAssignmentPrerequisiteStore _prerequisites;
     private readonly IAttemptOutcomeReader _attempts;
@@ -19,7 +20,7 @@ public sealed class AssignmentLockService
         _attempts = attempts;
     }
 
-    public async ValueTask<IReadOnlyDictionary<Guid, AssignmentLockStatus>> GetLockStatusesAsync(
+    public async ValueTask<OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>> GetLockStatusesAsync(
         string studentId,
         IReadOnlyList<StudentAssignmentView> assignments,
         CancellationToken cancellationToken = default)
@@ -27,10 +28,8 @@ public sealed class AssignmentLockService
         // 1. Student mora biti poznat; ID dolazi iz sesije, nikad od klijenta.
         if (string.IsNullOrWhiteSpace(studentId))
         {
-            throw new ArgumentException("Student ID is required.", nameof(studentId));
+            return OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>.InvalidStudent();
         }
-
-        ArgumentNullException.ThrowIfNull(assignments);
 
         // 2. Dodele koje student već vidi u svojoj listi (ASN-02).
         var visibleAssignmentIds = assignments.Select(a => a.AssignmentId).ToHashSet();
@@ -87,6 +86,6 @@ public sealed class AssignmentLockService
             result[assignment.AssignmentId] = AssignmentLockStatus.Locked(visibleMissing);
         }
 
-        return result;
+        return OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>.Success(result);
     }
 }

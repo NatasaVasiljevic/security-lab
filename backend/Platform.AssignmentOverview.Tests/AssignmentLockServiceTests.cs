@@ -36,7 +36,7 @@ public sealed class AssignmentLockServiceTests
     [Test]
     public async Task AssignmentWithoutPrerequisites_IsUnlocked()
     {
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1)])).Value!;
 
         Assert.That(result[Lab1].IsLocked, Is.False);
         Assert.That(result[Lab1].MissingAssignmentIds, Is.Empty);
@@ -49,7 +49,7 @@ public sealed class AssignmentLockServiceTests
         await RequireAsync(Lab2, Lab1);
         _attempts.Add(Student, Lab1, EvaluationOutcome.Passed);
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)])).Value!;
 
         Assert.That(result[Lab2].IsLocked, Is.False);
     }
@@ -60,7 +60,7 @@ public sealed class AssignmentLockServiceTests
     {
         await RequireAsync(Lab2, Lab1);
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)])).Value!;
 
         Assert.That(result[Lab2].IsLocked, Is.True);
         Assert.That(result[Lab2].MissingAssignmentIds, Is.EquivalentTo(new[] { Lab1 }));
@@ -73,7 +73,7 @@ public sealed class AssignmentLockServiceTests
         await RequireAsync(Lab2, Lab1);
         _attempts.AddInEvaluation(Student, Lab1);
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)])).Value!;
 
         Assert.That(result[Lab2].IsLocked, Is.True);
     }
@@ -85,7 +85,7 @@ public sealed class AssignmentLockServiceTests
         await RequireAsync(Lab2, Lab1);
         _attempts.Add(OtherStudent, Lab1, EvaluationOutcome.Passed);
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)])).Value!;
 
         Assert.That(result[Lab2].IsLocked, Is.True);
     }
@@ -96,7 +96,7 @@ public sealed class AssignmentLockServiceTests
     {
         await RequireAsync(Lab2, HiddenLab);
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var result = (await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)])).Value!;
 
         Assert.That(result[Lab2].IsLocked, Is.True);
         Assert.That(result[Lab2].MissingAssignmentIds, Is.Empty);
@@ -115,10 +115,12 @@ public sealed class AssignmentLockServiceTests
 
     // Negativan: bez ID-ja studenta servis odbija rad.
     [Test]
-    public void EmptyStudentId_IsRejected()
+    public async Task EmptyStudentId_IsRejected()
     {
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await _service.GetLockStatusesAsync("", [View(Lab1)]));
+        var result = await _service.GetLockStatusesAsync("", [View(Lab1)]);
+
+        Assert.That(result.Status, Is.EqualTo(OverviewStatus.InvalidStudent));
+        Assert.That(result.Value, Is.Null);
     }
 
     private async Task RequireAsync(Guid assignmentId, Guid requiredAssignmentId)

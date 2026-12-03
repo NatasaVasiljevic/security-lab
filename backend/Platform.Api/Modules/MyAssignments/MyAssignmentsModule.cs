@@ -9,35 +9,27 @@ namespace Platform.Api.Modules.MyAssignments;
 public static class MyAssignmentsModule
 {
     /// <summary>
-    /// ASN-02: servis za listu dodela i njegove zavisnosti. Dok moduli za upise i dodele nemaju
-    /// implementaciju, Development koristi privremene podatke, a ostala okruzenja fail-closed varijante.
+    /// ASN-02/ASN-07: lista dodela i zaključanost. Development koristi privremene podatke; ostala okruženja
+    /// dobijaju servise koji vraćaju ishod "nedostupno" dok se ne povežu pravi moduli drugih timova.
     /// </summary>
     public static IServiceCollection AddMyAssignments(
         this IServiceCollection services,
         IHostEnvironment environment)
     {
-        services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
-
-        // ASN-07: prikaz „zaključano“ u listi dodela.
-        services.AddScoped<AssignmentLockService>();
-
         if (environment.IsDevelopment())
         {
+            services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
+            services.AddScoped<IAssignmentLockService, AssignmentLockService>();
+
             services.AddSingleton<IStudentCourseReader, DevelopmentStudentCourseReader>();
             services.AddSingleton<IAssignmentRepository, DevelopmentAssignmentRepository>();
-
-            // ASN-07: privremeni preduslovi i pokušaji.
             services.AddSingleton<IAssignmentPrerequisiteStore>(_ => DevelopmentLockData.CreatePrerequisiteStore());
             services.AddSingleton<IAttemptOutcomeReader, DevelopmentAttemptOutcomeReader>();
         }
         else
         {
-            services.AddSingleton<IStudentCourseReader, UnavailableStudentCourseReader>();
-            services.AddSingleton<IAssignmentRepository, UnavailableAssignmentRepository>();
-
-            // ASN-07: fail-closed dok se ne povežu pravi moduli.
-            services.AddSingleton<IAssignmentPrerequisiteStore, UnavailableAssignmentPrerequisiteStore>();
-            services.AddSingleton<IAttemptOutcomeReader, UnavailableAttemptOutcomeReader>();
+            services.AddScoped<IMyAssignmentsService, UnavailableMyAssignmentsService>();
+            services.AddScoped<IAssignmentLockService, UnavailableAssignmentLockService>();
         }
 
         return services;
