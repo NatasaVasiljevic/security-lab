@@ -317,3 +317,66 @@ Pokretanje (potreban pokrenut Docker Desktop):
 ```powershell
 dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
 ```
+
+### Arhitektura skladista sa PostgreSQL-om
+
+Puna strelica: postojeca veza u kodu. Isprekidana: koristi se samo u testovima.
+
+```mermaid
+flowchart LR
+  SVC["LaboratoryService (LAB-01 API)"] --> REPO[["ILaboratoryRepository"]]
+  REPO --> MEM["InMemoryLaboratoryRepository"]
+  REPO --> PGR["PostgresLaboratoryRepository (Tim 20)"]
+  PGR --> STORE["PostgresLaboratoryStore"]
+  STORE --> CTX["LaboratoryDbContext (migracije Tima 20)"]
+  CTX --> DB[("PostgreSQL, sema authoring: laboratories, lab_revisions")]
+  CONTRACT["Testovi ugovora (Lab01Storage)"] -.-> MEM
+  CONTRACT -.-> PGR
+  CONTRACT -.->|"privremena baza (Testcontainers)"| DB
+```
+
+Koja implementacija radi u aplikaciji bira se konfiguracijom: sa `ConnectionStrings:Authoring` koristi se PostgreSQL, bez nje u Development okruzenju memorija, a van Development-a `UnavailableLaboratoryRepository` (bez tihog upisa u memoriju).
+
+### DFD skladista sa granicom poverenja
+
+```mermaid
+flowchart LR
+  C["Klijent (nepouzdana zona)"] -->|"HTTP zahtev"| P1
+  subgraph S["Server: granica poverenja"]
+    P1["1. Identitet i provera prava"] -->|"odbijeno"| X["401 / 403, skladiste se ne poziva"]
+    P1 -->|"dozvoljeno"| P2["2. LaboratoryService"]
+    P2 -->|"laboratorija, izmena, nova revizija"| P3["3. ILaboratoryRepository"]
+    P3 -->|"SQL preko EF Core, parametri"| D1[("authoring.laboratories")]
+    P3 -->|"sledeci broj u transakciji"| D2[("authoring.lab_revisions")]
+    D1 -->|"red po ID-u"| P3
+    D2 -->|"revizije po broju"| P3
+    P3 -->|"RepositoryResult: Ok / NotFound / DuplicateId / InvalidInput"| P2
+  end
+  P2 -->|"odgovor bez internih detalja baze"| C
+  X --> C
+```
+
+Klijent nikad ne bira ID laboratorije ni broj revizije; oba dodeljuje server. Lozinka baze je samo u lokalnom `.env` / konfiguraciji, nikad u Git-u. Baza slusa samo na `127.0.0.1`.
+
+### Pokretanje sa bazom (docker compose)
+
+Za testove ugovora nista od ovoga nije potrebno: oni sami podizu i brisu privremenu bazu. Za rucno pokretanje aplikacije sa PostgreSQL skladistem:
+
+```powershell
+# 1) lokalna konfiguracija (ne ide u Git); zameniti CHANGE_ME vrednosti
+copy .env.example .env
+
+# 2) podici bazu i proveriti da je zdrava
+docker compose up -d db
+docker compose ps
+
+# 3) API koristi PostgreSQL skladiste kada postoji connection string (vrednosti iz .env)
+$env:ConnectionStrings__Authoring = "Host=127.0.0.1;Port=5432;Database=<POSTGRES_DB>;Username=<POSTGRES_USER>;Password=<POSTGRES_PASSWORD>"
+
+# 4) zaustavljanje (dodati -v za brisanje podataka)
+docker compose down
+```
+
+Semu `authoring` kreiraju migracije `LaboratoryDbContext` (Tim 20, `Platform.LaboratoryPersistence`). Testovi ugovora ih primenjuju sami nad privremenom bazom.
+
+**Poznato ogranicenje (istovremene revizije u PostgreSQL-u):** provereno je da 10 istovremenih zahteva za reviziju iste laboratorije ne moze da dobije dupli broj, jer `PostgresLaboratoryStore` (Tim 20) broj dodeljuje u serijalizovanoj transakciji uz jedinstveni indeks `(laboratory_id, number)`. Zahtev koji izgubi trku medjutim ne dobija rezultat, nego PostgreSQL gresku serijalizacije (`40001`) koja se propusta kao izuzetak, bez ponovnog pokusaja. Integritet je sacuvan, ali takav zahtev ne uspeva. Ispravka (ponovni pokusaj ili `RepositoryResult` za konflikt) pripada vlasniku adaptera (Tim 20) i prijavljena im je; LAB-01 kod se ne menja. Test istovremenih revizija za PostgreSQL bice dodat u ugovor kada ispravka bude u `main`-u. U memoriji isti scenario pokriva `ConcurrentRevisions_GetUniqueConsecutiveNumbers` (`Laboratories.Tests`).
