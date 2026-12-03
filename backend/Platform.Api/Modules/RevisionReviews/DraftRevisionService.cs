@@ -41,12 +41,15 @@ public sealed class DraftRevisionService(
             return ReviewService.Error(409, "policy_missing");
 
         var content = definition.Serialize();
-        var hash = (RevisionContentHash.ComputationResult.Success)RevisionContentHash.Compute(content);
+        if (RevisionContentHash.Compute(content) is not RevisionContentHash.ComputationResult.Success hash)
+            return ReviewService.Error(400, "invalid_input");
         var id = Guid.NewGuid();
-        var revision = (LabRevision.CreationResult.Success)LabRevision.Create(id, laboratory.CourseId, actor, hash.Value);
+        if (LabRevision.Create(id, laboratory.CourseId, actor, hash.Value) is not LabRevision.CreationResult.Success revision)
+            return ReviewService.Error(400, "invalid_input");
         db.LabRevisions.Add(revision.Value);
         db.ReviewDefinitions.Add(new ReviewDefinition(id, labId, content, clock.GetUtcNow().ToUniversalTime()));
-        await db.SaveChangesAsync(ct);
+        if (await PersistenceOperation.RunAsync(() => db.SaveChangesAsync(ct), ct) is not PersistenceResult<int>.Success)
+            return ReviewService.Error(500, "storage_failure");
 
         return Results.Created($"/api/revisions/{id}", new { id, rowVersion = "1", contentHash = hash.Value });
     }
