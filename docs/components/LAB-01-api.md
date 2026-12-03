@@ -116,7 +116,7 @@ flowchart TB
     ROUTES["LaboratoriesEndpoints<br/>POST /, GET /{id:guid}, PATCH /{id:guid}/title"]
     SAFE["SafeErrors filter<br/>neocekivana greska: genericki 500 + traceId"]
     FILTER["AccessCheckFilter (RequireLabAccess)<br/>401 / 403 pre citanja tela"]
-    BODY["TryReadBodyAsync<br/>JSON, max 4 KB, samo title i courseId (400)"]
+    BODY["ReadBodyAsync -> BodyReadResult<br/>JSON, max 4 KB, samo title i courseId (400)"]
     SERVICE["LaboratoryService<br/>autor iz identiteta, kurs (400/403), vlasnistvo (404)"]
     COURSE["LabCoursePolicy / LabOpenPolicy<br/>ICourseMembership (LAB-03)"]
     DOMAIN["Domain: Laboratory<br/>novi Id na serveru, Rename cuva Id i kurs"]
@@ -183,7 +183,7 @@ Sve sto dolazi preko granice poverenja smatra se nepouzdanim: naslov, kurs, ID i
 | Autor i status | klijent salje `createdBy` ili `status` (i kao `CreatedBy`, `Status`) | autor iz `IIdentityContext`, status uvek `Draft`; proverava se i sacuvan zapis, ne samo odgovor | `PostLabs_WhenClientSetsIdCreatorOrStatus_StoredLabHasServerValues`, `PatchLabTitle_CannotChangeIdCreatorOrCourseThroughBody` |
 | Pravo kreiranja | student kreira, ili nastavnik na tudjem kursu | uloga (ACC-05 + filter) i uloga na kursu (LAB-03) | `PostLabs_WhenStudentCreates_Returns403AndStoresNothing`, `PostLabs_WhenTeacherSwapsCourseId_Returns403AndStoresNothing` |
 | Tudji nacrt (IDOR) | nastavnik cita ili menja tudju laboratoriju pogadjanjem ID-a | provera vlasnistva, 404 isti kao za nepostojecu | `GetLabById_WhenLabBelongsToAnotherTeacher_Returns404SameAsMissing`, `PatchLabTitle_ForeignLab_ReturnsSameResponseAsMissingAndKeepsTitle` |
-| Interni detalji servera | odgovor otkriva tip izuzetka, stack trace, imena klasa, ID ili unos | fiksne poruke sa kodom; dozvoljena su samo poznata polja; `SafeErrors` | `ErrorResponses_DoNotRevealInternalDetailsOrInput`, `WhenStorageFails_Returns500WithoutInternalDetails` |
+| Interni detalji servera | odgovor otkriva tip izuzetka, stack trace, imena klasa, ID ili unos | fiksne poruke sa kodom; dozvoljena su samo poznata polja; `SafeErrors` | `ErrorResponses_DoNotRevealInternalDetailsOrInput`, `WhenStorageIsUnavailable_Returns500WithoutInternalDetails` |
 | Integritet podataka | neispravan JSON, pogresan `Content-Type`, prazan ili predug naslov | rucno citanje tela, max 4 KB, validacija pre domena; izmena se ne upisuje | `PostLabs_WhenBodyIsMalformed_Returns400WithoutInternalDetails`, `PatchLabTitle_WhenBodyIsMalformed_Returns400AndKeepsTitle`, `PostLabs_WhenTitleIsTooLong_...` |
 | Razvojni identitet | `X-Test-User: marko:Teacher` u produkciji | fake se registruje samo u Development-u | `OutsideDevelopment_TestTeacherHeaderDoesNotGrantAccess` |
 
@@ -192,6 +192,7 @@ Sve sto dolazi preko granice poverenja smatra se nepouzdanim: naslov, kurs, ID i
 - **Provere na serveru:** svaka ruta ima `RequireAccess` i `RequireLabAccess` sa svojom radnjom (`laboratory.create`, `laboratory.read`, `laboratory.rename`). Provera prava ide pre citanja tela. Kurs i vlasnistvo se proveravaju u svakom slucaju upotrebe.
 - **Validacija ulaza:** samo `application/json`, najvise 4 KB; neispravan JSON daje kontrolisan `400 INVALID_BODY` i u Development rezimu. Naslov je obavezan, najvise 200 znakova posle `Trim()`. `courseId` je obavezan pri kreiranju. ID iz putanje mora biti `Guid`, inace 404.
 - **Osetljivi podaci:** odgovori o gresci imaju samo polja `code`, `message`, `type`, `title`, `status`, `traceId`, `correlationId`. Ne sadrze tip izuzetka, stack trace, imena klasa, ID iz zahteva ni poslati naslov. Log belezi ID laboratorije i autora, bez tajni.
+- **Greske kao vrednosti (Result):** LAB-01 kod ne baca izuzetke. Neispravno telo vraca `BodyReadResult.Invalid`, neuspeh skladista `RepositoryResult` (500 sa `traceId`), a odsutan identitet `null` iz `CallerId`. Jedino `JsonException` iz `System.Text.Json` (nema metodu bez izuzetka) i izuzeci tudjih biblioteka u `SafeErrors` se hvataju i odmah pretvaraju u kontrolisan odgovor.
 - **Ogranicenja (poznata):**
   - `X-Test-User` je simulacija identiteta, ne dokaz. LAB modul jos nije povezan sa pravom prijavom (vidi ispod). Van Development okruzenja pristup laboratorijama se odbija.
   - Razvojni korisnik (`marko`) se deterministicki mapira u `Guid` autora (`CallerId`). Pravi korisnicki ID je vec `Guid` i koristi se direktno.
