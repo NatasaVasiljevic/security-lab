@@ -28,7 +28,7 @@ using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;
@@ -62,8 +62,15 @@ public sealed partial class AdministrationHttpTests
         await using (var catalog = CoursesDb())
         {
             await catalog.Database.MigrateAsync();
-            catalog.Courses.Add(new Course("COURSE-A", "Catalog name A", "", DemoStore.Admin) { Id=DemoStore.Course });
-            catalog.Courses.Add(new Course("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin) { Id=DemoStore.OtherCourse });
+            var first = Course.Create("COURSE-A", "Catalog name A", "", DemoStore.Admin);
+            var second = Course.Create("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin);
+            Assert.That(first.IsSuccess, Is.True, first.Error?.Message);
+            Assert.That(second.IsSuccess, Is.True, second.Error?.Message);
+            var courseA = first.Value!;
+            var courseB = second.Value!;
+            courseA.Id = DemoStore.Course;
+            courseB.Id = DemoStore.OtherCourse;
+            catalog.Courses.AddRange(courseA, courseB);
             await catalog.SaveChangesAsync();
         }
         Assert.That(await AdministrationSchema.MigrateAsync(connection), Is.EqualTo(AdministrationMaintenanceStatus.Completed));

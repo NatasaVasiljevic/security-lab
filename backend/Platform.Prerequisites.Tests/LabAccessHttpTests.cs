@@ -1,12 +1,19 @@
-﻿using Microsoft.AspNetCore.Hosting;
+﻿
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NUnit.Framework;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Accounts;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
@@ -14,11 +21,6 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
-using System.Net;
-using System.Net.Http.Json;
-using Platform.Identity.Interfaces.Sessions;
-using Platform.Identity.Models.Sessions;
-using Platform.Identity.Services.Sessions;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -35,19 +37,25 @@ public class LabAccessHttpTests
         using var factory = CreateFactory(studentId);
         SeedPublishedLaboratory(factory, laboratoryId, courseId, studentId);
 
-        var membership = factory.Services
-            .GetRequiredService<InMemoryCourseMembership>();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var membership = scope.ServiceProvider
+                .GetRequiredService<InMemoryCourseMembership>();
 
-        membership.Set(courseId, studentId, Platform.LabVisibility.Contracts.CourseRole.Student);
+            membership.Set(courseId, studentId, CourseRole.Student);
+        }
 
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
+        client.DefaultRequestHeaders.Add(
+            "Cookie", $"{SessionCookie.Name}={studentId}");
 
-        var response = await client.GetAsync($"/api/laboratories/{laboratoryId}/access");
+        var response = await client.GetAsync(
+            $"/api/laboratories/{laboratoryId}/access");
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var result = await response.Content.ReadFromJsonAsync<AccessResponse>();
+
         Assert.That(result, Is.Not.Null);
         Assert.That(result!.IsUnlocked, Is.True);
         Assert.That(result.MissingPrerequisites, Is.Empty);
@@ -64,34 +72,44 @@ public class LabAccessHttpTests
         using var factory = CreateFactory(studentId);
         SeedPublishedLaboratory(factory, laboratoryId, courseId, studentId);
 
-        var membership = factory.Services
-            .GetRequiredService<InMemoryCourseMembership>();
-
-        membership.Set(courseId, studentId, Platform.LabVisibility.Contracts.CourseRole.Student);
-
-        // IPrerequisiteRepository can be scoped: resolve it inside a service scope.
         using (var scope = factory.Services.CreateScope())
         {
+            var membership = scope.ServiceProvider
+                .GetRequiredService<InMemoryCourseMembership>();
+
+            membership.Set(courseId, studentId, CourseRole.Student);
+
             var prerequisiteRepository = scope.ServiceProvider
                 .GetRequiredService<IPrerequisiteRepository>();
 
-            var addResult = await prerequisiteRepository.AddAsync(
-                new LabPrerequisite(laboratoryId, missingPrerequisiteId));
+            var creationResult = LabPrerequisite.Create(
+                laboratoryId, missingPrerequisiteId);
 
-            Assert.That(addResult, Is.EqualTo(AddPrerequisiteResult.Added));
+            Assert.That(creationResult.IsSuccess, Is.True);
+
+            var addResult = await prerequisiteRepository.AddAsync(
+                creationResult.Value!);
+
+            Assert.That(addResult.IsSuccess, Is.True);
+            Assert.That(addResult.Value,
+                Is.EqualTo(AddPrerequisiteResult.Added));
         }
 
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
+        client.DefaultRequestHeaders.Add(
+            "Cookie", $"{SessionCookie.Name}={studentId}");
 
-        var response = await client.GetAsync($"/api/laboratories/{laboratoryId}/access");
+        var response = await client.GetAsync(
+            $"/api/laboratories/{laboratoryId}/access");
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         var result = await response.Content.ReadFromJsonAsync<AccessResponse>();
+
         Assert.That(result, Is.Not.Null);
         Assert.That(result!.IsUnlocked, Is.False);
-        Assert.That(result.MissingPrerequisites, Does.Contain(missingPrerequisiteId));
+        Assert.That(result.MissingPrerequisites,
+            Does.Contain(missingPrerequisiteId));
     }
 
     [Test]
@@ -102,9 +120,11 @@ public class LabAccessHttpTests
         using var factory = CreateFactory(null);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync($"/api/laboratories/{laboratoryId}/access");
+        var response = await client.GetAsync(
+            $"/api/laboratories/{laboratoryId}/access");
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(response.StatusCode,
+            Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
@@ -114,38 +134,43 @@ public class LabAccessHttpTests
         var laboratoryId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
 
-        using var factory = CreateFactory(studentId, prerequisiteStorageUnavailable: true);
-        using var scope = factory.Services.CreateScope();
+        using var factory = CreateFactory(
+            studentId, prerequisiteStorageUnavailable: true);
 
-        var contentReader = scope.ServiceProvider
-            .GetRequiredService<InMemoryLabPublicContentReader>();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var contentReader = scope.ServiceProvider
+                .GetRequiredService<InMemoryLabPublicContentReader>();
 
-        var membership = scope.ServiceProvider
-            .GetRequiredService<InMemoryCourseMembership>();
+            var membership = scope.ServiceProvider
+                .GetRequiredService<InMemoryCourseMembership>();
 
-        contentReader.Save(LabPublicContent.Create(
-            laboratoryId,
-            courseId,
-            Guid.NewGuid(),
-            LabVisibilityState.Published,
-            "Test laboratorija",
-            "Test cilj",
-            Array.Empty<PublicTask>()));
+            contentReader.Save(LabPublicContent.Create(
+                laboratoryId,
+                courseId,
+                Guid.NewGuid(),
+                LabVisibilityState.Published,
+                "Test laboratorija",
+                "Test cilj",
+                Array.Empty<PublicTask>()));
 
-        membership.Set(
-            courseId,
-            studentId,
-            Platform.LabVisibility.Contracts.CourseRole.Student);
+            membership.Set(courseId, studentId, CourseRole.Student);
+        }
 
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={studentId}");
+        client.DefaultRequestHeaders.Add(
+            "Cookie", $"{SessionCookie.Name}={studentId}");
 
-        var response = await client.GetAsync($"/api/laboratories/{laboratoryId}/access");
+        var response = await client.GetAsync(
+            $"/api/laboratories/{laboratoryId}/access");
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(response.StatusCode,
+            Is.EqualTo(HttpStatusCode.ServiceUnavailable));
 
         var body = await response.Content.ReadFromJsonAsync<ErrorResponse>();
-        Assert.That(body?.Code, Is.EqualTo("prerequisite_storage_unavailable"));
+
+        Assert.That(body?.Code,
+            Is.EqualTo("prerequisite_storage_unavailable"));
     }
 
     private sealed record ErrorResponse(string Code);
@@ -154,31 +179,38 @@ public class LabAccessHttpTests
         Guid? subjectId,
         bool prerequisiteStorageUnavailable = false)
     {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Development");
-
-            builder.ConfigureTestServices(services =>
+        return new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
             {
-                services.RemoveAll<ISessionManager>();
-                services.AddSingleton<ISessionManager>(new TestSessionManager(subjectId));
+                builder.UseEnvironment("Development");
 
-                services.RemoveAll<IAccountStatusReader>();
-                services.AddSingleton<IAccountStatusReader>(
-                    new TestAccounts(subjectId, AccountStatus.Active));
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ISessionManager>();
+                    services.AddSingleton<ISessionManager>(
+                        new TestSessionManager(subjectId));
 
-                // Make test behavior independent of .env, user secrets and local PostgreSQL.
-                services.RemoveAll<IPrerequisiteRepository>();
-                if (prerequisiteStorageUnavailable)
-                {
-                    services.AddSingleton<IPrerequisiteRepository, UnavailablePrerequisiteRepository>();
-                }
-                else
-                {
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                }
+                    services.RemoveAll<IAccountStatusReader>();
+                    services.AddSingleton<IAccountStatusReader>(
+                        new TestAccounts(subjectId, AccountStatus.Active));
+
+                    // Isolate tests from external PostgreSQL configuration.
+                    services.RemoveAll<IPrerequisiteRepository>();
+
+                    if (prerequisiteStorageUnavailable)
+                    {
+                        services.AddSingleton<
+                            IPrerequisiteRepository,
+                            UnavailablePrerequisiteRepository>();
+                    }
+                    else
+                    {
+                        services.AddSingleton<
+                            IPrerequisiteRepository,
+                            InMemoryPrerequisiteRepository>();
+                    }
+                });
             });
-        });
     }
 
     private static void SeedPublishedLaboratory(
@@ -187,7 +219,9 @@ public class LabAccessHttpTests
         Guid courseId,
         Guid authorId)
     {
-        var contentReader = factory.Services
+        using var scope = factory.Services.CreateScope();
+
+        var contentReader = scope.ServiceProvider
             .GetRequiredService<InMemoryLabPublicContentReader>();
 
         var content = LabPublicContent.Create(
@@ -206,7 +240,9 @@ public class LabAccessHttpTests
         bool IsUnlocked,
         IReadOnlyList<Guid> MissingPrerequisites);
 
-    private sealed class TestAccounts(Guid? subjectId, AccountStatus? status) : IAccountStatusReader
+    private sealed class TestAccounts(
+        Guid? subjectId,
+        AccountStatus? status) : IAccountStatusReader
     {
         public Task<AccountSnapshot?> FindAsync(
             Guid accountId,
@@ -221,17 +257,22 @@ public class LabAccessHttpTests
         }
     }
 
-    private sealed class TestSessionManager(Guid? subjectId) : ISessionManager
+    private sealed class TestSessionManager(
+        Guid? subjectId) : ISessionManager
     {
         public Task<ValidateSession?> ValidateAsync(
             string token,
             CancellationToken cancellationToken = default)
         {
-            var isValid = subjectId.HasValue && token == subjectId.Value.ToString();
+            var isValid = subjectId.HasValue &&
+                          token == subjectId.Value.ToString();
 
             return Task.FromResult<ValidateSession?>(
                 isValid
-                    ? new ValidateSession(Guid.NewGuid(), subjectId!.Value, AuthLevel.Active)
+                    ? new ValidateSession(
+                        Guid.NewGuid(),
+                        subjectId!.Value,
+                        AuthLevel.Active)
                     : null);
         }
 
@@ -239,17 +280,18 @@ public class LabAccessHttpTests
             Guid userId,
             string reason,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(0);
 
         public Task<bool> RevokeSession(
             Guid ownerUserId,
             Guid sessionHandle,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(false);
 
         public Task<IReadOnlyList<SessionInfo>> ListForUser(
             Guid userId,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult<IReadOnlyList<SessionInfo>>(
+                Array.Empty<SessionInfo>());
     }
 }

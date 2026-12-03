@@ -3,15 +3,14 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
-using Platform.Api.Services.Identity;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Options.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Options.Mfa;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Interfaces.Sessions;
 

@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿
+using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,6 +11,7 @@ using NUnit.Framework;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.Identity.Testing;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 
@@ -24,44 +26,26 @@ public class PrerequisitesHttpTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = authorA.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(authorA, authorA);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var laboratoryB = new Laboratory(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory B", authorB,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratoryB.Id}/prerequisites",
@@ -71,37 +55,12 @@ public class PrerequisitesHttpTests
             Is.EqualTo(HttpStatusCode.Forbidden));
     }
 
-
     [Test]
     public async Task AuthorOfLaboratoryA_CanAddPrerequisiteToOwnLaboratory()
     {
         var authorA = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = authorA.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(authorA, authorA);
 
         using var scope = factory.Services.CreateScope();
 
@@ -109,18 +68,25 @@ public class PrerequisitesHttpTests
             .GetRequiredService<ILaboratoryRepository>();
 
         var authors = scope.ServiceProvider
-             .GetRequiredService<Platform.Authoring.Application.IAuthorDirectory>();
+            .GetRequiredService<
+                Platform.Authoring.Application.IAuthorDirectory>();
 
         Assert.That(authors.IsAuthor(authorA), Is.True,
             "Testni korisnik nije registrovan kao autor.");
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var requiredLaboratory = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorA, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var requiredLaboratory = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorA,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(requiredLaboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratoryA.Id}/prerequisites",
@@ -136,42 +102,21 @@ public class PrerequisitesHttpTests
         var studentId = Guid.NewGuid();
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = studentId.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(studentId, authorId);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, studentId);
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -186,49 +131,27 @@ public class PrerequisitesHttpTests
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = "",
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(null, authorId);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
 
         var response = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
             new { RequiredLaboratoryId = Guid.NewGuid() });
 
         Assert.That(response.StatusCode,
-    Is.EqualTo(HttpStatusCode.Unauthorized));
+            Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
@@ -237,45 +160,26 @@ public class PrerequisitesHttpTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                    new Dictionary<string, string?>
-                    {
-                        ["Identity:DevSubjectId"] = authorA.ToString(),
-                        ["Authoring:AuthorAccountIds:0"] = authorA.ToString(),
-                        ["Authoring:AuthorAccountIds:1"] = authorB.ToString()
-                    });
-                });
-            });
+        using var factory = CreateFactory(authorA, authorA, authorB);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = new Laboratory(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System);
-        var laboratoryB = new Laboratory(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System);
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory B", authorB,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
         var requiredLaboratoryId = Guid.NewGuid();
 
@@ -286,49 +190,31 @@ public class PrerequisitesHttpTests
             Is.EqualTo(HttpStatusCode.Forbidden));
     }
 
-
     [Test]
     public async Task Author_CanReadOwnLaboratoryPrerequisites()
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(authorId, authorId);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
-        var required = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var required = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         using var addResponse = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -353,43 +239,26 @@ public class PrerequisitesHttpTests
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(authorId, authorId);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System);
-        var required = new Laboratory(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var required = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         using var addResponse = await client.PostAsJsonAsync(
             $"/api/laboratories/{laboratory.Id}/prerequisites",
@@ -421,46 +290,21 @@ public class PrerequisitesHttpTests
         var authorId = Guid.NewGuid();
         var nonexistentId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-
-                // Keep these HTTP tests independent of the developer's .env and PostgreSQL.
-                // Repository-registration behavior has separate tests.
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<ILaboratoryRepository>();
-                    services.AddSingleton<ILaboratoryRepository, InMemoryLaboratoryRepository>();
-                    services.RemoveAll<IPrerequisiteRepository>();
-                    services.AddSingleton<IPrerequisiteRepository, InMemoryPrerequisiteRepository>();
-                });
-
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Identity:DevSubjectId"] = authorId.ToString(),
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
+        using var factory = CreateFactory(authorId, authorId);
 
         using var scope = factory.Services.CreateScope();
 
         var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = new Laboratory(
-            Guid.NewGuid(),
-            "Laboratory A",
-            authorId,
-            TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
-        using var client = factory.CreateClient();
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
         var endpoint =
             $"/api/laboratories/{laboratory.Id}/prerequisites";
@@ -482,4 +326,47 @@ public class PrerequisitesHttpTests
         Assert.That(ids, Is.Empty);
     }
 
+    private static WebApplicationFactory<Program> CreateFactory(
+        Guid? subjectId,
+        params Guid[] authorIds)
+    {
+        return new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+
+                builder.ConfigureTestServices(services =>
+                {
+                    // Preserve in-memory repository isolation.
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<
+                        ILaboratoryRepository,
+                        InMemoryLaboratoryRepository>();
+
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<
+                        IPrerequisiteRepository,
+                        InMemoryPrerequisiteRepository>();
+
+                    // Use the new session authentication.
+                    PrerequisiteSessionTestSupport.Register(
+                        services, subjectId);
+                });
+
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                {
+                    var settings = authorIds
+                        .Select((id, index) => new
+                        {
+                            Key = $"Authoring:AuthorAccountIds:{index}",
+                            Value = id.ToString()
+                        })
+                        .ToDictionary(
+                            item => item.Key,
+                            item => (string?)item.Value);
+
+                    configuration.AddInMemoryCollection(settings);
+                });
+            });
+    }
 }

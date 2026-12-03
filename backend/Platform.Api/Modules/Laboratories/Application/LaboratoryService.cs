@@ -35,12 +35,15 @@ public sealed record LabResult(LabResultStatus Status, Laboratory? Laboratory = 
 //
 // LAB-03: laboratorija se pravi samo na kursu na kome je pozivalac nastavnik (ICourseMembership).
 // LAB-03 (KT2): objavljenost za studenta dolazi iz ILabPublicContentReader (isti izvor kao katalog).
+// LAB-03 (KT2): odbijanja po LAB-03 pravilima idu i u centralni audit (ILabAccessAudit); odgovor se ne menja.
 public sealed class LaboratoryService(
     ILaboratoryRepository repository,
     ICourseMembership courseMembership,
     TimeProvider timeProvider,
     ILogger<LaboratoryService> logger,
-    ILabPublicContentReader publicContent)
+    ILabPublicContentReader publicContent,
+    ILabAccessAudit accessAudit,
+    ILaboratoryMutationAudit mutationAudit)
 {
     public async Task<LabResult> CreateAsync(
         Guid? courseId, string? title, IIdentityContext caller, CancellationToken cancellationToken)
@@ -49,13 +52,13 @@ public sealed class LaboratoryService(
         Guid? creatorId = CallerId.From(caller);
         if (creatorId is null)
         {
-            return LabResult.Unauthenticated;
+            return await FinishMutationAsync(LabActions.Create, LabResult.Unauthenticated, courseId);
         }
 
         // Laboratorija ne postoji van kursa.
         if (courseId is null || courseId == Guid.Empty)
         {
-            return LabResult.InvalidCourse;
+            return await FinishMutationAsync(LabActions.Create, LabResult.InvalidCourse);
         }
 
         // Kurs bira klijent, zato server proverava ulogu bas na tom kursu.
@@ -68,24 +71,23 @@ public sealed class LaboratoryService(
             logger.LogWarning(
                 "Laboratory create denied: action={Action} courseId={CourseId} by={CallerId} reason={Reason}",
                 LabActions.Create, courseId.Value, creatorId.Value, decision.Code);
-            return LabResult.Forbidden;
+            await accessAudit.RecordDeniedAsync(LabActions.Create, courseId.Value, decision.Code);
+            return await FinishMutationAsync(LabActions.Create, LabResult.Forbidden, courseId);
         }
 
         if (!IsAcceptableTitle(title))
         {
-            return LabResult.InvalidTitle;
+            return await FinishMutationAsync(LabActions.Create, LabResult.InvalidTitle, courseId);
         }
 
-        Laboratory laboratory;
-        try
+        LaboratoryResult created = Laboratory.Create(courseId.Value, title, creatorId.Value, timeProvider);
+        if (!created.IsSuccess)
         {
-            // Domen generise novi Id i vreme kreiranja na serveru.
-            laboratory = new Laboratory(courseId.Value, title!, creatorId.Value, timeProvider);
+            LabResult failure = created.Error is LaboratoryError.EmptyTitle or LaboratoryError.TitleTooLong
+                ? LabResult.InvalidTitle : LabResult.StorageFailed;
+            return await FinishMutationAsync(LabActions.Create, failure, courseId);
         }
-        catch (ArgumentException)
-        {
-            return LabResult.InvalidTitle;
-        }
+        Laboratory laboratory = created.Laboratory;
 
         RepositoryResult added = await repository.AddAsync(laboratory, cancellationToken);
         if (!added.IsSuccess)
@@ -94,14 +96,14 @@ public sealed class LaboratoryService(
             logger.LogWarning(
                 "Laboratory create not stored: laboratoryId={LaboratoryId} status={Status}",
                 laboratory.Id, added.Status);
-            return LabResult.StorageFailed;
+            return await FinishMutationAsync(LabActions.Create, LabResult.StorageFailed, courseId, laboratory.Id);
         }
 
         logger.LogInformation(
             "Laboratory created: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} createdBy={CreatedBy} reason={Reason}",
             LabActions.Create, laboratory.Id, laboratory.CourseId, laboratory.CreatedBy, decision.Code);
 
-        return LabResult.Ok(laboratory);
+        return await FinishMutationAsync(LabActions.Create, LabResult.Ok(laboratory));
     }
 
     public async Task<LabResult> GetAsync(
@@ -136,6 +138,7 @@ public sealed class LaboratoryService(
             logger.LogWarning(
                 "Laboratory open denied: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} by={CallerId} reason={Reason}",
                 LabActions.Read, laboratory.Id, laboratory.CourseId, callerId.Value, decision.Code);
+            await accessAudit.RecordDeniedAsync(LabActions.Read, laboratory.CourseId, decision.Code);
             return LabResult.NotFound;
         }
 
@@ -148,42 +151,78 @@ public sealed class LaboratoryService(
         Guid? callerId = CallerId.From(caller);
         if (callerId is null)
         {
-            return LabResult.Unauthenticated;
+            return await FinishMutationAsync(LabActions.Rename, LabResult.Unauthenticated, laboratoryId: id);
         }
 
         Laboratory? laboratory = await repository.GetByIdAsync(id, cancellationToken);
-        if (!LaboratoryVisibility.IsVisibleTo(laboratory, callerId.Value))
+        if (laboratory is null)
         {
-            return LabResult.NotFound;
+            return await FinishMutationAsync(LabActions.Rename, LabResult.NotFound, laboratoryId: id);
         }
 
+        // LAB-03 (KT2): kurs se uzima iz sacuvane laboratorije; za laboratoriju bez kursa clanstvo se ne pita.
+        CourseRole role = laboratory.CourseId == Guid.Empty
+            ? CourseRole.None
+            : await courseMembership.GetRoleAsync(laboratory.CourseId, callerId.Value, cancellationToken);
+
+        LabRenameDecision decision = LabRenamePolicy.DecideRename(
+            laboratory.CourseId, role, isCreator: laboratory.CreatedBy == callerId.Value);
+        if (!decision.Allowed)
+        {
+            // Isti NotFound kao za nepostojecu laboratoriju; razlog ide samo u serverski log.
+            logger.LogWarning(
+                "Laboratory rename denied: action={Action} laboratoryId={LaboratoryId} courseId={CourseId} by={CallerId} reason={Reason}",
+                LabActions.Rename, laboratory.Id, laboratory.CourseId, callerId.Value, decision.Code);
+            await accessAudit.RecordDeniedAsync(LabActions.Rename, laboratory.CourseId, decision.Code);
+            return await FinishMutationAsync(LabActions.Rename, LabResult.NotFound, laboratory.CourseId, id, denied: true);
+        }
+
+        // Validacija naslova tek posle provere pristupa: ko nema pravo, ne dobija ni gresku validacije.
         if (!IsAcceptableTitle(title))
         {
-            return LabResult.InvalidTitle;
+            return await FinishMutationAsync(LabActions.Rename, LabResult.InvalidTitle, laboratory.CourseId, id);
         }
 
-        try
+        LaboratoryResult renamed = laboratory.Rename(title);
+        if (!renamed.IsSuccess)
         {
-            // Rename menja samo naslov; Id, autor, status i vreme kreiranja ostaju isti.
-            laboratory!.Rename(title!);
-        }
-        catch (ArgumentException)
-        {
-            return LabResult.InvalidTitle;
+            return await FinishMutationAsync(LabActions.Rename, LabResult.InvalidTitle, laboratory.CourseId, id);
         }
 
         RepositoryResult updated = await repository.UpdateAsync(laboratory, cancellationToken);
         if (!updated.IsSuccess)
         {
             // Obrisana izmedju citanja i upisa.
-            return LabResult.NotFound;
+            return await FinishMutationAsync(LabActions.Rename, LabResult.NotFound, laboratory.CourseId, id);
         }
 
         logger.LogInformation(
             "Laboratory renamed: laboratoryId={LaboratoryId} by={CallerId}",
             laboratory.Id, callerId.Value);
 
-        return LabResult.Ok(laboratory);
+        return await FinishMutationAsync(LabActions.Rename, LabResult.Ok(laboratory));
+    }
+
+    private async Task<LabResult> FinishMutationAsync(
+        string action, LabResult result, Guid? courseId = null, Guid? laboratoryId = null, bool denied = false)
+    {
+        LaboratoryMutationOutcome outcome = result.Status == LabResultStatus.Ok
+            ? LaboratoryMutationOutcome.Success
+            : denied || result.Status is LabResultStatus.Forbidden or LabResultStatus.Unauthenticated
+                ? LaboratoryMutationOutcome.Denied : LaboratoryMutationOutcome.Failure;
+        string? reason = outcome == LaboratoryMutationOutcome.Success ? null
+            : outcome == LaboratoryMutationOutcome.Denied
+                ? result.Status == LabResultStatus.Unauthenticated ? "unauthenticated" : "access_denied"
+                : result.Status switch
+                {
+                    LabResultStatus.InvalidTitle => "invalid_title",
+                    LabResultStatus.InvalidCourse => "invalid_course",
+                    LabResultStatus.NotFound => "not_found",
+                    _ => "storage_failed"
+                };
+        await mutationAudit.RecordAsync(new LaboratoryMutation(action, outcome,
+            result.Laboratory?.CourseId ?? courseId, result.Laboratory?.Id ?? laboratoryId, reason));
+        return result;
     }
 
     // Brza provera pre domena; konacno pravilo (obavezan, najvise 200 znakova) je u Laboratory.

@@ -1,8 +1,12 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.LabLocalization;
+using Platform.Membership.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.Api.Security.RevisionAuthorization;
+
+using Platform.Prerequisites.Application;
 using Platform.Identity.Services.Access;
+
 
 namespace Platform.Api.Security.IdentityAccess;
 
@@ -74,6 +78,7 @@ public static class IdentityAccessActions
             AccountStatusChange,
             AccountUnlock,
             CreateAccountPolicy.ActionId,
+            MembershipActions.EnrollMember,
             SessionRead,
             SessionList,
             SessionRevoke,
@@ -84,5 +89,9 @@ public static class IdentityAccessActions
             // LAB-07: sadržaj i prevodi laboratorije.
             LabLocalizationActions.Entry,
             CatalogReadPolicy.ActionId,
+            PrerequisiteActions.Add,
+            PrerequisiteActions.Remove,
+            PrerequisiteActions.Read,
+            Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
         };
 }

@@ -22,10 +22,10 @@ internal sealed partial class AuditDraftValidator
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ResourceIdPattern();
 
-    public AuditRejectionCode Validate(AuditEventDraft draft, AuditContext context)
+    public AuditRejectionCode Validate(AuditEventDraft? draft, AuditContext? context)
     {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(context);
+        if (draft is null || context is null)
+            return AuditRejectionCode.InvalidContext;
 
         if (!AuditEventCatalog.TryGet(draft.EventType, out var schema))
             return AuditRejectionCode.UnknownEventType;
@@ -41,7 +41,7 @@ internal sealed partial class AuditDraftValidator
         if (courseResult != AuditRejectionCode.None)
             return courseResult;
 
-        if (!IsValidResource(schema, draft.Resource))
+        if (!IsValidResource(schema, draft.Outcome, draft.Resource))
             return AuditRejectionCode.InvalidResource;
 
         if (schema.RequiredDetails is not null && schema.RequiredDetails.Any(key =>
@@ -52,6 +52,19 @@ internal sealed partial class AuditDraftValidator
                 entry.Value.RequiredForOutcomes?.Contains(draft.Outcome) == true
                 && (draft.Details is null || !draft.Details.ContainsKey(entry.Key))))
             return AuditRejectionCode.InvalidDetailValue;
+
+        if (draft.EventType == AuditEventTypes.AuthSessionRevoked &&
+            draft.Outcome == AuditOutcome.Success &&
+            draft.Details is not null &&
+            draft.Details.TryGetValue("revocationCause", out var cause) &&
+            cause == "mfa_policy")
+        {
+            if (context.Actor.Kind != AuditActorKind.Service)
+                return AuditRejectionCode.InvalidContext;
+            // US-32 policy revocations identify the account, never the individual session.
+            if (draft.Details.ContainsKey("revokedHandle"))
+                return AuditRejectionCode.InvalidDetailValue;
+        }
 
         return CheckDetails(schema, draft.Outcome, draft.Details);
     }
@@ -79,21 +92,24 @@ internal sealed partial class AuditDraftValidator
         _ => AuditRejectionCode.None
     };
 
-    private static bool IsValidResource(AuditEventSchema schema, AuditResourceRef? resource)
+    private static bool IsValidResource(AuditEventSchema schema, AuditOutcome outcome, AuditResourceRef? resource)
     {
         if (resource is null)
-            return schema.Resource != AuditPresence.Required;
+            return schema.Resource != AuditPresence.Required
+                && schema.RequiredResourceForOutcomes?.Contains(outcome) != true;
 
         if (schema.Resource == AuditPresence.Forbidden)
             return false;
 
+        // Group is accepted only by schemas that explicitly name it.
         var typeAllowed = schema.ResourceType is null
             ? resource.Type is AuditResourceTypes.Account or AuditResourceTypes.Course or AuditResourceTypes.Delegation or AuditResourceTypes.Revision
             : string.Equals(resource.Type, schema.ResourceType, StringComparison.Ordinal);
 
         return typeAllowed
             && resource.Id is not null
-            && ResourceIdPattern().IsMatch(resource.Id);
+            && ResourceIdPattern().IsMatch(resource.Id)
+            && (schema.ResourceIdFormat is not { } format || AuditDetailFormats.IsValid(format, resource.Id));
     }
 
     private static AuditRejectionCode CheckDetails(
