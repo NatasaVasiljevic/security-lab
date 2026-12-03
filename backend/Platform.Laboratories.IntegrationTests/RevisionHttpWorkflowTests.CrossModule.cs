@@ -4,11 +4,13 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Options.Login;
 using Platform.Identity.Persistence;
 using Platform.Identity.Testing;
 using Platform.Laboratories.Infrastructure.Persistence;
@@ -17,44 +19,26 @@ namespace Platform.Laboratories.IntegrationTests;
 
 public sealed partial class RevisionHttpWorkflowTests
 {
-    private static readonly Guid LifecycleAdminId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private const string LifecyclePassword = "Lifecycle-Strong-Password!2026";
     private const string LifecycleWrongPassword = "Lifecycle-Wrong-Password!2026";
 
     /// <summary>
-    /// Cross-module smoke test: the same API host and PostgreSQL database carry a revision from submission to
-    /// publication, then carry a real login from failed attempts through account lockout, administrator unlock,
-    /// successful login and the corresponding durable Audit records.
+    /// REV-05: one revision goes from submission to publication through the HTTP API, using the persisted
+    /// revision and Audit stores, and the durable Audit records name the right actors.
     /// </summary>
-    [Test]
-    public async Task RevisionPublication_AndLoginLockoutUnlock_AreAuditedAcrossModules()
+    [Test, Category("REV-05")]
+    public async Task RevisionPublication_AuthorSubmitsAndReviewerApproves_PublishesAndAuditsBothActors()
     {
-        // Arrange a real password for the reviewer and a real administrator identity/session. The administrator
-        // directory is configured with the same fixed ID before the host starts (Stub:AdminIds).
-        string reviewerEmail = $"{reviewer:N}@example.test";
-        string adminToken;
-        using (var scope = host.Services.CreateScope())
-        {
-            var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
-            var reviewerAccount = await identity.Accounts.SingleAsync(value => value.Id == reviewer);
-            var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
-            reviewerAccount.SetPasswordHash(hasher.Hash(LifecyclePassword));
-            identity.Accounts.Add(new UserAccount(
-                LifecycleAdminId,
-                "lifecycle-admin@example.test",
-                AccountStatus.Active,
-                AccountRole.Administrator));
-            adminToken = AddSession(identity, LifecycleAdminId);
-            await identity.SaveChangesAsync();
-        }
-
-        // REV-05: submit and publish through the HTTP API, using the persisted revision and audit stores.
+        // Arrange
         var (revisionId, contentHash) = await CreateDraft();
+
+        // Act
         await Command(authorClient, revisionId, contentHash, "submit", 1,
             "cross-module-submit", HttpStatusCode.OK);
         await Command(reviewerClient, revisionId, contentHash, "approve", 2,
             "cross-module-approve", HttpStatusCode.OK);
 
+        // Assert
         using (var scope = host.Services.CreateScope())
         {
             var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();
@@ -72,8 +56,33 @@ public sealed partial class RevisionHttpWorkflowTests
             Is.EqualTo(author));
         Assert.That(revisionAudit.Single(value => value.Type == AuditEventTypes.RevisionApproved).Actor,
             Is.EqualTo(reviewer));
+    }
 
-        // IDN-05: real HTTP login attempts reach the configured per-account threshold. The same public 401 is
+    /// <summary>
+    /// IDN-05: a real login goes through failed attempts to account lockout, administrator unlock and a successful
+    /// login, with durable Audit records for every step. The same API host and PostgreSQL database serve Identity
+    /// and Audit.
+    /// </summary>
+    [Test, Category("IDN-05")]
+    public async Task LoginLockoutAndAdminUnlock_ThreeFailedLogins_LockThenUnlockAndAuditEveryStep()
+    {
+        // Arrange: a real password for the reviewer and a session for the administrator account created in Start().
+        string reviewerEmail = $"{reviewer:N}@example.test";
+        string adminToken;
+        int lockoutMinutes;
+        using (var scope = host.Services.CreateScope())
+        {
+            var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+            var reviewerAccount = await identity.Accounts.SingleAsync(value => value.Id == reviewer);
+            var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
+            reviewerAccount.SetPasswordHash(hasher.Hash(LifecyclePassword));
+            adminToken = AddSession(identity, LifecycleAdminId);
+            await identity.SaveChangesAsync();
+            lockoutMinutes = scope.ServiceProvider.GetRequiredService<IOptions<IdentityLockoutOptions>>()
+                .Value.LockoutMinutes;
+        }
+
+        // Act & Assert: real HTTP login attempts reach the configured per-account threshold. The same public 401 is
         // returned for the threshold attempt and a subsequent correct password while the account is locked.
         using var loginClient = host.CreateCsrfClient(new WebApplicationFactoryClientOptions
         {
@@ -124,7 +133,9 @@ public sealed partial class RevisionHttpWorkflowTests
         {
             var locked = await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>()
                 .Accounts.SingleAsync(value => value.Id == reviewer);
-            Assert.That(locked.LockoutEnd, Is.GreaterThan(DateTimeOffset.UtcNow));
+            Assert.That(locked.LockoutEnd,
+                Is.EqualTo(DateTimeOffset.UtcNow.AddMinutes(lockoutMinutes)).Within(TimeSpan.FromMinutes(1)),
+                "the account stays locked for the configured lockout duration, not just until some later moment");
             Assert.That(locked.FailedLoginCount, Is.Zero,
                 "the lockout transition resets the counter after the threshold is reached");
         }

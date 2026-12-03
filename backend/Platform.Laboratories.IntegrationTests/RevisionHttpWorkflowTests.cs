@@ -38,6 +38,9 @@ public sealed partial class RevisionHttpWorkflowTests
     private readonly PostgreSqlContainer database = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("rev05_http").WithUsername("rev05_tests").WithPassword(Guid.NewGuid().ToString("N")).Build();
     private WebApplicationFactory<Program> host = null!;
+    // The administrator directory (Stub:AdminIds) is read when the host starts, so the ID must be fixed before it.
+    // The matching account is created once in Start().
+    private static readonly Guid LifecycleAdminId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private Guid author, reviewer, course, lab;
     private HttpClient authorClient = null!, reviewerClient = null!;
 
@@ -56,11 +59,13 @@ public sealed partial class RevisionHttpWorkflowTests
                     ["ConnectionStrings:Laboratories"] = database.GetConnectionString(),
                     ["ConnectionStrings:Authoring"] = database.GetConnectionString(),
                     ["Stub:AdminIds"] = LifecycleAdminId.ToString("D"),
+                    // Three failed logins lock the account, so the lockout test stays short (the default is 5).
                     ["Identity:Lockout:MaxFailedAccessAttempts"] = "3",
-                    ["Identity:Lockout:LockoutMinutes"] = "15",
-                    ["Identity:Mfa:RequiredForRoles"] = "",
-                    ["RateLimiting:Login:PermitLimit"] = "1000",
-                    ["RateLimiting:Login:WindowSeconds"] = "60"
+                    // The host runs as Production, and outside Development it refuses to start unless
+                    // Identity:Mfa:RequiredForRoles is set explicitly (MfaPolicyOptionsValidator). An empty value
+                    // means that no role has to complete MFA, so the password login in these tests is enough to
+                    // get a session. It is not a production setting.
+                    ["Identity:Mfa:RequiredForRoles"] = ""
                 }));
             // The minimal host captures some connection strings before the deferred
             // test configuration callback. Rebind real adapters to the isolated DB.
@@ -78,11 +83,24 @@ public sealed partial class RevisionHttpWorkflowTests
             });
         });
         using var scope = host.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
+        var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await identity.Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<LaboratoryDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>().Database.MigrateAsync();
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(database.GetConnectionString());
+
+        // The database lives for the whole fixture, so the administrator is created once here and not in a test.
+        // The existence check keeps a repeated or retried start from failing on the primary key.
+        if (!await identity.Accounts.AnyAsync(value => value.Id == LifecycleAdminId))
+        {
+            identity.Accounts.Add(new UserAccount(
+                LifecycleAdminId,
+                "lifecycle-admin@example.test",
+                AccountStatus.Active,
+                AccountRole.Administrator));
+            await identity.SaveChangesAsync();
+        }
     }
 
     [SetUp]
