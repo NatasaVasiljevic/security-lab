@@ -20,7 +20,7 @@ public sealed class LaboratoryRepositoryTests
 
     private async Task<Laboratory> AddLabAsync(string title = "SQL injection")
     {
-        var lab = new Laboratory(CourseId, title, TeacherId);
+        var lab = Laboratory.Create(CourseId, title, TeacherId).Laboratory!;
         RepositoryResult added = await _repository.AddAsync(lab);
         Assert.That(added.Status, Is.EqualTo(RepositoryStatus.Ok));
         return lab;
@@ -93,7 +93,7 @@ public sealed class LaboratoryRepositoryTests
     {
         Laboratory original = await AddLabAsync("Original");
         Laboratory sameId = Laboratory.Rehydrate(
-            original.Id, CourseId, "Pokusaj prepisivanja", LabStatus.Draft, Guid.NewGuid(), DateTimeOffset.UtcNow);
+            original.Id, CourseId, "Pokusaj prepisivanja", LabStatus.Draft, Guid.NewGuid(), DateTimeOffset.UtcNow).Laboratory!;
 
         RepositoryResult result = await _repository.AddAsync(sameId);
 
@@ -200,7 +200,7 @@ public sealed class LaboratoryRepositoryTests
     [Test]
     public async Task Update_ForNonExistingLaboratory_ReturnsNotFound()
     {
-        var unknown = new Laboratory(CourseId, "Nije sacuvana", TeacherId);
+        var unknown = Laboratory.Create(CourseId, "Nije sacuvana", TeacherId).Laboratory!;
 
         RepositoryResult result = await _repository.UpdateAsync(unknown);
 

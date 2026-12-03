@@ -5,10 +5,6 @@ namespace Platform.Audit.Composition;
 
 public static class AuditApplicationBuilderExtensions
 {
-    public static IApplicationBuilder UseCorrelationContext(this IApplicationBuilder app)
-    {
-        ArgumentNullException.ThrowIfNull(app);
-
-        return app.UseMiddleware<CorrelationMiddleware>();
-    }
+    public static IApplicationBuilder UseCorrelationContext(this IApplicationBuilder app) =>
+        app.UseMiddleware<CorrelationMiddleware>();
 }

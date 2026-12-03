@@ -19,6 +19,10 @@ public class GroupMemberConfiguration : IEntityTypeConfiguration<GroupMember>
         // Logička veza ka modulu identiteta: bez stranog ključa.
         builder.Property(m => m.UserId).IsRequired();
 
+        // Uklanjanje menja IsDeleted samo ako je red još aktivan (UPDATE ... WHERE "IsDeleted" = false),
+        // pa od dva istovremena uklanjanja uspeva tačno jedno. Bez promene šeme, kao Course.Status.
+        builder.Property(m => m.IsDeleted).IsConcurrencyToken();
+
         // „U kojim je grupama ovaj korisnik?“ je najčešći upit provere vidljivosti.
         builder.HasIndex(m => m.UserId);
 

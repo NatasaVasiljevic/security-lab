@@ -104,6 +104,7 @@ public sealed class SessionRotationServiceTests
             Assert.That(newSession?.AbsoluteExpiresAt, Is.EqualTo(AbsoluteExpiry));
             Assert.That(newSession?.IssuedAt, Is.EqualTo(Now));
             Assert.That(newSession?.SubjectId, Is.EqualTo(UserA));
+            Assert.That(result.AbsoluteExpiresAt, Is.EqualTo(AbsoluteExpiry));
         });
     }
 

@@ -58,6 +58,7 @@ public sealed class InMemoryLaboratoryRepository : ILaboratoryRepository
             IReadOnlyList<Laboratory> result = _laboratories.Values
                 .OrderBy(l => l.CreatedAt)
                 .Select(ToDomain)
+                .OfType<Laboratory>()
                 .ToList();
 
             return Task.FromResult(result);
@@ -129,6 +130,8 @@ public sealed class InMemoryLaboratoryRepository : ILaboratoryRepository
     private static StoredLaboratory ToStored(Laboratory laboratory) =>
         new(laboratory.Id, laboratory.CourseId, laboratory.Title, laboratory.Status, laboratory.CreatedBy, laboratory.CreatedAt);
 
-    private static Laboratory ToDomain(StoredLaboratory stored) =>
-        Laboratory.Rehydrate(stored.Id, stored.CourseId, stored.Title, stored.Status, stored.CreatedBy, stored.CreatedAt);
+    private static Laboratory? ToDomain(StoredLaboratory stored) =>
+        (stored.CourseId == Guid.Empty
+            ? Laboratory.Rehydrate(stored.Id, stored.Title, stored.Status, stored.CreatedBy, stored.CreatedAt)
+            : Laboratory.Rehydrate(stored.Id, stored.CourseId, stored.Title, stored.Status, stored.CreatedBy, stored.CreatedAt)).Laboratory;
 }

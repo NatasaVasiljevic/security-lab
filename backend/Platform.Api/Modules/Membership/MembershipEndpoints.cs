@@ -1,12 +1,15 @@
 //using Platform.Api.Security;
 using Platform.Access.Middleware;
-using Platform.Identity.Interfaces.Access;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.Membership.Application;
 using Platform.Audit.Contracts;
 namespace Platform.Api.Modules.Membership;
 /// <summary>
 /// Telo zahteva za upis. Namerno sadrži samo nalog koji se upisuje: ko upisuje
-/// određuje server (IRequestSubjectResolver), a ne klijent.
+/// određuje server (IIdentityContext), a ne klijent.
 /// </summary>
 public sealed record EnrollStudentRequest(Guid? AccountId);
 public static class MembershipEndpoints
@@ -23,16 +26,19 @@ public static class MembershipEndpoints
     private static async Task<IResult> EnrollStudentAsync(
     Guid courseId,
     EnrollStudentRequest? body,
-    HttpContext context,
-    IRequestSubjectResolver subjectResolver,
+    IIdentityContext identity,
     IMembershipService memberships,
      ICorrelationContext correlation,
     CancellationToken cancellationToken)
     {
         // AUD-04: isti ID kao u zaglavlju X-Correlation-ID, da se zahtev prati kroz module.
         var correlationId = correlation.CorrelationId ?? Guid.NewGuid().ToString("N");
+        var caller = identity.Current is { IsAuthenticated: true, Level: AuthLevel.Active, UserId: { } userId }
+            && userId != Guid.Empty
+                ? new SubjectRef(userId.ToString("D"), AccountState.Active)
+                : null;
         var result = await memberships.EnrollStudentAsync(
-        subjectResolver.Resolve(context),
+        caller,
         courseId,
         body?.AccountId ?? Guid.Empty,
         correlationId,

@@ -100,7 +100,7 @@ public sealed class RevisionTwoStepApprovalHttpTests
         await identity.SaveChangesAsync();
         authorClient = Client(authorToken); reviewerClient = Client(reviewerToken);
 
-        var laboratory = new Laboratory(course, "Two-step revision", author);
+        var laboratory = Laboratory.Create(course, "Two-step revision", author).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         lab = laboratory.Id;
         var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();

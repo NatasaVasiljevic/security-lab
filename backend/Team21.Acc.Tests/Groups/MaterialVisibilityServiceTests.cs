@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Visibility;
@@ -503,7 +504,8 @@ public class MaterialVisibilityServiceTests
             rules ?? _rules,
             _groups,
             _audit,
-            new FixedTimeProvider(Now));
+            new FixedTimeProvider(Now),
+            NullLogger<MaterialVisibilityService>.Instance);
 
     private void GivenActiveStudentOfCourse(Guid userId) =>
         GivenActiveMemberOfCourse(userId, CourseRole.Student, canReview: false);
