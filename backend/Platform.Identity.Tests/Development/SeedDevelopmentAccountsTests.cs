@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Platform.Api.Development;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Enums.Development;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;

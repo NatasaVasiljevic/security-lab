@@ -58,6 +58,43 @@ public sealed class AccountRegistrationServiceTests
             NullLogger<AccountRegistrationService>.Instance);
     }
 
+        [Test]
+    public async Task Register_ValidInput_ShouldAddAuditAndCommitInOneUnitOfWork()
+    {
+        // Arrange
+        _work.Setup(w => w.EmailExistsAsync(Email, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _work.Setup(w => w.AddAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccountInsertOutcome.Added);
+
+        // Act
+        var result = await _service.RegisterAsync(new RegisterAccountCommand(Email, StrongPassword, Guid.NewGuid()));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.Created));
+        Assert.That(result.AccountId, Is.Not.Null);
+        _audit.Verify(a => a.WriteAsync(
+            It.Is<AuditEventDraft>(d => d.Outcome == AuditOutcome.Success), It.IsAny<AuditContext>(),
+            It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Once());
+        _work.Verify(w => w.CommitAsync(It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [Test]
+    public async Task Register_EmailAlreadyExists_ShouldReturnIdentifierTaken_AndNotInsert()
+    {
+        // Arrange
+        _work.Setup(w => w.EmailExistsAsync(Email, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        // Act
+        var result = await _service.RegisterAsync(new RegisterAccountCommand(Email, StrongPassword, Guid.NewGuid()));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(RegistrationOutcome.IdentifierTaken));
+        _work.Verify(w => w.AddAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>()), Times.Never());
+        _audit.Verify(a => a.WriteAsync(
+            It.Is<AuditEventDraft>(d => d.Outcome == AuditOutcome.Success), It.IsAny<AuditContext>(),
+            It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
     [Test]
     public async Task Register_StoreReportsEmailTaken_ShouldReturnIdentifierTaken_AndWriteNoSuccessAudit()
     {

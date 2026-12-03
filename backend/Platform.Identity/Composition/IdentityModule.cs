@@ -5,8 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using Platform.Identity.Composition;
-using Platform.Access.Middleware;  
+using Platform.Access.Middleware;
+using Platform.Identity.Entities;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Interfaces.Accounts;
@@ -25,7 +25,7 @@ using Platform.Identity.Persistence.Accounts;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Services;
-using Platform.Identity.Services.Access; 
+using Platform.Identity.Services.Access;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Credentials;
@@ -36,9 +36,12 @@ using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Persistence.Federation;
 using Platform.Identity.Services.Federation;
 
-namespace Platform.Identity;
+namespace Platform.Identity.Composition;
 
-/// <summary>Single entry point for Program.cs: builder.Services.AddIdentityModule(builder.Configuration).</summary>
+/// <summary>
+/// Single entry point for Program.cs: builder.Services.AddIdentityModule(builder.Configuration).
+/// Registers everything Identity owns, including the ASP.NET Identity store that IDN-04 still uses (#261).
+/// </summary>
 public static class IdentityModule
 {
     public const string ConnectionStringName = "Identity";
@@ -48,6 +51,16 @@ public static class IdentityModule
         var connectionString = configuration.GetConnectionString(ConnectionStringName);
 
         services.AddDbContext<PlatformIdentityDbContext>(options => options.UseIdentityNpgsql(connectionString));
+
+        // IDN-04: password change still uses ASP.NET Identity over identity.AspNetUsers (AccountDbContext).
+        // Merged here from IdentityServiceCollectionExtensions (#261), so Program.cs calls one AddIdentityModule.
+        services.AddDbContext<AccountDbContext>(options => options.UseIdentityNpgsql(connectionString));
+        services.AddIdentityCore<AppUser>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+                options.Password.RequiredLength = 12;
+            })
+            .AddEntityFrameworkStores<AccountDbContext>();
 
         services.AddDataProtection().SetApplicationName(MfaKeyRingRegistration.ApplicationName);
         // US-22: where the keys are kept and how they are encrypted at rest is set only here; outside Development the
@@ -94,7 +107,7 @@ public static class IdentityModule
         services.AddScoped<IMfaService, MfaService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
         // IDN-01 / IDN-08: services recognize database failures without referencing EF Core or Npgsql.
-     services.AddSingleton<IDatabaseFailureDetector, EfDatabaseFailureDetector>();
+        services.AddSingleton<IDatabaseFailureDetector, EfDatabaseFailureDetector>();
 
         // IDN-08: validated OIDC principal -> account -> MFA -> session and Audit.
         services.AddScoped<IFederatedLoginService, FederatedLoginService>();
@@ -119,7 +132,6 @@ public static class IdentityModule
         services.AddScoped<ILoginService, LoginService>();
         services.AddScoped<ILogoutService, LogoutService>();
 
-        
         // ACC-05: who the caller is. In Development the subject may come from Identity:DevSubjectId; everywhere else
         // the base resolver knows no one, and the session decorators registered later in Program.cs supply the caller.
         services.AddSingleton<IRequestSubjectResolver>(provider =>

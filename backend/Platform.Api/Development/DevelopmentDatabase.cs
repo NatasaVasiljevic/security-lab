@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 
 namespace Platform.Api.Development;

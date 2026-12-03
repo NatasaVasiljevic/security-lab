@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Moq;
 using Platform.Identity.Options.Mfa;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Options;
 
