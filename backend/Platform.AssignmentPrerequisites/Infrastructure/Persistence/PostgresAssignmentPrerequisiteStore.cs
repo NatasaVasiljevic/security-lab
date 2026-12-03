@@ -1,12 +1,16 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
+using Microsoft.EntityFrameworkCore.Storage;
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 
 namespace Platform.AssignmentPrerequisites.Infrastructure.Persistence;
 
+// ASN-07: PostgreSQL skladište preduslova. Bez try/catch: dupli upis i ciklus su ishodi, ne izuzeci.
 public sealed class PostgresAssignmentPrerequisiteStore : IAssignmentPrerequisiteStore
 {
+    // Prvi ključ advisory zaključavanja; odvaja ASN-07 od drugih modula koji koriste isti mehanizam.
+    private const int CourseLockNamespace = 7007;
+
     private readonly AssignmentPrerequisitesDbContext _db;
 
     public PostgresAssignmentPrerequisiteStore(AssignmentPrerequisitesDbContext db)
@@ -41,28 +45,55 @@ public sealed class PostgresAssignmentPrerequisiteStore : IAssignmentPrerequisit
         return rows.Select(ToDomain).ToList();
     }
 
-    public async ValueTask<bool> AddAsync(
+    public async ValueTask<AddPrerequisiteOutcome> AddAsync(
         AssignmentPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(prerequisite);
+        // Transakcija bez commit-a se na kraju bloka sama poništi (Dispose radi rollback),
+        // pa za ranije izlaze (duplikat, ciklus) ne treba try/finally.
+        await using IDbContextTransaction transaction =
+            await _db.Database.BeginTransactionAsync(cancellationToken);
 
-                var entry = _db.Prerequisites.Add(ToRow(prerequisite));
+        // 1. Zaključaj kurs do kraja transakcije. Drugi upis u isti kurs čeka ovde, pa dva nastavnika
+        //    ne mogu istovremeno da dodaju A→B i B→A. SERIALIZABLE bi umesto čekanja bacio grešku.
+        await _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock({CourseLockNamespace}, hashtext({prerequisite.CourseId}))",
+            cancellationToken);
 
-        try
+        // 2. Pod zaključavanjem pročitaj veze kursa i proveri duplikat i ciklus.
+        IReadOnlyList<AssignmentPrerequisite> existing =
+            await GetForCourseAsync(prerequisite.CourseId, cancellationToken);
+
+        if (PrerequisiteGraph.IsDuplicate(existing, prerequisite))
         {
-            await _db.SaveChangesAsync(cancellationToken);
-            return true;
+            return AddPrerequisiteOutcome.Duplicate;
         }
-        catch (DbUpdateException exception)
-            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+
+        if (PrerequisiteGraph.WouldCreateCycle(existing, prerequisite))
         {
-            return false;
+            return AddPrerequisiteOutcome.WouldCreateCycle;
         }
-        finally
+
+        // 3. Upis. ON CONFLICT je poslednja zaštita: ako ista veza već postoji (npr. pod drugim kursom),
+        //    baza vrati 0 upisanih redova umesto greške primarnog ključa.
+        int inserted = await _db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO assignment_prerequisites.prerequisites
+                (assignment_id, required_assignment_id, course_id, completion_requirement, created_by_id, created_at_utc)
+            VALUES
+                ({prerequisite.AssignmentId}, {prerequisite.RequiredAssignmentId}, {prerequisite.CourseId},
+                 {(short)prerequisite.CompletionRequirement}, {prerequisite.CreatedById}, {prerequisite.CreatedAtUtc})
+            ON CONFLICT (assignment_id, required_assignment_id) DO NOTHING
+            """,
+            cancellationToken);
+
+        if (inserted == 0)
         {
-            entry.State = EntityState.Detached;
+            return AddPrerequisiteOutcome.Duplicate;
         }
+
+        await transaction.CommitAsync(cancellationToken);
+        return AddPrerequisiteOutcome.Added;
     }
 
     public async ValueTask<bool> RemoveAsync(
@@ -77,21 +108,12 @@ public sealed class PostgresAssignmentPrerequisiteStore : IAssignmentPrerequisit
         return deleted > 0;
     }
 
-    private static AssignmentPrerequisiteRow ToRow(AssignmentPrerequisite prerequisite) => new()
-    {
-        CourseId = prerequisite.CourseId,
-        AssignmentId = prerequisite.AssignmentId,
-        RequiredAssignmentId = prerequisite.RequiredAssignmentId,
-        CompletionRequirement = (short)prerequisite.CompletionRequirement,
-        CreatedById = prerequisite.CreatedById,
-        CreatedAtUtc = prerequisite.CreatedAtUtc
-    };
-
-    private static AssignmentPrerequisite ToDomain(AssignmentPrerequisiteRow row) => AssignmentPrerequisite.Restore(
-        row.CourseId,
-        row.AssignmentId,
-        row.RequiredAssignmentId,
-        (CompletionRequirement)row.CompletionRequirement,
-        row.CreatedById,
-        row.CreatedAtUtc);
+    private static AssignmentPrerequisite ToDomain(AssignmentPrerequisiteRow row) =>
+        AssignmentPrerequisite.Restore(
+            row.CourseId,
+            row.AssignmentId,
+            row.RequiredAssignmentId,
+            (CompletionRequirement)row.CompletionRequirement,
+            row.CreatedById,
+            row.CreatedAtUtc);
 }

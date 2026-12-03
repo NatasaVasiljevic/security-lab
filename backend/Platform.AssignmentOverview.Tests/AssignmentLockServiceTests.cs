@@ -134,7 +134,7 @@ public sealed class AssignmentLockServiceTests
             DateTimeOffset.UtcNow);
 
         Assert.That(created.IsSuccess, Is.True);
-        await _prerequisites.AddAsync(created.Value!);
+        Assert.That(await _prerequisites.AddAsync(created.Value!), Is.EqualTo(AddPrerequisiteOutcome.Added));
     }
 
     private static StudentAssignmentView View(Guid assignmentId) =>

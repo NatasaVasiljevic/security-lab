@@ -30,22 +30,8 @@ public sealed class AssignmentPrerequisiteCatalog
             return AddPrerequisiteOutcome.AssignmentNotInCourse;
         }
 
-        IReadOnlyList<AssignmentPrerequisite> existing =
-            await _store.GetForCourseAsync(candidate.CourseId, cancellationToken);
-
-        if (PrerequisiteGraph.IsDuplicate(existing, candidate))
-        {
-            return AddPrerequisiteOutcome.Duplicate;
-        }
-
-        if (PrerequisiteGraph.WouldCreateCycle(existing, candidate))
-        {
-            return AddPrerequisiteOutcome.WouldCreateCycle;
-        }
-
-        return await _store.AddAsync(candidate, cancellationToken)
-            ? AddPrerequisiteOutcome.Added
-            : AddPrerequisiteOutcome.Duplicate;
+        // Duplikat, ciklus i upis u jednom koraku u skladištu.
+        return await _store.AddAsync(candidate, cancellationToken);
     }
 
     public ValueTask<IReadOnlyList<AssignmentPrerequisite>> GetForAssignmentAsync(
