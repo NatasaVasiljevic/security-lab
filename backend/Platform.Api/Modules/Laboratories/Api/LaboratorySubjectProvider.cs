@@ -4,7 +4,7 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 
 namespace Platform.Api.Modules.Laboratories.Api;
 
