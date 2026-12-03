@@ -14,9 +14,11 @@ dotnet build backend/Team21.Acc.slnx
 dotnet test backend/Team21.Acc.Tests/Team21.Acc.Tests.csproj
 ```
 
-Na zajedničkoj osnovi `71e54728` Član 1 je prijavio **542 prošlo, 0 palo, 81 preskočeno** (očekivano preskočeni opt-in PostgreSQL testovi; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)). Istorijski na `1357fef7` (izvršio Član 2): 541 prošlo, 1 palo (M1 test, kasnije ispravljen), 81 preskočeno.
+Na završnom kandidatu `ed8a6c5c` Član 2 je izvršio: **594 prošlo, 0 palo, 81 preskočeno** (2026-12-03). Ranije, na zajedničkoj osnovi `71e54728`, Član 1 je prijavio **542 prošlo, 0 palo, 81 preskočeno** (očekivano preskočeni opt-in PostgreSQL testovi; vidi [README.md](README.md#rezultati-na-zajedničkoj-osnovi-71e54728-prijavio-član-1)). Istorijski na `1357fef7` (izvršio Član 2): 541 prošlo, 1 palo (M1 test, kasnije ispravljen), 81 preskočeno.
 
 ## 2. Backend testovi sa privremenim PostgreSQL-om
+
+Na `ed8a6c5c` runner `-Profile All` (izvršio Član 2, Windows): **104/104** (Course 12, Identity 2, LeastPrivilegeAudit 4, DevelopmentMembership 1, GroupAudit 1, EnrollmentLock 21, Acc06 63); kontejner runner-a je posle uklonjen.
 
 **Zvaničan put je M1 runner** (vidi [`../README.md`](../README.md)): `./scripts/test-team21-postgres.ps1 -Profile Acc06` i `-Profile LeastPrivilegeAudit` (ili `-Profile All`). Runner sam pravi označen privremeni kontejner, baze i uloge, i proverava inventar slučajeva. Na `71e54728` Član 1 je prijavio `All` **104/104 na Windows-u** (Acc06 63/63, LeastPrivilegeAudit 4/4). Linux izvršavanje i CI još nisu urađeni. Ručni postupak ispod ostaje samo za ciljane lokalne provere.
 
@@ -60,7 +62,7 @@ Istorijski na `1357fef7` (izvršio Član 2, ručni postupak): **623 otkrivena, 6
 ```bash
 cd frontend
 npm ci          # tačne verzije iz package-lock.json
-npm test        # istorijski na 1357fef7: 50 fajlova, 638 prošlo (posle integracije nije ponovo pokretano)
+npm test        # ed8a6c5c + 38326717: 51 fajl, 659 prošlo (istorijski na 1357fef7: 638)
 npm run build   # tsc --noEmit && vite build
 ```
 
@@ -96,7 +98,7 @@ Dogovoren demo ugovor (BL-DEP-01) je u [HANDOFF.md](HANDOFF.md) §6:
 - nastavnik upisuje Student A i B kroz pravi Membership tok, a outsider ostaje neupisan;
 - konfiguracija: `Team21__DemoSeed__Enabled=true`, `Team21__SeedTeacherDemo=true` i lokalni `Seed__DevelopmentPassword`, koji se ne upisuje u dokumentaciju.
 
-Implementacija tog demo-a još nije završena (prvo pregled M1 `c8d8f15c`). **Ručna demonstracija u pregledaču zato još nije izvršena**, a pouzdana demonstracija bezbednosnih pravila su imenovani automatizovani testovi ispod. HTTP testovi idu kroz pravi `Platform.Api` pipeline, ali nisu zamena za ručnu proveru.
+**Demo sa pravim nalozima je izvršen na `ed8a6c5c` (2026-12-03)** po runbook-u Člana 1 (`demo-m2.md`, paket `M2-handoff-ed8a6c5c`, van repozitorijuma); rezultati su u §6. Runbook zahteva jednu ispravku (R-1, Član 1, otvoreno dok je Član 1 ne potvrdi): runtime uloga mora imati `UPDATE ("IsDeleted","DeletedAt","DeletedBy","UpdatedAt","UpdatedBy") ON groups."GroupMembers"`, inače uklanjanje člana vraća 500. Lozinke, TOTP tajne i ključevi se ne upisuju u dokumentaciju. Ranije, pre tog demo-a, **ručna demonstracija u pregledaču nije bila izvršena**, a pouzdana demonstracija bezbednosnih pravila su imenovani automatizovani testovi ispod. HTTP testovi idu kroz pravi `Platform.Api` pipeline, ali nisu zamena za ručnu proveru.
 
 ## 5. Scenariji za demonstraciju
 
@@ -137,3 +139,18 @@ Svaki scenario se pokreće sa `dotnet test backend/Team21.Acc.Tests/Team21.Acc.T
 | N19 | ASN: direktan pristup zadatku po ID-ju prati članstvo u grupi (servisni nivo) | `Name~DirectAccessById_FollowsGroupMembership` |
 
 Frontend scenariji (sesija, CSRF, brisanje podataka posle 401 i odjave, kasni odgovori, dvostruko slanje) nalaze se u `frontend/src/components/acc06/Acc06.test.tsx` i `frontend/src/pages/CoursesPage.test.tsx`; pokreću se sa `npm test`.
+
+## 6. Runtime i ručna demonstracija na `ed8a6c5c` (2026-12-03)
+
+Nalozi: admin, nastavnik i Student A iz seed-a; Student B i outsider napravljeni kroz `POST /api/admin/accounts` (201). Admin i nastavnik prolaze MFA, a svaka izmena nosi `X-CSRF-TOKEN`.
+
+| # | Korak | Očekivano i dobijeno |
+|---|---|---|
+| R1 | Nastavnik upisuje Student A i B u OIB-2026 (ACC-02) | 201 / 201; ponovni upis 409; outsider ostaje neupisan |
+| R2 | Nastavnik dodaje Student A u grupu A i Student B u grupu B | 201; duplikat 409; neupisan nalog 422 |
+| R3 | Nastavnik uklanja člana | 204 (posle ispravke R-1); ponovo 404 |
+| R4 | Upisan Student A pokušava izmene grupa (D9) | 404; tačno jedan `access.denied` po pokušaju, pravi `course_id` |
+| R5 | Materijali | Student A: d00a i d0cc; Student B: samo d0cc, d00a 404; outsider 404; nastavnik oba |
+| R6 | Audit (upiti samo za čitanje nad `audit.audit_events`) | tačno jedan zapis po uspešnoj izmeni; odbijene izmene ne ostavljaju lažan zapis o uspehu; primenljiva D9 odbijanja imaju tačno jedan centralni `access.denied` |
+| R7 | Pregledač (student) na `ed8a6c5c`: ACC-06 A/B vidljivost, dodavanje i uklanjanje člana, outsider, promena naloga u istom tabu | PASS. ACC-01 kreiranje i arhiviranje i tastatura u dijalogu za arhiviranje provereni su ranije, na `66d36b6a` (isti Team 21 kod) |
+| R8 | Pregledač: promena naloga u **drugom** tabu | **FAIL** — prvi tab prikazuje stare podatke do akcije ili osvežavanja; server odbija ispravno. Spoljni nalaz B6b (Team 1, `AuthContext`), vidi [HANDOFF.md](HANDOFF.md) |
