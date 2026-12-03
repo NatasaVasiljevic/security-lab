@@ -695,14 +695,7 @@ Svaki scenario izvršiti u novom inkognito prozoru. Koristiti `localhost`, ne `1
 
 > `npm run dev` ispisuje `http://127.0.0.1:5173/`, ali OIDC demo mora da se otvori na `http://localhost:5173/login`: povratna adresa je fiksna u `Oidc:PublicOrigin` i u Keycloak klijentu (`redirectUris`), a kolačići su vezani za ime hosta, pa se na `127.0.0.1` prijava završava sa `?oidc=failed`. Novi inkognito prozor je potreban i zato što Keycloak pamti prethodnog korisnika (SSO).
 
-> **Administrator i MFA (scenariji 1–4):** po US-19 (`Identity:Mfa:RequiredForRoles`) administrator mora imati MFA, a ekran za uključivanje MFA (IDN-06, Tim 1) još nije dostupan. Za lokalni demo IDN-01 pravilo se privremeno isključuje u `.env`, nikad u kodu:
->
-> ```env
-> Identity__Mfa__RequiredForRoles__0=Teacher
-> Identity__Mfa__RequiredForRoles__1=Teacher
-> ```
->
-> Posle izmene restartovati API; posle demonstracije oba reda obrisati. Isti HTTP tok sa pravom administratorskom sesijom pokrivaju `CreateAccountEndpointIntegrationTests`.
+> **Administrator i MFA (scenariji 1–4):** po US-19 (`Identity:Mfa:RequiredForRoles`) administrator mora imati MFA. Pri prvoj prijavi lozinkom kao `admin@example.com` ekran za prijavu nudi **Set up authenticator** (IDN-06, #406): skenirati QR kod aplikacijom za autentifikaciju (ili ručno uneti ključ), potvrditi kod, pa uneti sledeći kod da bi se prijava završila. Posle toga svaka prijava traži samo kod iz aplikacije. Isti HTTP tok sa pravom administratorskom sesijom pokrivaju `CreateAccountEndpointIntegrationTests`.
 
 | # | Koraci | Očekivano |
 |---|---|---|
