@@ -54,6 +54,7 @@ public class GroupService : IGroupService
     private readonly IAccountStatusReader _accountStatusReader;
     private readonly ICourseStateReader _courseStates;
     private readonly IGroupMutationAudit _mutationAudit;
+    private readonly IGroupDenialAudit _denialAudit;
     private readonly IAuditTrail _audit;
     private readonly ICorrelationContext _correlation;
     private readonly ILogger<GroupService> _logger;
@@ -69,6 +70,7 @@ public class GroupService : IGroupService
         IAccountStatusReader accountStatusReader,
         ICourseStateReader courseStates,
         IGroupMutationAudit mutationAudit,
+        IGroupDenialAudit denialAudit,
         IAuditTrail audit,
         ICorrelationContext correlation,
         ILogger<GroupService> logger)
@@ -79,6 +81,7 @@ public class GroupService : IGroupService
         _accountStatusReader = accountStatusReader;
         _courseStates = courseStates;
         _mutationAudit = mutationAudit;
+        _denialAudit = denialAudit;
         _audit = audit;
         _correlation = correlation;
         _logger = logger;
@@ -93,9 +96,9 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
-        if (accessError is not null)
-            return await DeniedAsync(operation, courseId, accessError, ct);
+        var access = await CheckTeacherAccessAsync(operation, courseId, ct);
+        if (access.Error is { } accessError)
+            return await DeniedAsync(operation, GroupDenialAction.Create, diagnosticResourceId: courseId, access, accessError, ct);
 
         if (string.IsNullOrWhiteSpace(name))
             return Error.Validation("Group name is required.");
@@ -152,7 +155,8 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
+        // Reads keep their answer and are not centrally audited as denials (group.read is not mapped)
+        var accessError = (await CheckTeacherAccessAsync(operation, courseId, ct)).Error;
         if (accessError is not null)
             return accessError;
 
@@ -178,7 +182,8 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
+        // Reads keep their answer and are not centrally audited as denials (group.read is not mapped)
+        var accessError = (await CheckTeacherAccessAsync(operation, courseId, ct)).Error;
         if (accessError is not null)
             return accessError;
 
@@ -208,7 +213,8 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
+        // Reads keep their answer and are not centrally audited as denials (group.read is not mapped)
+        var accessError = (await CheckTeacherAccessAsync(operation, courseId, ct)).Error;
         if (accessError is not null)
             return accessError;
 
@@ -246,9 +252,9 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
-        if (accessError is not null)
-            return await DeniedAsync(operation, groupId, accessError, ct);
+        var access = await CheckTeacherAccessAsync(operation, courseId, ct);
+        if (access.Error is { } accessError)
+            return await DeniedAsync(operation, GroupDenialAction.AddMember, diagnosticResourceId: groupId, access, accessError, ct);
 
         if (groupId == Guid.Empty)
             return Error.Validation("Invalid group ID.");
@@ -333,9 +339,9 @@ public class GroupService : IGroupService
         if (_contextUnavailable)
             return Error.Unavailable(UnavailableMessage);
 
-        var accessError = await CheckTeacherAccessAsync(operation, courseId, ct);
-        if (accessError is not null)
-            return await DeniedAsync(operation, groupId, accessError, ct);
+        var access = await CheckTeacherAccessAsync(operation, courseId, ct);
+        if (access.Error is { } accessError)
+            return await DeniedAsync(operation, GroupDenialAction.RemoveMember, diagnosticResourceId: groupId, access, accessError, ct);
 
         if (groupId == Guid.Empty)
             return Error.Validation("Invalid group ID.");
@@ -401,59 +407,103 @@ public class GroupService : IGroupService
         };
     }
 
-    // null means the caller is an active teacher of the course. A technical failure of a reader is
+    // How the teacher check ended. Only ConfirmedRoleDenial may be recorded as a central access.denied:
+    // a successful lookup returned the caller's active membership in exactly this course with another
+    // role. Refused covers every other unsuccessful answer, including a missing membership, which the
+    // current reader also returns when its source fails (BL-M1-04), so it proves nothing.
+    private enum TeacherAccessKind
+    {
+        Teacher = 1,
+        Refused = 2,
+        ConfirmedRoleDenial = 3
+    }
+
+    // VerifiedCourseId is set only for ConfirmedRoleDenial: the course of the caller's active membership,
+    // checked to be exactly the requested course. It is the only course ID handed to the central record.
+    private readonly record struct TeacherAccess(TeacherAccessKind Kind, Error? Error, Guid? VerifiedCourseId = null)
+    {
+        public static TeacherAccess Granted { get; } = new(TeacherAccessKind.Teacher, null);
+
+        public static TeacherAccess Refuse(Error error) => new(TeacherAccessKind.Refused, error);
+    }
+
+    // Teacher means the caller is an active teacher of the course. A technical failure of a reader is
     // Unavailable, never NotFound, so it is not audited or answered as a denial.
-    private async Task<Error?> CheckTeacherAccessAsync(string operation, Guid courseId, CancellationToken ct)
+    private async Task<TeacherAccess> CheckTeacherAccessAsync(string operation, Guid courseId, CancellationToken ct)
     {
         if (!_actor.IsAuthenticated || _actor.UserId is not { } userId)
-            return Error.Unauthorized("Sign in first.");
+            return TeacherAccess.Refuse(Error.Unauthorized("Sign in first."));
 
         if (courseId == Guid.Empty)
-            return Error.Validation("Invalid course ID.");
+            return TeacherAccess.Refuse(Error.Validation("Invalid course ID."));
 
         var status = await ReadAsync(operation, "teacher-account-status",
             () => _accountStatusReader.GetStatusAsync(userId, ct), ct);
         if (status.IsFailure)
-            return status.Error!;
+            return TeacherAccess.Refuse(status.Error!);
 
         // A blocked teacher manages nothing
         if (status.Value != AccountStatus.Active)
-            return CourseNotFound();
+            return TeacherAccess.Refuse(CourseNotFound());
 
         var teacher = await ReadAsync(operation, "teacher-course-membership",
             () => _membershipReader.FindAsync(userId, courseId, ct), ct);
         if (teacher.IsFailure)
-            return teacher.Error!;
+            return TeacherAccess.Refuse(teacher.Error!);
 
         // Same answer as a missing course, a denial must not show the course exists
         if (teacher.Value is not { } membership ||
             !membership.Active ||
-            membership.CourseId != courseId ||
-            membership.Role != CourseRole.Teacher)
+            membership.CourseId != courseId)
         {
-            return CourseNotFound();
+            return TeacherAccess.Refuse(CourseNotFound());
         }
 
-        return null;
+        return membership.Role switch
+        {
+            CourseRole.Teacher => TeacherAccess.Granted,
+            CourseRole.Student or CourseRole.Assistant =>
+                new TeacherAccess(TeacherAccessKind.ConfirmedRoleDenial, CourseNotFound(), membership.CourseId),
+            _ => TeacherAccess.Refuse(CourseNotFound())
+        };
     }
 
     // Anonymous calls have no actor to record, a denial of a signed-in caller is audited. The denial
     // stands even when its audit record is lost; the lost record is logged, never turned into an allow
     // or a different answer. Defects and caller cancellation still propagate.
-    private async Task<Error> DeniedAsync(string operation, Guid resourceId, Error error, CancellationToken ct)
+    // A confirmed role denial (see TeacherAccessKind) is also recorded once as a central access.denied.
+    // The mutation endpoints reach this service only after central Access allowed the request, so the
+    // central record does not repeat an Access denial. The adapter has its own deadline and reports a lost
+    // record as a Result; the answer stays the same 404. The central record carries the course verified by
+    // the caller's active membership (Member 1 mapping); the local record keeps its diagnostic resource ID,
+    // which is the group for member changes and never stands in for the course.
+    private async Task<Error> DeniedAsync(
+        string operation, GroupDenialAction action, Guid diagnosticResourceId, TeacherAccess access, Error error,
+        CancellationToken ct)
     {
         if (error.Type != ErrorType.NotFound)
             return error;
 
         try
         {
-            await _audit.RecordAsync(operation, resourceId, AuditOutcome.Denied, ct);
+            await _audit.RecordAsync(operation, diagnosticResourceId, AuditOutcome.Denied, ct);
         }
         catch (Exception ex) when (IsTechnicalFailure(ex, ct))
         {
             _logger.LogError(
                 "ACC-06 group denial audit record lost. Operation: {Operation}. ExceptionType: {ExceptionType}. CauseType: {CauseType}. CorrelationId: {CorrelationId}",
                 operation, ex.GetType().FullName, Innermost(ex).GetType().FullName, _correlation.CorrelationId);
+        }
+
+        if (access is not { Kind: TeacherAccessKind.ConfirmedRoleDenial, VerifiedCourseId: { } verifiedCourseId })
+            return error;
+
+        var recorded = await _denialAudit.RecordConfirmedDenialAfterAccessAllowAsync(action, verifiedCourseId);
+        if (recorded.IsFailure)
+        {
+            _logger.LogWarning(
+                "ACC-06 confirmed group denial was not recorded by central Audit; the denial stands. Operation: {Operation}. ErrorType: {ErrorType}. CorrelationId: {CorrelationId}",
+                operation, recorded.Error!.Type, _correlation.CorrelationId);
         }
 
         return error;

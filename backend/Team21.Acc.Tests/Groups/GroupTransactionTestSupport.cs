@@ -45,6 +45,33 @@ internal sealed class SqliteGroupsDatabase : IDisposable
 /// <summary>One successful mutation record as the central adapter would write it.</summary>
 public sealed record GroupMutationRecord(string Event, Guid Actor, Guid Course, Guid Group, Guid? Member);
 
+/// <summary>One confirmed group denial as handed to the central adapter.</summary>
+public sealed record GroupDenialRecord(GroupDenialAction Action, Guid? VerifiedCourseId);
+
+/// <summary>
+/// Test double of Member 1's central <see cref="IGroupDenialAudit"/> (the real adapter is Acc06DenialAudit
+/// in Platform.Api). Every call is recorded; the answer is Success unless a failure Result is configured,
+/// as the adapter reports a lost record (it never throws).
+/// </summary>
+internal sealed class RecordingGroupDenialAudit : IGroupDenialAudit
+{
+    private readonly Lock _gate = new();
+    private readonly List<GroupDenialRecord> _records = [];
+
+    public GroupDenialRecord[] Records { get { lock (_gate) return [.. _records]; } }
+
+    /// <summary>The answer of the next calls; Success when null.</summary>
+    public Func<Result>? Answer { get; set; }
+
+    public ValueTask<Result> RecordConfirmedDenialAfterAccessAllowAsync(
+        GroupDenialAction action, Guid? verifiedCourseId = null)
+    {
+        lock (_gate)
+            _records.Add(new GroupDenialRecord(action, verifiedCourseId));
+        return ValueTask.FromResult(Answer?.Invoke() ?? Result.Success());
+    }
+}
+
 /// <summary>
 /// Test double of Member 1's central <see cref="IGroupMutationAudit"/> (the real adapter is
 /// TransactionalGroupAudit in Platform.Api). It answers like the adapter: Success records the event,

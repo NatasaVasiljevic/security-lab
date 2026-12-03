@@ -155,10 +155,11 @@ public class GroupServiceDependencyFailurePostgreSqlTests
         new(new DbContextOptionsBuilder<GroupsDbContext>(_options).AddInterceptors(_commands, _commits).Options);
 
     private GroupService Service(GroupsDbContext db) =>
-        new(db, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations, _inputs,
+        new(db, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations, _denials, _inputs,
             new TestCorrelationContext("bl-m2-01-postgres"), NullLogger<GroupService>.Instance);
 
     private readonly RecordingGroupMutationAudit _mutations = new();
+    private readonly RecordingGroupDenialAudit _denials = new();
     private readonly CommitCounter _commits = new();
 
     /// <summary>Counts commit attempts of the explicit transaction.</summary>

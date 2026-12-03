@@ -47,6 +47,7 @@ public class GroupServiceTransactionTests
 
     private SqliteGroupsDatabase _sqlite = null!;
     private RecordingGroupMutationAudit _mutations = null!;
+    private RecordingGroupDenialAudit _denials = null!;
     private TransactionFaults _faults = null!;
     private RecordingLogger _log = null!;
     private Readers _readers = null!;
@@ -72,6 +73,7 @@ public class GroupServiceTransactionTests
         _newStudent = Guid.NewGuid();
         _sqlite = new SqliteGroupsDatabase();
         _mutations = new RecordingGroupMutationAudit();
+        _denials = new RecordingGroupDenialAudit();
         _faults = new TransactionFaults();
         _log = new RecordingLogger();
         _readers = new Readers(_course, _teacher);
@@ -118,6 +120,7 @@ public class GroupServiceTransactionTests
         Assert.That(seenInsideTransaction, Is.EqualTo(1), "Audit runs after the save, inside the open transaction");
         Assert.That(_faults.CommitAttempts, Is.EqualTo(1));
         Assert.That(_mutations.Records, Is.EqualTo(new[] { Expected(mutation) }));
+        Assert.That(_denials.Records, Is.Empty, "a successful mutation records no denial");
         Assert.That(await PersistedAsync(mutation), Is.True, "committed, checked through a fresh connection");
         Assert.That(_log.Entries, Is.Empty);
     }
@@ -394,7 +397,7 @@ public class GroupServiceTransactionTests
         new(new DbContextOptionsBuilder<GroupsDbContext>(_sqlite.Options).AddInterceptors(_faults).Options);
 
     private GroupService Service(IGroupsDbContext db) =>
-        new(db, new FixedActor(_teacher), _readers, _readers, _readers, _mutations, _readers,
+        new(db, new FixedActor(_teacher), _readers, _readers, _readers, _mutations, _denials, _readers,
             new TestCorrelationContext(Correlation), _log);
 
     private Task<Answer> RunAsync(Mutation mutation, GroupsDbContext db, CancellationToken ct = default)

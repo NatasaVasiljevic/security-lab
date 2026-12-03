@@ -46,6 +46,7 @@ public class GroupServiceDependencyFailureTests
     private DbContextOptions<GroupsDbContext> _dbOptions = null!;
     private SqliteGroupsDatabase _sqlite = null!;
     private RecordingGroupMutationAudit _mutations = null!;
+    private RecordingGroupDenialAudit _denials = null!;
     private CommitProbe _commits = null!;
     private Inputs _inputs = null!;
     private RecordingLogger _log = null!;
@@ -98,6 +99,7 @@ public class GroupServiceDependencyFailureTests
         _sqlite = new SqliteGroupsDatabase();
         _dbOptions = _sqlite.Options;
         _mutations = new RecordingGroupMutationAudit();
+        _denials = new RecordingGroupDenialAudit();
         _commits = new CommitProbe();
         _inputs = new Inputs(_course, _teacher, [_member, _newStudent]);
         _log = new RecordingLogger();
@@ -461,7 +463,7 @@ public class GroupServiceDependencyFailureTests
     private Task<ResultView> RunAsync(Operation operation, CancellationToken ct = default, GroupsDbContext? db = null)
     {
         var context = db ?? new GroupsDbContext(_dbOptions);
-        var service = new GroupService(context, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations,
+        var service = new GroupService(context, new FixedActor(_teacher), _inputs, _inputs, _inputs, _mutations, _denials,
             _inputs, new TestCorrelationContext(Correlation), _log);
 
         return operation switch

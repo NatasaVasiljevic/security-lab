@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups;
+using Team21.Acc.Core.Groups.Interfaces;
 using Team21.Acc.Core.Groups.Dtos;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
@@ -37,6 +38,7 @@ public class GroupServiceCreateTests
     // Denials only; successful mutations go to the central transactional Audit double
     private RecordingAuditTrail _audit = null!;
     private RecordingGroupMutationAudit _mutations = null!;
+    private RecordingGroupDenialAudit _denials = null!;
     private SqliteGroupsDatabase _sqlite = null!;
 
     [SetUp]
@@ -54,6 +56,7 @@ public class GroupServiceCreateTests
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
         _mutations = new RecordingGroupMutationAudit();
+        _denials = new RecordingGroupDenialAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
     }
@@ -116,6 +119,8 @@ public class GroupServiceCreateTests
         {
             new AuditRecord("group.create", _courseId, AuditOutcome.Denied)
         }));
+        // Denied Audit D9: a confirmed role denial is also recorded once centrally, with the verified course
+        Assert.That(_denials.Records, Is.EqualTo(new[] { new GroupDenialRecord(GroupDenialAction.Create, _courseId) }));
     }
 
     // G03. Spec SEC-01: no caller, no change
@@ -151,6 +156,7 @@ public class GroupServiceCreateTests
         {
             new AuditRecord("group.create", _courseId, AuditOutcome.Denied)
         }));
+        Assert.That(_denials.Records, Is.Empty, "an inactive account is no confirmed role denial");
     }
 
     // G05. Team 21 rule: names are unique among active groups of a course. Service check only,
@@ -248,7 +254,7 @@ public class GroupServiceCreateTests
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _mutations, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, _mutations, _denials, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenActiveMember(Guid userId, Guid courseId, CourseRole role)
     {
