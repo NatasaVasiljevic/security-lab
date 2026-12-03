@@ -64,9 +64,14 @@ const approveBtn = () => screen.getByText('Odobri i objavi') as HTMLButtonElemen
 const returnBtn = () => screen.getByText('Vrati na doradu') as HTMLButtonElement
 const reason = () => screen.getByRole('textbox') as HTMLTextAreaElement
 const posts = (calls: Call[]) => calls.filter(c => c.init?.method === 'POST')
+const confirmBtn = () => screen.getByText('Potvrdi objavu') as HTMLButtonElement
+async function approveAndConfirm() {
+  fireEvent.click(approveBtn())
+  await act(async () => { fireEvent.click(confirmBtn()) })
+}
 
 describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () => {
-  it('panel za odluku je odmah otvoren: obrazlozenje + Odobri + Vrati, bez dodatnog klika', async () => {
+  it('panel za odluku je odmah otvoren: obrazlozenje + Odobri + Vrati', async () => {
     await openDetail(base, () => json(200, base))
     expect(screen.getByRole('group', { name: 'Odluka o reviziji' })).toBeTruthy()
     expect(reason()).toBeTruthy()
@@ -74,10 +79,63 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
     expect(screen.queryByText('Potvrdi odobrenje i objavi')).toBeNull()
   })
 
-  it('odobrenje je jedan klik i salje upisano obrazlozenje', async () => {
+  it('odobrenje trazi potvrdu: pre potvrde nema zahteva, posle potvrde tacno jedan', async () => {
+    const calls = await openDetail(base, () => json(200, base))
+    fireEvent.click(approveBtn())
+    expect(screen.getByRole('alertdialog', { name: 'Potvrda objave' }).textContent).toContain('nepovratna')
+    expect(posts(calls)).toHaveLength(0)
+    await act(async () => { fireEvent.click(confirmBtn()) })
+    expect(posts(calls)).toHaveLength(1)
+    expect(posts(calls)[0].url).toBe('/api/revisions/r1/approve')
+  })
+
+  it('Odustani zatvara potvrdu bez zahteva', async () => {
+    const calls = await openDetail(base, () => json(200, base))
+    fireEvent.click(approveBtn())
+    fireEvent.click(screen.getByText('Odustani'))
+    expect(screen.queryByText('Potvrdi objavu')).toBeNull()
+    expect(approveBtn()).toBeTruthy()
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('potvrda prikazuje obrazlozenje koje ide uz odobrenje, a izmena teksta ponistava potvrdu', async () => {
+    const calls = await openDetail(base, () => json(200, base))
+    fireEvent.change(reason(), { target: { value: 'Razlog za vracanje' } })
+    fireEvent.click(approveBtn())
+    expect(screen.getByRole('alertdialog').textContent).toContain('Razlog za vracanje')
+    fireEvent.change(reason(), { target: { value: 'Drugi tekst' } })
+    expect(screen.queryByText('Potvrdi objavu')).toBeNull()
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('vracanje ostaje jedan klik, bez potvrde', async () => {
+    const calls = await openDetail(base, () => json(200, base))
+    fireEvent.change(reason(), { target: { value: 'Zadatak 2 nema hint.' } })
+    await act(async () => { fireEvent.click(returnBtn()) })
+    expect(posts(calls)).toHaveLength(1)
+    expect(screen.queryByText('Potvrdi objavu')).toBeNull()
+  })
+
+  it('posle mrezne greske ponovljena potvrda salje ISTI Idempotency-Key', async () => {
+    let n = 0
+    const calls = server(c => {
+      if (c.init?.method !== 'POST') return json(200, base)
+      if (++n === 1) throw new TypeError('offline')
+      return json(200, base)
+    })
+    render(<RevisionDetailPage revisionId="r1" onBack={() => {}} />)
+    await screen.findByText('SQL lab')
+    await approveAndConfirm()
+    expect(screen.getByRole('alert').textContent).toContain('Server nije dostupan')
+    await approveAndConfirm()
+    expect(posts(calls)).toHaveLength(2)
+    expect(headersOf(posts(calls)[0])['Idempotency-Key']).toBe(headersOf(posts(calls)[1])['Idempotency-Key'])
+  })
+
+  it('odobrenje salje upisano obrazlozenje', async () => {
     const calls = await openDetail(base, () => json(200, base))
     fireEvent.change(reason(), { target: { value: 'Hint dodat, evaluator proverava UNION.' } })
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(posts(calls)).toHaveLength(1)
     expect(posts(calls)[0].url).toBe('/api/revisions/r1/approve')
     expect(bodyOf(posts(calls)[0]).comment).toBe('Hint dodat, evaluator proverava UNION.')
@@ -85,7 +143,7 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
 
   it('odobrenje bez obrazlozenja je dozvoljeno i ne salje polje comment', async () => {
     const calls = await openDetail(base, () => json(200, base))
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(bodyOf(posts(calls)[0]).comment).toBeUndefined()
   })
 
@@ -133,7 +191,7 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
     }
     await openDetail(base, () => json(200, published))
     fireEvent.change(reason(), { target: { value: 'Sve provereno.' } })
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(screen.getByRole('status').textContent).toContain('objavljena')
     expect(screen.getByText('revizija br. 3')).toBeTruthy()
     expect(screen.getByText('Objavljena')).toBeTruthy()
@@ -143,19 +201,19 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
 
   it('greska bez poruke (samo code, kao u pravom API-ju) dobija razumljiv tekst', async () => {
     await openDetail(base, () => json(409, { code: 'policy_missing' }))
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(screen.getByRole('alert').textContent).toContain('politiku objave')
   })
 
   it('403 self_approval_forbidden prikazuje jasnu poruku', async () => {
     await openDetail(base, () => json(403, { code: 'self_approval_forbidden', message: 'x' }))
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(screen.getByRole('alert').textContent).toContain('Ne možete odobriti sopstvenu reviziju')
   })
 
   it('409 revision_changed nudi osvezavanje koje ponovo ucitava reviziju', async () => {
     const calls = await openDetail(base, () => json(409, { code: 'revision_changed', message: 'x' }))
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(screen.getByRole('alert').textContent).toContain('izmenjena')
     const gets = () => calls.filter(c => (c.init?.method ?? 'GET') === 'GET').length
     const before = gets()
@@ -165,7 +223,7 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
 
   it('422 prikazuje greske validacije (REV-02)', async () => {
     await openDetail(base, () => json(422, { code: 'validation_failed', message: 'x', errors: [{ field: 'evaluator', message: 'Nije registrovan.' }] }))
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(screen.getByRole('alert').textContent).toContain('Nije registrovan.')
   })
 
@@ -196,9 +254,9 @@ describe('RevisionDetailPage (REV-05: odluka direktno sa stranice izmene)', () =
     render(<RevisionDetailPage revisionId="r1" onBack={() => {}} />)
     await screen.findByText('SQL lab')
     fireEvent.change(reason(), { target: { value: 'prvo' } })
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     fireEvent.change(reason(), { target: { value: 'drugo' } })
-    await act(async () => { fireEvent.click(approveBtn()) })
+    await approveAndConfirm()
     expect(headersOf(posts(calls)[0])['Idempotency-Key']).not.toBe(headersOf(posts(calls)[1])['Idempotency-Key'])
   })
 

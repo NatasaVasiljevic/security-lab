@@ -11,7 +11,7 @@
 - **Procesi i korisnički scenariji:**
   - Korisnik se prijavljuje. Posle previše pokušaja server vraća `429` + `Retry-After`, a forma za prijavu prikazuje poruku „pokušajte kasnije" sa odbrojavanjem i blokira slanje do isteka (IDN-05).
   - Autor predaje reviziju na pregled (*Predaj*).
-  - Recenzent vidi listu revizija na čekanju i otvara stranicu izmene (`/revisions/:revisionId`, može i direktnim linkom). Na njoj je panel za odluku odmah otvoren: jedno polje za obrazloženje i dugmad *Odobri i objavi* i *Vrati na doradu*, pa se odluka donosi jednim klikom, bez dodatnih koraka (REV-05).
+  - Recenzent vidi listu revizija na čekanju i otvara stranicu izmene (`/revisions/:revisionId`, može i direktnim linkom). Na njoj je panel za odluku odmah otvoren: jedno polje za obrazloženje i dugmad *Odobri i objavi* i *Vrati na doradu*, pa se odluka donosi na istoj stranici, bez prelaska na drugi ekran (REV-05). Vraćanje je jedan klik; objava je nepovratna (dodeljuje broj revizije), pa traži kratku potvrdu na istoj stranici („Potvrdi objavu" / „Odustani") koja pokazuje obrazloženje koje ide uz odobrenje.
   - Autor i recenzent vide istoriju odluka, najnoviju prvu: **ko** (email; trenutni korisnik je označen sa „(vi)"), **kada**, **zašto** (obrazloženje; obavezno kod vraćanja, opciono kod odobrenja, a kad ga nema piše „Bez obrazloženja."), nad kojim hešom sadržaja i sa kojim brojem revizije (REV-01, AUD-02).
 - **Ugovori sa drugim modulima:**
   - `POST /api/auth/login` (`AuthController`, ACC-05) i odgovor `429` + `Retry-After` iz `IdentityRateLimitingExtensions` (IDN-05). Sesija je HttpOnly kolačić; UI nikad ne vidi token.
@@ -89,6 +89,7 @@ Granica poverenja je između browsera i `Platform.Api`. Sve levo od servera smat
   - Neispravan ili nedostajući `Retry-After` (`abc`, `-5`, `1.5`, ogromna vrednost, bez headera) daje bezbednu vrednost.
   - Vraćanje bez obrazloženja ili samo sa razmacima se ne šalje; predugačko obrazloženje blokira obe odluke; uz predaju se obrazloženje ne šalje.
   - Stranica `/revisions/:revisionId` traži prijavu i bez sesije ne učitava reviziju.
+  - Odobrenje ne šalje zahtev pre potvrde; izmena obrazloženja poništava započetu potvrdu, pa se tekst namenjen vraćanju ne objavi greškom.
   - `403`, `404`, `409` (sa osvežavanjem), `422` (sa listom grešaka), greške samo sa `code` (npr. `policy_missing`) i mrežna greška prikazuju razumljivu poruku i ne ruše stranicu.
   - Komentar `<img src=x onerror=...>` se prikazuje kao tekst i ne pravi HTML element.
 
@@ -100,7 +101,7 @@ Granica poverenja je između browsera i `Platform.Api`. Sve levo od servera smat
 | REV-05 | Autor ne može sam da odobri reviziju ako je politika to zahtevala | `revisions.test.tsx` (prikaz `self_approval_forbidden`, dugmad prema `allowedActions`), `mock.test.ts`; serverska strana u Markovim testovima |
 | REV-02 | Neispravan tip ili nepotpun evaluator blokira objavu | `revisions.test.tsx` (prikaz grešaka za `422`) |
 | AUD-02 | Vidljiv je autor promene i ID objavljene verzije | `revisions.test.tsx` (`DecisionHistory`: ko, kada, obrazloženje, broj revizije, „(vi)") |
-| REV-05 (korisnička priča) | Nastavnik odobrava ili vraća direktno sa stranice izmene, bez dodatnih koraka | `revisions.test.tsx` (panel odmah otvoren, odluka jednim klikom), `RevisionRouting.test.tsx` (direktan link, povratak na listu, zaštićena ruta) |
+| REV-05 (korisnička priča) | Nastavnik odobrava ili vraća direktno sa stranice izmene, bez dodatnih koraka | `revisions.test.tsx` (panel odmah otvoren, vraćanje jednim klikom, potvrda objave: bez zahteva pre potvrde, tačno jedan posle, isti `Idempotency-Key` pri ponavljanju), `RevisionRouting.test.tsx` (direktan link, povratak na listu, zaštićena ruta) |
 
 ## Dokaz o radu
 

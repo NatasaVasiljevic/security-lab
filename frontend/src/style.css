@@ -108,6 +108,7 @@ button.link { background: none; border: none; color: #315d8a; padding: 0; text-d
 .decision-meta dt { color: #5c6b80; } .decision-meta dd { margin: 0; }
 .decision-reason { margin-top: 6px; }
 .decision-form h3 { margin: 0 0 8px; }
+.decision-form .alert { margin-top: 12px; }
 .comment { white-space: pre-wrap; background: #f7f9fc; border: 1px solid #e1e6ed; border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }
 
 /* ACC-04 / ADM-08 simulator styles are scoped to avoid changing other teams' forms. */

@@ -25,6 +25,9 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
   const [busy, setBusy] = useState<RevisionAction | null>(null)
   const [actionError, setActionError] = useState<ApiError | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  // Objava je nepovratna (dodeljuje broj revizije), pa odobrenje trazi potvrdu na istoj stranici.
+  // Vracanje ostaje jedan klik.
+  const [confirmingApprove, setConfirmingApprove] = useState(false)
   // Jedan Idempotency-Key po nameri korisnika; zadrzava se posle mrezne greske
   // da ponovni pokusaj ne napravi drugu odluku. Nova verzija obrazlozenja je nova namera.
   const keys = useRef<Partial<Record<RevisionAction, string>>>({})
@@ -40,6 +43,7 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
 
   function changeComment(value: string) {
     setComment(value)
+    setConfirmingApprove(false)
     delete keys.current.approve
     delete keys.current.return
   }
@@ -58,6 +62,7 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
       return
     }
 
+    setConfirmingApprove(false)
     setBusy(action)
     setActionError(null)
     setSuccess(null)
@@ -163,17 +168,30 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
               </p>
             )}
             <div className="actions">
-              {can('approve') && (
-                <button onClick={() => run('approve')} disabled={busy != null || commentTooLong}>
+              {can('approve') && !confirmingApprove && (
+                <button onClick={() => { setActionError(null); setSuccess(null); setConfirmingApprove(true) }} disabled={busy != null || commentTooLong}>
                   {busy === 'approve' ? 'Odobravanje…' : 'Odobri i objavi'}
                 </button>
               )}
-              {can('return') && (
+              {can('return') && !confirmingApprove && (
                 <button className="secondary" onClick={() => run('return')} disabled={busy != null || commentTooLong || commentEmpty}>
                   {busy === 'return' ? 'Vraćanje…' : 'Vrati na doradu'}
                 </button>
               )}
             </div>
+            {confirmingApprove && (
+              <div className="alert alert-warn" role="alertdialog" aria-label="Potvrda objave">
+                <p>
+                  Objava je nepovratna: revizija dobija broj i postaje vidljiva studentima.
+                  Objavljuje se sadržaj sa hešom <code>{shortHash(revision.contentHash)}</code>.
+                </p>
+                <p>{commentEmpty ? 'Odobrenje bez obrazloženja.' : <>Obrazloženje odobrenja: <q>{comment.trim()}</q></>}</p>
+                <div className="actions">
+                  <button onClick={() => run('approve')} disabled={busy != null}>Potvrdi objavu</button>
+                  <button className="secondary" onClick={() => setConfirmingApprove(false)} disabled={busy != null}>Odustani</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
