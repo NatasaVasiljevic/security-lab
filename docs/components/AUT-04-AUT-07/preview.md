@@ -206,7 +206,9 @@ U Development-u je demo kurs `aaaa…` podešen u `Program.cs`. Nastavnici su `1
 
 Uloga `Teacher` mora da ima MFA (`Identity:Mfa:RequiredForRoles`, US-19). Zato posle lozinke sesija ostaje `MfaPending` i prijava traži uključivanje MFA. Frontend nema ekran za to uključivanje, pa se ono radi jednom, kroz postojeći Identity postupak (`docs/DEVELOPMENT.md`, `ADR-US-19-mfa-role-policy.md`). MFA politika se ne gasi.
 
-1. Pokrenuti API i frontend, otvoriti <http://localhost:5173> i prijaviti se kao `teacher@example.com`. Stranica javlja da je potrebno uključiti MFA.
+Preduslov je da audit radi (`./scripts/audit/bootstrap-runtime.ps1`, vidi `docs/DEVELOPMENT.md`). Bez audita uspešna prijava vraća `503 login_unavailable`, a login stranica to prikazuje kao pogrešnu lozinku.
+
+1. Pokrenuti API i frontend, otvoriti <http://localhost:5173> (ne `127.0.0.1`, zbog kolačića) i prijaviti se kao `teacher@example.com`. Stranica javlja da je potrebno uključiti MFA.
 2. U istom tabu otvoriti DevTools → Console i pokrenuti:
 
    ```js
@@ -216,7 +218,7 @@ Uloga `Teacher` mora da ima MFA (`Identity:Mfa:RequiredForRoles`, US-19). Zato p
    ```
 
 3. Iz dobijenog `otpauth://` URI-ja uneti vrednost `secret=` u authenticator aplikaciju (ručni unos ključa).
-4. Potvrditi kodom iz aplikacije, pa sledećim kodom završiti prijavu (oba poziva vraćaju `200`):
+4. Potvrditi kodom iz aplikacije, pa sledećim kodom završiti prijavu. Kod se unosi kao šest cifara bez razmaka, a oba poziva vraćaju `200`:
 
    ```js
    (await post('/api/auth/mfa/enroll/required/confirm', { code: '123456' })).status
@@ -224,6 +226,7 @@ Uloga `Teacher` mora da ima MFA (`Identity:Mfa:RequiredForRoles`, US-19). Zato p
    ```
 
 5. Osvežiti stranicu. Nalog je prijavljen, a svaka sledeća prijava traži samo šestocifreni kod. Ekran za kod već postoji.
+6. Provera: <http://localhost:5173/api/labs/55555555-5555-5555-5555-555555555555/preview> vraća `200` sa `"isPreview":true` i `"state":"Draft"`, bez tačnih odgovora. Proveren je lokalno 3.12.2026.
 
 `MfaPending` sesija traje 5 minuta. Ako istekne, ponoviti prijavu. Posle `docker compose down -v` baza je prazna, pa se MFA uključuje ponovo. Tajna iz URI-ja se ne beleži i ne stavlja u Git.
 
