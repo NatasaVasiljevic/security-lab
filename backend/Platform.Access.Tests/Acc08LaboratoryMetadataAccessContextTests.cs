@@ -21,6 +21,7 @@ using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.LabMetadata;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Access.Tests;
@@ -225,15 +226,19 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         public bool IsUnavailable { get; init; }
         public int ReadCount => Volatile.Read(ref readCount);
 
-        public void Seed(Guid courseId, Guid accountId) =>
-            members.Add(CourseMember.Enroll(
+        public void Seed(Guid courseId, Guid accountId)
+        {
+            var enrolled = CourseMember.Enroll(
                 courseId,
                 accountId,
                 MemberRole.Teacher,
                 accountId,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow);
+            Assert.That(enrolled.IsSuccess, Is.True, $"Test course enrollment failed: {enrolled.Error}");
+            members.Add(enrolled.Value!);
+        }
 
-        public ValueTask<CourseMember?> FindActiveAsync(
+        public ValueTask<ReadResult<CourseMember>> FindActiveAsync(
             Guid courseId,
             Guid accountId,
             CancellationToken cancellationToken = default)
@@ -241,12 +246,15 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref readCount);
             if (IsUnavailable)
-                throw new InvalidOperationException("The test membership source is unavailable.");
+                return ValueTask.FromResult(ReadResult<CourseMember>.Unavailable);
 
-            return ValueTask.FromResult(members.SingleOrDefault(member =>
+            var activeMember = members.SingleOrDefault(member =>
                 member.CourseId == courseId &&
                 member.AccountId == accountId &&
-                member.Status == MemberStatus.Active));
+                member.Status == MemberStatus.Active);
+            return ValueTask.FromResult(activeMember is null
+                ? ReadResult<CourseMember>.NotFound
+                : ReadResult<CourseMember>.Found(activeMember));
         }
 
         public ValueTask<AddMemberResult> AddAsync(
