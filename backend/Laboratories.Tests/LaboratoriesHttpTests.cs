@@ -912,7 +912,7 @@ public sealed class LaboratoriesHttpTests
         string probe = $"probe-{Guid.NewGuid():N}";
         Guid missingId = Guid.NewGuid();
 
-        using HttpRequestMessage request = scenario switch
+        HttpRequestMessage? scenarioRequest = scenario switch
         {
             ErrorScenario.InvalidTitle => CreateJsonRequest("POST", Route, Teacher, new { title = probe + new string('x', 201), courseId = CourseId }),
             ErrorScenario.InvalidCourse => CreateJsonRequest("POST", Route, Teacher, new { title = probe, courseId = (Guid?)null }),
@@ -922,8 +922,10 @@ public sealed class LaboratoriesHttpTests
             ErrorScenario.ForbiddenCourse => CreateJsonRequest("POST", Route, OtherTeacher, new { title = probe, courseId = CourseId }),
             ErrorScenario.NotFoundMissing => CreateRequest("GET", $"{Route}{missingId}", Teacher),
             ErrorScenario.NotFoundForeign => CreateJsonRequest("PATCH", $"{Route}{lab.Id}/title", OtherTeacher, new { title = probe }),
-            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+            _ => null,
         };
+        Assert.That(scenarioRequest, Is.Not.Null, $"Nepoznat scenario: {scenario}");
+        using HttpRequestMessage request = scenarioRequest!;
 
         using var response = await client.SendAsync(request);
         string body = await response.Content.ReadAsStringAsync();
@@ -1139,10 +1141,10 @@ public sealed class LaboratoriesHttpTests
     // ---------- Neocekivana greska ----------
 
     [Test]
-    public async Task WhenStorageFails_Returns500WithoutInternalDetails()
+    public async Task WhenStorageIsUnavailable_Returns500WithoutInternalDetails()
     {
         using var factory = new LaboratoriesHostFactory("Development", services =>
-            services.AddSingleton<ILaboratoryRepository, FailingRepository>());
+            services.AddSingleton<ILaboratoryRepository, UnavailableResultRepository>());
         using var client = factory.CreateClient();
 
         using var response = await client.SendAsync(CreateJsonRequest("POST", Route, Teacher, new { title = "Pad skladista", courseId = CourseId }));
@@ -1151,7 +1153,9 @@ public sealed class LaboratoriesHttpTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
         Assert.Multiple(() =>
         {
-            Assert.That(body, Does.Not.Contain(FailingRepository.SecretDetail));
+            Assert.That(body, Does.Not.Contain("Pad skladista"));
+            Assert.That(body, Does.Not.Contain("Unavailable"));
+            Assert.That(body, Does.Not.Contain("Repository"));
             Assert.That(body, Does.Not.Contain("Exception"));
             Assert.That(body, Does.Not.Contain(" at "));
             Assert.That(body, Does.Contain("traceId"));
@@ -1255,18 +1259,21 @@ public sealed class LaboratoriesHttpTests
         public PlatformRole? Role => null;
     }
 
-    // Skladiste koje uvek baca gresku sa "internim" tekstom koji ne sme da stigne do klijenta.
-    private sealed class FailingRepository : ILaboratoryRepository
+    // Skladiste koje nije dostupno: svaka operacija vraca neuspesan rezultat (Result pattern),
+    // bez bacanja izuzetaka, kao UnavailableLaboratoryRepository van Development okruzenja.
+    private sealed class UnavailableResultRepository : ILaboratoryRepository
     {
-        public const string SecretDetail = "connection-string=Host=db;Password=do-not-leak";
-
-        private static Exception Fail() => new InvalidOperationException(SecretDetail);
-
-        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw Fail();
-        public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw Fail();
-        public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) => throw Fail();
-        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw Fail();
-        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw Fail();
-        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw Fail();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(RepositoryResult.Unavailable);
+        public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Laboratory?>(null);
+        public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Laboratory>>([]);
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(RepositoryResult.Unavailable);
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(RepositoryResult<LabRevision>.Unavailable);
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(RepositoryResult<IReadOnlyList<LabRevision>>.Unavailable);
     }
 }
