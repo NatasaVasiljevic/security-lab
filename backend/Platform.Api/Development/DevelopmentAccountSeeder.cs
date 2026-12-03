@@ -91,6 +91,12 @@ public static class DevelopmentAccountSeeder
                         "Development accounts were not seeded ({Outcome}). Set {Key} to a non-blank value of at most {MaxLength} characters. See docs/DEVELOPMENT.md.",
                         result.Outcome, PasswordConfigKey, CredentialVerifier.MaxPasswordLength);
                     break;
+                // Guard against future SeedOutcome members.
+                default:
+                    logger.LogWarning(
+                        "Development accounts were not seeded ({Outcome}). The outcome is not handled here. See docs/DEVELOPMENT.md.",
+                        result.Outcome);
+                    break;
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
