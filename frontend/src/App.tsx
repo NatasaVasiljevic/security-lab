@@ -30,6 +30,8 @@ type LoginRouteProps = {
   setMfaPending: (pending: boolean) => void
   mfaEnrollmentRequired: boolean
   setMfaEnrollmentRequired: (required: boolean) => void
+  mfaEnrolled: boolean
+  setMfaEnrolled: (enrolled: boolean) => void
   verifying: boolean
   setVerifying: (verifying: boolean) => void
   signInError: string
@@ -45,6 +47,8 @@ function LoginRoute({
   setMfaPending,
   mfaEnrollmentRequired,
   setMfaEnrollmentRequired,
+  mfaEnrolled,
+  setMfaEnrolled,
   verifying,
   setVerifying,
   signInError,
@@ -79,6 +83,7 @@ function LoginRoute({
       await refreshUser()
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      setMfaEnrolled(false)
       setMfaError('')
       if (!isMounted.current) return
       navigate(redirectTo)
@@ -99,6 +104,7 @@ function LoginRoute({
     <LoginPage
       mfaPending={mfaPending}
       mfaEnrollmentRequired={mfaEnrollmentRequired}
+      mfaEnrolled={mfaEnrolled}
       signInError={signInError}
       restarting={restarting}
       verifying={verifying}
@@ -116,20 +122,23 @@ function LoginRoute({
       onSessionExpired={() => {
         setMfaPending(false)
         setMfaEnrollmentRequired(false)
+        setMfaEnrolled(false)
         setMfaError('')
         setSignInError('Your sign-in has expired. Please sign in again.')
       }}
-      onMfaRequired={() => {
+      onMfaRequired={(enrolled = false) => {
         setSignInError('')
         setMfaError('')
         setMfaEnrollmentRequired(false)
         setMfaPending(true)
+        setMfaEnrolled(enrolled)
       }}
       onMfaEnrollmentRequired={() => {
         setSignInError('')
         setMfaError('')
         setMfaPending(false)
         setMfaEnrollmentRequired(true)
+        setMfaEnrolled(false)
       }}
       onRestart={async () => {
         if (restartInFlight.current) return
@@ -137,6 +146,7 @@ function LoginRoute({
         setRestarting(true)
         setSignInError('')
         setMfaError('')
+        setMfaEnrolled(false)
         try {
           await logout()
         } catch {
@@ -209,6 +219,7 @@ function RevisionsSection() {
 export default function App() {
   const [mfaPending, setMfaPending] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [mfaEnrolled, setMfaEnrolled] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [signInError, setSignInError] = useState('')
   const [mfaError, setMfaError] = useState('')
@@ -237,6 +248,8 @@ export default function App() {
             setMfaPending={setMfaPending}
             mfaEnrollmentRequired={mfaEnrollmentRequired}
             setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            mfaEnrolled={mfaEnrolled}
+            setMfaEnrolled={setMfaEnrolled}
             verifying={verifying}
             setVerifying={setVerifying}
             signInError={signInError}
