@@ -52,8 +52,15 @@ public sealed partial class RevisionHttpWorkflowTests
                 new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:Identity"] = database.GetConnectionString(),
+                    ["ConnectionStrings:Audit"] = database.GetConnectionString(),
                     ["ConnectionStrings:Laboratories"] = database.GetConnectionString(),
-                    ["ConnectionStrings:Authoring"] = database.GetConnectionString()
+                    ["ConnectionStrings:Authoring"] = database.GetConnectionString(),
+                    ["Stub:AdminIds"] = LifecycleAdminId.ToString("D"),
+                    ["Identity:Lockout:MaxFailedAccessAttempts"] = "3",
+                    ["Identity:Lockout:LockoutMinutes"] = "15",
+                    ["Identity:Mfa:RequiredForRoles"] = "",
+                    ["RateLimiting:Login:PermitLimit"] = "1000",
+                    ["RateLimiting:Login:WindowSeconds"] = "60"
                 }));
             // The minimal host captures some connection strings before the deferred
             // test configuration callback. Rebind real adapters to the isolated DB.
