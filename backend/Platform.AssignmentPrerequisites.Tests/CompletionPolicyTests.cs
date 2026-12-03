@@ -124,17 +124,40 @@ public class CompletionPolicyTests
         Assert.That(CompletionPolicy.FindMissing(Student, [], []), Is.Empty);
     }
 
+    // Negativan: neispravan ID studenta ne baca izuzetak, nego ništa ne otključava (fail closed).
     [TestCase(null)]
     [TestCase("")]
     [TestCase("student@example.com")]
-    public void InvalidStudentId_IsRejected(string? studentId)
+    public void InvalidStudentId_UnlocksNothing(string? studentId)
     {
+        AssignmentPrerequisite[] prerequisites =
+        [
+            Requires(AssignmentC, AssignmentA),
+            Requires(AssignmentC, AssignmentB)
+        ];
+        AttemptOutcomeSnapshot[] attempts = [Attempt(AssignmentA), Attempt(AssignmentB)];
+
         Assert.Multiple(() =>
         {
-            Assert.Throws<ArgumentException>(() =>
-                CompletionPolicy.IsSatisfied(studentId!, Requires(AssignmentB, AssignmentA), []));
-            Assert.Throws<ArgumentException>(() =>
-                CompletionPolicy.FindMissing(studentId!, [], []));
+            Assert.That(CompletionPolicy.IsSatisfied(studentId, prerequisites[0], attempts), Is.False);
+            Assert.That(
+                CompletionPolicy.FindMissing(studentId, prerequisites, attempts),
+                Is.EqualTo(new[] { AssignmentA, AssignmentB }));
         });
+    }
+
+    [Test]
+    public void MissingAttemptSource_UnlocksNothing()
+    {
+        IReadOnlyList<Guid> missing = CompletionPolicy.FindMissing(
+            Student, [Requires(AssignmentB, AssignmentA)], null);
+
+        Assert.That(missing, Is.EqualTo(new[] { AssignmentA }));
+    }
+
+    [Test]
+    public void NullAttempt_DoesNotCount()
+    {
+        Assert.That(CompletionPolicy.CountsAsDone(null, CompletionRequirement.Passed), Is.False);
     }
 }

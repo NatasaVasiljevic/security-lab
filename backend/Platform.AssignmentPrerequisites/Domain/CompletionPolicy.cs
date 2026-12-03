@@ -2,13 +2,18 @@ using Platform.AssignmentPrerequisites.Contracts;
 
 namespace Platform.AssignmentPrerequisites.Domain;
 
+// ASN-07: pravilo „urađeno“ (O1–O7). Ne baca izuzetke: kad nešto nije u redu, odgovor je
+// „nije urađeno“, pa zadatak ostaje zaključan (fail closed), a zahtev ne puca.
 public static class CompletionPolicy
 {
     public static bool CountsAsDone(
-        AttemptOutcomeSnapshot attempt,
+        AttemptOutcomeSnapshot? attempt,
         CompletionRequirement requirement)
     {
-        ArgumentNullException.ThrowIfNull(attempt);
+        if (attempt is null)
+        {
+            return false;
+        }
 
         if (attempt.AttemptState != AttemptState.Completed)
         {
@@ -29,38 +34,37 @@ public static class CompletionPolicy
     }
 
     public static bool IsSatisfied(
-        string studentId,
-        AssignmentPrerequisite prerequisite,
-        IEnumerable<AttemptOutcomeSnapshot> attempts)
+        string? studentId,
+        AssignmentPrerequisite? prerequisite,
+        IEnumerable<AttemptOutcomeSnapshot>? attempts)
     {
-        ArgumentNullException.ThrowIfNull(prerequisite);
-        ArgumentNullException.ThrowIfNull(attempts);
-
-        if (!Identifiers.IsValidPrincipalId(studentId))
+        // Neispravan student, preduslov ili izvor pokušaja: preduslov se ne smatra ispunjenim.
+        if (!Identifiers.IsValidPrincipalId(studentId) || prerequisite is null || attempts is null)
         {
-            throw new ArgumentException("Student ID is invalid.", nameof(studentId));
+            return false;
         }
 
         return attempts.Any(attempt =>
+            attempt is not null &&
             string.Equals(attempt.StudentId, studentId, StringComparison.Ordinal) &&
             attempt.AssignmentId == prerequisite.RequiredAssignmentId &&
             CountsAsDone(attempt, prerequisite.CompletionRequirement));
     }
 
     public static IReadOnlyList<Guid> FindMissing(
-        string studentId,
-        IEnumerable<AssignmentPrerequisite> prerequisites,
-        IReadOnlyCollection<AttemptOutcomeSnapshot> attempts)
+        string? studentId,
+        IEnumerable<AssignmentPrerequisite?>? prerequisites,
+        IReadOnlyCollection<AttemptOutcomeSnapshot>? attempts)
     {
-        ArgumentNullException.ThrowIfNull(prerequisites);
-        ArgumentNullException.ThrowIfNull(attempts);
-
-        if (!Identifiers.IsValidPrincipalId(studentId))
+        if (prerequisites is null)
         {
-            throw new ArgumentException("Student ID is invalid.", nameof(studentId));
+            return [];
         }
 
+        // Za neispravan ID studenta IsSatisfied vraća false, pa su svi preduslovi „nedostajući“
+        // i zadatak ostaje zaključan.
         return prerequisites
+            .OfType<AssignmentPrerequisite>()
             .Where(prerequisite => !IsSatisfied(studentId, prerequisite, attempts))
             .Select(prerequisite => prerequisite.RequiredAssignmentId)
             .Distinct()

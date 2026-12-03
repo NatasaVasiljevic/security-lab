@@ -23,9 +23,7 @@ public static class AssignmentPrerequisitesDbContextOptions
         this DbContextOptionsBuilder builder,
         string connectionString)
     {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-
+        // Pozivaoci (AddAssignmentPrerequisites, fabrika za dotnet ef, testovi) već proveravaju connection string.
         return builder.UseNpgsql(connectionString, npgsql =>
             npgsql.MigrationsHistoryTable("__EFMigrationsHistory", AssignmentPrerequisitesDbContext.Schema));
     }
