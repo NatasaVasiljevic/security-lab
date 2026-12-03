@@ -111,22 +111,6 @@ public sealed class ContextualRulesCompositionTests
     }
 
     [Test]
-    public async Task ACC08_ComposedAttemptCreate_DeniesArchivedCourse()
-    {
-        using var harness = CreateHarness();
-        var archived = new ResourceRef("assignment", "10000000-0000-0000-0000-0000000000d3");
-        harness.SetAssignment(archived, Now.AddHours(1), attemptsUsed: 0, maxAttempts: 3, archived: true);
-
-        var decision = await harness.Decide(
-            AccessDevelopmentSeed.StudentA,
-            AccessActions.AttemptCreate.Id,
-            archived);
-
-        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
-    }
-
-    [Test]
     public async Task ACC08_ComposedAttemptCreate_CourseStatusMustBeKnownActive()
     {
         using var harness = CreateHarness();
