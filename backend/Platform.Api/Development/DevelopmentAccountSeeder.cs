@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Models.Identity;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Development;

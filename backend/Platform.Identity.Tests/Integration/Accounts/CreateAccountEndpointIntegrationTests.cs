@@ -1,7 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Platform.Audit.Composition;
+using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
@@ -186,14 +191,19 @@ public sealed class CreateAccountEndpointIntegrationTests : IntegrationTestBase
         Assert.That(await UserTestData.CountByEmailAsync(Factory, email), Is.EqualTo(0));
     }
 
-        [Test]
+    [Test]
     public async Task CreateAccount_LimitExceeded_ShouldReturn429_AndStoreNothing()
     {
         // SEC-04: the limit sits on POST /api/admin/accounts; a refused request never reaches the handler.
         // Arrange
         var token = await AdministratorSessionAsync();
         var refusedEmail = NewEmail();
-        using var limited = HostWithAccountCreateLimit(permitLimit: 2);
+        var trustedAudit = new Mock<ITrustedAuditWriter>();
+        trustedAudit
+            .Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AuditWriteResult.Recorded(Guid.NewGuid()));
+        using var limited = HostWithAccountCreateLimit(permitLimit: 2, trustedAudit.Object);
         using var client = limited.CreateCsrfClient();
 
         // Act
@@ -205,21 +215,38 @@ public sealed class CreateAccountEndpointIntegrationTests : IntegrationTestBase
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
-        Assert.That(refused.Headers.RetryAfter?.Delta, Is.Not.Null);
+        Assert.That(refused.Headers.RetryAfter?.Delta?.TotalSeconds, Is.InRange(1.0, (double)LimitWindowSeconds),
+            "Retry-After must point inside the policy window, never past it");
         Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("rate_limited"));
         Assert.That(await UserTestData.CountByEmailAsync(Factory, refusedEmail), Is.EqualTo(0));
+        // The account-create policy writes no throttle event; the login and MFA throttle events belong to their routes.
+        trustedAudit.Verify(writer => writer.WriteAsync(
+                It.Is<AuditEventDraft>(draft =>
+                    draft.EventType == AuditEventTypes.AuthLoginThrottled ||
+                    draft.EventType == AuditEventTypes.AuthMfaThrottled),
+                It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()),
+            Times.Never());
     }
 
     // ---------- Helpers ----------
 
-    
-    // SEC-04: a lower limit for the rate-limit test only; the class host keeps the configured one.
-    private static WebApplicationFactory<Program> HostWithAccountCreateLimit(int permitLimit) =>
+    private const int LimitWindowSeconds = 60;
+
+    // SEC-04: a lower limit for the rate-limit test only; the class host keeps the configured one. The trusted Audit
+    // writer is a mock, so the test can prove that a refusal of this policy writes no throttle event.
+    private static WebApplicationFactory<Program> HostWithAccountCreateLimit(
+        int permitLimit,
+        ITrustedAuditWriter trustedAudit) =>
         Factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Identity:AdminAccountIds:0", AdminId.ToString("D"));
             builder.UseSetting("RateLimiting:AccountCreate:PermitLimit", permitLimit.ToString());
-            builder.UseSetting("RateLimiting:AccountCreate:WindowSeconds", "60");
+            builder.UseSetting("RateLimiting:AccountCreate:WindowSeconds", LimitWindowSeconds.ToString());
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ITrustedAuditWriter>();
+                services.AddSingleton(trustedAudit);
+            });
         });
 
     private sealed record CreatedBody(Guid Id);
@@ -235,7 +262,7 @@ public sealed class CreateAccountEndpointIntegrationTests : IntegrationTestBase
 
     private Task<HttpResponseMessage> PostAsync(object? body, string? sessionToken) =>
         PostAsync(_client, body, sessionToken);
-        
+
     private static async Task<HttpResponseMessage> PostAsync(HttpClient client, object? body, string? sessionToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Url) { Content = JsonContent.Create(body) };

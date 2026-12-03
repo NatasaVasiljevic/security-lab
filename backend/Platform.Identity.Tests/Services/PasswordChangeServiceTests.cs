@@ -10,6 +10,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services;
 using Testcontainers.PostgreSql;
 using Platform.Identity.Enums;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Services;
 
@@ -39,7 +40,7 @@ public sealed class PasswordChangeServiceTests
 
         services.AddLogging();
         services.AddSingleton<IConfiguration>(config);
-        services.AddIdentityModule();
+        services.AddIdentityModule(config);
 
         services.AddScoped<
             IPasswordChangeService,
