@@ -27,6 +27,7 @@ public static class LaboratoriesModule
         services.AddScoped<LaboratoryService>();
         // LAB-03 (KT2): odbijanja u centralni audit; IAuditWriter registruje AddAudit u Program.cs.
         services.AddScoped<ILabAccessAudit, AuditLabAccessAudit>();
+        services.AddScoped<ILaboratoryMutationAudit, AuditLaboratoryMutationAudit>();
         services.AddScoped<LaboratorySearchService>();
 
         if (environment.IsDevelopment())

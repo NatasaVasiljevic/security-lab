@@ -163,6 +163,9 @@ internal static class AuditDraftExamples
                     ("filterTo", "2026-11-08T00:00:00Z"),
                     ("resultCount", "3"))),
             UserContext);
+        foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
+            yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
+                Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
     }
 
     public static AuditEventDraft StatusChange(

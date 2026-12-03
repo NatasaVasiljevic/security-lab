@@ -38,7 +38,7 @@ public static class LaboratorySearchDemoSeed
                 LabVisibilityDemoSeed.DemoCourseId, "LAB-05: Pretraga i kontrola pristupa",
                 LabStatus.Draft, LabVisibilityDemoSeed.TeacherId, createdAt));
 
-        foreach (Laboratory draft in drafts)
+        foreach (Laboratory draft in drafts.Where(result => result.IsSuccess).Select(result => result.Laboratory!))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (await repository.GetByIdAsync(draft.Id, cancellationToken) is null)
