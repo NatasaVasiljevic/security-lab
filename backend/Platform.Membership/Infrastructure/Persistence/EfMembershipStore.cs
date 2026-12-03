@@ -66,9 +66,19 @@ internal sealed class EfMembershipStore(
         if (cancellationToken.IsCancellationRequested)
             return await ValueTask.FromCanceled<AddMemberResult>(cancellationToken);
         // Bez članstva, audit konteksta ili audit događaja nema upisa: rezultat umesto izuzetka (#323).
-        if (member is null || auditContext is null || courseLock is null ||
+        if (member is null || auditContext is null ||
             MembershipAuditEvents.Enrolled(member) is not { } auditEvent)
         {
+            return AddMemberResult.Unavailable;
+        }
+
+        // Bez lock-a kursa (ICourseEnrollmentLock, ACC-01) upis se i dalje odbija, ali sa jasnim razlogom u log-u:
+        // to je greška u podešavanju hosta ili testa, a ne nedostupna baza. Platform.Api lock registruje.
+        if (courseLock is null)
+        {
+            log.LogWarning(
+                "Enrollment refused: ICourseEnrollmentLock is not registered, so the course cannot be locked "
+                + "against concurrent archiving. Register it in the host or pass it to EfMembershipStore.");
             return AddMemberResult.Unavailable;
         }
 
