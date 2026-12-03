@@ -21,10 +21,10 @@ ili `Failed`, pa aplikacioni sloj (servisi, politika, čitač članstva, pozadin
 | `CourseDelegation.MarkExpiryRecorded` | `InvalidOperationException` | `MemberResult`: `NotExpired`, `ExpiryAlreadyRecorded` |
 | `DelegationAuditEvents` | `ThrowIfNull` | bez provere; skladište proverava ulaz pre poziva |
 | `IDelegationStore` (čitanja) | `CourseDelegation?`, lista, skup radnji; greška baze izlazi kao izuzetak | `ReadResult<T>`; pad baze je `Unavailable`, a ne "ne postoji" ili "nema delegacija" |
-| `IDelegationStore.AddAsync` | `bool`; `ThrowIfNull` | `AddDelegationResult`: `Added`, `AuditUnavailable`, `Unavailable`, `Failed` |
+| `IDelegationStore.AddAsync` | `bool`; `ThrowIfNull` | `AddDelegationResult`: `Added`, `AlreadyActive`, `AuditUnavailable`, `Unavailable`, `Failed` |
 | `IDelegationStore.RevokeAsync` | `ThrowIfNull`; greška baze izlazi kao izuzetak | `RevokeDelegationResult` dobija `Unavailable` i `Failed` |
 | `IDelegationStore.RecordExpiryAsync` | `bool`; `ThrowIfNull` | `RecordExpiryResult`: `Recorded`, `NotPending`, `AuditUnavailable`, `Unavailable`, `Failed` |
-| `EfDelegationStore` | greška baze izlazi kao izuzetak | hvata je na granici (`DatabaseFailures`, kao `EfMembershipStore`); `Failed` se beleži kao greška sa SqlState-om |
+| `EfDelegationStore` | greška baze izlazi kao izuzetak | hvata je na granici (`DatabaseFailures`, kao `EfMembershipStore`); `Failed` se beleži kao greška sa operacijom i tipom greške, bez poruke |
 | `GrantDelegationService` | čitanje kursa, naloga i članstva preko `null` | `ReadResult` iz ACC-02; nedostupan izvor → `Unavailable` (503), greška izvora → `Failed` (500), uz log |
 | `RevokeDelegationService`, `ListDelegationsService` | pad baze → izuzetak (500) | `Unavailable` (503) ili `Failed` (500), uz log; pregled pri padu baze nije prazna lista |
 | `ManageCourseDelegationsPolicy` | pad baze izlazi do Access-a (`PolicyError`) | odbijanje (`false`) i upozorenje u log-u, kao `EnrollCourseMemberPolicy` |
@@ -57,6 +57,24 @@ beleži upozorenjem, isto kao `MembershipDevelopmentSeed`. To je provera unapred
 bi Npgsql bacio `InvalidOperationException`, a izuzetak iz pozadinskog posla gasi ceo API
 (`BackgroundServiceExceptionBehavior.StopHost`). Neispravan connection string i dalje zaustavlja
 aplikaciju, što #323 dozvoljava za neispravnu konfiguraciju.
+
+## Izmene posle review-a #441 (Tim 3)
+
+| Tačka review-a | Izmena | Test |
+|---|---|---|
+| 1. Validna sesija ne prolazi na ACC-07 rutama | `course.member.delegation.grant/revoke/read` su u `IdentityAccessActions.SessionBound`; `IdentitySessionSubjectProvider` čuva potvrđenu sesiju za radnje iz `HandlerReadsSession`, a `DelegationEndpoints` čita pozivaoca iz `IIdentityContext` (isto kao ACC-02 na `main`-u). Access i handler vide isti identitet u svim okruženjima. | `DelegationEndpointTests` (prava sesija + CSRF, Development i Production; MFA na čekanju → 401) |
+| 2. Dodela van Development-a vraća 404 | Rešeno na `main`-u: `Program.cs` koristi `Team21CourseReader` nad `ICourseEnrollmentPolicy` (ACC-01). | `DelegationEndpointTests` zamenjuje čitač kursa fiksnim, jer test proverava ACC-07 |
+| 4. Opoziv i istek oba u auditu | Opoziv traži `ExpiryRecordedAt IS NULL` (kao što zapis isteka traži `RevokedAt IS NULL`); u domenu je upisan istek konačan (`StateAt`). Provera pristupa ima donju granicu `GrantedAt <= now` (`GrantsAccessAt`, `ActiveActionsAsync`). | `DelegationPostgresTests`: kasni opoziv posle upisanog isteka, istovremeni opoziv i istek (tačno jedan audit događaj), pristup od `GrantedAt`; `DelegationFoundationTests` |
+| Log bez sirovog izuzetka | `EfDelegationStore` i `EfMembershipStore` beleže samo operaciju i tip greške (kao `Team21CourseReader`). | — |
+
+Dodatno (nije u review-u): ista radnja ne može dvaput da bude aktivna za istog asistenta u kursu, jer
+opoziv jedne inače ne bi ukinuo pristup. `EfDelegationStore.AddAsync` proverava to pod
+`pg_advisory_xact_lock` (kao `PostgresLaboratoryStore`) i vraća `AddDelegationResult.AlreadyActive`,
+što je HTTP 409 `delegation_already_active`. Testovi: `GrantDelegationServiceTests`,
+`DelegationPostgresTests` (i osam istovremenih dodela), `DelegationEndpointTests`.
+
+Tačka 3 (koje radnje smeju da se delegiraju i provera vlasništva u `AttemptPolicy`) traži dogovor sa
+vlasnicima LAB i ACC-04/ATT i nije deo ove izmene.
 
 ## Uticaj na druge timove
 
