@@ -31,6 +31,33 @@ const preview = {
     view,
 }
 
+const task = {
+    taskId: 'task-1',
+    order: 1,
+    prompt: 'Javno pitanje',
+    options: ['Opcija A'],
+}
+
+const invalidViews = [
+    { name: 'null umesto laboratorije', body: null },
+    { name: 'null umesto liste zadataka', body: { ...view, tasks: null } },
+    { name: 'objekat umesto liste zadataka', body: { ...view, tasks: {} } },
+    { name: 'null zadatak', body: { ...view, tasks: [null] } },
+    {
+        name: 'null umesto opcija',
+        body: { ...view, tasks: [{ ...task, options: null }] },
+    },
+    {
+        name: 'opcija koja nije tekst',
+        body: { ...view, tasks: [{ ...task, options: [42] }] },
+    },
+    {
+        name: 'redosled koji nije broj',
+        body: { ...view, tasks: [{ ...task, order: '1' }] },
+    },
+    { name: 'naslov koji nije tekst', body: { ...view, title: {} } },
+]
+
 const keyRequest = {
     answers: [
         {
@@ -60,11 +87,59 @@ afterEach(() => {
 })
 
 const endpoints = [
-    { name: 'Studentski API', load: getStudentLab },
-    { name: 'Preview API', load: getLabPreview },
+    {
+        name: 'Studentski API',
+        load: getStudentLab,
+        wrap: (body: unknown) => body,
+    },
+    {
+        name: 'Preview API',
+        load: getLabPreview,
+        wrap: (body: unknown) => ({ ...preview, view: body }),
+    },
 ]
 
-describe.each(endpoints)('$name', ({ load }) => {
+describe.each(endpoints)('$name', ({ load, wrap }) => {
+    it('prihvata javni zadatak i dodatna polja nepoznata klijentu', async () => {
+        const body = wrap({
+            ...view,
+            tasks: [{ ...task, futureField: true }],
+            futureField: 'novo polje servera',
+        })
+        setFetcher(async () => jsonResponse(200, body))
+
+        expect(await load(LAB_ID, 'teacher')).toEqual({ ok: true, data: body })
+    })
+
+    it.each(invalidViews)(
+        'odbija neispravan odgovor: $name',
+        async ({ body }) => {
+            setFetcher(async () => jsonResponse(200, wrap(body)))
+
+            const result = await load(LAB_ID, 'teacher')
+
+            expect(result).toEqual({
+                ok: false,
+                error: {
+                    status: 0,
+                    code: 'invalid_response',
+                    message: 'Server je vratio neočekivan odgovor.',
+                },
+            })
+        },
+    )
+
+    it('odbija 204 bez podataka potrebnih za prikaz', async () => {
+        setFetcher(async () => new Response(null, { status: 204 }))
+
+        const result = await load(LAB_ID, 'teacher')
+
+        expect(result.ok).toBe(false)
+        if (!result.ok) {
+            expect(result.error.code).toBe('invalid_response')
+        }
+    })
+
     it('šalje razvojni identitet u mock režimu', async () => {
         const headers: Headers[] = []
 
@@ -154,6 +229,23 @@ describe.each(endpoints)('$name', ({ load }) => {
 })
 
 describe('Preview odgovor', () => {
+    it.each([
+        { name: 'null odgovor', body: null },
+        { name: 'nepoznato stanje', body: { ...preview, state: 'Deleted' } },
+        { name: 'nedostajuće stanje', body: { isPreview: true, view } },
+        { name: 'neispravna preview oznaka', body: { ...preview, isPreview: 'true' } },
+    ])('odbija odgovor: $name', async ({ body }) => {
+        setFetcher(async () => jsonResponse(200, body))
+
+        const result = await getLabPreview(LAB_ID, 'teacher')
+
+        expect(result.ok).toBe(false)
+        if (!result.ok) {
+            expect(result.error.code).toBe('invalid_response')
+            expect(result.error.message).toBe('Server je vratio neočekivan odgovor.')
+        }
+    })
+
     it('zadržava status i javni prikaz laboratorije', async () => {
         setFetcher(async () => jsonResponse(200, preview))
 

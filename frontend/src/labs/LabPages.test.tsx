@@ -97,6 +97,22 @@ const pages = [
 ]
 
 describe.each(pages)('$name', ({ Page, user, preview }) => {
+    it('za neispravan JSON oblik prikazuje grešku bez sadržaja i forme', async () => {
+        const invalidView = { ...publicView, title: SECRET, tasks: null }
+        const body = preview
+            ? { isPreview: true, state: 'Draft', view: invalidView }
+            : invalidView
+        setFetcher(async () => jsonResponse(200, body))
+
+        const { container } = renderPage(<Page labId={LAB_ID} user={user} />)
+
+        await screen.findByText('Server je vratio neočekivan odgovor.')
+
+        expect(container.innerHTML).not.toContain(SECRET)
+        expect(screen.queryByRole('heading', { name: 'Zadatak 1' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Unesi evaluator ključ' })).toBeNull()
+    })
+
     it('prikazuje javni sadržaj bez dodatnog expectedAnswer', async () => {
         let responseBody: unknown = publicView
 
