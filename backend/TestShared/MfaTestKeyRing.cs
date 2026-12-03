@@ -9,6 +9,8 @@ namespace SecurityLab.TestShared;
 /// Protection key ring (<c>Identity:DataProtection</c>). backend/Directory.Build.props compiles this file into every
 /// test project; its module initializer sets <c>Identity__DataProtection__*</c> environment variables once per test
 /// process, before any host is built, so test hosts that run as Production or Testing need no call of their own.
+/// It also supplies a blank test value for <c>Identity:Mfa:RequiredForRoles</c>; a test for missing configuration
+/// removes that variable temporarily.
 /// The key directory and the self-signed PFX are in the temp folder and are deleted when the process exits; folders
 /// left by a killed process are deleted by a later run once they are a day old. Variables that are already set (by
 /// CI or a developer) are left as they are. Not a production setting.
@@ -18,6 +20,7 @@ internal static class MfaTestKeyRing
     public const string KeysPathVariable = "Identity__DataProtection__KeysPath";
     public const string CertificatePathVariable = "Identity__DataProtection__CertificatePath";
     public const string CertificatePasswordVariable = "Identity__DataProtection__CertificatePassword";
+    public const string MfaRequiredRolesVariable = "Identity__Mfa__RequiredForRoles";
 
     private const string FolderPrefix = "securitylab-mfa-keyring-";
     private static readonly TimeSpan StaleAfter = TimeSpan.FromDays(1);
@@ -27,6 +30,9 @@ internal static class MfaTestKeyRing
 #pragma warning restore CA2255
     internal static void SetForTestProcess()
     {
+        if (Environment.GetEnvironmentVariable(MfaRequiredRolesVariable) is null)
+            Environment.SetEnvironmentVariable(MfaRequiredRolesVariable, " ");
+
         if (Environment.GetEnvironmentVariable(KeysPathVariable) is not null
             || Environment.GetEnvironmentVariable(CertificatePathVariable) is not null)
             return;

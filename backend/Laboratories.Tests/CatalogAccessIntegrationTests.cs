@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Platform.Api.Enums.Identity;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
@@ -140,7 +139,7 @@ public sealed class CatalogAccessIntegrationTests
 
         public async Task<Guid> SeedAsync(string title, LabVisibilityState state)
         {
-            var lab = new Laboratory(Course, title, Author);
+            var lab = Laboratory.Create(Course, title, Author).Laboratory!;
             await laboratories.AddAsync(lab);
             await metadata.SaveAsync(new(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
                 LaboratoryType.AccessControl, ["test"]));

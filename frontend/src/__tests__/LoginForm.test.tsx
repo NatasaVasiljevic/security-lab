@@ -50,7 +50,10 @@ describe('LoginForm (IDN-05 UI)', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
   it('401 i dalje prikazuje genericku poruku', async () => {
-    backend(() => new Response(JSON.stringify({ code: 'invalid_credentials' }), { status: 401 }))
+    backend(() => new Response(JSON.stringify({
+      code: 'invalid_credentials',
+      message: '<img src=x onerror="alert(1)"> Account not found.'
+    }), { status: 401 }))
     await renderForm()
     await submit()
     expect(screen.getByRole('alert').textContent).toBe('Incorrect email or password.')

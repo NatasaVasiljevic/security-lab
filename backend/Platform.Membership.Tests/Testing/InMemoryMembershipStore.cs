@@ -1,12 +1,14 @@
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 
 namespace Platform.Membership.Tests.Testing;
 
 /// <summary>
 /// Test dvojnik skladišta. Oponaša pravilo iz baze: najviše jedno aktivno članstvo
-/// po (kurs, korisnik). Pravo pravilo u PostgreSQL-u proverava MembershipPostgresTests.
+/// po (kurs, korisnik). Pravo pravilo u PostgreSQL-u proverava MembershipPostgresTests,
+/// a nedostupnu bazu MembershipUnavailableDatabaseTests (pravi EfMembershipStore, bez izuzetaka iz testa).
 /// </summary>
 internal sealed class InMemoryMembershipStore : IMembershipStore
 {
@@ -19,8 +21,13 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
     /// <summary>Simulira da Audit nije mogao da sačuva zapis.</summary>
     public bool SimulateAuditFailure { get; set; }
 
-    /// <summary>Simulira nedostupnu bazu: citanje baca izuzetak, kao EfMembershipStore kad baza ne radi.</summary>
+    public AddMemberResult? ForcedAddResult { get; init; }
+
+    /// <summary>Simulira nedostupnu bazu: čitanje vraća Unavailable, kao EfMembershipStore kad baza ne radi.</summary>
     public bool SimulateUnavailable { get; set; }
+
+    /// <summary>Simulira grešku baze koja nije nedostupnost (npr. 42703): čitanje vraća Failed.</summary>
+    public bool SimulateFailure { get; set; }
 
     /// <summary>Audit podaci (akter, korelacioni ID) za svaki uspešan upis.</summary>
     public List<AuditContext> AuditContexts { get; } = [];
@@ -36,28 +43,42 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
         }
     }
 
-    public ValueTask<CourseMember?> FindActiveAsync(
+    public ValueTask<ReadResult<CourseMember>> FindActiveAsync(
         Guid courseId,
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
         if (SimulateUnavailable)
         {
-            throw new InvalidOperationException("Membership database is unavailable (test).");
+            return ValueTask.FromResult(ReadResult<CourseMember>.Unavailable);
+        }
+
+        if (SimulateFailure)
+        {
+            return ValueTask.FromResult(ReadResult<CourseMember>.Failed);
         }
 
         lock (gate)
         {
-            return ValueTask.FromResult(members.SingleOrDefault(m =>
-                m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active));
+            var member = members.SingleOrDefault(m =>
+                m.CourseId == courseId && m.AccountId == accountId && m.Status == MemberStatus.Active);
+            return ValueTask.FromResult(member is null
+                ? ReadResult<CourseMember>.NotFound
+                : ReadResult<CourseMember>.Found(member));
         }
     }
 
     public ValueTask<AddMemberResult> AddAsync(
-        CourseMember member,
-        AuditContext auditContext,
+        CourseMember? member,
+        AuditContext? auditContext,
         CancellationToken cancellationToken = default)
     {
+        if (member is null || auditContext is null)
+            return ValueTask.FromResult(AddMemberResult.Unavailable);
+
+        if (ForcedAddResult is { } result)
+            return ValueTask.FromResult(result);
+
         lock (gate)
         {
             if (SimulateConcurrentInsert)
@@ -89,11 +110,12 @@ internal sealed class InMemoryMembershipStore : IMembershipStore
 
     public void Seed(Guid courseId, Guid accountId, MemberRole role)
     {
-        var member = CourseMember.Enroll(courseId, accountId, role, accountId, DateTimeOffset.UtcNow);
+        var enrolled = CourseMember.Enroll(courseId, accountId, role, accountId, DateTimeOffset.UtcNow);
+        Assert.That(enrolled.IsSuccess, Is.True, $"Probni upis nije ispravan: {enrolled.Error}");
 
         lock (gate)
         {
-            members.Add(member);
+            members.Add(enrolled.Value!);
         }
     }
 }

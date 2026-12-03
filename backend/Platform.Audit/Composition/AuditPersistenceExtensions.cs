@@ -28,10 +28,22 @@ public static class AuditPersistenceExtensions
     /// <summary>Explicit deployment/test operation. The web host does not migrate production automatically.</summary>
     public static async Task MigrateAuditDatabaseAsync(string connectionString, CancellationToken cancellationToken = default)
     {
+        await using var db = CreateAuditDbContext(connectionString);
+        await db.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>Checks the Audit migration history in the caller's database without applying DDL.</summary>
+    public static async Task<bool> HasPendingAuditMigrationsAsync(string connectionString, CancellationToken cancellationToken = default)
+    {
+        await using var db = CreateAuditDbContext(connectionString);
+        return (await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any();
+    }
+
+    private static AuditDbContext CreateAuditDbContext(string connectionString)
+    {
         var options = new DbContextOptionsBuilder<AuditDbContext>().UseNpgsql(connectionString,
             postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", "audit")).Options;
-        await using var db = new AuditDbContext(options);
-        await db.Database.MigrateAsync(cancellationToken);
+        return new AuditDbContext(options);
     }
 }
 

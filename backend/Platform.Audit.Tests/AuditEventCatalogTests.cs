@@ -23,7 +23,9 @@ public sealed class AuditEventCatalogTests
     [Test]
     public void ValidExamples_CoverEverySchema()
     {
-        var covered = AuditDraftExamples.ValidPerEventType().Select(example => example.Draft.EventType);
+        var covered = AuditDraftExamples.ValidPerEventType()
+            .Select(example => example.Draft.EventType)
+            .Distinct(StringComparer.Ordinal);
 
         Assert.That(covered, Is.EquivalentTo(AuditEventCatalog.Schemas.Keys));
     }

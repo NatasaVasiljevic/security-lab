@@ -38,15 +38,13 @@ public static class MembershipApiExtensions
 
     public static async Task MapMembershipAsync(this WebApplication app)
     {
-        ArgumentNullException.ThrowIfNull(app);
-
         // ACC-02-3: POST /api/courses/{courseId}/members
         app.MapMembershipEndpoints();
 
         // Samo lokalno: probni nastavnici u probnim kursevima (ako je baza podesena).
         if (app.Environment.IsDevelopment())
         {
-            await app.Services.SeedMembershipDevelopmentDataAsync();
+            await app.Services.SeedMembershipDevelopmentDataAsync(app.Lifetime.ApplicationStopping);
         }
     }
 }

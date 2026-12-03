@@ -389,7 +389,7 @@ public sealed class CompetencyEndpointsTests
             "Lab", "Goal", []);
         if (scenario == "archived-laboratory")
             await factory.Laboratories.UpdateAsync(Laboratory.Rehydrate(
-                LabId, Course, "Archived lab", LabStatus.Archived, Teacher, DateTimeOffset.UtcNow));
+                LabId, Course, "Archived lab", LabStatus.Archived, Teacher, DateTimeOffset.UtcNow).Laboratory!);
         using var client = factory.CreateCsrfClient();
         using var response = await Send(client, "GET", Links(LabId), "student");
         using var missing = await Send(client, "GET", Links(MissingLabId), "student");
@@ -484,6 +484,21 @@ public sealed class CompetencyEndpointsTests
         Assert.That((await response.Content.ReadFromJsonAsync<CompetencyErrorResponse>())!.Error,
             Is.EqualTo("competency_not_found"));
         Assert.That(factory.Store.MutationCalls, Is.Zero);
+    }
+
+    [Test]
+    public async Task Add_WhenStoreReportsMissingCompetency_ReturnsNotFound()
+    {
+        using var factory = new Prg04Factory();
+        factory.Store.AddFailure = CompetencyResultStatus.CompetencyNotFound;
+        using var client = factory.CreateCsrfClient();
+        using var response = await Send(client, "PUT", Link(LabId, CompetencyId), "teacher");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await response.Content.ReadFromJsonAsync<CompetencyErrorResponse>())!.Error,
+            Is.EqualTo("competency_not_found"));
+        Assert.That(factory.Store.MutationCalls, Is.EqualTo(1));
+        Assert.That(factory.Store.HasLink(LabId, CompetencyId), Is.False);
     }
 
     [TestCase("PUT")]
@@ -595,10 +610,10 @@ public sealed class CompetencyEndpointsTests
             _hideManagePolicy = hideManagePolicy;
             _hideEntryPolicy = hideEntryPolicy;
             var now = DateTimeOffset.UtcNow;
-            Laboratories.AddAsync(Laboratory.Rehydrate(LabId, Course, "Own lab", LabStatus.Draft, Teacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(OtherLabId, Course, "Other author's lab", LabStatus.Draft, OtherTeacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(ForeignLabId, ForeignCourse, "Foreign course lab", LabStatus.Draft, ForeignTeacher, now)).GetAwaiter().GetResult();
-            Laboratories.AddAsync(Laboratory.Rehydrate(LegacyLabId, "No course", LabStatus.Draft, Teacher, now)).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(LabId, Course, "Own lab", LabStatus.Draft, Teacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(OtherLabId, Course, "Other author's lab", LabStatus.Draft, OtherTeacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(ForeignLabId, ForeignCourse, "Foreign course lab", LabStatus.Draft, ForeignTeacher, now).Laboratory!).GetAwaiter().GetResult();
+            Laboratories.AddAsync(Laboratory.Rehydrate(LegacyLabId, "No course", LabStatus.Draft, Teacher, now).Laboratory!).GetAwaiter().GetResult();
             Membership.Set(Course, Teacher, CourseRole.Teacher);
             Membership.Set(Course, Student, CourseRole.Student);
             Membership.Set(Course, OtherTeacher, CourseRole.Teacher);
@@ -749,23 +764,28 @@ public sealed class CompetencyEndpointsTests
         private readonly HashSet<(Guid LaboratoryId, Guid CompetencyId)> _links = [];
         public int ReadCalls { get; private set; }
         public int MutationCalls { get; private set; }
+        public CompetencyResultStatus? AddFailure { get; set; }
         public void Seed(Guid laboratoryId, Guid competencyId) => _links.Add((laboratoryId, competencyId));
         public bool HasLink(Guid laboratoryId, Guid competencyId) => _links.Contains((laboratoryId, competencyId));
-        public Task<bool> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<bool>> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
         {
             MutationCalls++;
-            return Task.FromResult(_links.Add((laboratoryId, competencyId)));
+            if (AddFailure is { } failure)
+                return Task.FromResult(new CompetencyResult<bool>(failure));
+
+            return Task.FromResult(new CompetencyResult<bool>(CompetencyResultStatus.Ok, _links.Add((laboratoryId, competencyId))));
         }
-        public Task<bool> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<bool>> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
         {
             MutationCalls++;
-            return Task.FromResult(_links.Remove((laboratoryId, competencyId)));
+            return Task.FromResult(new CompetencyResult<bool>(CompetencyResultStatus.Ok, _links.Remove((laboratoryId, competencyId))));
         }
-        public Task<IReadOnlyList<Competency>> GetForLaboratoryAsync(Guid laboratoryId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<IReadOnlyList<Competency>>> GetForLaboratoryAsync(
+            Guid laboratoryId, CancellationToken cancellationToken = default)
         {
             ReadCalls++;
-            return Task.FromResult<IReadOnlyList<Competency>>(BuiltInCompetencies.All
-                .Where(c => _links.Contains((laboratoryId, c.Id))).ToArray());
+            IReadOnlyList<Competency> competencies = BuiltInCompetencies.All.Where(c => _links.Contains((laboratoryId, c.Id))).ToArray();
+            return Task.FromResult(new CompetencyResult<IReadOnlyList<Competency>>(CompetencyResultStatus.Ok, competencies));
         }
     }
 }

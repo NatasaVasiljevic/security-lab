@@ -4,7 +4,7 @@ using NUnit.Framework;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 using Platform.Api.Controllers;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -182,10 +182,10 @@ public class PrerequisitesControllerTests
     {
         var laboratories = new InMemoryLaboratoryRepository();
 
-        var requiredLaboratory = new Laboratory(
+        var requiredLaboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Required Laboratory",
-            Guid.NewGuid());
+            Guid.NewGuid()).Laboratory!;
 
         await laboratories.AddAsync(requiredLaboratory);
 

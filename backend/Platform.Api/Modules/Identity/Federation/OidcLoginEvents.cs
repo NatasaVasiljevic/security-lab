@@ -1,11 +1,10 @@
-using System.Data.Common;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Interfaces.Failures;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Models.Login;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 
@@ -22,6 +21,7 @@ public sealed class OidcLoginEvents(
     IOptions<OidcFederationOptions> options,
     IFederatedLoginService login,
     IdentityAuditProducer audit,
+    IDatabaseFailureDetector failures,
     ILogger<OidcLoginEvents> logger) : OpenIdConnectEvents
 {
     private readonly OidcFederationOptions _settings = options.Value;
@@ -66,7 +66,7 @@ public sealed class OidcLoginEvents(
                 http.TraceIdentifier,
                 http.RequestAborted);
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             // Defence in depth: expected database failures should
             // not escape from the OIDC callback.
@@ -180,7 +180,7 @@ public sealed class OidcLoginEvents(
                     http.TraceIdentifier);
             }
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 http,
@@ -192,19 +192,6 @@ public sealed class OidcLoginEvents(
             http,
             _settings.FailureRedirect);
     }
-
-    /// <summary>
-    /// Recognizes database failures, including database exceptions
-    /// wrapped by EF Core in InvalidOperationException.
-    /// Unrelated programming errors and cancellation are not suppressed.
-    /// </summary>
-    private static bool IsDatabaseFailure(Exception exception) =>
-        exception is DbException
-            or DbUpdateException
-            or InvalidOperationException
-            {
-                InnerException: DbException or DbUpdateException
-            };
 
     /// <summary>
     /// Logs infrastructure failures without exception messages,

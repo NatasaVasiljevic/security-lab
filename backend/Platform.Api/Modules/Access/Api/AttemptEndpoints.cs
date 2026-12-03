@@ -48,6 +48,7 @@ public static class AttemptEndpoints
             var store = sp.GetRequiredService<HttpAttemptStore>();
             return new(new(accounts, store, sp.GetRequiredService<IAccessDecision>(),
                 new AttemptRequestAudit(sp.GetRequiredService<ILogger<AttemptRequestAudit>>()), sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<ILogger<AttemptService>>(),
                 new AttemptPolicy(accounts, sp.GetRequiredService<SharedMembershipAdapter>(), store)));
         });
         return flag;

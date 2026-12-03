@@ -7,7 +7,7 @@ using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
 
@@ -82,8 +82,16 @@ internal sealed class DemoFixture : IAsyncDisposable
         await using (var courses = Catalog())
         {
             await courses.Database.MigrateAsync(ct);
-            courses.Courses.Add(new Course("LIVE-A", "Live catalog course A", "Isolated KT2 fixture", RootA) { Id = CourseA });
-            courses.Courses.Add(new Course("LIVE-B", "Live catalog course B", "Isolated KT2 fixture", RootB) { Id = CourseB });
+            var first = Course.Create("LIVE-A", "Live catalog course A", "Isolated KT2 fixture", RootA);
+            var second = Course.Create("LIVE-B", "Live catalog course B", "Isolated KT2 fixture", RootB);
+            if (first.IsFailure || second.IsFailure)
+                return false;
+
+            var courseA = first.Value!;
+            var courseB = second.Value!;
+            courseA.Id = CourseA;
+            courseB.Id = CourseB;
+            courses.Courses.AddRange(courseA, courseB);
             await courses.SaveChangesAsync(ct);
         }
         // Use the real operator executable, including its normal argument/configuration handling.

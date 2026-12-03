@@ -3,10 +3,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Platform.Api.Development;
+using Platform.Api.Models.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 
 namespace Platform.Identity.Tests.Development;
 
@@ -91,66 +94,106 @@ public sealed class DevelopmentAccountSeederTests
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public void RequireDevelopment_OutsideDevelopment_ShouldThrow(string environmentName)
+    public void IsDevelopmentEnvironment_OutsideDevelopment_ShouldReturnFalse(string environmentName)
     {
         // Arrange
         var environment = EnvironmentNamed(environmentName);
 
-        // Act & Assert
-        Assert.Throws<InvalidOperationException>(() => DevelopmentAccountSeeder.RequireDevelopment(environment));
+        // Act
+        var isDevelopment = DevelopmentAccountSeeder.IsDevelopmentEnvironment(environment);
+
+        // Assert
+        Assert.That(isDevelopment, Is.False);
     }
 
     [Test]
-    public void RequireDevelopment_InDevelopment_ShouldNotThrow()
+    public void IsDevelopmentEnvironment_InDevelopment_ShouldReturnTrue()
     {
         // Arrange
         var environment = EnvironmentNamed(Environments.Development);
 
-        // Act & Assert
-        Assert.DoesNotThrow(() => DevelopmentAccountSeeder.RequireDevelopment(environment));
+        // Act
+        var isDevelopment = DevelopmentAccountSeeder.IsDevelopmentEnvironment(environment);
+
+        // Assert
+        Assert.That(isDevelopment, Is.True);
     }
 
     [TestCase("Production")]
     [TestCase("Staging")]
-    public async Task SeedAsync_OutsideDevelopment_ShouldThrow_BeforeTouchingTheDatabase(string environmentName)
+    public async Task SeedAsync_OutsideDevelopment_ShouldReturnNotDevelopment_BeforeTouchingTheDatabase(string environmentName)
     {
         // Arrange
         await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => DevelopmentAccountSeeder.SeedAsync(
-                context, hasher.Object, "any-dev-password", EnvironmentNamed(environmentName)));
+        // Act
+        var result = await DevelopmentAccountSeeder.SeedAsync(
+            context, hasher.Object, "any-dev-password", EnvironmentNamed(environmentName));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.NotDevelopment));
+        Assert.That(result.Added, Is.Zero);
+        Assert.That(result.Updated, Is.Zero);
+        Assert.That(result.PasswordsSet, Is.Zero);
         hasher.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task SeedAsync_BlankPassword_ShouldThrow_BeforeTouchingTheDatabase()
+    public async Task SeedAsync_BlankPassword_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
     {
         // Arrange
         await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => DevelopmentAccountSeeder.SeedAsync(
-                context, hasher.Object, "   ", EnvironmentNamed(Environments.Development)));
+        // Act
+        var result = await DevelopmentAccountSeeder.SeedAsync(
+            context, hasher.Object, "   ", EnvironmentNamed(Environments.Development));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.InvalidPassword));
+        Assert.That(result.Added, Is.Zero);
+        Assert.That(result.Updated, Is.Zero);
+        Assert.That(result.PasswordsSet, Is.Zero);
         hasher.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task SeedAsync_PasswordLongerThanLoginAllows_ShouldThrow_BeforeTouchingTheDatabase()
+    public async Task SeedAsync_NullPassword_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
+    {
+        // Arrange
+        await using var context = ModelOnlyContext();
+        var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
+
+        // Act
+        var result = await DevelopmentAccountSeeder.SeedAsync(
+            context, hasher.Object, null, EnvironmentNamed(Environments.Development));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.InvalidPassword));
+        Assert.That(result.Added, Is.Zero);
+        Assert.That(result.Updated, Is.Zero);
+        Assert.That(result.PasswordsSet, Is.Zero);
+        hasher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task SeedAsync_PasswordLongerThanLoginAllows_ShouldReturnInvalidPassword_BeforeTouchingTheDatabase()
     {
         // Arrange
         await using var context = ModelOnlyContext();
         var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
         var password = new string('x', CredentialVerifier.MaxPasswordLength + 1);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => DevelopmentAccountSeeder.SeedAsync(
-                context, hasher.Object, password, EnvironmentNamed(Environments.Development)));
+        // Act
+        var result = await DevelopmentAccountSeeder.SeedAsync(
+            context, hasher.Object, password, EnvironmentNamed(Environments.Development));
+
+        // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.InvalidPassword));
+        Assert.That(result.Added, Is.Zero);
+        Assert.That(result.Updated, Is.Zero);
+        Assert.That(result.PasswordsSet, Is.Zero);
         hasher.VerifyNoOtherCalls();
     }
 

@@ -1,10 +1,13 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using Platform.Api.Development;
 using Platform.Api.Models.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 
@@ -25,10 +28,14 @@ public sealed class DevelopmentAccountSeederIntegrationTests : IntegrationTestBa
     [Test]
     public async Task SeedAsync_EmptyDatabase_ShouldAddAllFourAccounts_WithExpectedRoleAndStatus()
     {
+        // Arrange
+        var hasher = TestHasher();
+
         // Act
-        var result = await SeedAsync(TestHasher(), SeedPassword);
+        var result = await SeedAsync(hasher, SeedPassword);
 
         // Assert
+        Assert.That(result.Outcome, Is.EqualTo(SeedOutcome.Seeded));
         Assert.That(result.Added, Is.EqualTo(4));
         Assert.That(result.Updated, Is.Zero);
         foreach (var expected in DevelopmentAccountSeeder.All)
@@ -39,6 +46,26 @@ public sealed class DevelopmentAccountSeederIntegrationTests : IntegrationTestBa
             Assert.That(actual.Role, Is.EqualTo(expected.Role));
             Assert.That(actual.Status, Is.EqualTo(expected.Status));
         }
+    }
+
+    [Test]
+    public async Task SeedAsync_PendingMigration_ShouldReturnMigrationsPending_AndAddNothing()
+    {
+        // Arrange
+        var context = GetService<PlatformIdentityDbContext>();
+        var hasher = new Mock<IPasswordHasher>(MockBehavior.Strict);
+        // The migration counts as pending only inside this transaction, which is never committed.
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await MigrationHistoryTestData.RemoveLatestAppliedMigrationRecordAsync(context);
+
+        // Act
+        var result = await DevelopmentAccountSeeder.SeedAsync(
+            context, hasher.Object, SeedPassword, DevelopmentEnvironment());
+
+        // Assert
+        Assert.That(result, Is.EqualTo(SeedResult.Failed(SeedOutcome.MigrationsPending)));
+        Assert.That(await context.Accounts.AnyAsync(), Is.False);
+        hasher.VerifyNoOtherCalls();
     }
 
     [Test]

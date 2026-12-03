@@ -19,6 +19,10 @@ function messageFor(outcome: CreateAccountOutcome): { ok: boolean; lines: string
       return { ok: false, lines: ['Niste prijavljeni.'] }
     case 'forbidden':
       return { ok: false, lines: ['Nemate dozvolu za kreiranje naloga.'] }
+    case 'throttled':
+      return {ok: false,lines: [`Previše zahteva za kreiranje naloga. Sačekajte ${outcome.retryAfterSeconds} s pa pokušajte ponovo.`, ],}
+    case 'unavailable':
+      return {ok: false,lines: ['Servis trenutno nije dostupan. Proverite da li je nalog kreiran, pa pokušajte ponovo.',],}
     default:
       return { ok: false, lines: ['Došlo je do greške. Pokušajte ponovo.'] }
   }
@@ -36,10 +40,15 @@ export default function CreateAccountForm() {
     // Samo korisnička pomoć: server je jedini koji stvarno validira.
     const trimmed = email.trim()
     const problems: string[] = []
-    if (!EMAIL_PATTERN.test(trimmed)) problems.push('Unesite ispravnu email adresu.')
+
+    if (!EMAIL_PATTERN.test(trimmed)) {
+      problems.push('Unesite ispravnu email adresu.')
+    }
+
     if (password.length < MIN_PASSWORD_LENGTH) {
       problems.push(`Lozinka mora imati najmanje ${MIN_PASSWORD_LENGTH} karaktera.`)
     }
+
     if (problems.length > 0) {
       setResult({ ok: false, lines: problems })
       return
@@ -47,13 +56,21 @@ export default function CreateAccountForm() {
 
     setSubmitting(true)
     setResult(null)
+
     const outcome = await createAccount(trimmed, password)
-    setPassword('') // lozinka se ne zadržava u stanju posle slanja
-    if (outcome.kind === 'created') setEmail('')
+
+    // Lozinka se ne zadržava u stanju posle slanja.
+    setPassword('')
+
+    if (outcome.kind === 'created') {
+      setEmail('')
+    }
+
     setResult({
       ...messageFor(outcome),
       correlationId: 'correlationId' in outcome ? outcome.correlationId : undefined,
     })
+
     setSubmitting(false)
   }
 
@@ -81,6 +98,7 @@ export default function CreateAccountForm() {
         aria-describedby="account-password-hint"
         required
       />
+
       <p id="account-password-hint" className="hint">
         Najmanje {MIN_PASSWORD_LENGTH} karaktera, sa velikim i malim slovom, brojem i specijalnim znakom.
       </p>
@@ -92,7 +110,9 @@ export default function CreateAccountForm() {
       {result && (
         <div role="status" className={result.ok ? 'result ok' : 'result error'}>
           {result.lines.map(line => <p key={line}>{line}</p>)}
-          {result.correlationId && <p className="hint">ID zahteva: {result.correlationId}</p>}
+          {result.correlationId && (
+            <p className="hint">ID zahteva: {result.correlationId}</p>
+          )}
         </div>
       )}
     </form>
