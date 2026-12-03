@@ -7,31 +7,37 @@ namespace Platform.Tests.SessionSecurity.TestDoubles;
 
 /// <summary>
 /// Hand-written <see cref="ISessionStore"/> that knows at most one token and revokes it once;
-/// any other token is unknown. <see cref="CreateAsync"/>, <see cref="CreateForActiveAccountAsync"/>,
-/// <see cref="FindByTokenAsync"/> and <see cref="TouchAsync"/> are not needed by the callers this
-/// double supports.
+/// any other token is unknown. Records every token it was asked to revoke. The other members are
+/// not used by the callers this double supports and return "nothing" (#323).
 /// </summary>
 internal sealed class FixedSessionStore(string? knownToken, Session? session) : ISessionStore
 {
-    public int RevokeAttempts { get; private set; }
+    private bool _revoked;
+
+    public List<string> RevokedTokens { get; } = [];
 
     public Task<(string RawToken, Session Session)> CreateAsync(
         Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
-        throw new NotSupportedException();
+        Task.FromResult<(string RawToken, Session Session)>(default);
 
     public Task<(string RawToken, Session Session)?> CreateForActiveAccountAsync(
         Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
-        throw new NotSupportedException();
+        Task.FromResult<(string RawToken, Session Session)?>(null);
 
     public Task<Session?> FindByTokenAsync(string rawToken, CancellationToken ct) =>
-        throw new NotSupportedException();
+        Task.FromResult<Session?>(null);
 
-    public Task TouchAsync(Session session, DateTimeOffset now, CancellationToken ct) =>
-        throw new NotSupportedException();
+    public Task TouchAsync(Session session, DateTimeOffset now, CancellationToken ct) => Task.CompletedTask;
 
     public Task<Session?> RevokeByTokenAsync(string rawToken, CancellationToken ct)
     {
-        RevokeAttempts++;
-        return Task.FromResult(rawToken == knownToken ? session : null);
+        RevokedTokens.Add(rawToken);
+        if (_revoked || rawToken != knownToken)
+        {
+            return Task.FromResult<Session?>(null);
+        }
+
+        _revoked = true;
+        return Task.FromResult(session);
     }
 }
