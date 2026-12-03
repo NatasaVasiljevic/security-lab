@@ -1,4 +1,6 @@
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -12,6 +14,8 @@ namespace Platform.Membership.Application;
 /// ACC-07-4: nastavnik kursa daje asistentu jednu radnju
 /// do određenog trenutka.
 /// Pravo se proverava u servisu, a aktera i vreme određuje server.
+/// Result pattern (#323): kurs, nalog i članstvo se čitaju kao ReadResult (ACC-02). Pad baze je
+/// Unavailable (503), ostala greška izvora Failed (500), pa servis nema try/catch.
 /// </summary>
 public sealed class GrantDelegationService(
     IAccessDecision accessDecision,
@@ -19,8 +23,12 @@ public sealed class GrantDelegationService(
     IAccountStatusReader accounts,
     IMembershipStore members,
     IDelegationStore delegations,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<GrantDelegationService>? logger = null)
 {
+    // Kao MembershipService (ACC-02): bez logger-a radi, ali tehnički neuspeh ne ostaje neprimećen.
+    private readonly ILogger log = logger ?? NullLogger<GrantDelegationService>.Instance;
+
     public async ValueTask<DelegationResult> GrantAsync(
         SubjectRef? caller,
         Guid courseId,
@@ -75,12 +83,17 @@ public sealed class GrantDelegationService(
             courseId,
             cancellationToken);
 
-        if (course is null)
+        if (course.Status is ReadStatus.Unavailable or ReadStatus.Failed)
+        {
+            return SourceProblem(course.Status, "course", correlationId);
+        }
+
+        if (!course.IsFound)
         {
             return DelegationResult.Of(DelegationOutcome.CourseNotFound);
         }
 
-        if (course.IsArchived)
+        if (course.Value.IsArchived)
         {
             return DelegationResult.Of(DelegationOutcome.CourseArchived);
         }
@@ -91,16 +104,28 @@ public sealed class GrantDelegationService(
             granteeId,
             cancellationToken);
 
-        if (membership is null || membership.Role != MemberRole.Assistant)
+        if (membership.Status is ReadStatus.Unavailable or ReadStatus.Failed)
+        {
+            return SourceProblem(membership.Status, "membership", correlationId);
+        }
+
+        if (!membership.IsFound || membership.Value.Role != MemberRole.Assistant)
         {
             return DelegationResult.Of(DelegationOutcome.GranteeNotEligible);
         }
 
         // Nalog asistenta mora biti aktivan.
         // Isti odgovor sprečava otkrivanje statusa tuđih naloga.
-        if (await accounts.GetStatusAsync(
-                granteeId,
-                cancellationToken) != AccountState.Active)
+        var account = await accounts.GetStatusAsync(
+            granteeId,
+            cancellationToken);
+
+        if (account.Status is ReadStatus.Unavailable or ReadStatus.Failed)
+        {
+            return SourceProblem(account.Status, "account", correlationId);
+        }
+
+        if (!account.IsFound || account.Value != AccountState.Active)
         {
             return DelegationResult.Of(DelegationOutcome.GranteeNotEligible);
         }
@@ -125,5 +150,23 @@ public sealed class GrantDelegationService(
         return added
             ? new DelegationResult(DelegationOutcome.Granted, delegation)
             : DelegationResult.Of(DelegationOutcome.Unavailable);
+    }
+
+    // Izvor podataka nije dostupan (503) ili je vratio grešku koja nije nedostupnost (500).
+    // Odgovor je bez detalja; u log idu samo naziv izvora i korelacioni ID, bez ID-jeva naloga (kao ACC-02).
+    private DelegationResult SourceProblem(ReadStatus status, string source, string correlationId)
+    {
+        if (status == ReadStatus.Unavailable)
+        {
+            log.LogWarning(
+                "Delegation grant is unavailable: the {Source} source could not be read. CorrelationId: {CorrelationId}",
+                source, correlationId);
+            return DelegationResult.Of(DelegationOutcome.Unavailable);
+        }
+
+        log.LogError(
+            "Delegation grant failed: the {Source} source returned an error. CorrelationId: {CorrelationId}",
+            source, correlationId);
+        return DelegationResult.Of(DelegationOutcome.Failed);
     }
 }

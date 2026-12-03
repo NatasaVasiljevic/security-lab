@@ -15,7 +15,7 @@
 - **Contracts with other modules:**
   - `ICredentialVerifier` (IDN-02) applies the lockout. `CredentialResult.IsLockedOut` exists for the audit only.
   - `ICredentialStore` gains `ReserveAttemptAsync`, `LockIfLimitReachedAsync` and `TryClearFailuresAsync`.
-- **Why not ASP.NET Identity's `lockoutOnFailure`:** the ticket named it, but login does not use ASP.NET Identity. IDN-02 checks passwords against `identity.accounts` (`UserAccount`, BCrypt), and `sessions` has a foreign key to that table. `AspNetUsers` accounts cannot log in at all (see Known deviations in [the DFD](IDN-02_IDN-06_DFD.md)), so a lockout there would never run. The lockout therefore lives on `identity.accounts` and follows the same rules as Identity's: a failure limit, a lock window, a restart of the counter on lockout and a reset on success.
+- **Why not ASP.NET Identity's `lockoutOnFailure`:** the ticket named it, but login does not use ASP.NET Identity. IDN-02 checks passwords against `identity.accounts` (`UserAccount`, BCrypt), and `sessions` has a foreign key to that table. The lockout lives on `identity.accounts` and follows the same rules as Identity's: a failure limit, a lock window, a restart of the counter on lockout and a reset on success.
 - **Relation to [IDN-05 rate limiting](IDN-05.md):** that component limits login requests per IP (SEC-04). This one adds the per-account lockout stored in the database, in place of the in-memory `ILoginAttemptLimiter` that document plans. A locked account gets **401**, not 429, so the response does not reveal that the account exists.
 - **Administrator unlock:** a separate component, [IDN-05 administrator unlock](IDN-05-admin-unlock.md). It uses the single action id `account.unlock` that REV-05 (#85) registers.
 - **Implementation status:** done on branch `feature/IDN-05-identity-lockout`, connected to the real IDN-02 login and sessions.
@@ -104,7 +104,6 @@ The lockout values are validated by `IdentityLockoutOptionsValidator` with `Vali
 - **A burst can refuse the real owner.** Attempts that use up the limit lock the account even while they are still running, so a correct login that arrives after them is refused until the lockout ends. This is the same denial of service as a deliberate lockout, reached sooner.
 - **Hashing is not limited.** Refused attempts still run BCrypt for equal timing, so a request flood costs CPU even though it cannot guess passwords. The per-IP limit is the control for that.
 - **A correct password on a blocked account resets its counter.** The login is still refused by `LoginService`, so this gives no access.
-- **Accounts outside `identity.accounts`.** `AspNetUsers` accounts (IDN-01) cannot log in, and IDN-03 status changes still go to the in-memory repository. Both are known deviations, to be resolved when those stores move to D1 (ADM-02).
 
 ## Evidence of work
 

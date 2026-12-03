@@ -6,11 +6,12 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Platform.Api.Services.Identity;
-
+using Platform.Identity.Services.Audit;
 namespace Platform.Api.Modules.Identity.RateLimiting;
 
 /// <summary>
-/// IDN-05: ograničenje broja pokušaja prijave i reseta lozinke po IP adresi klijenta.
+/// IDN-05: ograničenje broja pokušaja po IP adresi klijenta (prijava, reset lozinke, promena statusa naloga, MFA).
+/// Politike su u <see cref="IdentityRateLimitPolicyCatalog"/>.
 /// </summary>
 public static class IdentityRateLimitingExtensions
 {
@@ -46,9 +47,8 @@ public static class IdentityRateLimitingExtensions
         services.AddRateLimiter(limiter =>
         {
             limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            limiter.AddPolicy(RateLimitPolicies.Login, http => Partition(http, o => o.Login));
-            limiter.AddPolicy(RateLimitPolicies.PasswordReset, http => Partition(http, o => o.PasswordReset));
-            limiter.AddPolicy(RateLimitPolicies.AccountStatusChange, http => Partition(http, o => o.AccountStatusChange));
+            foreach (var policy in IdentityRateLimitPolicyCatalog.All)
+                limiter.AddPolicy(policy.Name, http => Partition(http, policy.Window));
             limiter.OnRejected = OnRejected;
         });
 
@@ -102,20 +102,23 @@ public static class IdentityRateLimitingExtensions
         var http = context.HttpContext;
         // Isti identifikator koji koriste ostali delovi identity modula (AUD-04, OPS-08).
         var correlation = http.TraceIdentifier;
+        var policyName = http.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+        var policy = IdentityRateLimitPolicyCatalog.Find(policyName);
+
         http.Response.Headers["X-Correlation-ID"] = correlation;
         http.Response.Headers.CacheControl = "no-store";
-
-        var policy = http.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName ?? "unknown";
-        http.Response.Headers.RetryAfter = RetryAfterSeconds(context.Lease, http, policy)
+        // Namerno: odbijanje bez poznate IP politike (ne bi trebalo da se desi) dobija login prozor, kao i pre kataloga,
+        // pa Retry-After uvek postoji i nikad nije kraći od stvarnog prozora login politike.
+        http.Response.Headers.RetryAfter = RetryAfterSeconds(context.Lease, http, policy ?? IdentityRateLimitPolicyCatalog.Login)
             .ToString(CultureInfo.InvariantCulture);
 
-        // Bez emaila, lozinke ili tela zahteva u logu (AUD-03).
+        // Bez emaila, lozinke, MFA koda ili tela zahteva u logu (AUD-03).
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory).LogWarning(
             "Rate limit exceeded. Policy={Policy} Client={Client} CorrelationId={CorrelationId}",
-            policy, ClientPartitionKey(http.Connection.RemoteIpAddress), correlation);
+            policyName ?? "unknown", ClientPartitionKey(http.Connection.RemoteIpAddress), correlation);
 
-        if (policy == RateLimitPolicies.Login)
-            await AuditThrottledLoginAsync(http, correlation);
+        if (policy?.Audit is { } audit)
+            await AuditThrottledRequestAsync(http, audit, correlation);
 
         // Isti odgovor bez obzira na nalog, da se ne bi otkrilo da li postoji (IDN-04, OPS-07).
         await http.Response.WriteAsJsonAsync(new
@@ -125,7 +128,7 @@ public static class IdentityRateLimitingExtensions
         }, cancellationToken);
     }
 
-    private static async Task AuditThrottledLoginAsync(HttpContext http, string correlation)
+    private static async Task AuditThrottledRequestAsync(HttpContext http, ThrottledRequestAudit audit, string correlation)
     {
         var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory);
         // The rejection has happened even if the client disconnects. Bound the audit attempt
@@ -135,17 +138,17 @@ public static class IdentityRateLimitingExtensions
         try
         {
             write = WriteInScopeAsync(http.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                correlation, timeout.Token);
+                audit, correlation, timeout.Token);
             await write.WaitAsync(timeout.Token);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            logger.LogError("Throttled login audit timed out. CorrelationId={CorrelationId}", correlation);
+            logger.LogError("Throttled {Kind} audit timed out. CorrelationId={CorrelationId}", audit.Kind, correlation);
         }
         catch (Exception)
         {
             // Provider exception text may contain sensitive data.
-            logger.LogError("Throttled login audit unavailable. CorrelationId={CorrelationId}", correlation);
+            logger.LogError("Throttled {Kind} audit unavailable. CorrelationId={CorrelationId}", audit.Kind, correlation);
         }
         finally
         {
@@ -155,33 +158,27 @@ public static class IdentityRateLimitingExtensions
                     TaskScheduler.Default);
         }
 
-        static async Task WriteInScopeAsync(IServiceScopeFactory scopes, string correlation, CancellationToken ct)
+        static async Task WriteInScopeAsync(IServiceScopeFactory scopes, ThrottledRequestAudit audit,
+            string correlation, CancellationToken ct)
         {
             // The task owns its scope until the writer finishes, even if an adapter ignores
             // cancellation and outlives the response. It never retains the HttpContext.
             await using var scope = scopes.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<IdentityAuditProducer>()
-                .LoginThrottledAsync(correlation, ct);
+            await audit.Write(scope.ServiceProvider.GetRequiredService<IdentityAuditProducer>(), correlation, ct);
         }
     }
 
     /// <summary>
-    /// Sliding window ne vraća uvek RetryAfter u metapodacima. Tada se vraća trajanje celog prozora:
+    /// Sliding window ne vraća uvek RetryAfter u metapodacima. Tada se vraća trajanje celog prozora politike:
     /// to je jedina vrednost za koju je sigurno da posle nje zahtev prolazi. Kraće vreme (npr. jedan
     /// segment) moglo bi da bude premalo ako su svi zahtevi stigli u poslednjem segmentu.
     /// </summary>
-    private static int RetryAfterSeconds(RateLimitLease lease, HttpContext http, string policy)
+    private static int RetryAfterSeconds(RateLimitLease lease, HttpContext http, IdentityRateLimitPolicy policy)
     {
         if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
             return Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
 
         var options = http.RequestServices.GetRequiredService<IOptions<IdentityRateLimitOptions>>().Value;
-        var window = policy switch
-        {
-            RateLimitPolicies.PasswordReset => options.PasswordReset,
-            RateLimitPolicies.AccountStatusChange => options.AccountStatusChange,
-            _ => options.Login
-        };
-        return Math.Max(1, window.WindowSeconds);
+        return Math.Max(1, policy.Window(options).WindowSeconds);
     }
 }

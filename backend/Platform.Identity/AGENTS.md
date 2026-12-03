@@ -60,6 +60,7 @@ Features:
 | `Credentials` | password, hashing, credential check, password change |
 | `Csrf` | CSRF token and its binding to the session |
 | `Development` | dev accounts and dev subject resolver (`Models/Development/`, `Services/Development/`) |
+| `Failures` | recognizing expected database failures; shared by several features (Accounts, Federation) |
 | `Federation` | OIDC and external logins |
 | `Login` | login, logout, lockout after failed attempts |
 | `Mfa` | TOTP, backup codes, MFA lockout |
@@ -86,7 +87,7 @@ A feature folder that does not exist yet is created by the first file that needs
 | a model, result or command | `Models/<Feature>/` | `Models/Login/LoginResult.cs` |
 | a feature enum | `Enums/<Feature>/` | `Enums/Login/LoginOutcome.cs` |
 | an enum every feature uses | `Enums/` | `Enums/AuthLevel.cs` |
-| an exception | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` |
+| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` (legacy, do not copy) |
 | options | `Options/<Feature>/` | `Options/Login/IdentityLockoutOptions.cs` |
 | a helper | `Helpers/<Feature>/` | `Helpers/Mfa/TotpHelpers.cs` |
 | an entity | `Entities/` | `Entities/MfaCredentials.cs` |
@@ -101,18 +102,18 @@ A feature folder that does not exist yet is created by the first file that needs
 Every Identity service, store and option is registered in `IdentityModule.AddIdentityModule(configuration)`.
 **Never in `Platform.Api/Program.cs`.** `Program.cs` only calls `builder.Services.AddIdentityModule(builder.Configuration);`.
 
-Today `Program.cs` still has Identity registrations and calls two `AddIdentityModule` overloads
-(`IdentityModule.cs` and `IdentityServiceCollectionExtensions.cs`). Both are being merged into
-`Composition/IdentityModule.cs` through #261. When you move a service from Api, move its `AddScoped<...>` line from
-`Program.cs` into `IdentityModule` in the same PR.
+`IdentityModule` is in `Composition/IdentityModule.cs` (namespace `Platform.Identity.Composition`), and there is one
+`AddIdentityModule(configuration)` (#261): the former `IdentityServiceCollectionExtensions` overload, which registers
+the ASP.NET Identity store of IDN-04, was merged into it. `Program.cs` may still have some Identity registrations. When
+you move a service from Api, move its `AddScoped<...>` line from `Program.cs` into `IdentityModule` in the same PR.
 
 What stays in `Program.cs`: Api glue such as the keyed `AuthoringSessionSubjectResolver`, rate limiting, OIDC and
 the middleware pipeline.
 
 ## 5. Transition: files are being moved (#261)
 
-The project is in the middle of a reorganisation. Many files are still flat (`Services/CredentialVerifier.cs`,
-`Interfaces/ICredentialStore.cs`, `Models/CredentialRecord.cs`) or still in `Platform.Api`
+The project is in the middle of a reorganisation. Many files are still flat (`Services/PasswordChangeService.cs`,
+`Interfaces/IPasswordChangeService.cs`, `Models/PasswordChangeResult.cs`) or still in `Platform.Api`
 (`Platform.Api/Services/Identity/`, `Platform.Api/Interfaces/Identity/`, `Platform.Api/Models/Identity/`,
 `Platform.Api/Enums/Identity/`). Issue #261 moves them, and each team member moves their own files.
 
@@ -146,13 +147,33 @@ VS Code and Visual Studio do not run `git mv` when you move a file in their expl
 Before you add a new interface, enum or model, search the whole `backend/` for the name. If it exists in another
 module (`Platform.Access`, Laboratories), pick a name that does not collide.
 
-## 7. Tests
+## 7. Errors: return a result, do not throw
+
+Our code does not throw exceptions (Result pattern, #323 and #325). A method reports a failure through its return
+value: `null`, `false`, an empty list, a result model or an outcome enum (`Models/<Feature>/`,
+`Enums/<Feature>/`). Example: for an undefined `AuthLevel`, `StoreSessionCreator` logs an error and returns `null`,
+and login answers 503. Throw helpers such as `ArgumentException.ThrowIfNullOrWhiteSpace` count as throwing.
+
+Only these are allowed:
+
+| Allowed | Example |
+|---|---|
+| `throw` in middleware | `Platform.Api/Middleware/` |
+| `throw` when configuration is missing or invalid | `Composition/MfaKeyRing.cs`, `Persistence/PlatformIdentityDbContextFactory.cs` |
+| letting `OperationCanceledException` propagate when the token is cancelled | `ct.ThrowIfCancellationRequested()`, `throw;` in a `catch` of that exception |
+| `throw` in tests | `Platform.Identity.Tests` |
+| `catch` of an exception thrown by a library | `DbUpdateException`, `CryptographicException` |
+
+Some older code still throws outside these cases, for example `AccountNotActiveException` in the table of
+section 3. Do not copy it.
+
+## 8. Tests
 
 Test rules are in [`../Platform.Identity.Tests/AGENTS.md`](../Platform.Identity.Tests/AGENTS.md). Tests follow the
 same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
 `Platform.Identity.Tests/Services/Mfa/MfaServiceTests.cs`.
 
-## 8. Checklist before you finish
+## 9. Checklist before you finish
 
 - [ ] Every new file is in `<Layer>/<Feature>/` (or in one of the flat exceptions in section 2) and its namespace
       matches the folder.
@@ -163,4 +184,5 @@ same `<Layer>/<Feature>/` layout: `Services/Mfa/MfaService.cs` is tested in
 - [ ] Moved files were moved with `git mv` in a separate commit, and `git show --stat -M <commit 1>` shows them
       as `rename ... (100%)`.
 - [ ] No new type duplicates one from section 6.
+- [ ] My change adds no `throw` outside the cases allowed in section 7.
 - [ ] `dotnet build backend/SecurityLab.slnx` and `dotnet test backend/Platform.Identity.Tests` pass.

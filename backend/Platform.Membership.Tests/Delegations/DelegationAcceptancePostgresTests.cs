@@ -71,9 +71,9 @@ public sealed class DelegationAcceptancePostgresTests
         var setupAudit = new AuditContext(AuditActor.ForUser(teacher), "acc07-acceptance-setup");
 
         await members.AddAsync(
-            CourseMember.Enroll(Course, teacher, MemberRole.Teacher, teacher, Granted), setupAudit);
+            CourseMember.Enroll(Course, teacher, MemberRole.Teacher, teacher, Granted).Value!, setupAudit);
         await members.AddAsync(
-            CourseMember.Enroll(Course, assistant, MemberRole.Assistant, teacher, Granted), setupAudit);
+            CourseMember.Enroll(Course, assistant, MemberRole.Assistant, teacher, Granted).Value!, setupAudit);
 
         // 1. Nastavnik daje asistentu lab.read na jedan dan (pravi servis, prava baza).
         var grant = await new GrantDelegationService(

@@ -1,10 +1,10 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Modules.Laboratories.Api;
-using Platform.Api.Services.Identity;
+using Platform.Api.Security.LabAccess;
 using Platform.LabLocalization.Application;
 using Platform.LabLocalization.Domain;
 // Unutar ovog namespace-a ime LabLocalization označava namespace, ne domensku klasu.
@@ -53,23 +53,21 @@ public static class LabLocalizationEndpoints
                 return Failure(LocalizationErrorCodes.InvalidLanguage);
             }
 
-            try
+            LocalizationResult<LabContentView> result = await getContent.ExecuteAsync(
+                labId, language.Count == 0 ? null : language[0], http.RequestAborted);
+            if (!result.IsSuccess)
             {
-                LabContentView content = await getContent.ExecuteAsync(
-                    labId, language.Count == 0 ? null : language[0], http.RequestAborted);
+                return Failure(result.Error);
+            }
 
-                return Results.Ok(new LabContentResponse(
-                    content.RevisionId,
-                    content.EvaluatorVersion,
-                    ToCode(content.Language),
-                    content.Title,
-                    content.Description,
-                    content.Instructions));
-            }
-            catch (DomainRuleException ex)
-            {
-                return Failure(ex.Code);
-            }
+            LabContentView content = result.Value;
+            return Results.Ok(new LabContentResponse(
+                content.RevisionId,
+                content.EvaluatorVersion,
+                ToCode(content.Language),
+                content.Title,
+                content.Description,
+                content.Instructions));
         });
 
         group.MapPost("/revisions/{revisionId:guid}/translations", async (
@@ -90,30 +88,28 @@ public static class LabLocalizationEndpoints
                 return InvalidBody();
             }
 
-            try
+            LocalizationResult<LabTranslation> result = await addTranslation.ExecuteAsync(
+                actorId,
+                labId,
+                revisionId,
+                request.Language,
+                request.Title,
+                request.Description,
+                request.Instructions,
+                http.RequestAborted);
+            if (!result.IsSuccess)
             {
-                LabTranslation translation = await addTranslation.ExecuteAsync(
-                    actorId,
-                    labId,
-                    revisionId,
-                    request.Language,
-                    request.Title,
-                    request.Description,
-                    request.Instructions,
-                    http.RequestAborted);
+                return Failure(result.Error);
+            }
 
-                // Bez Location zaglavlja: prevod pripada nacrtu, a GET /content vraća samo trenutno objavljenu reviziju.
-                return Results.Created((string?)null, new LabTranslationResponse(
-                    translation.RevisionId,
-                    ToCode(translation.Language),
-                    translation.Title,
-                    translation.Description,
-                    translation.Instructions));
-            }
-            catch (DomainRuleException ex)
-            {
-                return Failure(ex.Code);
-            }
+            LabTranslation translation = result.Value;
+            // Bez Location zaglavlja: prevod pripada nacrtu, a GET /content vraća samo trenutno objavljenu reviziju.
+            return Results.Created((string?)null, new LabTranslationResponse(
+                translation.RevisionId,
+                ToCode(translation.Language),
+                translation.Title,
+                translation.Description,
+                translation.Instructions));
         }).WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
 
         return app;
@@ -127,12 +123,8 @@ public static class LabLocalizationEndpoints
             : null;
     }
 
-    private static string ToCode(LabLanguage language) => language switch
-    {
-        LabLanguage.Sr => "sr",
-        LabLanguage.En => "en",
-        _ => throw new ArgumentOutOfRangeException(nameof(language)),
-    };
+    // LabLocalization.Create odbija nedefinisan jezik, pa ovde stižu samo Sr i En.
+    private static string ToCode(LabLanguage language) => language == LabLanguage.En ? "en" : "sr";
 
     private static IResult Failure(string code) => code switch
     {

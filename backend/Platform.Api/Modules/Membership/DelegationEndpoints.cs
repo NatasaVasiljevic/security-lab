@@ -1,5 +1,5 @@
-using Platform.Access.AspNet;
-using Platform.Api.Interfaces.Identity;
+using Platform.Access.Middleware;
+using Platform.Identity.Interfaces.Access;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
@@ -132,6 +132,9 @@ public static class DelegationEndpoints
         Error(StatusCodes.Status422UnprocessableEntity, "grantee_not_eligible", correlationId),
         DelegationOutcome.Unavailable =>
         Error(StatusCodes.Status503ServiceUnavailable, "unavailable", correlationId),
+        // Greška izvora koja nije nedostupnost (npr. 42703): 500 bez detalja; trag je u log-u (kao ACC-02).
+        DelegationOutcome.Failed =>
+        Error(StatusCodes.Status500InternalServerError, "unexpected", correlationId),
         _ => Error(StatusCodes.Status500InternalServerError, "unexpected", correlationId)
     };
 

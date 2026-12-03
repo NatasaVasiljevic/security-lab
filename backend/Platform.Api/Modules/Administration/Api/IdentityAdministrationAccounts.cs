@@ -23,7 +23,6 @@ public sealed class IdentityAdministrationAccounts(IServiceScopeFactory scopes,
                 ? PortResult<AccountSnapshot>.Found(new(id, account.Status == AccountStatus.Active))
                 : PortResult<AccountSnapshot>.Missing();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException)
         {
             logger.LogWarning("ADM-08 account provider unavailable.");

@@ -2,7 +2,9 @@ using System.Net.Mail;
 using Microsoft.Extensions.Logging;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models;
+using Platform.Identity.Services.Credentials;
 
 namespace Platform.Identity.Services;
 

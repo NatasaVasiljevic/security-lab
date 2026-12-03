@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Persistence;
 
 namespace Platform.Identity.Tests.Helpers;
@@ -28,6 +28,22 @@ public static class UserTestData
         await db.SaveChangesAsync(ct);
 
         return user;
+    }
+
+    public static async Task<int> CountByEmailAsync(
+        CustomWebApplicationFactory<Program> factory,
+        string email)
+    {
+        using var scope = factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider
+            .GetRequiredService<PlatformIdentityDbContext>();
+
+        var normalized = Platform.Identity.Services.Credentials
+            .CredentialVerifier.NormalizeEmail(email);
+
+        return await db.Accounts.CountAsync(
+            a => a.Email == normalized);
     }
 
     /// <summary>

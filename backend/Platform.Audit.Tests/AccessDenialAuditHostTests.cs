@@ -153,7 +153,7 @@ public sealed class AccessDenialAuditFailureTests
             Assert.That(store.Attempts, Is.EqualTo(Denials), "every denial reaches the Audit store; none is merged or sampled");
             Assert.That(alarms, Has.Count.EqualTo(Denials), "one access.audit.lost alarm per lost record");
             Assert.That(alarms.Select(alarm => alarm.Level), Is.All.EqualTo(LogLevel.Error));
-            Assert.That(alarms.Select(alarm => alarm.Message), Has.All.Contains("Status: Unavailable"));
+            Assert.That(alarms.Select(alarm => alarm.Message), Has.All.Contains("Status: unavailable"));
             Assert.That(alarms.Select(alarm => alarm.Message), Has.None.Contains(deniedCourse.ToString("D")));
             Assert.That(alarms.Select(alarm => alarm.Message), Has.None.Contains(UnreachableAuditEventStore.FailureText));
         }
@@ -195,8 +195,8 @@ public sealed class AccessDenialAuditFailureTests
             return Task.FromException<AuditAppendStatus>(new NpgsqlException(FailureText));
         }
 
-        public Task<AuditEvent?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
-            Task.FromException<AuditEvent?>(new NpgsqlException(FailureText));
+        public Task<AuditEventReadResult> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromException<AuditEventReadResult>(new NpgsqlException(FailureText));
     }
 
     private sealed record CapturedLog(LogLevel Level, EventId EventId, string Message);

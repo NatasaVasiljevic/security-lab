@@ -2,13 +2,10 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
-using Platform.Identity.Helpers;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 
@@ -101,10 +98,7 @@ public sealed class MfaAuditIntegrationTests : MfaIntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<DbTransaction>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(AuditWriteResult.Unavailable());
-        return Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+
+        return HostWithTransactionalAudit(audit.Object);
     }
 }

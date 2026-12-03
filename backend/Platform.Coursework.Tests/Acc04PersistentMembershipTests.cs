@@ -21,8 +21,11 @@ public sealed partial class AdministrationHttpTests
         var dbFactory = factory.Services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
         await using var db = await dbFactory.CreateDbContextAsync();
         await db.Database.MigrateAsync();
-        var enrollment = CourseMember.Enroll(DemoStore.Course, DemoStore.Ana, MemberRole.Student,
+        // ACC-02 (#323): Enroll vraca rezultat umesto izuzetka.
+        var enrolled = CourseMember.Enroll(DemoStore.Course, DemoStore.Ana, MemberRole.Student,
             DemoStore.Admin, DateTimeOffset.UtcNow);
+        Assert.That(enrolled.IsSuccess, Is.True);
+        var enrollment = enrolled.Value!;
         db.CourseMembers.Add(enrollment);
         await db.SaveChangesAsync();
 
@@ -33,7 +36,7 @@ public sealed partial class AdministrationHttpTests
         Assert.That(update.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(factory.Attempts.Writes, Is.EqualTo(1));
 
-        enrollment.Leave(DemoStore.Admin, DateTimeOffset.UtcNow);
+        Assert.That(enrollment.Leave(DemoStore.Admin, DateTimeOffset.UtcNow).IsSuccess, Is.True);
         await db.SaveChangesAsync();
 
         using var session = await owner.GetAsync("/api/auth/me");

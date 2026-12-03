@@ -3,18 +3,20 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Microsoft.Extensions.Logging.Abstractions;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Services.Login;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Entities;
-using Platform.Identity.Services;
+using Platform.Identity.Services.Credentials;
 using Platform.Audit.Contracts;
 using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
+
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services;
 

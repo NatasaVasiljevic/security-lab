@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -486,6 +486,21 @@ public sealed class CompetencyEndpointsTests
         Assert.That(factory.Store.MutationCalls, Is.Zero);
     }
 
+    [Test]
+    public async Task Add_WhenStoreReportsMissingCompetency_ReturnsNotFound()
+    {
+        using var factory = new Prg04Factory();
+        factory.Store.AddFailure = CompetencyResultStatus.CompetencyNotFound;
+        using var client = factory.CreateCsrfClient();
+        using var response = await Send(client, "PUT", Link(LabId, CompetencyId), "teacher");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await response.Content.ReadFromJsonAsync<CompetencyErrorResponse>())!.Error,
+            Is.EqualTo("competency_not_found"));
+        Assert.That(factory.Store.MutationCalls, Is.EqualTo(1));
+        Assert.That(factory.Store.HasLink(LabId, CompetencyId), Is.False);
+    }
+
     [TestCase("PUT")]
     [TestCase("DELETE")]
     public async Task SpoofedCourseAndCallerFields_DoNotChangeAuthorization(string method)
@@ -679,10 +694,10 @@ public sealed class CompetencyEndpointsTests
     {
         private readonly Dictionary<Guid, Laboratory> _laboratories = [];
         public int ReadCalls { get; private set; }
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
         {
             _laboratories.Add(laboratory.Id, laboratory);
-            return Task.CompletedTask;
+            return Task.FromResult(RepositoryResult.Ok);
         }
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
         {
@@ -691,13 +706,13 @@ public sealed class CompetencyEndpointsTests
         }
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Laboratory>>(_laboratories.Values.ToArray());
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default)
         {
             _laboratories[laboratory.Id] = laboratory;
-            return Task.CompletedTask;
+            return Task.FromResult(RepositoryResult.Ok);
         }
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class TestAccounts : IAccountStatusReader
@@ -749,23 +764,28 @@ public sealed class CompetencyEndpointsTests
         private readonly HashSet<(Guid LaboratoryId, Guid CompetencyId)> _links = [];
         public int ReadCalls { get; private set; }
         public int MutationCalls { get; private set; }
+        public CompetencyResultStatus? AddFailure { get; set; }
         public void Seed(Guid laboratoryId, Guid competencyId) => _links.Add((laboratoryId, competencyId));
         public bool HasLink(Guid laboratoryId, Guid competencyId) => _links.Contains((laboratoryId, competencyId));
-        public Task<bool> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<bool>> AddAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
         {
             MutationCalls++;
-            return Task.FromResult(_links.Add((laboratoryId, competencyId)));
+            if (AddFailure is { } failure)
+                return Task.FromResult(new CompetencyResult<bool>(failure));
+
+            return Task.FromResult(new CompetencyResult<bool>(CompetencyResultStatus.Ok, _links.Add((laboratoryId, competencyId))));
         }
-        public Task<bool> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<bool>> RemoveAsync(Guid laboratoryId, Guid competencyId, CancellationToken cancellationToken = default)
         {
             MutationCalls++;
-            return Task.FromResult(_links.Remove((laboratoryId, competencyId)));
+            return Task.FromResult(new CompetencyResult<bool>(CompetencyResultStatus.Ok, _links.Remove((laboratoryId, competencyId))));
         }
-        public Task<IReadOnlyList<Competency>> GetForLaboratoryAsync(Guid laboratoryId, CancellationToken cancellationToken = default)
+        public Task<CompetencyResult<IReadOnlyList<Competency>>> GetForLaboratoryAsync(
+            Guid laboratoryId, CancellationToken cancellationToken = default)
         {
             ReadCalls++;
-            return Task.FromResult<IReadOnlyList<Competency>>(BuiltInCompetencies.All
-                .Where(c => _links.Contains((laboratoryId, c.Id))).ToArray());
+            IReadOnlyList<Competency> competencies = BuiltInCompetencies.All.Where(c => _links.Contains((laboratoryId, c.Id))).ToArray();
+            return Task.FromResult(new CompetencyResult<IReadOnlyList<Competency>>(CompetencyResultStatus.Ok, competencies));
         }
     }
 }

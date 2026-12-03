@@ -2,12 +2,12 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Api.Security.LabAccess;
+using Platform.Prerequisites.Application;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
-using Platform.Prerequisites.Infrastructure;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 
 namespace Platform.Api.Controllers;
 
@@ -16,11 +16,11 @@ namespace Platform.Api.Controllers;
 public sealed class PrerequisitesController(
     IPrerequisiteRepository repository,
     Platform.Access.Contracts.IAccessDecision accessDecision,
-    IRequestSubjectResolver subjectResolver,
+    LabCaller labCaller,
     ILaboratoryRepository laboratories) : ControllerBase
 {
     [HttpGet]
-    [RequireAccess("prerequisites.read", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Read, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Get(
     Guid laboratoryId,
     CancellationToken cancellationToken)
@@ -28,7 +28,7 @@ public sealed class PrerequisitesController(
         if (laboratoryId == Guid.Empty)
             return BadRequest(new { code = "invalid_laboratory_id" });
 
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -38,7 +38,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.read",
+                PrerequisiteActions.Read,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
             cancellationToken);
@@ -48,16 +48,10 @@ public sealed class PrerequisitesController(
             return StatusCode(403, new { code = "forbidden" });
         }
 
+        var prerequisites = await repository.GetForLaboratoryAsync(
+            laboratoryId, cancellationToken);
 
-        try
-        {
-            var prerequisites = await repository.GetForLaboratoryAsync(
-                laboratoryId, cancellationToken);
-
-            return Ok(prerequisites.Select(p => p.RequiredLaboratoryId));
-        }
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (!prerequisites.IsSuccess)
         {
             return StatusCode(503, new
             {
@@ -65,16 +59,18 @@ public sealed class PrerequisitesController(
             });
         }
 
+        return Ok(prerequisites.Value!.Select(p => p.RequiredLaboratoryId));
+
     }
 
     [HttpPost]
-    [RequireAccess("prerequisites.add", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Add, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Add(
     Guid laboratoryId,
     [FromBody] AddPrerequisiteRequest request,
     CancellationToken cancellationToken)
     {
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -83,7 +79,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.add",
+                PrerequisiteActions.Add,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
         cancellationToken);
@@ -91,18 +87,23 @@ public sealed class PrerequisitesController(
         {
             return StatusCode(403, new { code = "forbidden" });
         }
-        LabPrerequisite prerequisite;
-
-        try
-        {
-            prerequisite = new LabPrerequisite(
-                laboratoryId,
-                request.RequiredLaboratoryId);
-        }
-        catch (ArgumentException)
+        if (laboratoryId == Guid.Empty ||
+            request.RequiredLaboratoryId == Guid.Empty ||
+            laboratoryId == request.RequiredLaboratoryId)
         {
             return BadRequest(new { code = "invalid_prerequisite" });
         }
+
+        var creationResult = LabPrerequisite.Create(
+            laboratoryId,
+            request.RequiredLaboratoryId);
+
+        if (!creationResult.IsSuccess)
+        {
+            return BadRequest(new { code = "invalid_prerequisite" });
+        }
+
+        var prerequisite = creationResult.Value!;
 
         var requiredLaboratory = await laboratories.GetByIdAsync(
             prerequisite.RequiredLaboratoryId,
@@ -116,15 +117,10 @@ public sealed class PrerequisitesController(
             });
         }
 
-        AddPrerequisiteResult result;
+        var result = await repository.AddAsync(
+            prerequisite, cancellationToken);
 
-        try
-        {
-            result = await repository.AddAsync(
-                prerequisite, cancellationToken);
-        }
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (!result.IsSuccess)
         {
             return StatusCode(503, new
             {
@@ -132,8 +128,7 @@ public sealed class PrerequisitesController(
             });
         }
 
-
-        return result switch
+        return result.Value switch
         {
             AddPrerequisiteResult.Added =>
                 StatusCode(201, new
@@ -153,13 +148,13 @@ public sealed class PrerequisitesController(
     }
 
     [HttpDelete("{requiredLaboratoryId:guid}")]
-    [RequireAccess("prerequisites.remove", ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
+    [RequireAccess(PrerequisiteActions.Remove, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
     public async Task<IActionResult> Remove(
     Guid laboratoryId,
     Guid requiredLaboratoryId,
     CancellationToken cancellationToken)
     {
-        var subject = subjectResolver.Resolve(HttpContext);
+        var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
         {
@@ -169,7 +164,7 @@ public sealed class PrerequisitesController(
         var decision = await accessDecision.DecideAsync(
             new AccessRequest(
                 subject,
-                "prerequisites.remove",
+                PrerequisiteActions.Remove,
                 new ResourceRef("laboratory", laboratoryId.ToString()),
                 HttpContext.TraceIdentifier),
             cancellationToken);
@@ -179,21 +174,9 @@ public sealed class PrerequisitesController(
             return StatusCode(403, new { code = "forbidden" });
         }
 
-        try
-        {
-            var prerequisite = new LabPrerequisite(
-                laboratoryId,
-                requiredLaboratoryId);
-
-            await repository.RemoveAsync(
-                prerequisite,
-                cancellationToken);
-
-            return NoContent();
-        }
-
-
-        catch (ArgumentException)
+        if (laboratoryId == Guid.Empty ||
+            requiredLaboratoryId == Guid.Empty ||
+            laboratoryId == requiredLaboratoryId)
         {
             return BadRequest(new
             {
@@ -201,15 +184,30 @@ public sealed class PrerequisitesController(
             });
         }
 
+        var creationResult = LabPrerequisite.Create(
+            laboratoryId,
+            requiredLaboratoryId);
 
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (!creationResult.IsSuccess)
+        {
+            return BadRequest(new { code = "invalid_prerequisite" });
+        }
+
+        var prerequisite = creationResult.Value!;
+
+        var result = await repository.RemoveAsync(
+            prerequisite,
+            cancellationToken);
+
+        if (!result.IsSuccess)
         {
             return StatusCode(503, new
             {
                 code = "prerequisite_storage_unavailable"
             });
         }
+
+        return NoContent();
 
     }
 

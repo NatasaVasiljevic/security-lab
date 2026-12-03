@@ -148,11 +148,11 @@ Ovo je predlog naredne izmene, jos nije implementiran niti usaglasen sa vlasnici
 
 | Potreba | Postojeci ugovor | Ogranicenje trenutnog stanja |
 | --- | --- | --- |
-| Identitet pozivaoca | `Platform.Api.Services.Identity.IIdentityContext.Current` | Development koristi `X-Stub-User`, ostala okruzenja anonimnu implementaciju. To jos nije stvarna autentifikovana sesija. |
-| Postojanje i status naloga | `Platform.Identity.Contracts.IIdentityContext.FindByIdAsync(Guid, CancellationToken)` | Deklaracija postoji; u pregledanom kodu nije nadjena implementacija ni DI registracija ovog ugovora. Samo registrovanje Identity modula ne obezbedjuje ovaj lookup. |
+| Identitet pozivaoca | `Platform.Identity.Interfaces.Sessions.IIdentityContext.Current`, implementacija `Platform.Identity.Services.Sessions.SessionIdentityContext` | Pozivalac se cita iz sesije koju proverava `SessionCheckMiddleware`; bez proverene sesije `Current` vraca `null`. Lokalni LAB `FakeIdentityContext` sa `X-Test-User` je zaseban razvojni adapter. |
+| Postojanje i status naloga | `Platform.Identity.Interfaces.Accounts.IAccountStatusReader.FindAsync(Guid, CancellationToken)` | Implementacija `EfAccountStatusReader` registrovana je u `IdentityModule`. Proverava aktuelno stanje naloga iz serverskog skladista; za nepostojeci nalog vraca `null`. Status naloga se ne zakljucuje iz klijentskog zaglavlja. |
 | Odluka o pristupu | `Platform.Access.Contracts.IAccessDecision.DecideAsync(AccessRequest, CancellationToken)` | Centralni servis vec odbija anonimnog/neaktivnog subjekta, nepoznatu radnju, nedostajucu politiku i gresku politike. |
 | Kontekst zahteva | `AccessRequest(Subject, Action, Resource, CorrelationId)` | `SubjectRef` ima ID i status, bez uloge. `ResourceRef` ima samo tip i ID, bez posebnog `CourseId` polja. |
-| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, kao postojeci `RegisterIdentityAccess`; oba registra odbijaju duplikate. |
+| Politika i registracija | `IAccessPolicy`, `InMemoryActionCatalog.Register`, `InMemoryAccessPolicyRegistry.Register` | Registracija ide jednom pri pokretanju, preko `AddAccessAction<TPolicy>` pre `AddAccessControl()` (kao `CreateAccountPolicy` u `Program.cs`); oba registra odbijaju duplikate. |
 
 `IRequestSubjectResolver` trenutno koristi razvojni ID iz konfiguracije ili vraca anonimnog subjekta; ne daje ulogu niti proveru naloga. Zato se ne koristi kao dovoljan dokaz stvarnog identiteta. Takodje, sinhroni LAB port `Decide` ne treba povezivati sa asinhronim Access servisom preko `.Result` ili `.GetAwaiter().GetResult()`.
 
@@ -192,6 +192,108 @@ Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
 - Dodatno proveriti: pokusaj slanja `X-Test-User` u integracionom rezimu ne daje privilegije, otkazivanje zahteva se propagira, nema dvostruke registracije radnji, DI scope validation prolazi i testovi drugih timova ostaju zeleni.
 - Endpoint za stvarno kreiranje ima svoj pozitivan kriterijum (201 i serverski ID); danasnji 501 nije taj dokaz.
 
+## Frontend i pristupacnost (LAB-07, stanje KT2)
+
+**Autor dela:** Marija Krsmanovic / PR 45/2023 (GitHub: marijjak). Starija KT1 verzija: `LAB-07-frontend.md`.
+
+**Odgovornost:** ekran laboratorija u `frontend/src/components/labs/` i pozivi ka serveru u `frontend/src/api/`. Frontend samo pomaze korisniku; prava i validaciju proverava server. Frontend nije bezbednosna granica.
+
+| Panel | Ruta na serveru | Identitet | Stanje |
+| --- | --- | --- | --- |
+| Nova laboratorija (`CreateLabForm`, izbor kursa radi LAB-02) | `POST /api/laboratories/` | prava sesija (kolacic); `X-Test-User` samo ako je u razvoju izabran test korisnik | uradjeno |
+| Promena naslova (`RenameLabForm`) | `PATCH /api/laboratories/{id}/title` | isto kao kreiranje | uradjeno |
+| Prikaz po jeziku (`LabView`) | `GET /api/laboratories/{id}/content?lang=sr\|en` | prava sesija (kolacic), bez `X-Test-User` | uradjeno |
+| Engleski prevod (`TranslationForm`) | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | prava sesija | uradjeno |
+| Pretraga (`LabSearch`, LAB-05 tim) | `GET /api/laboratories/search` | kao LAB-01 | nije deo ovog zadatka |
+
+**Kako je kod podeljen (jedna odgovornost po delu):**
+
+- `api/labs.ts`: LAB-01 pozivi (`createLab`, `renameLab`), citanje LAB-07 sadrzaja (`getLabContent`) i prevod odgovora u ishod (`toFailure`). Ne baca izuzetke: svaka greska postaje vrednost (`invalid`, `unauthenticated`, `forbidden`, `notFound`...), isto kao Result obrazac na serveru.
+- `api/labTranslations.ts`: samo dodavanje prevoda (`addTranslation`), sa posebnim ishodom `notDraft` za 409 `REVISION_NOT_DRAFT`.
+- Komponente ne zovu `fetch` direktno; svaka forma radi jednu stvar. `messages.ts` je jedino mesto gde se ishod pretvara u poruku, `ResultMessage` jedino mesto gde se poruka prikazuje, `SignInPrompt` vodi na postojeci login ekran (IDN).
+- Lazni sadrzaj (`fakeLabContent.ts`) se ukljucuje samo izricito (`VITE_LAB07_FAKE_CONTENT=true`) i u testovima glumi server.
+
+```mermaid
+flowchart LR
+  subgraph FE["frontend/src (React)"]
+    SEC["LabsSection<br/>samo slaze panele"]
+    SEC --> CF["CreateLabForm"]
+    SEC --> RF["RenameLabForm"]
+    SEC --> LV["LabView<br/>sr/en"]
+    SEC --> TF["TranslationForm"]
+    SEC -.-> TU["TestUserPicker<br/>(FAKE, samo DEV, opciono;<br/>podrazumevano prava prijava)"]
+    CF --> MSG["messages.ts + ResultMessage<br/>+ SignInPrompt"]
+    RF --> MSG
+    LV --> MSG
+    TF --> MSG
+    CF --> L["api/labs.ts"]
+    RF --> L
+    LV --> L
+    TF --> T["api/labTranslations.ts"]
+    T --> L
+    L --> CS["auth/csrf.ts (US-15)"]
+    T --> CS
+  end
+  L -->|"POST /, PATCH /{id}/title"| LAB01["LaboratoriesEndpoints<br/>LAB-01"]
+  L -->|"GET /{id}/content?lang"| LOC["LabLocalizationEndpoints<br/>LAB-07"]
+  T -->|"POST /{id}/revisions/{rev}/translations"| LOC
+  LOC --> REV[("Objavljene revizije<br/>REV")]
+  TU -.->|"X-Test-User samo kad server u razvoju<br/>izricito ukljuci test identitet"| LAB01
+```
+
+```mermaid
+flowchart LR
+  U["Nastavnik / student"] -->|"ID, naslov, jezik, prevod"| P1
+  subgraph B["Browser - nepouzdana zona"]
+    P1(("1 Unos i pomocna provera<br/>(samo pomoc)")) --> P2(("2 API sloj<br/>kolacic sesije + CSRF"))
+    P5(("5 Prikaz kao TEKST<br/>bez HTML-a"))
+  end
+  P2 -->|"zahtev"| G
+  subgraph S["Server - granica poverenja"]
+    G(("3 Sesija i pravo<br/>401 / 403 / 404")) -->|"dozvoljeno"| V(("4 Validacija i slucaj upotrebe<br/>400 / 409"))
+    V --> D[("Laboratorije, revizije, prevodi")]
+  end
+  G -->|"401, 403, 404"| P5
+  V -->|"200 / 201 ili 400 / 409"| P5
+  P5 -->|"poruka ili sadrzaj"| U
+```
+
+**Bezbednost i pristupacnost:**
+
+- Sav tekst sa servera (naslov, opis, uputstvo, prevod) prikazuje se kao tekst; nigde nema `dangerouslySetInnerHTML` (SEC-05).
+- Poruke o greskama su nase i fiksne: prevode se samo poznati kodovi (`INVALID_TITLE`, `INVALID_COURSE`, `INVALID_BODY`, `INVALID_LANGUAGE`...), tekst sa servera se ne prikazuje (OPS-07). Tudja i nepostojeca laboratorija daju istu poruku, kao i na serveru.
+- LAB-07 pozivi ne salju `X-Test-User`; nose samo kolacic sesije. Izmene idu kroz `csrfFetch` (US-15).
+- Klijent ne salje ID laboratorije, autora ni status; pri prevodu salje samo `en`, jer je srpski tekst deo revizije.
+- Svako polje ima `label`, opisi su vezani preko `aria-describedby`, neispravno polje dobija `aria-invalid`, uspeh je `role="status"`, greska `role="alert"`, engleska polja i prikazan tekst imaju `lang`. Sve radi tastaturom (Tab, strelice, Enter), bez `tabindex` vecih od 0; fokus ima vidljiv okvir; kontrast je iznad 4.5:1.
+
+**Negativni scenariji i testovi** (`frontend/src/components/labs/`):
+
+| Scenario | Ocekivano | Test |
+| --- | --- | --- |
+| Naslov `<script>alert(1)</script>` | prikazan kao tekst, nista se ne izvrsava | `LabView.test.tsx` (SEC-05) |
+| Bez prijave | 401, poruka i link na prijavu, bez sadrzaja | `LabView`, `RenameLabForm`, `TranslationForm` testovi |
+| Tudja ili nepostojeca laboratorija | ista poruka 404 | `LabView.test.tsx`, `RenameLabForm.test.tsx` |
+| Student menja naslov ili dodaje prevod | 403 sa servera | `RenameLabForm.test.tsx`, `TranslationForm.test.tsx` |
+| Neispravan naslov, kurs, telo ili jezik | 400 sa nasom porukom, polje oznaceno | `labsApi.test.ts`, forme |
+| Prevod objavljenoj reviziji | 409, jasna poruka | `labTranslationsApi.test.ts`, `TranslationForm.test.tsx` |
+| LAB-07 zahtev | ide na `/content`, bez `X-Test-User` | `labsApi.test.ts`, `LabView.test.tsx` |
+| Kreiranje i promena naslova bez test korisnika | samo kolacic sesije, bez `X-Test-User` | `labsApi.test.ts` |
+| Prazna polja | nista se ne salje serveru | forme |
+
+**Pokretanje i provera:**
+
+```powershell
+cd frontend
+npm ci
+npm test
+npm run build
+npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
+```
+
+Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
+
+**Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
+
 ## Dokazi rada i sledeci koraci
 
 - Kod: `backend/Platform.Api/Modules/Laboratories/`, testovi: `backend/Laboratories.Tests/`.
@@ -200,3 +302,18 @@ Sve veze u ovom dijagramu predstavljaju predlog, ne trenutno izvrsavanje.
 - Individualni doprinos prikazati stvarnim commit-ima/PR-om svakog clana. Ovaj dokument ne pripisuje nepotvrdjeno autorstvo.
 - Pre push-a izvrsiti build/test, proveriti diff i dogovoriti preostale integracione ugovore. PR jos nije otvoren.
 - Naredno: adapteri i HTTP testovi stvarnog identiteta i konteksta kursa, usaglasavanje modela sa LAB-02 i timom 11, repozitorijum, revizije i LAB-07 prevodi/pristupacnost.
+
+## KT2: Skladiste i PostgreSQL (LAB-01, Gordana)
+
+Detaljan opis: [LAB-01-storage.md](LAB-01-storage.md).
+
+- **Ugovor:** `ILaboratoryRepository` je jedini ulaz u skladiste. Greske se ne bacaju kao izuzeci, nego se vraca `RepositoryResult` sa statusom `Ok`, `NotFound`, `DuplicateId` ili `InvalidInput`.
+- **Dve implementacije:** `InMemoryLaboratoryRepository` (memorija) i `PostgresLaboratoryRepository` (adapter Tima 20, tabele `authoring.laboratories` i `authoring.lab_revisions`).
+- **Testovi ugovora:** isti skup od 14 testova (`backend/Platform.Laboratories.IntegrationTests/Lab01Storage/`) prolazi nad obe implementacije, ukljucujuci kriterijum LAB-01: ID ostaje isti kroz revizije i promenu naslova. PostgreSQL deo radi nad privremenom bazom u Docker-u (Testcontainers); u CI-ju se izvrsava u proveri "REV-05 domain and persistence".
+- **Revizije i REV (Tim 4):** zvanicni broj revizije daje REV pri objavi; LAB-01 brojac je interni dokaz trajnog ID-a. Oba koriste isti `LaboratoryId`, bez izmene koda u bilo kom modulu.
+
+Pokretanje (potreban pokrenut Docker Desktop):
+
+```powershell
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
+```

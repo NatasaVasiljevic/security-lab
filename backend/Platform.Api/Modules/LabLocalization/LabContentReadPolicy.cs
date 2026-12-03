@@ -38,6 +38,7 @@ public sealed class LabContentReadPolicy(IServiceScopeFactory scopes) : IAccessP
             : await scope.ServiceProvider.GetRequiredService<ICourseMembership>()
                 .GetRoleAsync(laboratory.CourseId, userId, cancellationToken);
 
-        return LabOpenPolicy.DecideOpen(laboratory.CourseId, role, laboratory.CreatedBy == userId).Allowed;
+        // LAB-03: isto kao do sada; objavljenost za ovaj sadrzaj odlucuje LAB-07.
+        return LabOpenPolicy.DecideOpen(laboratory.CourseId, role, laboratory.CreatedBy == userId, isPublished: true).Allowed;
     }
 }

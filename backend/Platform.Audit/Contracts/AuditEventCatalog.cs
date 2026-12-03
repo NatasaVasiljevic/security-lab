@@ -51,6 +51,8 @@ public static class AuditEventCatalog
             (AuditOutcome.Denied, Codes("attempt_limit"))));
     private static readonly IReadOnlySet<string> RevocationCauses =
         Codes("user_request", "mfa_attempts_exceeded");
+    private static readonly IReadOnlySet<string> SuccessfulRevocationCauses =
+        Codes("user_request", "mfa_attempts_exceeded", "mfa_policy");
 
     // Privileged changes: denied for an anonymous caller too, failed only for an authenticated one.
     private static readonly IReadOnlyDictionary<AuditOutcome, IReadOnlySet<AuditActorKind>> PrivilegedChange =
@@ -156,7 +158,8 @@ public static class AuditEventCatalog
 
         new AuditEventSchema(
             AuditEventTypes.AuthSessionRevoked,
-            Outcomes((AuditOutcome.Success, User), (AuditOutcome.Failure, User)),
+            Outcomes((AuditOutcome.Success, Kinds(AuditActorKind.User, AuditActorKind.Service)),
+                (AuditOutcome.Failure, User)),
             AuditPresence.Forbidden,
             AuditPresence.Required,
             AuditResourceTypes.Account,
@@ -164,7 +167,7 @@ public static class AuditEventCatalog
                 ("revocationCause", new AuditDetailField(
                     AuditDetailFormat.Code,
                     AllowedValuesByOutcome: ValuesByOutcome(
-                        (AuditOutcome.Success, RevocationCauses),
+                        (AuditOutcome.Success, SuccessfulRevocationCauses),
                         (AuditOutcome.Failure, RevocationCauses)))),
                 ("revokedHandle", new AuditDetailField(AuditDetailFormat.Uuid)),
                 ("reasonCode", FailureReasonCode))),
@@ -179,6 +182,21 @@ public static class AuditEventCatalog
                 ("oldStatus", new AuditDetailField(AuditDetailFormat.AccountStatus)),
                 ("newStatus", new AuditDetailField(AuditDetailFormat.AccountStatus)),
                 ("reasonCode", ReasonCode))),
+
+        // IDN-01: administrator creates an account. Success names the new account; a refusal (invalid input,
+        // e-mail taken) has no account, so the resource is optional. The e-mail is never recorded (AUD-03).
+        new AuditEventSchema(
+            AuditEventTypes.AccountCreated,
+            PrivilegedChange,
+            AuditPresence.Forbidden,
+            AuditPresence.Optional,
+            AuditResourceTypes.Account,
+            Fields(
+                ("reasonCode", new AuditDetailField(
+                    AuditDetailFormat.Code,
+                    new[] { AuditOutcome.Failure }.ToFrozenSet(),
+                    new[] { AuditOutcome.Failure }.ToFrozenSet(),
+                    ValuesByOutcome((AuditOutcome.Failure, Codes("invalid_email", "weak_password", "identifier_taken"))))))),
 
         // IDN-05: administrator unlock. lockoutEnd is the lockout end that was cleared.
         new AuditEventSchema(

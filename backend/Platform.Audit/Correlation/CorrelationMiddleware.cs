@@ -12,7 +12,12 @@ internal sealed class CorrelationMiddleware(RequestDelegate next, ILogger<Correl
     {
         var correlationId = CorrelationContext.NewId();
 
-        context.Assign(correlationId);
+        if (!context.TryAssign(correlationId))
+        {
+            logger.LogWarning("Correlation context was already assigned for this request; the existing identifier is kept.");
+            correlationId = context.CorrelationId ?? correlationId;
+        }
+
         http.TraceIdentifier = correlationId;
         http.Response.OnStarting(() =>
         {

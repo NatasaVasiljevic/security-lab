@@ -5,8 +5,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Platform.Api.Middleware;
 using Platform.Api.Services.Identity;
@@ -14,7 +12,6 @@ using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
-using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
@@ -99,7 +96,9 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
 
         using var host = environment == "Development"
             ? null
-            : Factory.WithWebHostBuilder(builder => builder.UseEnvironment(environment));
+            : Factory.WithWebHostBuilder(builder => builder
+                .UseEnvironment(environment)
+                .UseSetting("Identity:Mfa:RequiredForRoles", ""));
         using var ownClient = host is null ? null : NewClient(host);
         var client = ownClient ?? _http;
 
@@ -155,8 +154,7 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
                 return result;
 
             // The base Factory has no interceptor, so this is an ordinary, separate status-store transaction.
-            using var scope = Factory.Services.CreateScope();
-            var store = scope.ServiceProvider.GetRequiredService<IAccountStatusStore>();
+            var store = GetService<IAccountStatusStore>();
             await using var unitOfWork = await store.BeginAsync(ct);
             var account = await unitOfWork.FindForUpdateAsync(user.Id, ct)
                 ?? throw new InvalidOperationException("The account must exist for the concurrency test.");
@@ -165,13 +163,7 @@ public class SessionReviewRevokeIntegrationTests : IntegrationTestBase
             return result;
         }
 
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<DbContextOptions<PlatformIdentityDbContext>>();
-            services.AddDbContext<PlatformIdentityDbContext>(options =>
-                options.UseNpgsql(TestDatabaseFixture.ConnectionString)
-                    .AddInterceptors(interceptor.Object));
-        }));
+        using var host = HostWithIdentityInterceptor(interceptor.Object);
         using var client = NewClient(host);
 
         // Act

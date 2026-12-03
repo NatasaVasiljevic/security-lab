@@ -19,27 +19,26 @@ public sealed class LabTemplate
         Content = content;
     }
 
-    /// <exception cref="DomainRuleException">INVALID_ID or INVALID_NAME.</exception>
-    public static LabTemplate Create(Guid id, string? name, LabContent content)
+    /// <returns>The template, or a failure with INVALID_ID or INVALID_NAME.</returns>
+    public static AuthoringResult<LabTemplate> Create(Guid id, string? name, LabContent content)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        if (id == Guid.Empty) throw new DomainRuleException(AuthoringErrorCodes.InvalidId);
+        if (id == Guid.Empty) return new AuthoringResult<LabTemplate>.Failure(AuthoringErrorCodes.InvalidId);
 
         var cleanName = name?.Trim() ?? "";
         if (cleanName.Length == 0 || cleanName.Length > MaxNameLength || cleanName.Any(char.IsControl))
-            throw new DomainRuleException(AuthoringErrorCodes.InvalidName);
+            return new AuthoringResult<LabTemplate>.Failure(AuthoringErrorCodes.InvalidName);
 
-        return new LabTemplate(id, cleanName, content);
+        return new AuthoringResult<LabTemplate>.Success(new LabTemplate(id, cleanName, content));
     }
 
     /// <summary>
     /// Creates a new draft from this template. The draft gets its own id; an identifier is never
     /// reused, so the template id is rejected as a draft id.
     /// </summary>
-    /// <exception cref="DomainRuleException">INVALID_ID.</exception>
-    public LabDraft CreateDraft(Guid newDraftId, Guid ownerId)
+    /// <returns>The draft, or a failure with INVALID_ID.</returns>
+    public AuthoringResult<LabDraft> CreateDraft(Guid newDraftId, Guid ownerId)
     {
-        if (newDraftId == Id) throw new DomainRuleException(AuthoringErrorCodes.InvalidId);
+        if (newDraftId == Id) return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.InvalidId);
         return LabDraft.Create(newDraftId, ownerId, Content, sourceTemplateId: Id);
     }
 }

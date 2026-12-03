@@ -62,8 +62,6 @@ public static class MembershipApiExtensions
 
     public static async Task MapMembershipAsync(this WebApplication app)
     {
-        ArgumentNullException.ThrowIfNull(app);
-
         // ACC-02-3: POST /api/courses/{courseId}/members
         app.MapMembershipEndpoints();
         // ACC-07-6: /api/courses/{courseId}/delegations

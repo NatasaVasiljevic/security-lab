@@ -1,17 +1,19 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
-using Platform.Api.Enums.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Enums.Login;
+using Platform.Identity.Services.Login;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
-using Platform.Identity.Models;
+using Platform.Identity.Models.Credentials;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 
 // IDN-22 TIM 09
+using Platform.Identity.Services.Audit;
+
 namespace Platform.Identity.Tests.Services.Login;
 
 /// <summary>

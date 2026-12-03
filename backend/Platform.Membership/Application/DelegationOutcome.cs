@@ -16,7 +16,8 @@ public enum DelegationOutcome
     GranteeNotEligible,
     NotFound,
     NotActive,
-    Unavailable
+    Unavailable,
+    Failed
 }
 
 public sealed record DelegationResult(

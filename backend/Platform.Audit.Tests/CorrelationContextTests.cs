@@ -2,14 +2,16 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
@@ -40,11 +42,11 @@ public sealed class CorrelationContextTests
     public void Context_AssignedTwice_RejectsSecondValue()
     {
         var context = new CorrelationContext();
-        context.Assign("first");
 
         Assert.Multiple(() =>
         {
-            Assert.Throws<InvalidOperationException>(() => context.Assign("second"));
+            Assert.That(context.TryAssign("first"), Is.True);
+            Assert.That(context.TryAssign("second"), Is.False);
             Assert.That(context.CorrelationId, Is.EqualTo("first"));
         });
     }
@@ -55,7 +57,28 @@ public sealed class CorrelationContextTests
     {
         var context = new CorrelationContext();
 
-        Assert.Throws<ArgumentException>(() => context.Assign(value));
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.TryAssign(value), Is.False);
+            Assert.That(context.CorrelationId, Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task Middleware_ScopeAlreadyAssigned_KeepsExistingIdentifier()
+    {
+        var context = new CorrelationContext();
+        Assert.That(context.TryAssign("existing"), Is.True);
+        var http = new DefaultHttpContext();
+        var middleware = new CorrelationMiddleware(_ => Task.CompletedTask, NullLogger<CorrelationMiddleware>.Instance);
+
+        await middleware.InvokeAsync(http, context);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.CorrelationId, Is.EqualTo("existing"));
+            Assert.That(http.TraceIdentifier, Is.EqualTo("existing"));
+        });
     }
 
     [Test]

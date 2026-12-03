@@ -1,10 +1,12 @@
 using Moq;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Login;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Audit.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Identity.Interfaces.Sessions;
+
+using Platform.Identity.Services.Audit;
 
 namespace Platform.Identity.Tests.Services;
 

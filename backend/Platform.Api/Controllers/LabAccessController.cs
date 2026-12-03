@@ -1,10 +1,10 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Platform.Access.AspNet;
-using Platform.Api.Services.Identity;
+using Platform.Access.Middleware;
+using Platform.Api.Security.LabAccess;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
-using Platform.Prerequisites.Infrastructure;
+using Platform.Prerequisites.Domain;
 using AccountState = Platform.Access.Domain.Enums.AccountState;
 
 namespace Platform.Api.Controllers;
@@ -16,13 +16,15 @@ public sealed class LabAccessController(
     IPrerequisiteAccessService accessService,
     ILabPublicContentReader contentReader,
     ICourseMembership membership,
-    LabCaller labCaller,
-    IPrerequisiteRepository repository) : ControllerBase
+    LabCaller labCaller) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Get(Guid laboratoryId, CancellationToken cancellationToken)
+    public async Task<IActionResult> Get(
+        Guid laboratoryId,
+        CancellationToken cancellationToken)
     {
-        var subject = await labCaller.GetSubjectAsync(cancellationToken);
+        var subject = await labCaller.GetSubjectAsync(
+            cancellationToken);
 
         if (subject is not { State: AccountState.Active } ||
             !Guid.TryParse(subject.Id, out var userId) ||
@@ -31,30 +33,60 @@ public sealed class LabAccessController(
             return Unauthorized();
         }
 
-        var content = await contentReader.GetAsync(laboratoryId, cancellationToken);
+        if (laboratoryId == Guid.Empty)
+        {
+            return BadRequest(new
+            {
+                code = "invalid_laboratory_id"
+            });
+        }
+
+        var content = await contentReader.GetAsync(
+            laboratoryId, cancellationToken);
+
         if (content is null)
             return NotFound();
 
-        var role = await membership.GetRoleAsync(content.CourseId, userId, cancellationToken);
+        var role = await membership.GetRoleAsync(
+            content.CourseId, userId, cancellationToken);
 
         if (role == CourseRole.Teacher)
-            return Ok(new LabAccessResponse(true, Array.Empty<Guid>()));
+            return Ok(new LabAccessResponse(
+                true, Array.Empty<Guid>()));
 
-        if (role != CourseRole.Student || content.State != LabVisibilityState.Published)
+        if (role != CourseRole.Student ||
+            content.State != LabVisibilityState.Published)
             return NotFound();
 
-        try
-        {
-            var result = await accessService.CheckAccessAsync(userId, laboratoryId, cancellationToken);
+        var result = await accessService.CheckAccessAsync(
+            userId, laboratoryId, cancellationToken);
 
-            return Ok(new LabAccessResponse(result.IsUnlocked, result.MissingPrerequisites));
-        }
-        catch (InvalidOperationException)
-            when (repository is UnavailablePrerequisiteRepository)
+        if (!result.IsSuccess)
         {
-            return StatusCode(503, new { code = "prerequisite_storage_unavailable" });
+            return result.Error switch
+            {
+                PrerequisiteAccessError.InvalidStudentId =>
+                    Unauthorized(),
+
+                PrerequisiteAccessError.InvalidLaboratoryId =>
+                    BadRequest(new
+                    {
+                        code = "invalid_laboratory_id"
+                    }),
+
+                _ => StatusCode(503, new
+                {
+                    code = "prerequisite_storage_unavailable"
+                })
+            };
         }
+
+        return Ok(new LabAccessResponse(
+            result.IsUnlocked,
+            result.MissingPrerequisites));
     }
 
-    public sealed record LabAccessResponse(bool IsUnlocked, IReadOnlyList<Guid> MissingPrerequisites);
+    public sealed record LabAccessResponse(
+        bool IsUnlocked,
+        IReadOnlyList<Guid> MissingPrerequisites);
 }

@@ -4,6 +4,7 @@ using System.Web;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
+using Platform.Identity.Options.Mfa;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
 
@@ -13,6 +14,9 @@ namespace Platform.Identity.Tests.Integration.Mfa;
 public abstract class MfaIntegrationTestBase : IntegrationTestBase
 {
     protected const string Password = "SecurePassword123!";
+
+    protected override CustomWebApplicationFactory<Program> CreateFactory() =>
+        new("Administrator", "Teacher");
 
     // The defaults of Identity:Mfa:Lockout; the test host does not override them.
     protected static readonly int MaxFailedAttempts = new MfaLockoutOptions().MaxFailedAttempts;
