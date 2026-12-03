@@ -1,10 +1,26 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiError, ApiResult } from '../api/http'
 import { formatUtcForDisplay, getMyAssignments, type MyAssignment } from '../api/myAssignments'
 
 type Props = {
   load?: () => Promise<ApiResult<MyAssignment[]>>
+}
+
+// ASN-07: the server decides whether an assignment is locked. A missing prerequisite is named only
+// when it is an assignment already in this list, so the page never reveals anything the student cannot see.
+function LockStatus({ assignment, byId }: { assignment: MyAssignment; byId: Map<string, MyAssignment> }) {
+  if (!assignment.isLocked) return <>Dostupno</>
+  const missing = assignment.missingAssignmentIds
+    .map(id => byId.get(id))
+    .filter((a): a is MyAssignment => a !== undefined)
+  return <>
+    Zaključano
+    {missing.length > 0 && <>
+      <br />
+      <span className="muted">Prvo uradite: {missing.map(a => a.publishedLabRevisionId).join(', ')}</span>
+    </>}
+  </>
 }
 
 // ASN-02 (team 16): "Moji zadaci". Shows exactly what the server returned for the session's student.
@@ -27,6 +43,8 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
   }, [load])
 
   useEffect(() => { void refresh() }, [refresh])
+
+  const byId = useMemo(() => new Map((items ?? []).map(a => [a.assignmentId, a])), [items])
 
   return (
     <section className="card" aria-labelledby="my-assignments-title">
@@ -56,6 +74,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
               <th scope="col">Dostupno od</th>
               <th scope="col">Rok</th>
               <th scope="col">Najviše pokušaja</th>
+              <th scope="col">Status</th>
             </tr>
           </thead>
           <tbody>
@@ -66,6 +85,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
                 <td>{a.availableFromUtc ? formatUtcForDisplay(a.availableFromUtc) : 'Odmah'}</td>
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>
                 <td>{a.maxAttempts}</td>
+                <td><LockStatus assignment={a} byId={byId} /></td>
               </tr>
             ))}
           </tbody>
