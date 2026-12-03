@@ -14,6 +14,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Platform.Access\Platform.Access.csproj" />
+    <!-- ASN-05 contract only (IGroupMembership), implemented by the ACC-06 adapter -->
+    <ProjectReference Include="..\Platform.Assignments\Platform.Assignments.csproj" />
     <ProjectReference Include="..\Team21.Acc.Infrastructure\Team21.Acc.Infrastructure.csproj" />
   </ItemGroup>
 

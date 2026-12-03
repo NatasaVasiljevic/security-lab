@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Platform.Audit.Composition;
+using Platform.Api.Modules.Team21.Integration;
 using Platform.Membership.Infrastructure.Persistence;
 
 namespace Platform.Membership.Tests.Testing;
@@ -15,7 +16,7 @@ internal static class UnreachableMembershipDatabase
         "Host=127.0.0.1;Port=1;Database=unreachable;Username=test;Password=synthetic;Timeout=1;Pooling=false";
 
     public static EfMembershipStore Store() =>
-        new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
+        new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System), new Team21CourseEnrollmentLock());
 
     private sealed class ContextFactory : IDbContextFactory<MembershipDbContext>
     {

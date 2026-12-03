@@ -1,7 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
+using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
@@ -108,11 +110,22 @@ public sealed class MembershipPostgresTests
         Assert.That(oldResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(newResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(await CountAsync(course, student), Is.EqualTo(2));
-        Assert.That((await store.FindActiveAsync(course, student)).Value!.Status, Is.EqualTo(MemberStatus.Active));
+        var active = await store.FindActiveAsync(course, student);
+        Assert.That(active.IsFound, Is.True);
+        Assert.That(active.Value!.Status, Is.EqualTo(MemberStatus.Active));
     }
 
     private EfMembershipStore Store() =>
-        new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System));
+        new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System), new OpenFixtureCourse());
+
+    private sealed class OpenFixtureCourse : ICourseEnrollmentLock
+    {
+        public ValueTask<CourseEnrollmentLockResult> LockForEnrollmentAsync(
+            Guid courseId, DbTransaction transaction, CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled<CourseEnrollmentLockResult>(cancellationToken)
+                : ValueTask.FromResult(CourseEnrollmentLockResult.Open);
+    }
 
     private Guid NewCourse()
     {
@@ -121,8 +134,12 @@ public sealed class MembershipPostgresTests
         return course;
     }
 
-    private static CourseMember Student(Guid course, Guid student) =>
-        CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow).Value!;
+    private static CourseMember Student(Guid course, Guid student)
+    {
+        var enrollment = CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        Assert.That(enrollment.IsSuccess, Is.True);
+        return enrollment.Value!;
+    }
 
     private async Task<int> CountAsync(Guid course, Guid student)
     {

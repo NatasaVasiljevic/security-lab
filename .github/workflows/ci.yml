@@ -9,8 +9,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
+        id: backend-dotnet
         with:
           dotnet-version: '10.0.x'
+          dotnet-quality: ga
       - name: Build backend solution
         run: dotnet build backend/SecurityLab.slnx --configuration Release
       - name: Test backend solution with isolated Audit PostgreSQL
@@ -68,6 +70,25 @@ jobs:
           done
           if [ "$ready" != true ]; then cat /tmp/kt1-api.log; exit 1; fi
           pwsh -NoLogo -NoProfile -File scripts/kt1-demo.ps1 -BaseUrl http://127.0.0.1:5080
+      - name: Verify Team21 PostgreSQL profiles
+        shell: pwsh
+        env:
+          TEAM21_DOTNET_VERSION: ${{ steps.backend-dotnet.outputs.dotnet-version }}
+        run: |
+          if ($env:TEAM21_DOTNET_VERSION -cnotmatch '^10\.0\.\d+$') {
+            [Console]::Error.WriteLine('The Team21 PostgreSQL runner requires a stable .NET 10 SDK.')
+            exit 1
+          }
+          # Scope SDK selection to this step even when the image also has a newer SDK.
+          $sdkSettings = @{ sdk = @{ version = $env:TEAM21_DOTNET_VERSION; rollForward = 'disable' } } | ConvertTo-Json
+          $sdkFile = New-Item -Path './global.json' -ItemType File -Value $sdkSettings -ErrorAction Stop
+          try {
+            # Reuse the Release build and the PostgreSQL image from the earlier backend tests.
+            ./scripts/test-team21-postgres.ps1 -Profile All -NoBuild
+            exit $LASTEXITCODE
+          } finally {
+            Remove-Item -LiteralPath $sdkFile.FullName -ErrorAction Stop
+          }
       - name: Upload KT1 test evidence
         if: always()
         uses: actions/upload-artifact@v4
