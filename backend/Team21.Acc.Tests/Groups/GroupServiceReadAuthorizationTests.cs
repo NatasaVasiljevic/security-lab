@@ -207,7 +207,7 @@ public class GroupServiceReadAuthorizationTests
     private GroupsDbContext NewDb() => new(_dbOptions);
 
     private GroupService CreateService(Guid? userId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, new RecordingGroupMutationAudit(), new DiscardingAuditTrail(), new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(userId), _courseMembers, _accounts, _courseStates, new RecordingGroupMutationAudit(), new RecordingGroupDenialAudit(), new DiscardingAuditTrail(), new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, Guid courseId, CourseRole role)
     {

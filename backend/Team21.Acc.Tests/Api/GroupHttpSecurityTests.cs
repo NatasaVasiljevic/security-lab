@@ -165,6 +165,7 @@ public class GroupHttpSecurityTests(bool postgres)
             new GroupMutationRecord(RecordingGroupMutationAudit.MemberRemoved, _world.Teacher, _world.CourseA, group.Id, _world.StudentC)
         }));
         Assert.That(_world.Audit.Snapshot(), Is.Empty);
+        Assert.That(_world.Denials.Records, Is.Empty, "successful changes record no denial");
     }
 
     // H02. ACC-06, SEC-01 (server side authorization). A student, a teacher of another course, an
@@ -197,6 +198,20 @@ public class GroupHttpSecurityTests(bool postgres)
         Assert.That(_world.Audit.Snapshot().Select(r => r.Outcome), Is.All.EqualTo(AuditOutcome.Denied));
         Assert.That(_world.Audit.Snapshot(), Has.Length.EqualTo(3), "every denied change of a signed-in user is audited");
         Assert.That(await _world.MutationAuditAsync(), Is.Empty, "a denial never records a successful mutation");
+
+        // Denied Audit D9: central Access allowed these requests (active account); a student or an assistant
+        // of the course is a confirmed role denial, recorded once per mutation with the verified course. A teacher
+        // of another course or an outsider has no membership here, which is not yet proof (BL-M1-04).
+        var confirmed = token is GroupWorld.StudentAToken or GroupWorld.AssistantToken or GroupWorld.ReviewingAssistantToken;
+        Assert.That(_world.Denials.Records, Is.EqualTo(confirmed
+            ? new[]
+            {
+                new GroupDenialRecord(GroupDenialAction.Create, _world.CourseA),
+                new GroupDenialRecord(GroupDenialAction.AddMember, _world.CourseA),
+                new GroupDenialRecord(GroupDenialAction.RemoveMember, _world.CourseA)
+            }
+            : Array.Empty<GroupDenialRecord>()));
+        Assert.That(_world.Denials.Records.Select(r => r.VerifiedCourseId), Has.None.EqualTo(_world.GroupA), "the course, never the group");
     }
 
     // H03. SEC-01 (IDOR, cross-course). The teacher of course A reaches course B's group neither through
@@ -267,6 +282,7 @@ public class GroupHttpSecurityTests(bool postgres)
         Assert.That(await _world.SnapshotAsync(), Is.EqualTo(before));
         Assert.That(_world.Audit.Snapshot(), Is.Empty, "the request never reached the service");
         Assert.That(await _world.MutationAuditAsync(), Is.Empty);
+        Assert.That(_world.Denials.Records, Is.Empty, "a CSRF refusal is no service denial");
     }
 
     // H06. ACC-06. Adding an existing active member answers 409 and keeps exactly one active row.
@@ -556,6 +572,9 @@ public class GroupHttpSecurityTests(bool postgres)
                 // The real central adapter needs PostgreSQL; the SQLite fixture gets an explicit double
                 if (!world.Postgres)
                     services.Replace(ServiceDescriptor.Singleton<IGroupMutationAudit>(world.Mutations));
+                // Denied Audit D9: confirmed role denials go to a double in both fixtures; the real central
+                // adapter (Acc06DenialAudit) and its writer are covered by Member 1's adapter tests
+                services.Replace(ServiceDescriptor.Scoped<IGroupDenialAudit>(_ => world.Denials));
             });
         }
     }
@@ -670,6 +689,7 @@ public class GroupHttpSecurityTests(bool postgres)
         public Guid MaterialB { get; } = Guid.NewGuid();
         public RecordingAuditTrail Audit { get; } = new();
         public RecordingGroupMutationAudit Mutations { get; } = new();
+        public RecordingGroupDenialAudit Denials { get; } = new();
         public bool Postgres => postgres;
 
         /// <summary>Successful mutation Audit: central PostgreSQL rows (all Success) or the double's records.</summary>

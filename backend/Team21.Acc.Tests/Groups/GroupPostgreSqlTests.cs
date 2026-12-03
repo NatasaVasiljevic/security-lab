@@ -49,6 +49,7 @@ public class GroupPostgreSqlTests
     // Denials only; successful mutations go to the central transactional Audit double (BL-SH-01)
     private RecordingAuditTrail _audit = null!;
     private RecordingGroupMutationAudit _mutations = null!;
+    private RecordingGroupDenialAudit _denials = null!;
 
     [SetUp]
     public void ValidWorld()
@@ -69,6 +70,7 @@ public class GroupPostgreSqlTests
         _courseStates = new CourseStates();
         _audit = new RecordingAuditTrail();
         _mutations = new RecordingGroupMutationAudit();
+        _denials = new RecordingGroupDenialAudit();
 
         _courseStates.Set(_courseId, CourseState.Active);
         GivenMember(_teacher, CourseRole.Teacher);
@@ -459,7 +461,7 @@ public class GroupPostgreSqlTests
             : new GroupsDbContext(new DbContextOptionsBuilder<GroupsDbContext>(options).AddInterceptors(interceptor).Options);
 
     private GroupService CreateService(Guid callerId, GroupsDbContext db) =>
-        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _mutations, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+        new(db, new StubCurrentActor(callerId), _courseMembers, _accounts, _courseStates, _mutations, _denials, _audit, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
     private void GivenMember(Guid userId, CourseRole role)
     {

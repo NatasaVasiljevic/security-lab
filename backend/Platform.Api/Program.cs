@@ -234,6 +234,8 @@ builder.Services.Replace(
 builder.Services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization, Team21CourseAuthorization>());
 builder.Services.AddScoped<ICourseAudit, TransactionalCourseAudit>();
 builder.Services.AddScoped<Team21.Acc.Core.Groups.Interfaces.IGroupMutationAudit, TransactionalGroupAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Interfaces.IGroupDenialAudit, Acc06DenialAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Visibility.Interfaces.IMaterialReadDenialAudit, Acc06DenialAudit>();
 
 if (builder.Environment.IsDevelopment())
 {

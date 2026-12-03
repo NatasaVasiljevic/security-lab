@@ -327,9 +327,11 @@ public class AssignmentGroupIntegrationTests(bool postgres)
         }
 
         public GroupService Groups(GroupsDbContext db) =>
-            new(db, new Actor(Teacher), this, this, this, Mutations, this, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
+            new(db, new Actor(Teacher), this, this, this, Mutations, Denials, this, new TestCorrelationContext(), NullLogger<GroupService>.Instance);
 
         public RecordingGroupMutationAudit Mutations { get; } = new();
+
+        public RecordingGroupDenialAudit Denials { get; } = new();
 
         // ASN enrollment and start authorization (ACC-02/ASN inputs, doubles): active student of the course
         public ValueTask<bool> IsActiveStudentAsync(string studentId, string courseId, CancellationToken ct = default) =>
