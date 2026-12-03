@@ -92,9 +92,9 @@ builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
 
-var kt1Enabled = Kt1Endpoints.Enabled(
-    builder.Environment,
-    builder.Configuration);
+var kt1 = Kt1Endpoints.ReadConfiguration(builder.Environment, builder.Configuration);
+if (kt1.Error is { } kt1Error) return RejectCourseworkStartup(kt1Error);
+var kt1Enabled = kt1.Enabled;
 
 if (kt1Enabled)
     builder.Services.AddCourseworkKt1();
