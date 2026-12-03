@@ -54,9 +54,23 @@ public sealed class ContractsTests
     [Test]
     public void SessionRotationResult_ToString_DoesNotContainNewToken()
     {
-        var result = SessionRotationResult.Rotated(Token);
+        var result = SessionRotationResult.Rotated(Token, Now.AddHours(8));
 
         Assert.That(result.ToString(), Does.Not.Contain(Token));
+    }
+
+    [Test]
+    public void SessionRotationResult_Rotated_CarriesAbsoluteExpiresAt()
+    {
+        var absoluteExpiresAt = Now.AddHours(8);
+
+        var result = SessionRotationResult.Rotated(Token, absoluteExpiresAt);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.True);
+            Assert.That(result.AbsoluteExpiresAt, Is.EqualTo(absoluteExpiresAt));
+        });
     }
 
     [Test]
@@ -77,6 +91,7 @@ public sealed class ContractsTests
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.SessionRevoked));
             Assert.That(result.NewToken, Is.Null);
+            Assert.That(result.AbsoluteExpiresAt, Is.Null);
         });
     }
 
