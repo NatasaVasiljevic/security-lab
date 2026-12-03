@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -7,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -21,7 +24,7 @@ using Platform.Identity.Services.Sessions;
 using IdentityAccountSnapshot = Platform.Identity.Models.Accounts.AccountSnapshot;
 using AccessMembershipReader = Platform.Access.Contracts.IMembershipReader;
 
-namespace Platform.Access.Tests.AspNet;
+namespace Platform.Access.Tests.Middleware;
 
 [TestFixture]
 [NonParallelizable]
@@ -33,6 +36,7 @@ public sealed class Acc08RealAttemptHttpRouteTests
     private static readonly Guid OwnerAttemptId = Guid.Parse("44444444-4444-4444-4444-444444444444");
     private static readonly Guid ForeignAttemptId = Guid.Parse("55555555-5555-5555-5555-555555555555");
     private const string SessionToken = "acc08-t10-session-token-for-isolated-http-tests";
+    private const string PublicDenial = """{"code":"RESOURCE_UNAVAILABLE"}""";
 
     [Test]
     [Property("RequirementId", "ACC-08")]
@@ -58,7 +62,7 @@ public sealed class Acc08RealAttemptHttpRouteTests
         {
             Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(denied.Headers.CacheControl?.NoStore, Is.True);
-            Assert.That(deniedBody, Is.EqualTo("""{"code":"RESOURCE_UNAVAILABLE"}"""));
+            Assert.That(deniedBody, Is.EqualTo(PublicDenial));
             Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(missingBody, Is.EqualTo(deniedBody));
             Assert.That(deniedAudit.Request.Subject?.Id, Is.EqualTo(AccountId.ToString("D")));
@@ -99,6 +103,69 @@ public sealed class Acc08RealAttemptHttpRouteTests
         });
     }
 
+    [Test]
+    [Property("RequirementId", "ACC-08")]
+    public async Task ACC08_RealAttemptAnswer_ForeignDenialPersistsWithoutSuccessOrWrite()
+    {
+        var configuredConnection = Environment.GetEnvironmentVariable("AUDIT_TEST_RUNTIME_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(configuredConnection))
+        {
+            Assert.Ignore("Set AUDIT_TEST_RUNTIME_CONNECTION_STRING to run the persistent ACC-04 denial test.");
+            return;
+        }
+
+        var connectionString = new NpgsqlConnectionStringBuilder(configuredConnection) { Pooling = false }.ConnectionString;
+        var provider = new AttemptProviderDouble();
+        provider.Add(ForeignAttemptId, OtherOwnerId);
+        using var factory = new AttemptApiFactory(provider)
+            .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Audit", connectionString));
+        using var client = factory.CreateClient();
+
+        var httpTime = Stopwatch.StartNew();
+        using var denied = await SendAnswerAsync(client, ForeignAttemptId, AccountId);
+        httpTime.Stop();
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await denied.Content.ReadAsStringAsync(), Is.EqualTo(PublicDenial));
+        var correlationId = denied.Headers.GetValues("X-Correlation-ID").Single();
+        Assert.That(correlationId, Is.Not.Empty);
+
+        var verificationTime = Stopwatch.StartNew();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT event_type, outcome, correlation_id, actor_id, details::text
+            FROM audit.audit_events
+            WHERE correlation_id = @correlationId
+            """,
+            connection);
+        command.Parameters.AddWithValue("correlationId", correlationId);
+        await using var rows = await command.ExecuteReaderAsync();
+
+        Assert.That(await rows.ReadAsync(), Is.True, "the denial must be persisted before the HTTP response");
+        using var details = JsonDocument.Parse(rows.GetString(4));
+        Assert.Multiple(() =>
+        {
+            Assert.That(rows.GetString(0), Is.EqualTo("access.denied"));
+            Assert.That(rows.GetString(1), Is.EqualTo("Denied"));
+            Assert.That(rows.GetString(2), Is.EqualTo(correlationId));
+            Assert.That(rows.GetGuid(3), Is.EqualTo(AccountId));
+            Assert.That(details.RootElement.GetProperty("action").GetString(), Is.EqualTo(AttemptPolicy.Update));
+            Assert.That(details.RootElement.GetProperty("denialReason").GetString(), Is.EqualTo("policy_denied"));
+            Assert.That(details.RootElement.GetProperty("policyId").GetString(), Is.EqualTo("acc04.runtime.draft"));
+            Assert.That(details.RootElement.GetProperty("policyVersion").GetString(), Is.EqualTo("v1"));
+            Assert.That(provider.MetadataAttemptIds, Does.Contain(ForeignAttemptId));
+            Assert.That(provider.AnswerReads, Is.Zero);
+            Assert.That(provider.DraftWrites, Is.Zero);
+        });
+        Assert.That(await rows.ReadAsync(), Is.False, "the request must have exactly one audit row and no success event");
+        verificationTime.Stop();
+        TestContext.Progress.WriteLine(
+            $"Persistent ACC-04 denial measurement: metadataReads={provider.MetadataReads}, " +
+            $"answerReads={provider.AnswerReads}, draftWrites={provider.DraftWrites}, auditRowsWritten=1, verificationReads=1, " +
+            $"httpMs={httpTime.Elapsed.TotalMilliseconds:F3}, verificationReadMs={verificationTime.Elapsed.TotalMilliseconds:F3}.");
+    }
+
     private static async Task<HttpResponseMessage> SendAnswerAsync(
         HttpClient client,
         Guid attemptId,
@@ -126,12 +193,13 @@ public sealed class Acc08RealAttemptHttpRouteTests
 
     private sealed class AttemptApiFactory(
         AttemptProviderDouble provider,
-        RecordingAuditWriter audit) : WebApplicationFactory<Program>
+        RecordingAuditWriter? audit = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
             builder.UseSetting(AttemptEndpoints.EnabledSetting, "true");
+            builder.UseSetting("Access:DevelopmentSources", "false");
             builder.UseSetting("ConnectionStrings:Identity", "Host=127.0.0.1;Database=access_test;Username=test;Password=test");
             builder.UseSetting("CourseworkAttempts:ProviderBaseUrl", "https://att.example.invalid/v1/");
             builder.UseSetting("CourseworkAttempts:ProviderToken", AttemptProviderDouble.TestToken);
@@ -145,8 +213,11 @@ public sealed class Acc08RealAttemptHttpRouteTests
                 services.AddSingleton<IAccountStatusReader, FixedAccountStatusReader>();
                 services.RemoveAll<AccessMembershipReader>();
                 services.AddSingleton<AccessMembershipReader, FixedMembershipReader>();
-                services.RemoveAll<IAccessAuditWriter>();
-                services.AddSingleton<IAccessAuditWriter>(audit);
+                if (audit is not null)
+                {
+                    services.RemoveAll<IAccessAuditWriter>();
+                    services.AddSingleton<IAccessAuditWriter>(audit);
+                }
                 services.AddHttpClient<HttpAttemptStore>()
                     .ConfigurePrimaryHttpMessageHandler(() => new AttemptProviderHandler(provider));
             });

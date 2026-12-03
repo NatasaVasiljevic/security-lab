@@ -148,14 +148,18 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         tags = new[] { "acc-t07" }
     };
 
-    private static Laboratory CreateLaboratory(Guid courseId) =>
-        Laboratory.Rehydrate(
+    private static Laboratory CreateLaboratory(Guid courseId)
+    {
+        var result = Laboratory.Rehydrate(
             LaboratoryId,
             courseId,
             "ACC-T07 integration laboratory",
             LabStatus.Draft,
             TeacherId,
             DateTimeOffset.UtcNow);
+        Assert.That(result.IsSuccess, Is.True, $"Could not prepare test laboratory: {result.Error}");
+        return result.Laboratory!;
+    }
 
     private static HttpClient CreateAuthenticatedClient(WebApplicationFactory<Program> factory)
     {

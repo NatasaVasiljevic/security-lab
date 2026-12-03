@@ -98,7 +98,9 @@ public static class Acc08DevelopmentEndpoints
 
         var group = app.MapGroup("/api/acc08-demo/{persona}")
             .WithTags("ACC-08 Development demo")
-            .WithMetadata(new Acc08DevelopmentEndpointMetadata());
+            .WithMetadata(new Acc08DevelopmentEndpointMetadata())
+            // These synthetic personas have no Identity session. Every route still requires an Access decision.
+            .AllowAnonymous();
 
         group.MapGet("/attempts/{id:guid}", static (string persona, Guid id) =>
                 DemoResult(persona, "attempt.read", "attempt", id))

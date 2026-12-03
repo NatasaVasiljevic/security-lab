@@ -6,7 +6,7 @@ function Check([string]$Name, [string]$Method, [string]$Path, [int]$Expected)
 {
     try
     {
-        $response = Invoke-WebRequest -Uri "$BaseUrl$Path" -Method $Method -SkipHttpErrorCheck
+        $response = Invoke-WebRequest -Uri "$BaseUrl$Path" -Method $Method -SkipHttpErrorCheck -TimeoutSec 10
         $status = [int]$response.StatusCode
     }
     catch
@@ -17,6 +17,29 @@ function Check([string]$Name, [string]$Method, [string]$Path, [int]$Expected)
     if ($status -ne $Expected)
     {
         throw "${Name}: expected HTTP $Expected, got HTTP $status"
+    }
+
+    $body = ConvertFrom-Json -InputObject $response.Content
+    if ($status -eq 200)
+    {
+        if ($Path -notmatch '/(?<resourceId>[0-9a-f-]{36})(?:/|$)' -or
+            $body.outcome -ne 'Allow' -or -not $body.action -or
+            $body.resource.id -ne $Matches['resourceId'])
+        {
+            throw "${Name}: invalid Allow response"
+        }
+    }
+    else
+    {
+        $correlation = @($response.Headers['X-Correlation-ID'])
+        $unexpectedFields = $body.PSObject.Properties.Name |
+            Where-Object { $_ -notin 'type', 'title', 'status', 'correlationId' }
+        if ($body.type -ne 'about:blank' -or $body.status -ne $status -or
+            $correlation.Count -ne 1 -or -not $body.correlationId -or
+            $body.correlationId -ne $correlation[0] -or $unexpectedFields)
+        {
+            throw "${Name}: invalid public denial or missing correlation"
+        }
     }
 
     Write-Host "PASS ${Name} : HTTP $status"
@@ -30,9 +53,14 @@ Check "Former student denied" "Get" "/api/acc08-demo/former-student-a/attempts/2
 Check "Teacher reads own course attempts" "Get" "/api/acc08-demo/teacher-a/attempts/20000000-0000-0000-0000-0000000000a3/course" 200
 Check "Teacher of another course denied" "Get" "/api/acc08-demo/teacher-b/attempts/20000000-0000-0000-0000-0000000000a3/course" 403
 Check "Assistant with delegated review allowed" "Get" "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a3/review" 200
+Check "Assistant cannot review a submitted attempt" "Get" "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a2/review" 403
+Check "Owner submits an in-progress attempt" "Post" "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a1/submit" 200
+Check "Owner cannot resubmit a submitted attempt" "Post" "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a2/submit" 403
 Check "Assistant submit action denied" "Post" "/api/acc08-demo/assistant-a/attempts/20000000-0000-0000-0000-0000000000a1/submit" 403
 Check "Unknown persona denied" "Get" "/api/acc08-demo/unknown/attempts/20000000-0000-0000-0000-0000000000a1" 401
 Check "Student creates attempt" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a1" 200
+Check "Student cannot create attempt on an expired assignment" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a2" 403
+Check "Student cannot create attempt without assignment attributes" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a3" 403
 Check "Student cannot create attempt in archived course" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000c1" 403
 Check "Student can read own historical attempt in archived course" "Get" "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000d1" 200
 Check "Teacher cannot create attempt" "Post" "/api/acc08-demo/teacher-a/attempts/create/10000000-0000-0000-0000-0000000000a1" 403

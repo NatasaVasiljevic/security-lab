@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Antiforgery;
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -16,6 +18,7 @@ using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Api.Interfaces.Identity;
 using Platform.Api.Models.Identity;
+using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.Access.Development;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -229,6 +232,36 @@ public sealed class Acc08DevelopmentEndpointTests
             Assert.That(services.GetServices<IResourceAttributeResolver>(),
                 Has.None.InstanceOf<InMemoryResourceAttributeResolver>());
             Assert.That(demoRoutes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task ACC08_DevelopmentDemoWithoutSession_AllowsOwnerAndDeniesClassmate()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, "true");
+                builder.UseSetting(AttemptEndpoints.EnabledSetting, "false");
+            });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var attemptId = AccessDevelopmentSeed.AttemptA.Id;
+
+        using var allowed = await client.PostAsync($"/api/acc08-demo/student-a/attempts/{attemptId}/submit", null);
+        using var denied = await client.GetAsync($"/api/acc08-demo/student-b/attempts/{attemptId}");
+
+        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        var submission = await allowed.Content.ReadFromJsonAsync<JsonElement>();
+        var refusal = await denied.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Multiple(() =>
+        {
+            Assert.That(submission.GetProperty("outcome").GetString(), Is.EqualTo("Allow"));
+            Assert.That(submission.GetProperty("action").GetString(), Is.EqualTo("attempt.submit"));
+            Assert.That(submission.GetProperty("resource").GetProperty("id").GetString(), Is.EqualTo(attemptId));
+            Assert.That(refusal.GetProperty("correlationId").GetString(),
+                Is.EqualTo(denied.Headers.GetValues("X-Correlation-ID").Single()));
         });
     }
 

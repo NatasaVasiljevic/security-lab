@@ -25,7 +25,7 @@ public sealed class LaboratoryResourceAccessResolverTests
             "Resolver test laboratory",
             LabStatus.Archived,
             ownerId,
-            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)).Laboratory!;
         await repository.AddAsync(laboratory);
 
         var services = new ServiceCollection();

@@ -18,7 +18,7 @@ using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Tests.Support;
 
-namespace Platform.Access.Tests.AspNet;
+namespace Platform.Access.Tests.Middleware;
 
 [TestFixture]
 [Property("RequirementId", "ACC-08")]

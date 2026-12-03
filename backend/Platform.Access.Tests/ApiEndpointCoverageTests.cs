@@ -10,7 +10,7 @@ using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
-namespace Platform.Access.Tests.AspNet;
+namespace Platform.Access.Tests.Middleware;
 
 [TestFixture]
 [Property("RequirementId", "ACC-05")]
