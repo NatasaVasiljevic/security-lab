@@ -132,7 +132,7 @@ public sealed class DelegatedAccessTests
     [Test]
     public async Task Only_assistants_receive_delegated_actions()
     {
-        delegations.Seed(CourseDelegation.Grant(Course, Student, "attempt.review", Teacher, Granted, Expires));
+        delegations.Seed(TestDelegations.Grant(Course, Student, "attempt.review", Teacher, Granted, Expires));
         clock.Now = Granted.AddHours(1);
         var reader = new StoreMembershipReader(members, delegations, clock);
 
@@ -164,7 +164,7 @@ public sealed class DelegatedAccessTests
     }
 
     private static CourseDelegation Delegation(string action) =>
-        CourseDelegation.Grant(Course, Assistant, action, Teacher, Granted, Expires);
+        TestDelegations.Grant(Course, Assistant, action, Teacher, Granted, Expires);
 
     private Task<AccessOutcome> LabRead(Guid accountId, ResourceRef lab) =>
         Decide(accountId, AccessActions.LabRead.Id, lab);

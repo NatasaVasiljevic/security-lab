@@ -131,13 +131,21 @@ public sealed class GrantDelegationService(
         }
 
         // 5. Kreiranje delegacije sa serverskim akterom i vremenom.
-        var delegation = CourseDelegation.Grant(
+        // Domen ponovo proverava ulaz i vraća grešku umesto izuzetka (#323).
+        var granted = CourseDelegation.Grant(
             courseId,
             granteeId,
-            action!,
+            action,
             actorId,
             now,
             expiresAt.Value);
+
+        if (!granted.IsSuccess)
+        {
+            return DelegationResult.Of(DelegationOutcome.InvalidInput);
+        }
+
+        var delegation = granted.Value;
 
         // Delegacija i audit zapis čuvaju se u istoj transakciji.
         var added = await delegations.AddAsync(

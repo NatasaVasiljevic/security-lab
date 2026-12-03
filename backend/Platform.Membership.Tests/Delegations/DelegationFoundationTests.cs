@@ -2,6 +2,7 @@ using Platform.Access.Domain.Constants;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
+using Platform.Membership.Tests.Testing;
 
 namespace Platform.Membership.Tests.Delegations;
 
@@ -62,12 +63,14 @@ public sealed class DelegationFoundationTests
     {
         var delegation = Grant(Now.AddHours(1));
 
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now));
+        Assert.That(delegation.MarkExpiryRecorded(Now).Error, Is.EqualTo(MemberError.NotExpired));
 
-        delegation.MarkExpiryRecorded(Now.AddHours(2));
+        var first = delegation.MarkExpiryRecorded(Now.AddHours(2));
 
+        Assert.That(first.IsSuccess, Is.True);
         Assert.That(delegation.ExpiryRecordedAt, Is.EqualTo(Now.AddHours(2)));
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now.AddHours(3)));
+        Assert.That(delegation.MarkExpiryRecorded(Now.AddHours(3)).Error, Is.EqualTo(MemberError.ExpiryAlreadyRecorded));
+        Assert.That(delegation.ExpiryRecordedAt, Is.EqualTo(Now.AddHours(2)));
     }
 
     [Test]
@@ -76,9 +79,10 @@ public sealed class DelegationFoundationTests
         var delegation = Grant(Now.AddHours(1));
         delegation.Revoke(Teacher, Now);
 
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now.AddHours(2)));
+        Assert.That(delegation.MarkExpiryRecorded(Now.AddHours(2)).Error, Is.EqualTo(MemberError.NotExpired));
+        Assert.That(delegation.ExpiryRecordedAt, Is.Null);
     }
 
     private static CourseDelegation Grant(DateTimeOffset expiresAt) =>
-        CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, Now, expiresAt);
+        TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, Now, expiresAt);
 }

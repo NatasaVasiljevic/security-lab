@@ -9,6 +9,7 @@ using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.Membership.Tests.Testing;
 
 namespace Platform.Membership.Tests.Delegations;
 
@@ -152,7 +153,7 @@ public sealed class DelegationPostgresTests
         new(factory, new PostgresTransactionalAuditWriter(TimeProvider.System));
 
     private static CourseDelegation NewDelegation(DateTimeOffset now, DateTimeOffset expiresAt) =>
-        CourseDelegation.Grant(Guid.NewGuid(), Guid.NewGuid(), "lab.read", Teacher, now, expiresAt);
+        TestDelegations.Grant(Guid.NewGuid(), Guid.NewGuid(), "lab.read", Teacher, now, expiresAt);
 
     private async Task<long> AuditCountAsync(string eventType, CourseDelegation delegation)
     {

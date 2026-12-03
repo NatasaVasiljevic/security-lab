@@ -223,7 +223,7 @@ public sealed class DelegationExpiryRecorderTests
 
     private CourseDelegation Seed(DateTimeOffset expiresAt)
     {
-        var delegation = CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, GrantedAt, expiresAt);
+        var delegation = TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, GrantedAt, expiresAt);
         store.Seed(delegation);
         return delegation;
     }

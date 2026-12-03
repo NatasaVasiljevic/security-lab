@@ -24,7 +24,7 @@ public sealed class RevokeAndListDelegationTests
     public void Seed()
     {
         delegations = new InMemoryDelegationStore();
-        active = CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, Now.AddHours(-1), Now.AddDays(1));
+        active = TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, Now.AddHours(-1), Now.AddDays(1));
         delegations.Seed(active);
     }
 
@@ -54,7 +54,7 @@ public sealed class RevokeAndListDelegationTests
     [Test]
     public async Task Expired_delegation_cannot_be_revoked()
     {
-        var expired = CourseDelegation.Grant(
+        var expired = TestDelegations.Grant(
             Course, Assistant, "attempt.review", Teacher, Now.AddDays(-2), Now.AddDays(-1));
         delegations.Seed(expired);
 
@@ -66,7 +66,7 @@ public sealed class RevokeAndListDelegationTests
     [Test]
     public async Task Delegation_of_another_course_looks_like_a_missing_one()
     {
-        var foreign = CourseDelegation.Grant(
+        var foreign = TestDelegations.Grant(
             OtherCourse, Assistant, "lab.read", Teacher, Now.AddHours(-1), Now.AddDays(1));
         delegations.Seed(foreign);
 
@@ -104,11 +104,11 @@ public sealed class RevokeAndListDelegationTests
     [Test]
     public async Task List_returns_only_delegations_of_the_course_with_history()
     {
-        var revoked = CourseDelegation.Grant(
+        var revoked = TestDelegations.Grant(
             Course, Assistant, "attempt.review", Teacher, Now.AddDays(-3), Now.AddDays(3));
         revoked.Revoke(Teacher, Now.AddDays(-2));
         delegations.Seed(revoked);
-        delegations.Seed(CourseDelegation.Grant(OtherCourse, Assistant, "lab.read", Teacher, Now, Now.AddDays(1)));
+        delegations.Seed(TestDelegations.Grant(OtherCourse, Assistant, "lab.read", Teacher, Now, Now.AddDays(1)));
         var service = new ListDelegationsService(
             DelegationTestAccess.AllowAll(DelegationActions.Read), delegations);
 

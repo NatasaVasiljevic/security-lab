@@ -173,7 +173,14 @@ internal sealed class EfDelegationStore(
             }
 
             // Pravila domena (ko i kada); vrednosti se upisuju uslovnim UPDATE-om ispod.
-            delegation.Revoke(revokedBy, utcNow);
+            // Bez aktera nema opoziva: nedostajući ulaz je Unavailable, bez izuzetka (#323).
+            var revoked = delegation.Revoke(revokedBy, utcNow);
+            if (!revoked.IsSuccess)
+            {
+                return revoked.Error == MemberError.NotActive
+                    ? RevokeDelegationResult.NotActive
+                    : RevokeDelegationResult.Unavailable;
+            }
 
             var changed = await db.CourseDelegations
                 .Where(d => d.Id == delegationId

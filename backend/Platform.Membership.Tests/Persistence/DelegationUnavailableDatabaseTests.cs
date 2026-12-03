@@ -88,5 +88,5 @@ public sealed class DelegationUnavailableDatabaseTests
     }
 
     private static CourseDelegation NewDelegation(DateTimeOffset now) =>
-        CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, now, now.AddDays(1));
+        TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, now, now.AddDays(1));
 }
