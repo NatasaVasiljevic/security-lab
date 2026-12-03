@@ -82,6 +82,11 @@ internal static class Program
                 {
                     await using var scope=provider.CreateAsyncScope();
                     var result=await new AdministrationAuditRelay(connection,scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>()).RunOnceAsync(timeout.Token);
+                    if (result.Status != AuditRelayStatus.Completed)
+                    {
+                        Console.Error.WriteLine("ADM-08 audit relay did not complete. Check the store and retry.");
+                        return 1;
+                    }
                     Console.WriteLine($"Audit relay: acknowledged={result.Acknowledged}, failed={result.Failed}, retained_without_catalog_mapping={result.RetainedWithoutCatalogMapping}.");
                     if (result.Failed != 0) return 1;
                 }

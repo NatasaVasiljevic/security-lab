@@ -145,6 +145,8 @@ The first call lists the templates (`200`), the second creates a draft from one 
 
 Use short-lived branches and pull requests for changes (for example `feature/AUT-01-AUT-06-lab-drafts`), and mention the requirement IDs from the specification in commits and pull requests. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full workflow. Keep credentials and other secrets out of the repository.
 
+Document each component using the [project component template](docs/templates/PROJECT_COMPONENT.md). In the component's **Evidence of work** section, include run instructions, tests and results, and links to the changed files, commits or pull requests.
+
 See the course specification for the full requirements.
 
 ## Team 21 Part 9 — ACC-01 / ACC-06 integration (historical KT1 snapshot)

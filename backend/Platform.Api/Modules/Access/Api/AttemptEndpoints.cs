@@ -13,7 +13,14 @@ using Platform.Identity.Services.Sessions;
 namespace Platform.Api.Modules.Access.Api;
 
 public sealed record AttemptEndpointMetadata;
-public sealed record RuntimeAttemptService(AttemptService Value);
+
+public sealed class RuntimeAttemptService(IdentityAdministrationAccounts accounts, HttpAttemptStore store,
+    IAccessDecision decisions, ILogger<AttemptRequestAudit> audit, TimeProvider clock, ILogger<AttemptService> logger,
+    SharedMembershipAdapter memberships)
+{
+    public AttemptService Value { get; } =
+        new(accounts, store, decisions, new AttemptRequestAudit(audit), clock, logger, new AttemptPolicy(accounts, memberships, store));
+}
 
 public static class AttemptEndpoints
 {
@@ -42,15 +49,7 @@ public static class AttemptEndpoints
         services.AddSingleton<RuntimeDraftPolicy>();
         services.AddAccessAction<RuntimeDraftPolicy>(new(AttemptPolicy.Update, ActionScope.Course, "attempt", false));
         // Existing attempt.read / attempt.read.course remain central course-role policies.
-        services.AddScoped<RuntimeAttemptService>(sp =>
-        {
-            var accounts = sp.GetRequiredService<IdentityAdministrationAccounts>();
-            var store = sp.GetRequiredService<HttpAttemptStore>();
-            return new(new(accounts, store, sp.GetRequiredService<IAccessDecision>(),
-                new AttemptRequestAudit(sp.GetRequiredService<ILogger<AttemptRequestAudit>>()), sp.GetRequiredService<TimeProvider>(),
-                sp.GetRequiredService<ILogger<AttemptService>>(),
-                new AttemptPolicy(accounts, sp.GetRequiredService<SharedMembershipAdapter>(), store)));
-        });
+        services.AddScoped<RuntimeAttemptService>();
         return flag;
     }
     public static bool AddAttemptResourceResolution(this IServiceCollection services)
@@ -61,8 +60,7 @@ public static class AttemptEndpoints
         services.AddSingleton(sp => new AttemptResourceResolver.Original(
             (IResourceDescriptorResolver)(descriptor.ImplementationInstance ?? descriptor.ImplementationFactory?.Invoke(sp) ??
                 ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!)), descriptor.ImplementationInstance is null));
-        services.AddSingleton<IResourceDescriptorResolver>(sp => new AttemptResourceResolver(
-            sp.GetRequiredService<AttemptResourceResolver.Original>().Value, sp.GetRequiredService<IServiceScopeFactory>()));
+        services.AddSingleton<IResourceDescriptorResolver, AttemptResourceResolver>();
         return true;
     }
     public static void MapRuntimeAttempts(this WebApplication app)
@@ -94,15 +92,23 @@ public static class AttemptEndpoints
     }
 }
 
-public sealed class RuntimeDraftPolicy(IServiceScopeFactory scopes) : IAccessPolicy
+public sealed class RuntimeDraftPolicy(IServiceScopeFactory scopes, ILogger<RuntimeDraftPolicy> logger) : IAccessPolicy
 {
     public string Id=>"acc04.runtime.draft";
     public string Version=>"v1"; // central Access audit metadata format
     public async ValueTask<bool> EvaluateAsync(AccessRequest request,CancellationToken ct=default)
     {
-        await using var scope=scopes.CreateAsyncScope();
-        return await new AttemptPolicy(scope.ServiceProvider.GetRequiredService<IdentityAdministrationAccounts>(),
-            scope.ServiceProvider.GetRequiredService<SharedMembershipAdapter>(),scope.ServiceProvider.GetRequiredService<HttpAttemptStore>()).EvaluateAsync(request,ct);
+        if (ct.IsCancellationRequested) return false;
+        await using var scope = scopes.CreateAsyncScope();
+        var accounts = scope.ServiceProvider.GetService<IdentityAdministrationAccounts>();
+        var memberships = scope.ServiceProvider.GetService<SharedMembershipAdapter>();
+        var attempts = scope.ServiceProvider.GetService<HttpAttemptStore>();
+        if (accounts is null || memberships is null || attempts is null)
+        {
+            logger.LogWarning("ACC-04 draft policy provider is not registered. CorrelationId: {CorrelationId}", request.CorrelationId);
+            return false;
+        }
+        return await new AttemptPolicy(accounts, memberships, attempts).EvaluateAsync(request, ct);
     }
 }
 

@@ -111,6 +111,12 @@ NUnit cases. A general solution test run without `COURSEWORK_TEST_POSTGRES` skip
 PostgreSQL fixtures, so it is not proof those cases executed. Actual results and
 scope are recorded in `KT2-VALIDATION.md`; new remote CI must be checked separately.
 
+## Evidence of work
+
+- **Changed files / commit / pull request:** [Team 8 Result Pattern and CI evidence in PR #448](https://github.com/owlCoder/security-lab/pull/448). The main flows are under `backend/Platform.Api/Modules/Access/` and `backend/Platform.Api/Modules/Administration/`, with regression coverage in `backend/Platform.Coursework.Tests/`.
+- **Run instructions:** Follow the [ADM-08 HTTPS demo](#reproduce-the-real-adm-08-live-flow), the [ACC-04 HTTPS demo](#reproduce-acc-04-with-the-local-att-stub) and the [PostgreSQL regression checks](#repeat-the-nunit-regressionintegration-checks) above.
+- **Tests and results:** The dependency and audit relay follow-up passed 117/117 Coursework tests with isolated PostgreSQL, and the Release operator build succeeded. See [KT2-VALIDATION.md](KT2-VALIDATION.md#team-8-result-pattern-follow-up--2026-12-03) for scope and evidence. The ACC-04 HTTP test uses real ACC-02 membership and an ATT double; the live demo still uses fixtures for both. The ADM-08 live demo uses PostgreSQL and real Identity sessions.
+
 ## Result Pattern for ACC-04 and ADM-08
 
 Normal failures are values. Reads use `PortResult<T>` (found, missing or
@@ -133,10 +139,21 @@ the policy stops work and returns a denial. The Access deadline is recorded as
 warning for a canceled operation.
 
 The live runners stop on the first failed check and save a redacted result and stage.
-FluentResults translates failed infrastructure calls at the boundary. Provider
-cancellation returns a failed or unavailable result and stops processing; it never
-admits a request or commits a pending change. The KT1 interface uses neverthrow
-to report a failed request, and the PowerShell checks use a nonzero exit code.
+FluentResults' `Result.Try` translates faults from library calls at the boundary;
+it does not prevent PostgreSQL or HTTP libraries from raising a fault at runtime.
+Provider cancellation returns a failed or unavailable result and stops processing.
+The KT1 interface uses neverthrow, and PowerShell reports failure with a nonzero exit code.
+
+Kestrel owns transport rejections while reading a request body: malformed requests
+and a lower server body limit keep their native status, including `413`. The
+Coursework middleware independently enforces its 16 KiB cap when Kestrel accepts
+the input. Its regression tests use a real Kestrel listener.
+
+Required attempt-service dependencies are checked by host DI. If a provider needed
+for a draft policy is absent, the policy denies access and logs the correlation ID.
+If the resource resolver cannot load an ATT provider, it returns no attempt scope.
+An uncompleted audit relay batch returns `Unavailable`; it does not acknowledge
+uncommitted receipts. The operator exits with code 1 so the batch can be retried.
 
 ## Normal ADM-08 runtime configuration
 

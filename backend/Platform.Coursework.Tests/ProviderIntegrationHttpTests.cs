@@ -186,6 +186,18 @@ public sealed partial class AdministrationHttpTests
         await using var scope=factory.Services.CreateAsyncScope();
         return await new AdministrationAuditRelay(connection,scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>()).RunOnceAsync();
     }
+
+    [Test]
+    public async Task AuditRelayReportsUnavailableWhenTheBatchCannotStart()
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var relay = new AdministrationAuditRelay("not a connection string",
+            scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>());
+        var result = await relay.RunOnceAsync();
+        Assert.That(result.Status, Is.EqualTo(AuditRelayStatus.Unavailable));
+        Assert.That(result.Acknowledged, Is.Zero);
+    }
+
     [Test]
     public async Task RealCentralAuditAcknowledgesDelegationAndRevocationAndDeduplicatesCrashRetry()
     {
