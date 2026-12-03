@@ -1,5 +1,8 @@
 using Platform.Access.Middleware;
-using Platform.Identity.Interfaces.Access;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
@@ -11,6 +14,8 @@ public sealed record GrantDelegationRequest(Guid? GranteeId, string? Action, Dat
 /// <summary>
 /// ACC-07-6: API za delegacije u kursu. Pravo proverava Access middleware (RequireAccess)
 /// pre handler-a, a servis proveru ponavlja (spec. 2.1). Odgovori nemaju detalje iz baze.
+/// Pozivalac je iz iste potvrđene sesije koju je proverio Access (IIdentityContext, kao ACC-02),
+/// u svim okruženjima, pa middleware i handler ne mogu da vide različite identitete.
 /// </summary>
 public static class DelegationEndpoints
 {
@@ -29,8 +34,7 @@ public static class DelegationEndpoints
     private static async Task<IResult> GrantAsync(
     Guid courseId,
     GrantDelegationRequest? body,
-    HttpContext context,
-    IRequestSubjectResolver subjectResolver,
+    IIdentityContext identity,
     GrantDelegationService service,
     ICorrelationContext correlation,
     TimeProvider clock,
@@ -38,7 +42,7 @@ public static class DelegationEndpoints
     {
         var correlationId = correlation.CorrelationId ?? Guid.NewGuid().ToString("N");
         var result = await service.GrantAsync(
-        subjectResolver.Resolve(context),
+        Caller(identity),
         courseId,
         body?.GranteeId ?? Guid.Empty,
         body?.Action,
@@ -56,15 +60,14 @@ public static class DelegationEndpoints
     private static async Task<IResult> RevokeAsync(
     Guid courseId,
     Guid delegationId,
-    HttpContext context,
-    IRequestSubjectResolver subjectResolver,
+    IIdentityContext identity,
     RevokeDelegationService service,
     ICorrelationContext correlation,
     CancellationToken cancellationToken)
     {
         var correlationId = correlation.CorrelationId ?? Guid.NewGuid().ToString("N");
         var result = await service.RevokeAsync(
-        subjectResolver.Resolve(context),
+        Caller(identity),
         courseId,
         delegationId,
         correlationId,
@@ -77,8 +80,7 @@ public static class DelegationEndpoints
 
     private static async Task<IResult> ListAsync(
     Guid courseId,
-    HttpContext context,
-    IRequestSubjectResolver subjectResolver,
+    IIdentityContext identity,
     ListDelegationsService service,
     ICorrelationContext correlation,
     TimeProvider clock,
@@ -86,7 +88,7 @@ public static class DelegationEndpoints
     {
         var correlationId = correlation.CorrelationId ?? Guid.NewGuid().ToString("N");
         var result = await service.ListAsync(
-        subjectResolver.Resolve(context),
+        Caller(identity),
         courseId,
         correlationId,
         cancellationToken);
@@ -101,6 +103,14 @@ public static class DelegationEndpoints
             correlationId
         });
     }
+
+
+    // Ista pravila kao MembershipEndpoints (ACC-02): samo potpuno prijavljena sesija (bez MFA na čekanju) daje pozivaoca.
+    private static SubjectRef? Caller(IIdentityContext identity) =>
+        identity.Current is { IsAuthenticated: true, Level: AuthLevel.Active, UserId: { } userId }
+            && userId != Guid.Empty
+                ? new SubjectRef(userId.ToString("D"), AccountState.Active)
+                : null;
 
 
     private static object View(CourseDelegation delegation, DateTimeOffset now, string? correlationId) => new

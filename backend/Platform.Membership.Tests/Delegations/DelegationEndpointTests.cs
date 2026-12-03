@@ -7,8 +7,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
+using Platform.Api.Contracts.Identity;
+using Platform.Api.Services.Identity;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 using Platform.Membership.Application;
 using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
@@ -16,6 +21,8 @@ using Platform.Membership.Infrastructure.Courses;
 using Platform.Membership.Tests.Testing;
 namespace Platform.Membership.Tests.Delegations;
 // ACC-07-6: endpoint-i za delegacije kroz celu aplikaciju (Access middleware + servis).
+// Review #441 (Tim 3), tačka 1: pozivalac je iz prave sesije, isti za Access i za handler,
+// i u Development-u i van njega (kao ACC-02 na main-u, MembershipEndpointAuthorizationTests).
 [TestFixture]
 public sealed class DelegationEndpointTests
 {
@@ -26,15 +33,15 @@ public sealed class DelegationEndpointTests
     private static readonly Guid Student = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private InMemoryMembershipStore members = null!;
     private InMemoryDelegationStore delegations = null!;
-    private readonly List<IDisposable> factories = [];
+    private readonly List<IDisposable> disposables = [];
     [TearDown]
     public void DisposeFactories()
     {
-        foreach (var factory in factories)
+        foreach (var disposable in disposables)
         {
-            factory.Dispose();
+            disposable.Dispose();
         }
-        factories.Clear();
+        disposables.Clear();
     }
     [SetUp]
     public void Seed()
@@ -46,10 +53,19 @@ public sealed class DelegationEndpointTests
         members.Seed(DevelopmentCourses.OtherCourse, OtherTeacher, MemberRole.Teacher);
         delegations = new InMemoryDelegationStore();
     }
-    [Test]
-    public async Task Unauthenticated_request_returns_401()
+    [TestCase("Development")]
+    [TestCase("Production")]
+    public async Task Unauthenticated_request_returns_401(string environment)
     {
-        using var client = Client(callerId: null);
+        using var client = await ClientAsync(callerId: null, environment);
+        var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(delegations.All, Is.Empty);
+    }
+    [Test]
+    public async Task Session_waiting_for_MFA_cannot_grant()
+    {
+        using var client = await ClientAsync(Teacher, level: AuthLevel.MfaPending);
         var response = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(delegations.All, Is.Empty);
@@ -57,30 +73,39 @@ public sealed class DelegationEndpointTests
     [Test]
     public async Task Student_and_assistant_cannot_grant()
     {
-        using var student = Client(Student);
-        using var assistant = Client(Assistant);
+        using var student = await ClientAsync(Student);
+        using var assistant = await ClientAsync(Assistant);
         var byStudent = await student.PostAsJsonAsync(Url(), GrantBody("lab.read"));
         var byAssistant = await assistant.PostAsJsonAsync(Url(), GrantBody("lab.read"));
         Assert.That(byStudent.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(byAssistant.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(delegations.All, Is.Empty);
     }
-    [Test]
-    public async Task Teacher_grants_and_gets_201()
+    // Ranije su handler-i van Development-a dobijali null iz baznog resolvera (review #441, tačka 1).
+    [TestCase("Development")]
+    [TestCase("Production")]
+    public async Task Teacher_grants_lists_and_revokes_with_a_real_session(string environment)
     {
-        using var client = Client(Teacher);
-        var response = await client.PostAsJsonAsync(Url(), GrantBody("attempt.review"));
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var client = await ClientAsync(Teacher, environment);
+        var granted = await client.PostAsJsonAsync(Url(), GrantBody("attempt.review"));
+        Assert.That(granted.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var json = JsonDocument.Parse(await granted.Content.ReadAsStringAsync());
         Assert.That(json.RootElement.GetProperty("granteeId").GetGuid(), Is.EqualTo(Assistant));
         Assert.That(json.RootElement.GetProperty("action").GetString(), Is.EqualTo("attempt.review"));
         Assert.That(json.RootElement.GetProperty("state").GetString(), Is.EqualTo("Active"));
-        Assert.That(delegations.All.Single().GrantedBy, Is.EqualTo(Teacher));
+        var delegation = delegations.All.Single();
+        // Akter je iz sesije koju je proverio Access, ne iz tela zahteva.
+        Assert.That(delegation.GrantedBy, Is.EqualTo(Teacher));
+        var list = await client.GetAsync(Url());
+        Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var revoked = await client.PostAsync($"{Url()}/{delegation.Id}/revoke", null);
+        Assert.That(revoked.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(delegations.All.Single().RevokedBy, Is.EqualTo(Teacher));
     }
     [Test]
     public async Task Action_that_cannot_be_delegated_returns_400()
     {
-        using var client = Client(Teacher);
+        using var client = await ClientAsync(Teacher);
         var response = await client.PostAsJsonAsync(Url(), GrantBody("course.member.enroll"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(delegations.All, Is.Empty);
@@ -88,7 +113,7 @@ public sealed class DelegationEndpointTests
     [Test]
     public async Task Teacher_of_another_course_cannot_read_or_grant()
     {
-        using var client = Client(OtherTeacher);
+        using var client = await ClientAsync(OtherTeacher);
         var list = await client.GetAsync(Url());
         var grant = await client.PostAsJsonAsync(Url(), GrantBody("lab.read"));
         Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
@@ -105,7 +130,7 @@ public sealed class DelegationEndpointTests
         DateTimeOffset.UtcNow.AddMinutes(-1),
         DateTimeOffset.UtcNow.AddDays(1));
         delegations.Seed(delegation);
-        using var client = Client(Teacher);
+        using var client = await ClientAsync(Teacher);
         var first = await client.PostAsync($"{Url()}/{delegation.Id}/revoke", null);
         var second = await client.PostAsync($"{Url()}/{delegation.Id}/revoke", null);
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
@@ -114,7 +139,7 @@ public sealed class DelegationEndpointTests
     [Test]
     public async Task Unknown_delegation_returns_404()
     {
-        using var client = Client(Teacher);
+        using var client = await ClientAsync(Teacher);
         var response = await client.PostAsync($"{Url()}/{Guid.NewGuid()}/revoke", null);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
@@ -124,13 +149,11 @@ public sealed class DelegationEndpointTests
         delegations.Seed(TestDelegations.Grant(
         Course,
         Assistant,
-
-
         "lab.read",
         Teacher,
         DateTimeOffset.UtcNow.AddMinutes(-1),
         DateTimeOffset.UtcNow.AddDays(1)));
-        using var client = Client(Teacher);
+        using var client = await ClientAsync(Teacher);
         var response = await client.GetAsync(Url());
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -143,24 +166,77 @@ public sealed class DelegationEndpointTests
         action,
         expiresAt = DateTimeOffset.UtcNow.AddDays(7)
     };
-    private HttpClient Client(Guid? callerId)
+    // Klijent sa kolačićem sesije i CSRF tokenom (isti tok kao ACC-02 test na main-u). Bez pozivaoca nema kolačića.
+    private async Task<HttpClient> ClientAsync(
+        Guid? callerId,
+        string environment = "Development",
+        AuthLevel level = AuthLevel.Active)
     {
-        var factory = new ApiFactory(callerId, members, delegations);
-        factories.Add(factory);
-        return factory.CreateClient();
+        var factory = new ApiFactory(environment, callerId, level, members, delegations);
+        disposables.Add(factory);
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false
+        });
+        if (callerId is null)
+        {
+            return client;
+        }
+        var sessionCookie = $"{SessionCookie.Name}={factory.SessionToken}";
+        using var csrfRequest = new HttpRequestMessage(HttpMethod.Get, "/api/auth/csrf");
+        csrfRequest.Headers.Add("Cookie", sessionCookie);
+        using var csrfResponse = await client.SendAsync(csrfRequest);
+        Assert.That(csrfResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+        Assert.That(csrf?.Token, Is.Not.Null.And.Not.Empty);
+        var csrfCookie = csrfResponse.Headers.GetValues("Set-Cookie")
+            .Single(cookie => cookie.StartsWith(CsrfToken.CookieName + "=", StringComparison.Ordinal))
+            .Split(';')[0];
+        client.DefaultRequestHeaders.Add("Cookie", $"{sessionCookie}; {csrfCookie}");
+        client.DefaultRequestHeaders.Add(CsrfToken.HeaderName, csrf!.Token);
+        return client;
+    }
+    // Posle spajanja main-a Program.cs u svim okruženjima koristi Team21CourseReader (ACC-01).
+    // Ovaj test proverava ACC-07, pa kurs daje fiksni čitač (kao MembershipEndpointAuthorizationTests).
+    private sealed class FixtureCourseReader : ICourseReader
+    {
+        public ValueTask<ReadResult<CourseInfo>> FindAsync(Guid courseId, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return ValueTask.FromCanceled<ReadResult<CourseInfo>>(cancellationToken);
+            return ValueTask.FromResult(courseId == Course || courseId == DevelopmentCourses.OtherCourse
+                ? ReadResult<CourseInfo>.Found(new CourseInfo(courseId, IsArchived: false))
+                : ReadResult<CourseInfo>.NotFound);
+        }
+    }
+    private sealed class FixtureSessions(string token, ValidateSession session) : ISessionManager
+    {
+        public Task<ValidateSession?> ValidateAsync(string candidate, CancellationToken ct = default) =>
+            ct.IsCancellationRequested
+                ? Task.FromCanceled<ValidateSession?>(ct)
+                : Task.FromResult<ValidateSession?>(candidate == token ? session : null);
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromResult(0);
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromResult(false);
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SessionInfo>>([]);
     }
     private sealed class ApiFactory(
+    string environment,
     Guid? callerId,
+    AuthLevel level,
     InMemoryMembershipStore members,
     InMemoryDelegationStore delegations) : WebApplicationFactory<Program>
     {
+        public string SessionToken { get; } = Guid.NewGuid().ToString("N");
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
+            builder.UseEnvironment(environment);
             builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Identity:DevSubjectId"] = callerId?.ToString(),
                 ["ConnectionStrings:Membership"] = ""
             }));
             builder.ConfigureTestServices(services =>
@@ -169,9 +245,14 @@ public sealed class DelegationEndpointTests
                 services.AddSingleton<IMembershipStore>(members);
                 services.RemoveAll<IDelegationStore>();
                 services.AddSingleton<IDelegationStore>(delegations);
-                // Isti pozivalac za Access middleware (RequireAccess) i za servis.
-                services.RemoveAll<IAccessSubjectProvider>();
-                services.AddSingleton<IAccessSubjectProvider>(new TestAccessSubjectProvider(callerId));
+                services.Replace(ServiceDescriptor.Scoped<ICourseReader, FixtureCourseReader>());
+                if (callerId is { } userId)
+                {
+                    // Prava sesija za Access (SessionBound) i za handler (IIdentityContext).
+                    var session = new ValidateSession(Guid.NewGuid(), userId, level);
+                    services.Replace(ServiceDescriptor.Singleton<ISessionManager>(
+                        new FixtureSessions(SessionToken, session)));
+                }
                 services.RemoveAll<IAccountStatusReader>();
                 services.AddSingleton<IAccountStatusReader>(
                 new FakeAccountStatusReader().With(Assistant, AccountState.Active));
