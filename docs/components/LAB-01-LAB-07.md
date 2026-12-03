@@ -21,62 +21,7 @@ Dokument povezuje stvarne implementacije i navodi preostale integracije. Odeljci
 
 LAB-07 i katalog koriste proverenu IDN sesiju i `LabCaller`/centralni Access. LAB-01 trenutno registruje `FakeIdentityContext` i `FakeAccessDecision` u Development-u, a anonimni identitet i odbijanje van njega. `LaboratorySubjectProvider` za `laboratory.*` radnje i dalje koristi taj lokalni identitet. Frontendovo slanje kolacica samo po sebi ne povezuje LAB-01 sa IDN sesijom.
 
-<<<<<<< HEAD
-## Rute i statusni kodovi (stanje KT2)
-
-Ova sekcija opisuje stanje posle KT2 i ima prednost nad starijim opisima KT1 kostura u ostatku dokumenta (npr. POST danas ne vraca 501).
-
-Sve rute postoje i pod aliasom `/api/labs` (isti handleri, iste provere; `Location` uvek pokazuje `/api/laboratories`).
-
-| Ruta | Radnja | Ko sme | Uspeh | Greske | Dokument |
-| --- | --- | --- | --- | --- | --- |
-| `GET /api/laboratories/` | `laboratory.list` | prijavljen korisnik | 200, `[]` (kostur) | 401 | ovaj |
-| `POST /api/laboratories/` | `laboratory.create` | nastavnik na kursu iz tela | 201 + `Location` + laboratorija | 400 `INVALID_BODY` / `INVALID_COURSE` / `INVALID_TITLE`, 401, 403 | `LAB-01-api.md`, `LAB-03.md` |
-| `GET /api/laboratories/{id}` | `laboratory.read` | nastavnik, autor, na kursu laboratorije | 200 + laboratorija | 401, 403 (uloga), 404 `NOT_FOUND` (ne postoji ili nije dostupna) | `LAB-01-api.md`, `LAB-03.md` |
-| `PATCH /api/laboratories/{id}/title` | `laboratory.rename` | nastavnik, autor | 200 + laboratorija, isti `id` | 400 `INVALID_BODY` / `INVALID_TITLE`, 401, 403 (uloga), 404 `NOT_FOUND` (ne postoji ili tudja) | `LAB-01-api.md` |
-| `GET /api/laboratories/search?q=` | `laboratory.search` | prijavljen korisnik; vraca samo laboratorije koje bi mogao i da otvori | 200 `{ items, truncated }` | 400 `INVALID_QUERY`, 401, 403, 503 `FILTERS_UNAVAILABLE` | `LAB-05-search.md` |
-| `GET /api/laboratories/search/filters` | `laboratory.search` | prijavljen korisnik | 200, opcije filtera | 401, 403 | `LAB-05-filtering.md` |
-
-Svaka ruta moze vratiti i 500: genericka poruka i `traceId`, bez tipa izuzetka i stack trace-a (`SafeErrors`). `{id}` mora biti `Guid`, inace 404. Van Development okruzenja sve LAB rute vracaju 401 dok se ne poveze prava prijava.
-
-**Znacenje statusnih kodova:**
-
-| Status | Znacenje | Oblik tela |
-| --- | --- | --- |
-| 200 / 201 | uspeh | podaci (laboratorija, rezultat pretrage) |
-| 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
-| 401 | pozivalac nije prepoznat (nema identiteta, neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
-| 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
-| 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
-| 503 | filteri po osobinama privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
-| 500 | neocekivana greska | ProblemDetails `"Unexpected error"` + `traceId` |
-
-**Kodovi gresaka** (`LabErrorCodes`):
-
-| Kod | Status | Kada |
-| --- | --- | --- |
-| `INVALID_BODY` | 400 | telo nije JSON, nije `application/json`, vece od 4 KB, prazno ili nije objekat |
-| `INVALID_TITLE` | 400 | naslov nedostaje, prazan je ili ima vise od 200 znakova |
-| `INVALID_COURSE` | 400 | `courseId` nedostaje ili je prazan `Guid` pri kreiranju |
-| `NOT_FOUND` | 404 | laboratorija ne postoji ili nije dostupna pozivaocu |
-| `INVALID_QUERY` | 400 | neispravan upit ili filter pretrage |
-| `FILTERS_UNAVAILABLE` | 503 | metapodaci za filtere nisu dostupni |
-
-Frontend (`frontend/src/api/labs.ts`) prevodi kod u nasu poruku i ne prikazuje tekst sa servera. Prevode za `INVALID_COURSE` i `INVALID_BODY` dodaje Marija (LAB-07, povezivanje frontenda sa serverom).
-
-**Pravila koja vaze za sve rute:**
-
-- Tudja laboratorija daje isti 404 i isto telo kao nepostojeca, i za `GET` i za `PATCH`. 403 bi potvrdio da laboratorija sa tim ID-em postoji (enumeracija ID-eva). 403 ostaje za pogresnu ulogu i za kurs na kome nastavnik ne predaje. Obrazlozenje: `LAB-01-api.md`, "Zasto tudja laboratorija vraca 404, a ne 403".
-- Klijent ne bira `id`, autora, status ni vreme kreiranja; ta polja u telu se ignorisu. Kurs se bira samo pri kreiranju i server proverava ulogu na njemu.
-- Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
-- Odgovori o gresci nemaju tip izuzetka, stack trace, imena klasa, poslati unos ni ID iz zahteva.
-
-`/api/catalog` (katalog laboratorija) je poseban modul i nije u ovoj tabeli.
-
-## Dijagram arhitekture
-=======
 Prelazak LAB-01 na pravu sesiju pripada Natasinom delu i nije uveden ovom izmenom. Fake nije pouzdan izvor revizorskog aktera: `ServerAuditContextProvider` cita iskljucivo stvarnu IDN sesiju. Zato uspesan razvojni fake zahtev bez prave sesije ne daje validan centralni zapis uspeha; writer ga odbija i adapter to prijavljuje u tehnicki log. Ne prepisujemo identitet iz `X-Test-User` u Audit.
->>>>>>> origin/main
 
 ## Arhitektura stvarne implementacije
 
@@ -156,6 +101,39 @@ Ovo je pregled postojecih handlera; Predrag dopunjava svoj API doprinos i demons
 | `POST /api/laboratories/{id}/revisions/{revisionId}/translations` | `{ language, title, description, instructions }`; nastavnik kursa, samo prevod na en za nacrt | 201, 400, 401, 403, 404, 409, 500 |
 
 LAB-01 registruje iste handlere i na `/api/labs`. LAB-07 rute su na kanonskoj putanji. Ne mesati alias sa drugim modulima koji takodje imaju rute pod `/api/labs`.
+
+### LAB-01: oblik gresaka i kodovi (Predrag)
+
+Ugovor zahteva i odgovora, obrazlozenja i rezultati rucne provere toka su u `LAB-01-api.md`. Ovde je pregled za LAB-01 i LAB-05 rute.
+
+| Status | Kada | Telo |
+| --- | --- | --- |
+| 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
+| 401 | pozivalac nije prepoznat (nema identiteta, neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
+| 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
+| 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
+| 503 | filteri pretrage privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
+| 500 | neocekivana greska | ProblemDetails `"Unexpected error"` + `traceId`, bez tipa izuzetka i stack trace-a |
+
+| Kod | Status | Kada |
+| --- | --- | --- |
+| `INVALID_BODY` | 400 | telo nije JSON, nije `application/json`, vece od 4 KB, prazno ili nije objekat |
+| `INVALID_TITLE` | 400 | naslov nedostaje, prazan je ili ima vise od 200 znakova |
+| `INVALID_COURSE` | 400 | `courseId` nedostaje ili je prazan `Guid` pri kreiranju |
+| `NOT_FOUND` | 404 | laboratorija ne postoji ili nije dostupna pozivaocu |
+| `INVALID_QUERY` | 400 | neispravan upit ili filter pretrage |
+| `FILTERS_UNAVAILABLE` | 503 | metapodaci za filtere nisu dostupni |
+
+Frontend (`frontend/src/api/labs.ts`) prevodi ove kodove u svoje poruke i ne prikazuje tekst sa servera.
+
+Pravila za LAB-01 rute:
+
+- Tudja laboratorija daje isti 404 i isto telo kao nepostojeca, i za `GET` i za `PATCH`. 403 bi potvrdio da laboratorija sa tim ID-em postoji (enumeracija ID-eva). 403 ostaje za pogresnu ulogu i za kurs na kome nastavnik ne predaje.
+- Klijent ne bira `id`, autora, status ni vreme kreiranja; ta polja u telu se ignorisu.
+- Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
+- `{id}` mora biti `Guid`, inace 404.
+
+Demonstracija sa pravom prijavom ceka prelazak LAB-01 na IDN sesiju (Natasin deo, vidi "Prijava: stvarno stanje i granica integracije"). Do tada je tok kreiranje -> citanje -> preimenovanje proveren sa razvojnim identitetom (`LAB-01-api.md`, "KT2: provera toka kroz aplikaciju").
 
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
