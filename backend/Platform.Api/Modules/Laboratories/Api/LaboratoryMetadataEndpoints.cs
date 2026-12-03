@@ -3,6 +3,7 @@ using System.Text.Json;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Constants;
 using Platform.Api.Modules.Laboratories.Application;
+using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 
 namespace Platform.Api.Modules.Laboratories.Api;
@@ -68,6 +69,9 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
+                if (laboratory.Status == LabStatus.Archived)
+                    return Results.Conflict(new { error = "laboratory_archived" });
+
                 var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
                 if (error is not null)
                     return error;
@@ -128,6 +132,9 @@ public static class LaboratoryMetadataEndpoints
 
                 if (laboratory is null)
                     return Results.NotFound();
+
+                if (laboratory.Status == LabStatus.Archived)
+                    return Results.Conflict(new { error = "laboratory_archived" });
 
                 var existing = await metadataRepository
                     .GetByLaboratoryIdAsync(id, cancellationToken);

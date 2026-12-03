@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 
 namespace Platform.Api.Development;
@@ -21,10 +21,14 @@ public static class DevelopmentDatabase
     /// </summary>
     public static async Task<bool> ApplyIdentityMigrationsAsync(this IServiceProvider services, CancellationToken ct = default)
     {
-        DevelopmentAccountSeeder.RequireDevelopment(services.GetRequiredService<IHostEnvironment>());
-
         var logger = services.GetRequiredService<ILoggerFactory>()
             .CreateLogger(nameof(DevelopmentDatabase));
+
+        if (!DevelopmentAccountSeeder.IsDevelopmentEnvironment(services.GetRequiredService<IHostEnvironment>()))
+        {
+            logger.LogInformation("Identity migrations are skipped outside Development.");
+            return false;
+        }
 
         if (string.IsNullOrWhiteSpace(services.GetRequiredService<IConfiguration>()
                 .GetConnectionString(IdentityModule.ConnectionStringName)))

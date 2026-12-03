@@ -15,6 +15,20 @@ public sealed class IdentityRateLimitOptions
     public WindowLimit PasswordReset { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit AccountStatusChange { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 
+    /// <summary>
+    /// IDN-01: account creation by an administrator. Counted per client IP after the Access check, so only an
+    /// authorized administrator's requests count; 20 per minute is far above manual use and stops scripted bulk creation.
+    /// </summary>
+    public WindowLimit AccountCreate { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
+
+    /// <summary>
+    /// Per client IP, across all accounts. The per-account MFA lockout (<c>Identity:Mfa:Lockout</c>) stays the
+    /// guard for one account; this limit stops one client from trying codes for many pending sessions.
+    /// 20 per 5 minutes leaves room for many users behind one address (NAT) entering a code at the same time;
+    /// against a 6-digit code it is still a negligible number of guesses.
+    /// </summary>
+    public WindowLimit MfaVerify { get; set; } = new() { PermitLimit = 20, WindowSeconds = 300 };
+
     /// <summary>Tačne IP adrese reverse proxy-ja čiji se X-Forwarded-For prihvata.</summary>
     public string[] KnownProxies { get; set; } = [];
 
@@ -40,6 +54,8 @@ public sealed class IdentityRateLimitOptionsValidator : IValidateOptions<Identit
         CheckLimit(errors, nameof(options.Login), options.Login);
         CheckLimit(errors, nameof(options.PasswordReset), options.PasswordReset);
         CheckLimit(errors, nameof(options.AccountStatusChange), options.AccountStatusChange);
+                CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
+        CheckLimit(errors, nameof(options.MfaVerify), options.MfaVerify);
 
         foreach (var proxy in options.KnownProxies)
             if (!IPAddress.TryParse(proxy, out _))

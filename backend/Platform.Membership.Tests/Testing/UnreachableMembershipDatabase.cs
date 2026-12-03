@@ -1,0 +1,27 @@
+﻿using Microsoft.EntityFrameworkCore;
+using Platform.Audit.Composition;
+using Platform.Membership.Infrastructure.Persistence;
+
+namespace Platform.Membership.Tests.Testing;
+
+/// <summary>
+/// Pravi EfMembershipStore nad bazom koja ne odgovara (port 1 na lokalnoj mašini odmah odbija vezu).
+/// Grešku daje Npgsql, a ne test: tako se proverava stvarno ponašanje adaptera, bez Docker-a
+/// (isti pristup kao AuditStoreFailureTests Tima 12).
+/// </summary>
+internal static class UnreachableMembershipDatabase
+{
+    public const string ConnectionString =
+        "Host=127.0.0.1;Port=1;Database=unreachable;Username=test;Password=synthetic;Timeout=1;Pooling=false";
+
+    public static EfMembershipStore Store() =>
+        new(new ContextFactory(), new PostgresTransactionalAuditWriter(TimeProvider.System));
+
+    private sealed class ContextFactory : IDbContextFactory<MembershipDbContext>
+    {
+        public MembershipDbContext CreateDbContext() =>
+            new(new DbContextOptionsBuilder<MembershipDbContext>()
+                .UseNpgsql(ConnectionString)
+                .Options);
+    }
+}

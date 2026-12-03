@@ -232,6 +232,19 @@ public sealed class IdentityAuditProducer(
             UserContext(userId, correlationId),
             cancellationToken);
 
+    public ValueTask<AuditWriteResult> SessionRevokedByMfaPolicyAsync(
+        Guid userId,
+        string correlationId,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(
+            new AuditEventDraft(
+                AuditEventTypes.AuthSessionRevoked,
+                AuditOutcome.Success,
+                Resource: Account(userId),
+                Details: Details(("revocationCause", "mfa_policy"))),
+            new AuditContext(AuditActor.ForService(IdentityAuditPrincipal.ServiceActorId), correlationId),
+            cancellationToken);
+
     public ValueTask<AuditWriteResult> SessionRevokeFailedAsync(
         Guid userId,
         string reasonCode,

@@ -8,18 +8,21 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 
 ## Odluke
 
-1. **Uloga dobijena usred sesije.** Postojeća `Active` sesija ostaje važeća do isteka (apsolutni rok
-   `Session:AbsoluteLifetimeMinutes`, podrazumevano 8 sati, US-14). Politika se primenjuje od sledeće prijave. Razlog: ne traži dodatni kod,
-   a rizik je ograničen trajanjem sesije.
+1. **Uloga dobijena usred sesije (US-32).** Na svakoj proveri postojeće sesije čitaju se status i uloga naloga,
+   kao i `MfaEnabled`, u istom upitu. Ako je sesija `Active`, uloga zahteva MFA, a MFA nije uključen, sesija se
+   opoziva i zahtev dobija `401`. `MfaPending` sesija se ne opoziva po ovom pravilu.
 2. **Konfiguracija.** Lista je `Identity:Mfa:RequiredForRoles` (trenutno `Administrator`, `Teacher`).
    Imena se porede tačno, uključujući velika i mala slova. Nepoznato ime zaustavlja start API-ja
-   (`MfaPolicyOptionsValidator`). To važi samo za ime uloge u listi: lista zadata kao jedna vrednost
-   (`"Administrator,Teacher"`) ili pogrešan ključ (`RequiredForRole:0`) daje praznu listu, koja prolazi
-   proveru, pa MFA ostaje isključen bez greške. Lista mora biti niz; u env promenljivama je to
+   (`MfaPolicyOptionsValidator`). Neprazna lista mora biti niz; u env promenljivama je to
    `Identity__Mfa__RequiredForRoles__0=Administrator`, `Identity__Mfa__RequiredForRoles__1=Teacher`.
+   Pogrešno napisan ključ se smatra nedostajućom konfiguracijom i van Development-a zaustavlja pokretanje.
    Lista se čita i proverava jednom, pri startu (`IOptions<MfaPolicyOptions>`), pa izmena traži restart API-ja.
-3. **Prazna ili nepostojeća lista** znači da nijedna uloga ne mora MFA. Lista je zasad samo u
-   `appsettings.Development.json`; za druga okruženja mora se zadati posebno.
+3. **Prazna ili nepostojeća lista.** Eksplicitno prazna vrednost znači da nijedna uloga ne mora MFA.
+   Van Development-a nedostajuća lista zaustavlja pokretanje API-ja; podesite env promenljivu
+   `Identity__Mfa__RequiredForRoles=` (bez indeksiranih podključeva) ili koristite prazan JSON niz (`[]`)
+   ako nijedna uloga ne zahteva MFA. U PowerShell-u i `cmd` prazna dodela uklanja env promenljivu,
+   pa tamo koristite JSON niz (`[]`) u `appsettings` fajlu.
+   Development i dalje dozvoljava da lista izostane.
 4. **Prijava.** Sesija je `MfaPending` ako korisnik ima uključen MFA ili ako njegova uloga traži MFA.
    Odgovor prijave dobija `mfaEnrollmentRequired = true` kada uloga traži MFA, a korisnik ga nema.
    Isto pravilo važi i za prijavu lozinkom (`LoginService`) i za OIDC prijavu (`FederatedLoginService`);
@@ -35,13 +38,13 @@ kada korisnik dobije privilegovanu ulogu dok već ima aktivnu sesiju, kao i neko
 6. **Posle uključivanja** sesija ostaje `MfaPending`; korisnik zatim unosi sledeći kod preko `mfa/verify`.
 7. **`MfaPending` ne prolazi nigde drugde**: zaštićeni endpoint-i vraćaju `401`.
 
-## Posljedice i dokaz
+## Posledice i dokaz
 
-- Slabost odluke 1: do isteka sesije korisnik je privilegovan bez MFA. Kasnije poboljšanje: opoziv sesija
-  pri promeni uloge.
-- Slabost odluke 3: lista koja nedostaje isključuje zahtev bez upozorenja. Isto se dešava kad je lista
-  pogrešno zapisana (jedna vrednost, pogrešan ključ); provera „lista nije zadata“ u US-32 treba da
-  uhvati i te slučajeve.
+- US-32 zatvara prozor između promene uloge i sledeće prijave: privilegovana `Active` sesija bez MFA se
+  odbija na sledećem zahtevu. Opoziv se beleži kao `auth.session.revoked` sa servisnim akterom i
+  `revocationCause=mfa_policy`, bez identifikatora sesije.
+- Fail-closed provera hvata nedostajuću ili pogrešno mapiranu listu van Development-a; eksplicitno prazna
+  vrednost ostaje dozvoljena kada nijedna uloga ne zahteva MFA.
 - OIDC prijava posle uspeha radi preusmeravanje, pa klijent `mfaEnrollmentRequired` ne dobija u telu odgovora
   kao kod prijave lozinkom; ekran za taj tok je posao frontenda.
 - Uključivanje sa samo lozinkom je rizik prvog uključivanja (ukradena lozinka nalogu bez MFA); ograničen je

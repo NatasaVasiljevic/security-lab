@@ -97,9 +97,18 @@ internal static class AuditDraftExamples
                     ("revokedHandle", "66666666-6666-6666-6666-666666666666"))),
             UserContext);
 
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthSessionRevoked,
+                AuditOutcome.Success,
+                Resource: TargetAccount,
+                Details: Details(("revocationCause", "mfa_policy"))),
+            ServiceContext);
+
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (AccountCreated(), UserContext);
 
         yield return (Rotation(), UserContext);
 
@@ -154,6 +163,9 @@ internal static class AuditDraftExamples
                     ("filterTo", "2026-11-08T00:00:00Z"),
                     ("resultCount", "3"))),
             UserContext);
+        foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
+            yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
+                Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
     }
 
     public static AuditEventDraft StatusChange(
@@ -164,6 +176,16 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("oldStatus", "active"), ("newStatus", "blocked")));
+
+     // IDN-01: administrator creates an account.
+    public static AuditEventDraft AccountCreated(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.AccountCreated,
+            outcome,
+            Resource: outcome == AuditOutcome.Success ? TargetAccount : null,
+            Details: details);
 
     public static AuditEventDraft Unlock(
         AuditOutcome outcome = AuditOutcome.Success,

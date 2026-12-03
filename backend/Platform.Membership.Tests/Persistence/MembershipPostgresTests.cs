@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
@@ -100,7 +100,7 @@ public sealed class MembershipPostgresTests
         var course = NewCourse();
         var student = Guid.NewGuid();
         var old = Student(course, student);
-        old.Leave(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        Assert.That(old.Leave(Guid.NewGuid(), DateTimeOffset.UtcNow).IsSuccess, Is.True);
 
         var oldResult = await store.AddAsync(old, Audit);
         var newResult = await store.AddAsync(Student(course, student), Audit);
@@ -108,7 +108,7 @@ public sealed class MembershipPostgresTests
         Assert.That(oldResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(newResult, Is.EqualTo(AddMemberResult.Added));
         Assert.That(await CountAsync(course, student), Is.EqualTo(2));
-        Assert.That((await store.FindActiveAsync(course, student))!.Status, Is.EqualTo(MemberStatus.Active));
+        Assert.That((await store.FindActiveAsync(course, student)).Value!.Status, Is.EqualTo(MemberStatus.Active));
     }
 
     private EfMembershipStore Store() =>
@@ -122,7 +122,7 @@ public sealed class MembershipPostgresTests
     }
 
     private static CourseMember Student(Guid course, Guid student) =>
-        CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        CourseMember.Enroll(course, student, MemberRole.Student, Guid.NewGuid(), DateTimeOffset.UtcNow).Value!;
 
     private async Task<int> CountAsync(Guid course, Guid student)
     {

@@ -77,6 +77,14 @@ describe('LabCard', () => {
     expect(screen.getByText('Kontrola pristupa', { selector: 'li' })).toBeTruthy()
   })
 
+  it('otključana laboratorija ne prikazuje uslov otključavanja', () => {
+    render(<LabCard lab={OPEN} />)
+    expect(screen.getByText('Otključano')).toBeTruthy()
+    expect(screen.queryByText('Zaključano')).toBeNull()
+    expect(screen.queryByText('Za otključavanje je potrebno završiti:')).toBeNull()
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('nepoznato stanje pristupa se ne prikazuje kao zaključano ni kao otključano', () => {
     render(<LabCard lab={UNKNOWN} />)
     expect(screen.getByText('Stanje nepoznato')).toBeTruthy()

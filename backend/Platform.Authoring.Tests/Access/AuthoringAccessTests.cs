@@ -17,8 +17,6 @@ namespace Platform.Authoring.Tests.Access;
 [TestFixture]
 public class AuthoringAccessTests
 {
-    private static string CodeOf(AsyncTestDelegate act) => Assert.ThrowsAsync<DomainRuleException>(act)!.Code;
-
     // ---------- ConfigAuthorDirectory ----------
 
     [Test]
@@ -83,10 +81,10 @@ public class AuthoringAccessTests
 
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.ListTemplates, null), Is.True);
         Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraftFromTemplate, anyId), Is.True);
+        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraft, null), Is.True);
 
         // Not exposed yet: they stay denied until the draft endpoints bring their own ownership check.
-        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.CreateDraft, null), Is.False);
-        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.EditDraft, anyId), Is.False);
+        Assert.That(access.IsAllowed(TestHost.Author, AuthoringAction.EditDraft, anyId), Is.True);
         Assert.That(access.IsAllowed(TestHost.Author, (AuthoringAction)99, null), Is.False);
     }
 
@@ -111,34 +109,34 @@ public class AuthoringAccessTests
     [Test]
     public async Task Author_can_list_all_built_in_templates()
     {
-        var templates = await Catalog().ListAsync(TestHost.Author);
+        var templates = (await Catalog().ListAsync(TestHost.Author)).Value();
 
         Assert.That(templates.Count, Is.EqualTo(BuiltInTemplates.All.Count));
     }
 
     [Test]
-    public void Listing_is_forbidden_for_a_non_author_and_for_the_empty_actor()
+    public async Task Listing_is_forbidden_for_a_non_author_and_for_the_empty_actor()
     {
-        Assert.That(CodeOf(() => Catalog().ListAsync(TestHost.Student)), Is.EqualTo(AuthoringErrorCodes.Forbidden));
-        Assert.That(CodeOf(() => Catalog().ListAsync(Guid.Empty)), Is.EqualTo(AuthoringErrorCodes.Forbidden));
+        Assert.That((await Catalog().ListAsync(TestHost.Student)).Code(), Is.EqualTo(AuthoringErrorCodes.Forbidden));
+        Assert.That((await Catalog().ListAsync(Guid.Empty)).Code(), Is.EqualTo(AuthoringErrorCodes.Forbidden));
     }
 
     // ---------- InMemoryDraftStore ----------
 
     private static LabDraft NewDraft() =>
-        LabDraft.Create(Guid.NewGuid(), TestHost.Author, LabContent.Create("Lab", "Goal", LabType.AccessControl));
+        LabDraft.Create(Guid.NewGuid(), TestHost.Author, LabContent.Create("Lab", "Goal", LabType.AccessControl).Value()).Value();
 
     [Test]
     public async Task Store_returns_a_copy_so_callers_cannot_change_stored_data_by_accident()
     {
         var store = new InMemoryDraftStore();
         var draft = NewDraft();
-        await store.AddAsync(draft);
+        (await store.AddAsync(draft)).AssertSuccess();
 
-        var loaded = (await store.GetAsync(draft.Id))!;
-        loaded.Edit(LabContent.Create("Changed in memory only", "", LabType.AccessControl), expectedVersion: 1);
+        var loaded = (await store.GetAsync(draft.Id)).Value();
+        loaded.Edit(LabContent.Create("Changed in memory only", "", LabType.AccessControl).Value(), expectedVersion: 1).Value();
 
-        var again = (await store.GetAsync(draft.Id))!;
+        var again = (await store.GetAsync(draft.Id)).Value();
         Assert.That(ReferenceEquals(loaded, again), Is.False);
         Assert.That(again.Content.Title, Is.EqualTo("Lab"));
         Assert.That(again.Version, Is.EqualTo(1));
@@ -149,11 +147,11 @@ public class AuthoringAccessTests
     {
         var store = new InMemoryDraftStore();
         var draft = NewDraft();
-        await store.AddAsync(draft);
+        (await store.AddAsync(draft)).AssertSuccess();
 
-        Assert.That(CodeOf(() => store.AddAsync(draft)), Is.EqualTo(AuthoringErrorCodes.Conflict));
-        Assert.That(await store.GetAsync(Guid.NewGuid()), Is.Null);
-        Assert.That(CodeOf(() => store.SaveAsync(NewDraft(), previousVersion: 1)), Is.EqualTo(AuthoringErrorCodes.NotFound));
+        Assert.That((await store.AddAsync(draft)).Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That((await store.GetAsync(Guid.NewGuid())).Code(), Is.EqualTo(AuthoringErrorCodes.NotFound));
+        Assert.That((await store.SaveAsync(NewDraft(), previousVersion: 1)).Code(), Is.EqualTo(AuthoringErrorCodes.NotFound));
         Assert.That(store.Count, Is.EqualTo(1));
     }
 
@@ -162,16 +160,16 @@ public class AuthoringAccessTests
     {
         var store = new InMemoryDraftStore();
         var draft = NewDraft();
-        await store.AddAsync(draft);
+        (await store.AddAsync(draft)).AssertSuccess();
 
-        var first = (await store.GetAsync(draft.Id))!;
-        var second = (await store.GetAsync(draft.Id))!;
-        first.Edit(LabContent.Create("First writer", "", LabType.AccessControl), expectedVersion: 1);
-        await store.SaveAsync(first, previousVersion: 1);
+        var first = (await store.GetAsync(draft.Id)).Value();
+        var second = (await store.GetAsync(draft.Id)).Value();
+        first.Edit(LabContent.Create("First writer", "", LabType.AccessControl).Value(), expectedVersion: 1).Value();
+        (await store.SaveAsync(first, previousVersion: 1)).AssertSuccess();
 
-        second.Edit(LabContent.Create("Second writer", "", LabType.AccessControl), expectedVersion: 1);
-        Assert.That(CodeOf(() => store.SaveAsync(second, previousVersion: 1)), Is.EqualTo(AuthoringErrorCodes.Conflict));
-        Assert.That((await store.GetAsync(draft.Id))!.Content.Title, Is.EqualTo("First writer"));
+        second.Edit(LabContent.Create("Second writer", "", LabType.AccessControl).Value(), expectedVersion: 1).Value();
+        Assert.That((await store.SaveAsync(second, previousVersion: 1)).Code(), Is.EqualTo(AuthoringErrorCodes.Conflict));
+        Assert.That((await store.GetAsync(draft.Id)).Value().Content.Title, Is.EqualTo("First writer"));
     }
 
     // ---------- Composition ----------
@@ -200,6 +198,6 @@ public class AuthoringAccessTests
         }
 
         // Deny by default: an action nobody registered is unknown to the catalog.
-        Assert.That(catalog.Contains("authoring.draft.edit"), Is.False);
+        Assert.That(catalog.Contains("authoring.draft.unknown"), Is.False);
     }
 }

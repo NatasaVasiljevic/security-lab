@@ -22,10 +22,10 @@ internal sealed partial class AuditDraftValidator
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ResourceIdPattern();
 
-    public AuditRejectionCode Validate(AuditEventDraft draft, AuditContext context)
+    public AuditRejectionCode Validate(AuditEventDraft? draft, AuditContext? context)
     {
-        ArgumentNullException.ThrowIfNull(draft);
-        ArgumentNullException.ThrowIfNull(context);
+        if (draft is null || context is null)
+            return AuditRejectionCode.InvalidContext;
 
         if (!AuditEventCatalog.TryGet(draft.EventType, out var schema))
             return AuditRejectionCode.UnknownEventType;
@@ -52,6 +52,19 @@ internal sealed partial class AuditDraftValidator
                 entry.Value.RequiredForOutcomes?.Contains(draft.Outcome) == true
                 && (draft.Details is null || !draft.Details.ContainsKey(entry.Key))))
             return AuditRejectionCode.InvalidDetailValue;
+
+        if (draft.EventType == AuditEventTypes.AuthSessionRevoked &&
+            draft.Outcome == AuditOutcome.Success &&
+            draft.Details is not null &&
+            draft.Details.TryGetValue("revocationCause", out var cause) &&
+            cause == "mfa_policy")
+        {
+            if (context.Actor.Kind != AuditActorKind.Service)
+                return AuditRejectionCode.InvalidContext;
+            // US-32 policy revocations identify the account, never the individual session.
+            if (draft.Details.ContainsKey("revokedHandle"))
+                return AuditRejectionCode.InvalidDetailValue;
+        }
 
         return CheckDetails(schema, draft.Outcome, draft.Details);
     }

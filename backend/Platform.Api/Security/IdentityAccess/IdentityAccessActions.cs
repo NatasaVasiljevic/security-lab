@@ -90,5 +90,6 @@ public static class IdentityAccessActions
             PrerequisiteActions.Add,
             PrerequisiteActions.Remove,
             PrerequisiteActions.Read,
+            Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
         };
 }

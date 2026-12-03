@@ -3,12 +3,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
@@ -373,8 +371,7 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
             services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
         }));
 
-    private static WebApplicationFactory<Program> HostWithFailingStatusAudit(
-        int failurePoint, List<AuditWriteObservation> observations)
+    private static WebApplicationFactory<Program> HostWithFailingStatusAudit(int failurePoint, List<AuditWriteObservation> observations)
     {
         var writer = new Mock<ITransactionalAuditWriter>();
         writer.Setup(w => w.WriteAsync(
@@ -382,11 +379,7 @@ public class AccountStatusChangeIntegrationTests : IntegrationTestBase
             .Returns((AuditEventDraft draft, AuditContext context, DbTransaction transaction, CancellationToken ct) =>
                 WriteThenFailAsync(failurePoint, draft, context, transaction, observations, ct));
 
-        return Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(writer.Object);
-        }));
+        return HostWithTransactionalAudit(writer.Object);
     }
 
     // The real writer does the write, so the row really is inside the transaction when the failure comes.

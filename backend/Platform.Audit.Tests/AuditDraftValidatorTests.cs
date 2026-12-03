@@ -11,6 +11,16 @@ public sealed class AuditDraftValidatorTests
 {
     private readonly AuditDraftValidator _validator = new();
 
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public void Validate_WhenInputIsNull_RejectsContext(bool nullDraft, bool nullContext)
+    {
+        var result = _validator.Validate(nullDraft ? null : StatusChange(), nullContext ? null : UserContext);
+
+        Assert.That(result, Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
     [TestCase("policy_denied")]
     [TestCase("policy_error")]
     public void Validate_AccessDenial_AcceptsExpectedRejectionAndEvaluationError(string reason)
@@ -547,6 +557,32 @@ public sealed class AuditDraftValidatorTests
             Details: Details(("revocationCause", "not_a_cause")));
 
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_WhenMfaPolicyRevocationIncludesSessionHandle_RejectsIt()
+    {
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthSessionRevoked,
+            AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(
+                ("revocationCause", "mfa_policy"),
+                ("revokedHandle", "11111111-1111-1111-1111-111111111111")));
+
+        Assert.That(_validator.Validate(draft, ServiceContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_WhenMfaPolicyRevocationHasUserActor_RejectsIt()
+    {
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthSessionRevoked,
+            AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(("revocationCause", "mfa_policy")));
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidContext));
     }
 
     [TestCase(AuditEventTypes.AuthLogin)]
