@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Npgsql;
 using Platform.Audit.Composition;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
@@ -101,6 +102,34 @@ public class MyAssignmentsRealSessionTests
 
         var list = await _client.GetAsync(Route);
         Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    // OPS-08: odbijanje ostaje trajno zabeleženo u audit zapisu sa istim correlationId, bez tokena.
+    [Test]
+    public async Task DeniedRequest_LeavesAuditRecordWithSameCorrelationId_WithoutToken()
+    {
+        const string unknownToken = "tajni-nepoznat-token-audit-1a2b3c4d";
+
+        var response = await SendWithSessionAsync(HttpMethod.Get, Route, unknownToken);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        var correlationId = response.Headers.GetValues("X-Correlation-ID").Single();
+
+        await using var connection = new NpgsqlConnection(_database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "select event_type, outcome, details::text from audit.audit_events where correlation_id = @id", connection);
+        command.Parameters.AddWithValue("id", correlationId);
+
+        var rows = new List<(string EventType, string Outcome, string Details)>();
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        Assert.That(rows.Select(r => r.EventType), Has.Member("access.denied"));
+        Assert.That(rows.Select(r => r.Details), Has.None.Contains(unknownToken));
     }
 
     private async Task<HttpResponseMessage> SendWithSessionAsync(HttpMethod method, string url, string session)
