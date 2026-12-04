@@ -124,8 +124,9 @@ ValueTask<RegisterAccountResult> RegisterAsync(RegisterAccountCommand command, C
 
 | Ishod | Odgovor klijentu | Audit `reasonCode` / obrada |
 |---|---|---|
-| `Linked` / `NewlyLinked`, uz uspešne ostale provere | sesija, 302 na `/` | `auth.login` Success |
-| `EmailNotVerified` | `/login?oidc=failed` | `oidc_email_not_verified` |
+| `Linked` / `NewlyLinked`, uz uspešne ostale provere | sesija, 302 na `/` (`Oidc:SuccessRedirect`) | `auth.login` Success |
+| Isto, ali sesija `MfaPending` jer nalog ima uključen MFA | `MfaPending` sesija, 302 na `/login?mfa=verify` (`Oidc:MfaVerifyRedirect`) | `auth.login` Success |
+| Isto, ali uloga zahteva MFA, a nalog ga nema (US-19) | `MfaPending` sesija, 302 na `/login?mfa=enroll` (`Oidc:MfaEnrollRedirect`) | `auth.login` Success || `EmailNotVerified` | `/login?oidc=failed` | `oidc_email_not_verified` |
 | `NoMatchingAccount` | `/login?oidc=failed` | `oidc_no_account` |
 | `AccountAlreadyLinked` | `/login?oidc=failed` | `oidc_account_already_linked` |
 | `InvalidIdentity` | `/login?oidc=failed` | `oidc_invalid_identity` |
@@ -437,7 +438,10 @@ Servis koordinira operaciju preko namenskih interfejsa (IPasswordPolicy, IPasswo
 | Predugačak issuer | `InvalidIdentity`, nema upisa u bazu | `ResolveAsync_IssuerExceedsMaximumLength_ReturnsInvalidIdentity` |
 | Nekonzistentan rezultat linkera | `Unavailable`, nema kreiranja sesije | `Login_LinkedIdentityWithoutAccountId_ReturnsUnavailable_AndCreatesNoSession` |
 | Neispravna OIDC konfiguracija | Odbijanje konfiguracije pri startu | `OidcFederationOptionsTests` |
-| Obavezan MFA prema ulozi | `MfaPending` sesija | `Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession` |
+| Obavezan MFA prema ulozi | `MfaPending` sesija, `MfaRequired` i `MfaEnrollmentRequired` | `Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession` |
+| MFA posle OIDC prijave: uključen MFA | kolačić + 302 na `/login?mfa=verify`, token nije u URL-u | `TicketReceived_MfaPendingWithMfaEnabled_SetsCookie_AndRedirectsToVerify` |
+| MFA posle OIDC prijave: obavezan enrollment | kolačić + 302 na `/login?mfa=enroll`; enrollment ima prednost | `TicketReceived_MfaPendingWithRequiredEnrollment_SetsCookie_AndRedirectsToEnroll`, `TicketReceived_EnrollmentFlagAlone_StillRedirectsToEnroll` |
+| MFA putanje u konfiguraciji | nebezbedna putanja zaustavlja start; podrazumevane vrednosti odgovaraju frontendu | `Validate_UnsafeMfaVerifyRedirect_RejectsConfiguration`, `Validate_UnsafeMfaEnrollRedirect_RejectsConfiguration`, `MfaRedirects_Defaults_MatchTheLoginPageContract` |
 | Uključen MFA nezavisno od politike uloge | `MfaPending` sesija | `Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession` |
 | MFA nije potreban | `Active` sesija | `Login_LinkedIdentityWithRoleNotRequiringMfa_CreatesActiveSession` |
 | Konkurentno blokiranje ili arhiviranje pri prvom povezivanju | Provera statusa pod zaključavanjem; nema nove veze ako promena statusa prethodi povezivanju | `ExternalIdentityLinkerPostgresTests` |
@@ -713,7 +717,8 @@ Svaki scenario izvršiti u novom inkognito prozoru. Koristiti `localhost`, ne `1
 | 8 | OIDC kao `stranger` (nalog ne postoji) | `/login?oidc=failed`, nalog nije napravljen |
 | 9 | OIDC kao `blocked` | `/login?oidc=failed`, nema izdavanja sesije |
 | 10 | Kod Keycloak-a klik na „Cancel“ | `/login?oidc=failed` |
-| 11 | OIDC prijava naloga čija uloga zahteva MFA | sesija sa nivoom `MfaPending` |
+| 11 | OIDC prijava naloga čija uloga zahteva MFA, a nema ga | sesija `MfaPending`, preusmerenje na `/login?mfa=enroll` |
+| 11a | OIDC prijava naloga koji ima uključen MFA (npr. `student` posle uključivanja MFA na `/account/mfa`) | sesija `MfaPending`, preusmerenje na `/login?mfa=verify` |
 | 12 | Pokretanje sa nebezbednom OIDC konfiguracijom | odbijanje neispravne konfiguracije pri startu |
 | 13 | Izvršavanje testa nedostupnosti linkera | `Unavailable`, bez kreiranja sesije |
 | 14 | Izvršavanje testa neuspešnog audita i opoziva | `Unavailable`, bez izdavanja tokena |
