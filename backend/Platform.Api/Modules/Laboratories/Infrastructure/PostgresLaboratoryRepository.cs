@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -67,10 +68,11 @@ public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(
     }
 
     if (result.Status is RevisionWriteStatus.Conflict
-    or RevisionWriteStatus.NumberLimitReached)
-{
-    return RepositoryResult<LabRevision>.Unavailable;
-}
+        or RevisionWriteStatus.NumberLimitReached
+        or RevisionWriteStatus.Cancelled)
+    {
+        return RepositoryResult<LabRevision>.Unavailable;
+    }
 
     if (result.Revision is null)
     {
@@ -88,7 +90,6 @@ public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(
         ? RepositoryResult<LabRevision>.Success(created.Revision)
         : RepositoryResult<LabRevision>.InvalidInput;
 }
-
 
     public async Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default)
     {
@@ -120,11 +121,14 @@ public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(
             LogInvalidRow(row.Id, LaboratoryError.InvalidStatus);
             return null;
         }
+
         LaboratoryResult restored = row.CourseId is Guid course && course != Guid.Empty
             ? Laboratory.Rehydrate(row.Id, course, row.Title, status, row.CreatedBy, row.CreatedAt)
             : Laboratory.Rehydrate(row.Id, row.Title, status, row.CreatedBy, row.CreatedAt);
+
         if (!restored.IsSuccess)
             LogInvalidRow(row.Id, restored.Error);
+
         return restored.Laboratory;
     }
 

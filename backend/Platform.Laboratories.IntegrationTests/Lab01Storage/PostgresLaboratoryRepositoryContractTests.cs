@@ -324,4 +324,126 @@ public sealed class PostgresLaboratoryRepositoryContractTests : LaboratoryReposi
         Assert.That(persisted[0].Id, Is.EqualTo(maxRevisionId));
         Assert.That(persisted[0].Number, Is.EqualTo(int.MaxValue));
     }
+
+
+[Test]
+public async Task AddRevision_WhenAlreadyCancelled_ReturnsUnavailable()
+{
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+
+    await using var db = NewContext();
+
+    var repository = new PostgresLaboratoryRepository(
+        new PostgresLaboratoryStore(db));
+
+    // Cancellation must return a controlled repository result.
+    var result = await repository.AddRevisionAsync(
+        Guid.NewGuid(), cts.Token);
+
+    Assert.Multiple(() =>
+    {
+        Assert.That(result.Status,
+            Is.EqualTo(RepositoryStatus.Unavailable));
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Value, Is.Null);
+    });
+}
+
+[Test]
+public async Task AddRevision_WhenCancelledDuringRetries_ReturnsUnavailable()
+{
+    var created = Laboratory.Create(
+        Guid.NewGuid(),
+        "Cancellation during retries test",
+        Guid.NewGuid());
+
+    Assert.That(created.IsSuccess, Is.True);
+
+    Laboratory laboratory = created.Laboratory!;
+
+    await using (var setupDb = NewContext())
+    {
+        var repository = new PostgresLaboratoryRepository(
+            new PostgresLaboratoryStore(setupDb));
+
+        var result = await repository.AddAsync(laboratory);
+
+        Assert.That(result.Status, Is.EqualTo(RepositoryStatus.Ok));
+    }
+
+    // Force retryable PostgreSQL conflicts to exercise the retry path.
+    await using (var setupDb = NewContext())
+    {
+        await setupDb.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION authoring.force_cancellation_retry_test()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                RAISE EXCEPTION USING
+                    ERRCODE = '40001',
+                    MESSAGE = 'Forced conflict for cancellation test';
+            END;
+            $$;
+            """);
+
+        await setupDb.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER force_cancellation_retry_test
+            BEFORE INSERT ON authoring.lab_revisions
+            FOR EACH ROW
+            EXECUTE FUNCTION authoring.force_cancellation_retry_test();
+            """);
+    }
+
+    try
+    {
+        using var cts = new CancellationTokenSource();
+
+        await using var db = NewContext();
+
+        var repository = new PostgresLaboratoryRepository(
+            new PostgresLaboratoryStore(db));
+
+        // Start the operation first, then cancel while it retries.
+        cts.CancelAfter(TimeSpan.FromMilliseconds(150));
+
+        var result = await repository.AddRevisionAsync(
+            laboratory.Id, cts.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(cts.IsCancellationRequested, Is.True);
+            Assert.That(result.Status,
+                Is.EqualTo(RepositoryStatus.Unavailable));
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
+        });
+
+        // Failed transactions must not leave persisted revisions.
+        await using var verifyDb = NewContext();
+
+        int count = await verifyDb.LabRevisions
+            .AsNoTracking()
+            .CountAsync(r => r.LaboratoryId == laboratory.Id);
+
+        Assert.That(count, Is.Zero);
+    }
+    finally
+    {
+        await using var cleanupDb = NewContext();
+
+        await cleanupDb.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER IF EXISTS force_cancellation_retry_test
+            ON authoring.lab_revisions;
+            """);
+
+        await cleanupDb.Database.ExecuteSqlRawAsync("""
+            DROP FUNCTION IF EXISTS
+            authoring.force_cancellation_retry_test();
+            """);
+    }
+}
+
 }

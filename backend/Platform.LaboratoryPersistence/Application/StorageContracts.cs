@@ -23,7 +23,8 @@ public enum RevisionWriteStatus
     Created,
     NotFound,
     Conflict,
-    NumberLimitReached
+    NumberLimitReached,
+    Cancelled
 }
 
 public sealed record RevisionWriteResult(
@@ -41,6 +42,8 @@ public sealed record RevisionWriteResult(
 
     public static readonly RevisionWriteResult NumberLimitReached =
         new(RevisionWriteStatus.NumberLimitReached);
+    public static readonly RevisionWriteResult Cancelled =
+    new(RevisionWriteStatus.Cancelled);
 }
 
 public interface ILaboratoryStore

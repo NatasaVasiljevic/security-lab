@@ -1,3 +1,4 @@
+
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Platform.LaboratoryPersistence.Application;
@@ -48,8 +49,19 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
 {
     const int maxAttempts = 20;
 
+    if (ct.IsCancellationRequested)
+    {
+        return RevisionWriteResult.Cancelled;
+    }
+
     for (int attempt = 1; attempt <= maxAttempts; attempt++)
     {
+        // Do not start a new transaction after cancellation.
+        if (ct.IsCancellationRequested)
+        {
+            return RevisionWriteResult.Cancelled;
+        }
+
         LabRevisionRecord? record = null;
 
         try
@@ -66,22 +78,22 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
                 return RevisionWriteResult.NotFound;
 
             int lastNumber = await context.LabRevisions
-            .AsNoTracking()
-            .Where(x => x.LaboratoryId == laboratoryId)
-            .MaxAsync(x => (int?)x.Number, ct) ?? 0;
+                .AsNoTracking()
+                .Where(x => x.LaboratoryId == laboratoryId)
+                .MaxAsync(x => (int?)x.Number, ct) ?? 0;
 
-        // Prevent integer overflow when the maximum revision number is reached.
-        if (lastNumber == int.MaxValue)
-        {
-            return RevisionWriteResult.NumberLimitReached;
-        }
+            // Prevent integer overflow when the maximum revision number is reached.
+            if (lastNumber == int.MaxValue)
+            {
+                return RevisionWriteResult.NumberLimitReached;
+            }
 
-        record = new LabRevisionRecord
-        {
-            Id = Guid.NewGuid(),
-            LaboratoryId = laboratoryId,
-            Number = checked(lastNumber + 1)
-        };
+            record = new LabRevisionRecord
+            {
+                Id = Guid.NewGuid(),
+                LaboratoryId = laboratoryId,
+                Number = checked(lastNumber + 1)
+            };
 
             context.LabRevisions.Add(record);
 
@@ -93,6 +105,11 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
                     record.Id,
                     record.LaboratoryId,
                     record.Number));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancellation is a controlled outcome, not a retry conflict.
+            return RevisionWriteResult.Cancelled;
         }
         catch (Exception ex) when (IsRevisionConflict(ex))
         {
@@ -116,7 +133,16 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
 
         // Backoff reduces collisions between concurrent requests.
         int delayMs = Math.Min(10 * attempt * attempt, 250);
-        await Task.Delay(delayMs, ct);
+
+        try
+        {
+            await Task.Delay(delayMs, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancellation during retry backoff is also controlled.
+            return RevisionWriteResult.Cancelled;
+        }
     }
 
     return RevisionWriteResult.Conflict;
