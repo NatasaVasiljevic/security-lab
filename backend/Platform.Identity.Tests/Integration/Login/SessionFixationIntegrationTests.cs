@@ -353,10 +353,11 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-n@example.com", Password);
         var oldToken = SessionCookieValue(await LoginAsync(_http, user.Email, cookie: null))!;
-        await EnrollAndReadSecretAsync(_http, oldToken);
+        var secret = await EnrollAndReadSecretAsync(_http, oldToken);
 
         // Act
-        var confirm = await SendAsync(_http, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = "000000" });
+        var confirm = await SendAsync(
+            _http, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.WrongCode(secret) });
         var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
 
         // Assert
