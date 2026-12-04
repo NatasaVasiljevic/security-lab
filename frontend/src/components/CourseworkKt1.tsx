@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { ResultAsync } from 'neverthrow'
 import { csrfFetch } from '../auth/csrf'
 const id = (group: number, number: number) => `${group}0000000-0000-0000-0000-${String(number).padStart(12, '0')}`
 type Attempt = { id: string; answer: string; version: number }
@@ -25,7 +24,9 @@ export default function CourseworkKt1() {
   function clearPrivateState() { setAttempt(null); setAnswer(''); setCourse(null); setTitle(''); setGrant(null); setRevokeId(''); setRevokeVersion(1); setResult('') }
   async function request<T>(path: string, method = 'GET', body?: unknown) {
     setBusy(true)
-    const response = await ResultAsync.fromPromise((async () => {
+    type Reply = { status: number; data: T | null; ok: boolean }
+    type RequestResult = { kind: 'response'; value: Reply } | { kind: 'unavailable' }
+    const response = await (async (): Promise<Reply> => {
       const reply = await csrfFetch(`/api/kt1${path}`, {
         method, credentials: 'same-origin', cache: 'no-store',
         headers: method === 'GET' ? {} : { 'X-Kt1-Demo': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -34,9 +35,15 @@ export default function CourseworkKt1() {
       const text = await reply.text()
       const data = text ? JSON.parse(text) as T : null
       return { status: reply.status, data, ok: reply.ok }
-    })(), () => 'API unavailable or returned an invalid response. Check the AccessKt1 backend.')
+    })().then<RequestResult, RequestResult>(
+      value => ({ kind: 'response', value }),
+      () => ({ kind: 'unavailable' }),
+    )
     setBusy(false)
-    if (response.isErr()) { setResult(response.error); return { status: null, value: null } }
+    if (response.kind === 'unavailable') {
+      setResult('API unavailable or returned an invalid response. Check the AccessKt1 backend.')
+      return { status: null, value: null }
+    }
 
     const { status, data, ok } = response.value
     setResult(`HTTP ${status}${data === null ? '' : '\n' + JSON.stringify(data, null, 2)}`)
@@ -98,7 +105,7 @@ export default function CourseworkKt1() {
     <fieldset disabled={busy} className="work-panel"><legend>{tab === 'attempt' ? 'Resource access' : 'Course delegation'}</legend>
       {tab === 'attempt' ? <>
         <label>Attempt<select value={attemptId} onChange={e => { setAttemptId(e.target.value); setAttempt(null); setAnswer('') }}>
-          {[[1, 'Ana · submitted'], [2, 'Marko · submitted'], [4, 'Ana · draft'], [5, 'Ana · completed'], [99, 'Missing resource']].map(([n, name]) => <option key={n} value={id(3, Number(n))}>{name}</option>)}
+          {[[1, 'Ana · awaiting manual review'], [2, 'Marko · submitted'], [4, 'Ana · draft'], [5, 'Ana · completed'], [99, 'Missing resource']].map(([n, name]) => <option key={n} value={id(3, Number(n))}>{name}</option>)}
         </select></label>
         <button onClick={loadAttempt}>Read attempt</button>
         <label>Answer<textarea rows={4} maxLength={4000} value={answer} disabled={!attempt} onChange={e => setAnswer(e.target.value)} /></label>

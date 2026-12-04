@@ -20,7 +20,7 @@ The ACC-04 demo uses the real HTTPS API, Identity login, session cookies and acc
 
 The specification source is `docs/spec/PROJECT_SPECIFICATION_OIB.pdf`, sections 2,
 2.1, 3.1, 4.2 and 4.12; SHA-256
-`e74f73cf4fdfd25fe469b799488274c826325fd09c3498757e0aa37fd097676c`.
+`9008850d81a0866073ac60fa784a8685f987f141cb052ec00b94acc83647fbc9`.
 
 ## Reproduce the real ADM-08 live flow
 
@@ -250,7 +250,7 @@ The source includes a real-session consumer API and adapters:
 | Route | Shared Access requirement | Additional application checks |
 |---|---|---|
 | GET `/api/resource-attempts/{id}` | existing `attempt.read` | Current owner/account/membership and exact snapshot |
-| GET `/{id}/review` | existing `attempt.read.course` | Same-course teacher, Submitted/Completed only |
+| GET `/{id}/review` | existing `attempt.read.course` | Active same-course teacher, AwaitingManualReview only; exact approved snapshot including version |
 | PUT `/{id}/answer` | `attempt.draft.update` concrete policy | Student owner, InProgress, valid answer, exact snapshot/CAS and provider audit receipt |
 
 The shared read policies are preserved. A resolver decorator supplies trusted owner/

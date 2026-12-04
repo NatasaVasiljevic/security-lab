@@ -11,7 +11,7 @@ public sealed class AdministrationPolicy(IAccountReader accounts, ICourseAdminis
     public const string Delegate = "course.delegation.create";
     public const string Revoke = "course.delegation.revoke";
     public string Id => "adm08.scoped.delegation";
-    public string Version => "adm08:v1";
+    public string Version => "v1";
     public static AdminCapability Required(string action) => action switch
     {
         Read => AdminCapability.ViewAdministration,

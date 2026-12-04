@@ -54,7 +54,7 @@ public sealed class Kt1PublicPolicy : IAccessPolicy
 public sealed class Kt1ResourcePolicy(AttemptPolicy attempts, AdministrationPolicy administration) : IAccessPolicy
 {
     public string Id => "kt1.resource";
-    public string Version => "acc04:v3+adm08:v1";
+    public string Version => "v2";
     public ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
         foreach (var action in Kt1AccessActions.AttemptActions)
@@ -169,6 +169,7 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
             await Results.BadRequest(new { code = "INVALID_REQUEST" }).ExecuteAsync(http);
             return;
         }
+        using var diagnostics = CourseworkDependency.Observe(logger, http.TraceIdentifier);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         var request = new AccessRequest(subject, requirement.Action,
@@ -195,7 +196,8 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
             Guid? actor = Guid.TryParse(subject.Id, out var parsed) && parsed != Guid.Empty ? parsed : null;
             await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, actor,
                 requirement.Action, id, resourceType == "course" ? id : null,
-                "DENY", "ACCESS_DENIED", decision.PolicyVersion ?? "v0"), logger);
+                "DENY", decision.DenialReason == AccessDenialReason.PolicyError ? "DECISION_UNAVAILABLE" : "ACCESS_DENIED",
+                decision.PolicyVersion ?? "v0"), logger);
             await Results.Json(new { code = "RESOURCE_UNAVAILABLE" }, statusCode: 404).ExecuteAsync(http);
             return;
         }

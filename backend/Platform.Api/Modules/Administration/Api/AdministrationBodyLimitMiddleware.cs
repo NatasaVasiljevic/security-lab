@@ -18,8 +18,6 @@ public sealed class AdministrationBodyLimitMiddleware(RequestDelegate next)
             var remaining = MaximumBytes + 1 - (int)bounded.Length;
             // Let the host preserve transport rejections, including Kestrel's 413 for a lower limit.
             var read = await original.ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length, remaining)), http.RequestAborted);
-            if (http.RequestAborted.IsCancellationRequested)
-            { http.Response.StatusCode = 400; return; }
             if (read == 0) break;
             bounded.Write(chunk.AsSpan(0, read));
             if (bounded.Length > MaximumBytes) { http.Response.StatusCode = 413; return; }

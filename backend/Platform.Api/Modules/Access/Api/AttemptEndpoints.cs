@@ -16,10 +16,10 @@ public sealed record AttemptEndpointMetadata;
 
 public sealed class RuntimeAttemptService(IdentityAdministrationAccounts accounts, HttpAttemptStore store,
     IAccessDecision decisions, ILogger<AttemptRequestAudit> audit, TimeProvider clock, ILogger<AttemptService> logger,
-    SharedMembershipAdapter memberships)
+    SharedMembershipAdapter memberships, AttemptReviewAuthorization proof)
 {
     public AttemptService Value { get; } =
-        new(accounts, store, decisions, new AttemptRequestAudit(audit), clock, logger, new AttemptPolicy(accounts, memberships, store));
+        new(accounts, store, decisions, new AttemptRequestAudit(audit), clock, logger, new AttemptPolicy(accounts, memberships, store), proof);
 }
 
 public static class AttemptEndpoints
@@ -46,6 +46,7 @@ public static class AttemptEndpoints
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddSingleton<SharedMembershipAdapter>();
+        services.TryAddSingleton<AttemptReviewAuthorization>();
         services.AddSingleton<RuntimeDraftPolicy>();
         services.AddAccessAction<RuntimeDraftPolicy>(new(AttemptPolicy.Update, ActionScope.Course, "attempt", false));
         // Existing attempt.read / attempt.read.course remain central course-role policies.
@@ -86,9 +87,9 @@ public static class AttemptEndpoints
     {
         if (h.Items[AdministrationRequestIdentity.ActorKey] is not Guid actor) return Results.Unauthorized();
         var result = await service.Value.Execute(actor,id,input,h.TraceIdentifier,ct,
-            async cancel => (await sessions.ValidateAsync(h.Request.Cookies[SessionCookie.Name],cancel))?.UserId==actor,action);
+            cancel => sessions.CheckActorAsync(h.Request.Cookies[SessionCookie.Name],actor,cancel),action);
         return result.Status==200 ? Results.Ok(result.Value) : Results.Json(new
-        { code=result.Status switch { 400=>"INVALID_REQUEST",401=>"AUTHENTICATION_REQUIRED",409=>"RESOURCE_CHANGED",_=>"RESOURCE_UNAVAILABLE" } },statusCode:result.Status);
+        { code=result.Status switch { 400=>"INVALID_REQUEST",401=>"AUTHENTICATION_REQUIRED",409=>"RESOURCE_CHANGED",503=>"DEPENDENCY_UNAVAILABLE",_=>"RESOURCE_UNAVAILABLE" } },statusCode:result.Status);
     }
 }
 
@@ -99,6 +100,7 @@ public sealed class RuntimeDraftPolicy(IServiceScopeFactory scopes, ILogger<Runt
     public async ValueTask<bool> EvaluateAsync(AccessRequest request,CancellationToken ct=default)
     {
         if (ct.IsCancellationRequested) return false;
+        using var diagnostics = CourseworkDependency.Observe(logger, request.CorrelationId);
         await using var scope = scopes.CreateAsyncScope();
         var accounts = scope.ServiceProvider.GetService<IdentityAdministrationAccounts>();
         var memberships = scope.ServiceProvider.GetService<SharedMembershipAdapter>();

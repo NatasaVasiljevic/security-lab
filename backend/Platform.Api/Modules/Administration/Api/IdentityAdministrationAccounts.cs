@@ -31,8 +31,13 @@ public sealed class IdentityAdministrationAccounts(IServiceScopeFactory scopes,
 
 public sealed class AdministrationSessions(IServiceScopeFactory scopes)
 {
-    public async Task<ValidateSession?> ValidateAsync(string? token, CancellationToken ct)
-        => (await CheckAsync(token, ct)).Value;
+    public async ValueTask<PortStatus> CheckActorAsync(string? token, Guid actor, CancellationToken ct)
+    {
+        var check = await CheckAsync(token, ct);
+        if (check.Status == PortStatus.Unavailable) return PortStatus.Unavailable;
+        return check.Status == PortStatus.Ok && actor != Guid.Empty && check.Value?.UserId == actor
+            ? PortStatus.Ok : PortStatus.NotFound;
+    }
 
     public async ValueTask<PortResult<ValidateSession>> CheckAsync(string? token, CancellationToken ct)
     {

@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using Platform.Api.Modules.Access.Api;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NUnit.Framework;
@@ -387,22 +389,23 @@ public sealed partial class AdministrationHttpTests
         Assert.That(await missing.Content.ReadAsStringAsync(), Is.EqualTo(await present.Content.ReadAsStringAsync()));
     }
 
-    [Test]
-    public async Task SessionRevokedDuringOperationRollsBackBeforeCommit()
+    [TestCase(false), TestCase(true)]
+    public async Task FinalSessionFailureRollsBackAndRecordsOnlyADenial(bool offline)
     {
         var (root, _) = await Login(DemoStore.Admin);
         var decisions = 0;
         factory.AfterAllow = async request =>
         {
             if (request.Action != AdministrationPolicy.Rename || Interlocked.Increment(ref decisions) != 2) return;
+            if (offline) { await Sql("ALTER TABLE identity.sessions RENAME TO unavailable_sessions"); return; }
             await using var db = IdentityDb();
             await db.Sessions.Where(s => s.UserId == DemoStore.Admin).ExecuteUpdateAsync(s => s.SetProperty(v => v.RevokedAt, DateTimeOffset.UtcNow));
         };
-        Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("must roll back", 1))).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("must roll back", 1))).StatusCode, Is.EqualTo(offline ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Unauthorized));
         Assert.That(decisions, Is.EqualTo(2));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='ALLOW'"), Is.EqualTo(0L));
-        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='DENY' AND reason='SESSION_INVALIDATED'"), Is.EqualTo(1L));
+        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='DENY' AND reason=@r", ("r", offline ? "DEPENDENCY_UNAVAILABLE" : "SESSION_INVALIDATED")), Is.EqualTo(1L));
     }
 
     [Test]
@@ -438,7 +441,9 @@ public sealed partial class AdministrationHttpTests
         bool attempts = false, bool membershipProvider = true, bool persistentMembership = false)
         : WebApplicationFactory<Program>
     {
+        public Action<AccessRequest>? BeforeDecision { get; set; }
         public Func<AccessRequest, Task>? AfterAllow { get; set; }
+        public FakeLogger<AttemptRequestAudit> AttemptAudit { get; } = new();
         public AttemptProviderDouble Attempts { get; } = new();
         public MembershipProviderDouble Members { get; } = new();
         /// <summary>While set, every request body is wrapped first in the pipeline, and <see cref="BodyRead"/> records a read.</summary>
@@ -463,6 +468,7 @@ public sealed partial class AdministrationHttpTests
             {
                 if (attempts)
                 {
+                    services.AddSingleton<ILogger<AttemptRequestAudit>>(AttemptAudit);
                     services.AddHttpClient<Platform.Api.Modules.Access.Integration.HttpAttemptStore>()
                         .ConfigurePrimaryHttpMessageHandler(() => new AttemptProviderHandler(Attempts));
                     if (membershipProvider) services.AddSingleton<Platform.Access.Contracts.IMembershipReader>(Members);
@@ -512,6 +518,7 @@ public sealed partial class AdministrationHttpTests
         {
             public async ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
             {
+                owner.BeforeDecision?.Invoke(request);
                 var decision = await inner.DecideAsync(request, cancellationToken);
                 if (decision.Outcome == AccessOutcome.Allow && owner.AfterAllow is { } hook) await hook(request);
                 return decision;

@@ -6,12 +6,13 @@ using Platform.Api.Modules.Access;
 namespace Platform.Api.Modules.Administration;
 
 public sealed class AdministrationService(IAccountReader accounts, ICourseAdministrationStore store,
-    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock)
+    IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, ILogger<AdministrationService>? logger = null)
 {
     public async Task<OperationResult> Execute(Guid? actor, Guid course, string action, string correlation,
         RenameCourseRequest? rename = null, DelegateRequest? delegation = null,
         Guid? grantId = null, RevokeRequest? revoke = null, CancellationToken ct = default)
     {
+        using var diagnostics = CourseworkDependency.Observe(logger, correlation);
         async Task<OperationResult> Finish(int status, string reason, object? value = null, int? before = null, int? after = null)
         {
             var recorded = await audit.WriteAsync(new(clock.GetUtcNow(), correlation, actor, action, value is GrantView changedGrant ? changedGrant.Id : grantId ?? course, course,
@@ -42,7 +43,14 @@ public sealed class AdministrationService(IAccountReader accounts, ICourseAdmini
         var request = new AccessRequest(new(actor.Value.ToString("D"), AccountState.Active), action,
             new("course", course.ToString()), correlation);
         var authorization = await CourseworkDependency.ReadAsync(() => decisions.DecideAsync(request, ct));
-        if (ct.IsCancellationRequested || authorization.ValueOrDefault is not { Outcome: AccessOutcome.Allow })
+        if (ct.IsCancellationRequested) return await Finish(404, "REQUEST_CANCELLED");
+        if (authorization.ValueOrDefault is not { } decision) return await Finish(404, "DECISION_UNAVAILABLE");
+        if (decision.DenialReason == AccessDenialReason.PolicyError)
+        {
+            CourseworkDependency.ReportDecisionFailure("ADM-08", correlation);
+            return await Finish(404, "DECISION_UNAVAILABLE");
+        }
+        if (decision.Outcome != AccessOutcome.Allow)
             return await Finish(404, "ACCESS_DENIED");
         // Adapter binds the final read/write to this exact active authority under its lock.
         if (action == AdministrationPolicy.Read)

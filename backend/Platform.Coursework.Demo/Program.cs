@@ -56,19 +56,23 @@ internal static class Program
                 : await LiveScenario.RunAsync(fixture, api, report, linked.Token);
         }
 
-        var run = await Result.Try<bool>(RunAsync, _ => new Error("DemoDependencyUnavailable"));
+        var run = await Result.Try<bool>(RunAsync, fault => new Error(fault.GetType().Name));
         report.Succeeded = run.IsSuccess && run.ValueOrDefault;
-        if (run.IsFailed) report.Fail(linked.IsCancellationRequested ? "DemoCancelled" : "DemoDependencyUnavailable");
+        if (run.IsFailed) report.Fail(linked.IsCancellationRequested ? "DemoCancelled" : run.Errors[0].Message);
         Console.CancelKeyPress -= cancel;
 
         // Report each cleanup result without exposing inputs or diagnostic details from providers.
-        if (api is not null && (await Result.Try(api.DisposeAsync)).IsFailed) report.CleanupErrors.Add("API");
-        if (stub is not null && (await Result.Try(stub.DisposeAsync)).IsFailed) report.CleanupErrors.Add("ATT stub");
+        async ValueTask<bool> Cleanup(string component, Func<ValueTask> dispose)
+        {
+            var result = await Result.Try(dispose, fault => new Error(fault.GetType().Name));
+            if (result.IsFailed) report.CleanupErrors.Add($"{component}: {result.Errors[0].Message}");
+            return result.IsSuccess;
+        }
+        if (api is not null) await Cleanup("API", api.DisposeAsync);
+        if (stub is not null) await Cleanup("ATT stub", stub.DisposeAsync);
         if (fixture is not null)
         {
-            var cleared = await Result.Try(fixture.DisposeAsync);
-            report.IsolatedStateRemoved = cleared.IsSuccess;
-            if (cleared.IsFailed) report.CleanupErrors.Add("Fixture");
+            report.IsolatedStateRemoved = await Cleanup("Fixture", fixture.DisposeAsync);
         }
         report.FinishedAt = DateTimeOffset.UtcNow;
         if (report.CleanupErrors.Count != 0) report.Succeeded = false;

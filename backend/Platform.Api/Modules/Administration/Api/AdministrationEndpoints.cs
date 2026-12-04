@@ -81,10 +81,10 @@ public static class AdministrationEndpoints
         // Never derive authority from Http.User, headers, role strings or a synthetic cookie.
         if (http.Items[AdministrationRequestIdentity.ActorKey] is not Guid actor) return Results.Unauthorized();
         var result = await service.Execute(actor, course, action, http.TraceIdentifier, rename, delegation, grantId, revoke, ct,
-            async token => (await sessions.ValidateAsync(http.Request.Cookies[SessionCookie.Name], token))?.UserId == actor);
+            token => sessions.CheckActorAsync(http.Request.Cookies[SessionCookie.Name], actor, token));
         return result.Status == 200 ? Results.Ok(result.Value) : Results.Json(new
         {
-            code = result.Status switch { 400 => "INVALID_REQUEST", 401 => "AUTHENTICATION_REQUIRED", 409 => "RESOURCE_CHANGED", _ => "RESOURCE_UNAVAILABLE" }
+            code = result.Status switch { 400 => "INVALID_REQUEST", 401 => "AUTHENTICATION_REQUIRED", 409 => "RESOURCE_CHANGED", 503 => "DEPENDENCY_UNAVAILABLE", _ => "RESOURCE_UNAVAILABLE" }
         }, statusCode: result.Status);
     }
 }

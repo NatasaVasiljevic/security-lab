@@ -8,9 +8,10 @@ namespace Platform.Api.Modules.Administration.Api;
 /// </summary>
 public sealed class AdministrationResponseMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext http)
+    public async Task InvokeAsync(HttpContext http, ILogger<AdministrationResponseMiddleware> logger)
     {
         if (!AdministrationRequestIdentity.AppliesTo(http)) { await next(http); return; }
+        using var diagnostics = Platform.Api.Modules.Access.CourseworkDependency.Observe(logger, http.TraceIdentifier);
         http.Response.OnStarting(() =>
         {
             http.Response.Headers.CacheControl = "no-store";

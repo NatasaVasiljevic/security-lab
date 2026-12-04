@@ -254,7 +254,7 @@ the ACC-04 result above is from the local run.
 ## Team 8 Result Pattern follow-up — 2026-12-03
 
 Local checks on the follow-up to [PR #448](https://github.com/owlCoder/security-lab/pull/448) at
-`9c23ea4d`:
+`87956d27`:
 
 | Check | Local result |
 |---|---:|

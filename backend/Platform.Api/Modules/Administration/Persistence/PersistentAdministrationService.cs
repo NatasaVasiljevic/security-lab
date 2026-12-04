@@ -14,8 +14,15 @@ public sealed class PersistentAdministrationService(string connectionString, IAc
 {
     public async Task<OperationResult> Execute(Guid? actor, Guid course, string action, string correlation,
         RenameCourseRequest? rename = null, DelegateRequest? delegation = null,
-        Guid? grantId = null, RevokeRequest? revoke = null, CancellationToken ct = default, Func<CancellationToken, Task<bool>>? validateSession = null)
+        Guid? grantId = null, RevokeRequest? revoke = null, CancellationToken ct = default, Func<CancellationToken, ValueTask<PortStatus>>? validateSession = null)
     {
+        using var diagnostics = CourseworkDependency.Observe(logger, correlation);
+        async ValueTask<bool> CourseMatches()
+        {
+            if (courses is null) return true;
+            var current = await courses.FindAsync(course, ct);
+            return current is { Status: PortStatus.Ok, Value.Active: true } && current.Value.Id == course;
+        }
         var unavailableStatus = actor is null || actor == Guid.Empty ? 401 : 404;
         if (ct.IsCancellationRequested) return new(unavailableStatus);
 
@@ -40,7 +47,7 @@ public sealed class PersistentAdministrationService(string connectionString, IAc
         // Translate driver errors during transaction disposal or provider rechecks as well.
         return await PostgresOutcome.TranslateAsync(async () =>
         {
-            if (courses is not null && await courses.FindAsync(course, ct) is not { Status: PortStatus.Ok, Value.Active: true })
+            if (!await CourseMatches())
                 return await RecordDenialAsync(unavailableStatus, "COURSE_UNAVAILABLE");
             var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts, ct);
             if (opened.Value is null) return Unavailable();
@@ -53,12 +60,16 @@ public sealed class PersistentAdministrationService(string connectionString, IAc
                 var result = await service.Execute(actor, course, action, correlation, rename, delegation, grantId, revoke, ct);
                 // A result is returned only AFTER the transaction and its producer audit commit.
                 if (ct.IsCancellationRequested) return new(unavailableStatus);
-                var sessionValid = validateSession is null || await validateSession(ct);
-                var courseValid = courses is null || await courses.FindAsync(course, ct) is { Status: PortStatus.Ok, Value.Active: true };
-                if (sessionValid && courseValid)
+                var identity = validateSession is null ? PortStatus.Ok : await validateSession(ct);
+                if (identity == PortStatus.Ok && await CourseMatches() && !ct.IsCancellationRequested)
                     return await session.CommitAsync(ct) == AdministrationCommitStatus.Committed ? result : Unavailable();
-                status = sessionValid ? 404 : 401;
-                reason = sessionValid ? "COURSE_UNAVAILABLE" : "SESSION_INVALIDATED";
+                if (ct.IsCancellationRequested) return new(unavailableStatus);
+                (status, reason) = identity switch
+                {
+                    PortStatus.Ok => (404, "COURSE_UNAVAILABLE"),
+                    PortStatus.NotFound => (401, "SESSION_INVALIDATED"),
+                    _ => (503, "DEPENDENCY_UNAVAILABLE")
+                };
             }
             // Dispose rolled back the attempted change and its audit before saving the denial.
             return await RecordDenialAsync(status, reason);

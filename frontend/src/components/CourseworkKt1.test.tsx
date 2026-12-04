@@ -23,3 +23,17 @@ it.each([204, 503, 0])('reports whether logout was confirmed and clears private 
   expect(screen.queryByDisplayValue('Private fixture answer')).toBeNull()
   expect(screen.queryByText(/Private fixture answer/, { selector: 'pre' })).toBeNull()
 })
+
+it('clears the previous attempt when a reload receives an invalid response', async () => {
+  const send = vi.mocked(csrfFetch)
+  send.mockResolvedValueOnce(Response.json({ id: 'draft', answer: 'Private fixture answer', version: 1 }))
+  send.mockResolvedValueOnce(new Response('invalid JSON'))
+  render(<CourseworkKt1 />)
+  fireEvent.click(screen.getByRole('button', { name: 'Read attempt' }))
+  await screen.findByDisplayValue('Private fixture answer')
+  fireEvent.click(screen.getByRole('button', { name: 'Read attempt' }))
+  await screen.findByText(/API unavailable or returned an invalid response/)
+  expect(screen.queryByDisplayValue('Private fixture answer')).toBeNull()
+  expect(screen.queryByText(/Private fixture answer/, { selector: 'pre' })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Read attempt' }) as HTMLButtonElement).disabled).toBe(false)
+})

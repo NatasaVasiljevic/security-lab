@@ -3,13 +3,18 @@ using Platform.Access.Domain.Models;
 
 namespace Platform.Api.Modules.Access.Integration;
 
-public sealed class AttemptResourceResolver(AttemptResourceResolver.Original original, IServiceScopeFactory scopes)
+public sealed class AttemptResourceResolver(AttemptResourceResolver.Original original, IServiceScopeFactory scopes, AttemptReviewAuthorization review)
     : IResourceDescriptorResolver, IResourceOwnershipResolver
 {
     private readonly IResourceDescriptorResolver inner = original.Value;
 
     public async ValueTask<Guid?> ResolveCourseIdAsync(ResourceRef resource, CancellationToken ct = default)
-        => resource.Type == "attempt" ? (await Snapshot(resource, ct))?.CourseId : await inner.ResolveCourseIdAsync(resource, ct);
+    {
+        if (resource.Type != "attempt") return await inner.ResolveCourseIdAsync(resource, ct);
+        var snapshot = await Snapshot(resource, ct);
+        review.Record(resource, snapshot);
+        return snapshot?.CourseId;
+    }
     public async ValueTask<Guid?> ResolveOwnerIdAsync(ResourceRef resource, CancellationToken ct = default)
         => resource.Type == "attempt" ? (await Snapshot(resource, ct))?.OwnerId :
             inner is IResourceOwnershipResolver owners ? await owners.ResolveOwnerIdAsync(resource, ct) : null;

@@ -32,7 +32,7 @@ public sealed class DemoStore(ILogger<DemoStore> logger) : IAccountReader, IMemb
     };
     private readonly Dictionary<Guid, (AttemptSnapshot Snapshot, string Answer)> attempts = new()
     {
-        [AnaAttempt] = (new(AnaAttempt, Ana, Course, AttemptState.Submitted, 1), "Synthetic Ana answer."),
+        [AnaAttempt] = (new(AnaAttempt, Ana, Course, AttemptState.AwaitingManualReview, 1), "Synthetic Ana answer."),
         [MarkoAttempt] = (new(MarkoAttempt, Marko, Course, AttemptState.Submitted, 1), "Synthetic Marko answer."),
         [DraftAttempt] = (new(DraftAttempt, Ana, Course, AttemptState.InProgress, 1), "Synthetic draft."),
         [CompletedAttempt] = (new(CompletedAttempt, Ana, Course, AttemptState.Completed, 1), "Synthetic completed answer.")

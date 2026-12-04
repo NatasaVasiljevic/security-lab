@@ -6,13 +6,14 @@ namespace Platform.Api.Modules.Access;
 
 public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
     IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, ILogger<AttemptService> logger,
-    AttemptPolicy? boundary = null)
+    AttemptPolicy? boundary = null, AttemptReviewAuthorization? reviewAuthorization = null)
 {
     public const int MaxAnswerLength = 4000;
     public async Task<OperationResult> Execute(Guid? actor, Guid id, UpdateDraftRequest? update,
-        string correlation, CancellationToken ct = default, Func<CancellationToken, Task<bool>>? validateSession = null,
+        string correlation, CancellationToken ct = default, Func<CancellationToken, ValueTask<PortStatus>>? validateSession = null,
         string? authorizationAction = null)
     {
+        using var diagnostics = CourseworkDependency.Observe(logger, correlation);
         var action = update is null ? AttemptPolicy.Read : AttemptPolicy.Update;
         var decisionAction = authorizationAction ?? action;
         Guid? course = null;
@@ -21,13 +22,14 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
         {
             // Access audits the authorization decision; ATT handles required mutation audit.
             await CourseworkDiagnosticAudit.WriteAsync(audit, new(clock.GetUtcNow(), correlation, actor, decisionAction, id, course,
-                status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, "acc04:v3", before, after), logger);
+                status == 200 ? "ALLOW" : status == 409 ? "CONFLICT" : "DENY", reason, AttemptPolicy.PolicyVersion, before, after), logger);
             return new(status, value);
         }
         if (actor is null || actor == Guid.Empty) return await Finish(401, "UNAUTHENTICATED");
         if (id == Guid.Empty || (update is not null && (string.IsNullOrWhiteSpace(update.Answer) ||
             update.Answer.Length > MaxAnswerLength || update.ExpectedVersion < 1)))
             return await Finish(400, "INVALID_INPUT");
+        if (ct.IsCancellationRequested) return await Finish(404, "REQUEST_CANCELLED");
         var account = await accounts.FindAccountAsync(actor.Value, ct);
         if (account.Status != PortStatus.Ok || account.Value is not { IsActive: true } || account.Value.Id != actor)
             return await Finish(404, account.Status == PortStatus.Unavailable ? "IDENTITY_UNAVAILABLE" : "ACCOUNT_INACTIVE");
@@ -39,13 +41,33 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
         before = a.Version;
         var request = new AccessRequest(new(actor.Value.ToString("D"), AccountState.Active), decisionAction,
             new("attempt", id.ToString()), correlation);
-        var authorization = await CourseworkDependency.ReadAsync(() => decisions.DecideAsync(request, ct));
-        if (authorization.ValueOrDefault is not { } decision || ct.IsCancellationRequested)
+        var reviewing = decisionAction == AttemptPolicy.Review;
+        if (reviewing && (boundary is null || reviewAuthorization is null || update is not null))
+            return await Finish(404, "ACCESS_DENIED");
+
+        async ValueTask<(AccessDecision? Decision, AttemptSnapshot? Approved)> DecideAsync()
+        {
+            if (reviewing && reviewAuthorization is not null)
+                return await reviewAuthorization.AuthorizeAsync(decisions, request, ct);
+            return (await decisions.DecideAsync(request, ct), null);
+        }
+
+        var authorization = await CourseworkDependency.ReadAsync(DecideAsync);
+        if (ct.IsCancellationRequested) return await Finish(404, "REQUEST_CANCELLED");
+        if (authorization.IsFailed || authorization.ValueOrDefault.Decision is not { } decision)
             return await Finish(404, "DECISION_UNAVAILABLE");
+        if (decision.DenialReason == AccessDenialReason.PolicyError)
+        {
+            CourseworkDependency.ReportDecisionFailure("ACC-04", correlation);
+            return await Finish(404, "DECISION_UNAVAILABLE");
+        }
         if (decision.Outcome != AccessOutcome.Allow) return await Finish(404, "ACCESS_DENIED");
+        if (reviewing && (authorization.ValueOrDefault.Approved != a || a.State != AttemptState.AwaitingManualReview))
+            return await Finish(404, "AUTHORIZATION_SNAPSHOT_CHANGED");
+        if (authorizationAction == AttemptPolicy.Read && a.OwnerId != actor) return await Finish(404, "ACCESS_DENIED");
         if (boundary is not null)
         {
-            if (!await boundary.CheckSnapshotAsync(actor.Value, a, action, ct)) return await Finish(404, "AUTHORIZATION_CHANGED");
+            if (!await boundary.CheckSnapshotAsync(actor.Value, a, reviewing ? AttemptPolicy.Review : action, ct)) return await Finish(404, "AUTHORIZATION_CHANGED");
             var current = await store.FindAttemptAsync(id, ct);
             if (current.Value != a)
             {
@@ -56,14 +78,25 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
                 return await Finish(versionOnly ? 409 : 404, "AUTHORIZATION_SNAPSHOT_CHANGED");
             }
         }
-        if (ct.IsCancellationRequested || (validateSession is not null && !await validateSession(ct)))
-            return await Finish(401, "SESSION_INVALIDATED");
+        async ValueTask<OperationResult?> SessionFailure()
+        {
+            if (ct.IsCancellationRequested) return await Finish(404, "REQUEST_CANCELLED");
+            var status = validateSession is null ? PortStatus.Ok : await validateSession(ct);
+            if (ct.IsCancellationRequested) return await Finish(404, "REQUEST_CANCELLED");
+            return status switch
+            {
+                PortStatus.Ok => null,
+                PortStatus.NotFound => await Finish(401, "SESSION_INVALIDATED"),
+                _ => await Finish(503, "DEPENDENCY_UNAVAILABLE")
+            };
+        }
+        if (await SessionFailure() is { } sessionFailure) return sessionFailure;
         if (update is null)
         {
             var read = await store.ReadAnswerAsync(a, ct);
-            if (boundary is not null && !await boundary.CheckSnapshotAsync(actor.Value, a, action, ct))
+            if (boundary is not null && !await boundary.CheckSnapshotAsync(actor.Value, a, reviewing ? AttemptPolicy.Review : action, ct))
                 return await Finish(404, "AUTHORIZATION_CHANGED");
-            if (validateSession is not null && !await validateSession(ct)) return await Finish(401, "SESSION_INVALIDATED");
+            if (await SessionFailure() is { } finalFailure) return finalFailure;
             return !ct.IsCancellationRequested && read.Status == PortStatus.Ok && read.Value is not null && read.Value.Id == id && read.Value.Version == a.Version
                 ? await Finish(200, "AUTHORIZED_READ", read.Value) : await Finish(404, "SNAPSHOT_UNAVAILABLE");
         }
