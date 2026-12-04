@@ -89,6 +89,28 @@ describe('PRG-04 laboratory competencies', () => {
     expect(request).toHaveBeenCalledWith('/api/competencies', expect.objectContaining({ method: 'GET' }))
   })
 
+  it('removes edit controls when the refreshed links become read-only after a save', async () => {
+    let saved = false
+    auth(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/competencies') return json({ competencies: catalog })
+      if (String(input) === linksPath) {
+        return json(laboratory({ canManage: !saved, competencies: saved ? [firstCompetency] : [] }))
+      }
+      if (String(input) === `${linksPath}/${firstCompetency.id}` && init?.method === 'PUT') {
+        saved = true
+        return new Response(null, { status: 201 })
+      }
+      throw new Error('Unexpected competency request')
+    }))
+    render(<LaboratoryCompetencies laboratoryId={laboratoryId} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: firstCompetency.name }))
+
+    await screen.findByText('Samo pregled')
+    expect(linked().getByText(firstCompetency.name)).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Ukloni kompetenciju/ })).toBeNull()
+  })
+
   it('saves checkbox additions and removals, then displays the canonical server state after each write', async () => {
     const saved = deferred<Response>()
     const refreshed = deferred<Response>()

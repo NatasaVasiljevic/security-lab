@@ -254,6 +254,22 @@ describe('LAB-05 laboratory search', () => {
     expect(screen.queryByText('Markov privatni rezultat')).toBeNull()
   })
 
+  it('keeps the current user’s filter options when the previous request finishes last', async () => {
+    let finishPrevious!: (response: Response) => void
+    const previous = new Promise<Response>(resolve => { finishPrevious = resolve })
+    vi.stubGlobal('fetch', vi.fn()
+      .mockReturnValueOnce(previous)
+      .mockResolvedValueOnce(json(200, { ...OPTIONS, tags: ['student-tag'] })))
+    const { rerender } = render(<LabSearch user={teacher} />)
+    rerender(<LabSearch user={student} />)
+
+    await screen.findByRole('checkbox', { name: 'student-tag' })
+    await act(async () => { finishPrevious(json(200, OPTIONS)) })
+
+    expect(screen.getByRole('checkbox', { name: 'student-tag' })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'security' })).toBeNull()
+  })
+
   it('disables metadata filters while allowing title search when metadata is unavailable', async () => {
     serverReturns(200, { items: [lab('id-1', 'Analiza logova')], truncated: false }, { ...OPTIONS, tags: [], metadataAvailable: false })
     render(<LabSearch user={teacher} />)
