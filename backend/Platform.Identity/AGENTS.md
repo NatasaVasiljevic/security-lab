@@ -87,7 +87,7 @@ A feature folder that does not exist yet is created by the first file that needs
 | a model, result or command | `Models/<Feature>/` | `Models/Login/LoginResult.cs` |
 | a feature enum | `Enums/<Feature>/` | `Enums/Login/LoginOutcome.cs` |
 | an enum every feature uses | `Enums/` | `Enums/AuthLevel.cs` |
-| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` (legacy, do not copy) |
+| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | none at the moment; an expected failure is a result (section 7) |
 | options | `Options/<Feature>/` | `Options/Login/IdentityLockoutOptions.cs` |
 | a helper | `Helpers/<Feature>/` | `Helpers/Mfa/TotpHelpers.cs` |
 | an entity | `Entities/` | `Entities/MfaCredentials.cs` |
@@ -164,8 +164,8 @@ Only these are allowed:
 | `throw` in tests | `Platform.Identity.Tests` |
 | `catch` of an exception thrown by a library | `DbUpdateException`, `CryptographicException` |
 
-Some older code still throws outside these cases, for example `AccountNotActiveException` in the table of
-section 3. Do not copy it.
+Session creation used to throw `AccountNotActiveException` (IDN-03). It now returns a `SessionCreationResult`
+(`Models/Sessions/`, outcome in `Enums/Sessions/SessionCreationOutcome.cs`). Do not bring the exception back.
 
 ## 8. Tests
 

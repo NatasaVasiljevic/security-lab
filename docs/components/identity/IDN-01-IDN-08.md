@@ -576,7 +576,7 @@ Postojeći persistence adapter koristi EF Core kontekst, a audit se izvršava pr
 - Nepovezane programerske greške i otkazivanje nisu neselektivno obuhvaćeni filterom; ne tvrdi se da callback nikada ne može vratiti HTTP 500.
 - Neuspešan opoziv sesije obrađuje se bez vraćanja tokena korisniku.
 - Ne uvode se novi izuzeci za očekivane poslovne ishode.
-- Postojeći `AccountNotActiveException` iz Sessions modula obrađuje se radi kompatibilnosti sa njegovim trenutnim ugovorom.
+- Nalog blokiran ili arhiviran posle provere statusa vraća se kao `SessionCreationOutcome.AccountNotActive` iz `ISessionCreator.CreateAsync`; `AccountNotActiveException` je uklonjen (IDN-03, Result pattern).
 - Otkazivanje operacije preko `CancellationToken` ne prikriva se kao neuspešna autentikacija.
 - Neispravna bezbednosna konfiguracija odbija se pri pokretanju aplikacije.
 - Ne koriste se neselektivni `catch` blokovi koji bi prikrivali neočekivane programerske greške.
