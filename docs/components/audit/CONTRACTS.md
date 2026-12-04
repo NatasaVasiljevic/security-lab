@@ -377,9 +377,13 @@ retry an audit record.
 
 For a failed creation (`Failure` / `storage_failed`), omit `laboratoryId`: the
 server-generated candidate ID does not identify a laboratory saved by this
-attempt. For a rename of an existing target, the known laboratory ID can remain
-in the details even when the update fails. An ID in a Denied or Failure event is
-not by itself evidence that a resource was created or changed.
+attempt. For a rename rejected as `unauthenticated`, or when the initial lookup
+finds no laboratory (`Failure` / `not_found`), also omit `laboratoryId`: the route
+ID is supplied by the client and has not been verified as an existing target.
+Once the target has been loaded, its known laboratory ID can remain in the
+details when access is denied or the update fails, even if the HTTP result is
+`404`. An ID in a Denied or Failure event is not by itself evidence that a
+resource was created or changed.
 
 **Identity integration limitation (also applies to LAB-03, D10):** LAB-01 decides
 its caller through its local `IIdentityContext`: `FakeIdentityContext` reads

@@ -123,6 +123,54 @@ public sealed class LaboratoryMutationAuditTests
         Assert.That(draft.Details, Is.EquivalentTo(new Dictionary<string, string> { ["reasonCode"] = "storage_failed" }));
     }
 
+    [Test]
+    public async Task UnauthenticatedRename_OmitsUnverifiedRouteIdFromAuditDraft()
+    {
+        LaboratoryResult existing = Laboratory.Create(Course, "Private original", TeacherId);
+        Assert.That(existing.IsSuccess, Is.True);
+        Laboratory laboratory = existing.Laboratory!;
+        var repository = new InMemoryLaboratoryRepository();
+        Assert.That((await repository.AddAsync(laboratory)).IsSuccess, Is.True);
+        var writer = new RecordingWriter();
+        var service = new LaboratoryService(repository, new InMemoryCourseMembership(), TimeProvider.System,
+            NullLogger<LaboratoryService>.Instance, new InMemoryLabPublicContentReader(),
+            new TestLabAccessAudit(), Adapter(writer));
+
+        LabResult result = await service.RenameAsync(laboratory.Id, "Private update",
+            new AnonymousIdentityContext(), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Unauthenticated));
+        AuditEventDraft draft = writer.Drafts.Single();
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.LaboratoryRenamed));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Denied));
+        Assert.That(draft.CourseId, Is.Null);
+        Assert.That(draft.Resource, Is.Null);
+        Assert.That(draft.Details, Is.EquivalentTo(new Dictionary<string, string> { ["reasonCode"] = "unauthenticated" }));
+        Assert.That((await repository.GetByIdAsync(laboratory.Id))!.Title, Is.EqualTo("Private original"));
+    }
+
+    [Test]
+    public async Task MissingRenameTarget_OmitsUnverifiedRouteIdFromAuditDraft()
+    {
+        var writer = new RecordingWriter();
+        var repository = new InMemoryLaboratoryRepository();
+        var service = new LaboratoryService(repository, new InMemoryCourseMembership(), TimeProvider.System,
+            NullLogger<LaboratoryService>.Instance, new InMemoryLabPublicContentReader(),
+            new TestLabAccessAudit(), Adapter(writer));
+
+        LabResult result = await service.RenameAsync(Guid.NewGuid(), "Private update",
+            new Teacher(), CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
+        AuditEventDraft draft = writer.Drafts.Single();
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.LaboratoryRenamed));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+        Assert.That(draft.CourseId, Is.Null);
+        Assert.That(draft.Resource, Is.Null);
+        Assert.That(draft.Details, Is.EquivalentTo(new Dictionary<string, string> { ["reasonCode"] = "not_found" }));
+        Assert.That(await repository.ListAsync(), Is.Empty);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task DeniedMutation_RecordsOneAccessDecisionAndOneOperationOutcome(bool rename)
@@ -149,6 +197,8 @@ public sealed class LaboratoryMutationAuditTests
             AuditEventTypes.AccessDenied, rename ? AuditEventTypes.LaboratoryRenamed : AuditEventTypes.LaboratoryCreated }));
         Assert.That(writer.Drafts.Select(draft => draft.Outcome), Has.All.EqualTo(AuditOutcome.Denied));
         Assert.That(writer.Drafts[1].Details!["reasonCode"], Is.EqualTo("access_denied"));
+        if (rename)
+            Assert.That(writer.Drafts[1].Details!["laboratoryId"], Is.EqualTo(laboratory.Id.ToString()));
         Assert.That((await repository.GetByIdAsync(laboratory.Id))!.Title, Is.EqualTo("Private original"));
         Assert.That(string.Join(" ", writer.Drafts.SelectMany(draft => draft.Details!.Values)), Does.Not.Contain("Private"));
     }
