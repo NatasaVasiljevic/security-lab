@@ -170,7 +170,7 @@ The policy receives facts collected by its caller. Those facts must come from se
 | --- | --- | --- | --- |
 | `Assignment` / `AssignmentScope` | Stores whether an assignment applies to a course or a group, and its `GroupId`. | Igor | Implemented |
 | `IGroupMembership` | Answers whether a student belongs to a specific group on a specific course. | Đorđe | Implemented |
-| `InMemoryGroupMembership` | In-memory membership set for tests and development, keyed by the exact course, group, and student IDs. Supports adding and removing a membership. | Đorđe | Implemented; not persistent |
+| `InMemoryGroupMembership` | In-memory membership set for tests and development, keyed by the exact course, group, and student IDs. Supports adding and removing a membership; both return a `GroupMembershipResult` with an error code instead of throwing. | Đorđe | Implemented; not persistent |
 | `AssignmentGroupPolicy` | Pure allow/deny decision from scope, enrollment, and membership facts, with a stable reason code. | Đorđe | Implemented and unit-tested |
 | Start-attempt check | Applies the policy before a student starts an attempt. | Igor | Implemented |
 | Assignment list filtering (`VisibleAssignmentsService`) | Applies the policy before returning the assignment list. | Andrija | Implemented |
@@ -273,6 +273,7 @@ All 41 focused test cases pass.
 
 - `backend/Platform.Assignments/Contracts/IGroupMembership.cs`
 - `backend/Platform.Assignments/Infrastructure/InMemoryGroupMembership.cs`
+- `backend/Platform.Assignments/Infrastructure/GroupMembershipResult.cs`
 - `backend/Platform.Assignments/Application/AssignmentGroupPolicy.cs`
 - `backend/Platform.Assignments/Application/AssignmentLookupService.cs`
 - `backend/Platform.Tests/Assignments/AssignmentGroupPolicyTests.cs`
