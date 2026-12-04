@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Platform.Identity.Enums;
 using Platform.Identity.Options.Federation;
 using Platform.Identity.Services.Federation;
@@ -35,6 +36,20 @@ public sealed class ConfiguredFederatedLinkApprovalTests
 
         // Act
         var allowed = approval.AllowsFirstLink(AccountId, role, Issuer, Subject);
+
+        // Assert
+        Assert.That(allowed, Is.False);
+    }
+
+    [Test]
+    public void AllowsFirstLink_UnknownFutureRole_WithoutApproval_IsRefused()
+    {
+        // Arrange: a role added to the enum later is privileged until the rule says otherwise (fail closed).
+        var approval = ApprovalWith();
+        var futureRole = (AccountRole)99;
+
+        // Act
+        var allowed = approval.AllowsFirstLink(AccountId, futureRole, Issuer, Subject);
 
         // Assert
         Assert.That(allowed, Is.False);
@@ -82,9 +97,63 @@ public sealed class ConfiguredFederatedLinkApprovalTests
         Assert.That(allowed, Is.False);
     }
 
+    [Test]
+    public void AllowsFirstLink_StudentListedInAdminAccountIds_WithoutApproval_IsRefused()
+    {
+        // Arrange: IDN-01 and Membership grant administrator rights from Identity:AdminAccountIds, not from the role.
+        var approval = ApprovalWith(adminAccountIds: [AccountId.ToString("D")]);
+
+        // Act
+        var allowed = approval.AllowsFirstLink(AccountId, AccountRole.Student, Issuer, Subject);
+
+        // Assert
+        Assert.That(allowed, Is.False);
+    }
+
+    [Test]
+    public void AllowsFirstLink_StudentListedInAdminAccountIds_WithExactApproval_IsAllowed()
+    {
+        // Arrange
+        var approval = ApprovalWith(
+            adminAccountIds: [AccountId.ToString("D")],
+            links: [Link(AccountId, Issuer, Subject)]);
+
+        // Act
+        var allowed = approval.AllowsFirstLink(AccountId, AccountRole.Student, Issuer, Subject);
+
+        // Assert
+        Assert.That(allowed, Is.True);
+    }
+
+    [Test]
+    public void AllowsFirstLink_StudentNotListedInAdminAccountIds_WithoutApproval_IsAllowed()
+    {
+        // Arrange
+        var approval = ApprovalWith(adminAccountIds: [Guid.NewGuid().ToString("D"), "not-a-guid"]);
+
+        // Act
+        var allowed = approval.AllowsFirstLink(AccountId, AccountRole.Student, Issuer, Subject);
+
+        // Assert
+        Assert.That(allowed, Is.True);
+    }
+
     private static ConfiguredFederatedLinkApproval ApprovalWith(params ApprovedExternalLink[] links) =>
-        new(Microsoft.Extensions.Options.Options.Create(
-            new FederatedLinkApprovalOptions { ApprovedLinks = [.. links] }));
+        ApprovalWith(adminAccountIds: [], links: links);
+
+    private static ConfiguredFederatedLinkApproval ApprovalWith(
+        string[] adminAccountIds,
+        params ApprovedExternalLink[] links)
+    {
+        var settings = adminAccountIds
+            .Select((id, index) => new KeyValuePair<string, string?>($"Identity:AdminAccountIds:{index}", id));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+
+        return new ConfiguredFederatedLinkApproval(
+            Microsoft.Extensions.Options.Options.Create(
+                new FederatedLinkApprovalOptions { ApprovedLinks = [.. links] }),
+            configuration);
+    }
 
     private static ApprovedExternalLink Link(Guid accountId, string issuer, string subject) =>
         new() { AccountId = accountId, Issuer = issuer, Subject = subject };

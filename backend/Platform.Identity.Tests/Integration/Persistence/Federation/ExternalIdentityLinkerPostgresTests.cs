@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Npgsql;
@@ -237,6 +238,37 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
             Is.EqualTo(FederatedLoginOutcome.PrivilegedLinkRequiresApproval));
 
         Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_RefusedPrivilegedLink_LeavesNothingBehind_SoALaterApprovalLinks()
+    {
+        // Arrange: the first attempt is refused and must leave no link, lock or partial row behind.
+        var identity = Verified(email: AdminEmail);
+        var refused = await ResolveAsync(identity);
+        Approve(AdminId);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                refused.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.PrivilegedLinkRequiresApproval));
+
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
+            Assert.That(result.AccountId, Is.EqualTo(AdminId));
+            Assert.That(result.Role, Is.EqualTo(AccountRole.Administrator));
+        });
+
+        var link = (await LinksAsync()).Single();
+
+        Assert.That(link.AccountId, Is.EqualTo(AdminId));
     }
 
     [Test]
@@ -960,7 +992,8 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
                 new FederatedLinkApprovalOptions
                 {
                     ApprovedLinks = _approvedLinks
-                }));
+                }),
+            new ConfigurationBuilder().Build());
 
     private void Approve(
         Guid accountId,

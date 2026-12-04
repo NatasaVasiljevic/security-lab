@@ -113,7 +113,11 @@ public static class IdentityModule
             .Bind(configuration.GetSection(FederatedLinkApprovalOptions.Section))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<FederatedLinkApprovalOptions>, FederatedLinkApprovalOptionsValidator>();
-        services.AddSingleton<IFederatedLinkApproval, ConfiguredFederatedLinkApproval>();
+        // The rule also reads Identity:AdminAccountIds (administrators are granted by that list, not by the role),
+        // so it gets the same configuration the module was built with.
+        services.AddSingleton<IFederatedLinkApproval>(provider => new ConfiguredFederatedLinkApproval(
+            provider.GetRequiredService<IOptions<FederatedLinkApprovalOptions>>(),
+            configuration));
         // IDN-01 / IDN-08: services recognize database failures without referencing EF Core or Npgsql.
         services.AddSingleton<IDatabaseFailureDetector, EfDatabaseFailureDetector>();
 
