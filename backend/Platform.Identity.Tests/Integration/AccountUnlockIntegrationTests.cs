@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;

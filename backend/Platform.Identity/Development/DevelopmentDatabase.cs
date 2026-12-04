@@ -1,16 +1,21 @@
 using System.Data.Common;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Platform.Audit.Composition;
 using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 
-namespace Platform.Api.Development;
+namespace Platform.Identity.Development;
 
 public static class DevelopmentDatabase
 {
     private static readonly TimeSpan DatabaseTimeout = TimeSpan.FromSeconds(15);
 
-    internal static async Task<bool> IdentitySeedDatabaseReadyAsync(this WebApplication app, CancellationToken ct)
+    public static async Task<bool> IdentitySeedDatabaseReadyAsync(this WebApplication app, CancellationToken ct)
     {
         var connectionString = app.Configuration.GetConnectionString(IdentityModule.ConnectionStringName);
         if (string.IsNullOrWhiteSpace(connectionString))

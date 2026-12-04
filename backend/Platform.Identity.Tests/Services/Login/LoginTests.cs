@@ -18,7 +18,7 @@ using Platform.Identity.Models.Sessions;
 
 using Platform.Identity.Services.Audit;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Login;
 
 [TestFixture]
 [Category("US-04")]

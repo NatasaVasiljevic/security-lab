@@ -18,7 +18,7 @@ using Platform.Identity.Services.Access;
 using Platform.Identity.Services.Federation;
 using Platform.Identity.Composition;
 
-namespace Platform.Identity.Tests;
+namespace Platform.Identity.Tests.Composition;
 
 [TestFixture]
 public class IdentityModuleTests

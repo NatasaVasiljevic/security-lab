@@ -16,7 +16,6 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using OtpNet;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;

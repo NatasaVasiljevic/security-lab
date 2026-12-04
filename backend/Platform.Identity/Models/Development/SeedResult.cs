@@ -1,6 +1,6 @@
 using Platform.Identity.Enums.Development;
 
-namespace Platform.Api.Models.Identity;
+namespace Platform.Identity.Models.Development;
 
 public sealed record SeedResult(SeedOutcome Outcome, int Added, int Updated, int PasswordsSet)
 {

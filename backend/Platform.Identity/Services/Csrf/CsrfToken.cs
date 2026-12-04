@@ -1,7 +1,8 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Csrf;
 
 /// <summary>
 /// US-15 / SEC-03: names and cookie settings of the CSRF token, shared by the token endpoint

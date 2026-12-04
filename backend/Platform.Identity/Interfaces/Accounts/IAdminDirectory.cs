@@ -1,4 +1,4 @@
-namespace Platform.Api.Interfaces.Identity;
+namespace Platform.Identity.Interfaces.Accounts;
 
 public interface IAdminDirectory
 {

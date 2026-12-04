@@ -9,7 +9,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
@@ -20,6 +19,7 @@ using Platform.Membership.Domain;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Membership.Tests.Testing;
 using Npgsql;
+using Platform.Identity.Services.Csrf;
 using Team21.Acc.Core.Courses;
 namespace Platform.Membership.Tests.Delegations;
 // ACC-07-6: endpoint-i za delegacije kroz celu aplikaciju (Access middleware + servis).

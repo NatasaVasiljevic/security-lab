@@ -7,11 +7,11 @@ using Platform.Identity.Enums.Login;
 using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Modules.SessionSecurity.Rotation;
-using Platform.Api.Services.Identity;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
 using Platform.Identity.Enums.Mfa;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 

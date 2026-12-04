@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Platform.Identity.Services.Sessions;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Csrf;
 
 /// <summary>
 /// US-15 / SEC-03: binds the CSRF request token to the session cookie the browser sends with it. The token carries

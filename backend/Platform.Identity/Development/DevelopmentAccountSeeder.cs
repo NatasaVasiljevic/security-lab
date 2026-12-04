@@ -1,16 +1,21 @@
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
-using Platform.Api.Models.Identity;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Platform.Identity.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Development;
 using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Models.Development;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Credentials;
 
-namespace Platform.Api.Development;
+namespace Platform.Identity.Development;
 
 public static class DevelopmentAccountSeeder
 {

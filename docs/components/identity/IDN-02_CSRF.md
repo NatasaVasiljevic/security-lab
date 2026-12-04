@@ -64,8 +64,8 @@ The request token is issued for the session cookie sent with `GET /api/auth/csrf
 
 | Part | File |
 |-|-|
-| Names, cookie options, issuing and clearing | `backend/Platform.Api/Services/Identity/CsrfToken.cs` |
-| Binding to the session | `backend/Platform.Api/Services/Identity/CsrfSessionBinding.cs` (`IAntiforgeryAdditionalDataProvider`) |
+| Names, cookie options, issuing and clearing | `backend/Platform.Identity/Services/Csrf/CsrfToken.cs` |
+| Binding to the session | `backend/Platform.Identity/Services/Csrf/CsrfSessionBinding.cs` (`IAntiforgeryAdditionalDataProvider`) |
 | Check | `backend/Platform.Api/Middleware/CsrfProtectionMiddleware.cs`, registered in `Program.cs` right after `UseCorrelationContext` |
 | Session validity without activity | `ISessionManager.PeekAsync`, implemented by `SessionManager` |
 | Token endpoint, login and logout | `AuthController.Csrf` (`GET /api/auth/csrf`, response `CsrfTokenResponse`), `AuthController.Login`, `AuthController.Logout` |

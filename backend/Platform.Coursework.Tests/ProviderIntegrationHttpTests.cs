@@ -9,7 +9,6 @@ using Platform.Api.Modules.Administration;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Administration.Integration;
 using Platform.Api.Modules.Kt1;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using SharedMembership = Platform.Access.Domain.Models.CourseMembership;
