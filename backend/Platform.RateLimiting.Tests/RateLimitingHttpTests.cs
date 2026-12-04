@@ -22,6 +22,7 @@ namespace Platform.RateLimiting.Tests;
 /// <summary>
 /// Mala aplikacija sa istim podešavanjem kao Program.cs (AddIdentityRateLimiting / UseIdentityRateLimiting)
 /// i probnim endpointima koji postoje samo u testu, jer IDN-02/IDN-04 još nisu implementirani.
+/// Host nema <c>IdentityAuditProducer</c>, pa audit odbijanja ovde završava kao nedostupan i samo se loguje.
 /// </summary>
 internal sealed class RateLimitHost : IAsyncDisposable
 {
@@ -29,6 +30,7 @@ internal sealed class RateLimitHost : IAsyncDisposable
     public const string ResetPath = "/test/password-reset";
     public const string OpenPath = "/test/open";
     public const string ControllerLoginPath = "/test/controller-login";
+    public const string MfaPath = "/test/mfa-verify";
 
     private readonly WebApplication _app;
     private RateLimitHost(WebApplication app) => _app = app;
@@ -48,6 +50,7 @@ internal sealed class RateLimitHost : IAsyncDisposable
         app.UseIdentityRateLimiting();
         app.MapPost(LoginPath, () => Results.Ok()).RequireRateLimiting(RateLimitPolicies.Login);
         app.MapPost(ResetPath, () => Results.Ok()).RequireRateLimiting(RateLimitPolicies.PasswordReset);
+        app.MapPost(MfaPath, () => Results.Ok()).RequireRateLimiting(RateLimitPolicies.MfaVerify);
         app.MapPost(OpenPath, () => Results.Ok());
         app.MapControllers();
         try { await app.StartAsync(); }
@@ -111,14 +114,17 @@ public sealed class RateLimitingHttpTests
     private const string OtherClient = "203.0.113.20";
     private const string Proxy = "10.0.0.1";
 
-    private static Dictionary<string, string?> Settings(int login = 2, int reset = 2, params (string Key, string Value)[] extra)
+    private static Dictionary<string, string?> Settings(
+        int login = 2, int reset = 2, int mfa = 2, params (string Key, string Value)[] extra)
     {
         var settings = new Dictionary<string, string?>
         {
             ["RateLimiting:Login:PermitLimit"] = login.ToString(),
             ["RateLimiting:Login:WindowSeconds"] = "60",
             ["RateLimiting:PasswordReset:PermitLimit"] = reset.ToString(),
-            ["RateLimiting:PasswordReset:WindowSeconds"] = "300"
+            ["RateLimiting:PasswordReset:WindowSeconds"] = "300",
+            ["RateLimiting:MfaVerify:PermitLimit"] = mfa.ToString(),
+            ["RateLimiting:MfaVerify:WindowSeconds"] = "300"
         };
         foreach (var (key, value) in extra) settings[key] = value;
         return settings;
@@ -189,6 +195,33 @@ public sealed class RateLimitingHttpTests
         var reset = await host.Post(RateLimitHost.ResetPath, Client);
         Assert.That(reset.Response.StatusCode, Is.EqualTo(200));
         Assert.That((await host.Post(RateLimitHost.ResetPath, Client)).Response.StatusCode, Is.EqualTo(429));
+    }
+
+    [Test] public async Task LoginAndMfaHaveSeparateCounters()
+    {
+        // #270: a client that used up its password attempts can still enter the TOTP code, and the other way round.
+        await using var host = await RateLimitHost.StartAsync(Settings(login: 1, mfa: 1));
+        await Exhaust(host, RateLimitHost.LoginPath, 1, Client);
+        Assert.That((await host.Post(RateLimitHost.LoginPath, Client)).Response.StatusCode, Is.EqualTo(429));
+
+        Assert.That((await host.Post(RateLimitHost.MfaPath, Client)).Response.StatusCode, Is.EqualTo(200));
+        Assert.That((await host.Post(RateLimitHost.MfaPath, Client)).Response.StatusCode, Is.EqualTo(429));
+    }
+
+    [Test] public async Task MfaRejectionIsLoggedWithItsPolicyName()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await RateLimitHost.StartAsync(Settings(mfa: 1), logs);
+        await Exhaust(host, RateLimitHost.MfaPath, 1, Client);
+
+        var rejected = await host.Post(RateLimitHost.MfaPath, Client);
+        var correlation = rejected.Response.Headers["X-Correlation-ID"].ToString();
+        Assert.Multiple(() =>
+        {
+            Assert.That(rejected.Response.StatusCode, Is.EqualTo(429));
+            Assert.That(logs.Messages.Any(m => m.Contains("Rate limit exceeded")
+                && m.Contains(RateLimitPolicies.MfaVerify) && m.Contains(correlation)), Is.True);
+        });
     }
 
     [Test] public async Task EndpointsWithoutPolicyAreNotLimited()
@@ -299,6 +332,23 @@ public sealed class RateLimitingHttpTests
         Assert.That(int.Parse(rejected.Response.Headers.RetryAfter.ToString()), Is.InRange(1, 300));
     }
 
+    [Test] public async Task MfaRetryAfterStaysWithinItsWindow()
+    {
+        await using var host = await RateLimitHost.StartAsync(Settings(mfa: 1));
+        await Exhaust(host, RateLimitHost.MfaPath, 1, Client);
+
+        var rejected = await host.Post(RateLimitHost.MfaPath, Client);
+        Assert.That(int.Parse(rejected.Response.Headers.RetryAfter.ToString()), Is.InRange(1, 300));
+    }
+
+    [Test] public async Task DefaultMfaLimitIsTwentyPerWindow()
+    {
+        // Bez podešavanja važi podrazumevani limit od 20 MFA kodova po prozoru od 5 minuta.
+        await using var host = await RateLimitHost.StartAsync(new Dictionary<string, string?>());
+        await Exhaust(host, RateLimitHost.MfaPath, 20, Client);
+        Assert.That((await host.Post(RateLimitHost.MfaPath, Client)).Response.StatusCode, Is.EqualTo(429));
+    }
+
     [Test] public async Task DefaultLoginLimitIsThirtyPerWindow()
     {
         // Bez podešavanja važi podrazumevani limit od 30 prijava po prozoru.
@@ -318,6 +368,8 @@ public sealed class RateLimitingHttpTests
     [TestCase("RateLimiting:Login:PermitLimit", "0")]
     [TestCase("RateLimiting:PasswordReset:WindowSeconds", "0")]
     [TestCase("RateLimiting:Login:PermitLimit", "-5")]
+    [TestCase("RateLimiting:MfaVerify:PermitLimit", "0")]
+    [TestCase("RateLimiting:MfaVerify:WindowSeconds", "0")]
     [TestCase("RateLimiting:KnownProxies:0", "nije-ip")]
     [TestCase("RateLimiting:KnownNetworks:0", "10.0.0.0/99")]
     public void InvalidConfigurationStopsStartup(string key, string value)

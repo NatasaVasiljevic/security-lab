@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Platform.Identity.Entities;
+using Platform.Identity.Enums.Accounts;
 
 namespace Platform.Identity.Interfaces.Accounts;
 
@@ -23,10 +24,11 @@ public interface IAccountRegistrationUnitOfWork : IAsyncDisposable
     Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct = default);
 
     /// <summary>
-    /// Inserts the account in the open transaction. The unique index <c>ux_accounts_email</c> is the last line of
-    /// defence against two concurrent registrations: the second one gets a <c>DbUpdateException</c> (unique violation).
+    /// Inserts the account in the open transaction. The unique index on the normalized e-mail is the last line of
+    /// defence against two concurrent registrations: the second one gets <see cref="AccountInsertOutcome.EmailTaken"/>.
+    /// Other database failures are thrown; the caller recognizes them through <c>IDatabaseFailureDetector</c>.
     /// </summary>
-    Task AddAsync(UserAccount account, CancellationToken ct = default);
+    Task<AccountInsertOutcome> AddAsync(UserAccount account, CancellationToken ct = default);
 
     Task CommitAsync(CancellationToken ct = default);
 }

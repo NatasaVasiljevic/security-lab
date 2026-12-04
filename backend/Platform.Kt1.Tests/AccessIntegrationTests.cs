@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Platform.Access.Application.Services;
 using Platform.Access.Middleware;
@@ -68,12 +69,8 @@ public class AccessIntegrationTests
             Is.EqualTo(HttpStatusCode.NotFound));
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<AttemptService>();
-        if (throwDecision)
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await service.Execute(DemoStore.Ana,
-                DemoStore.DraftAttempt, new("also denied", 1), "direct-service"));
-        else
-            Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
-                new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
+        Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
+            new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
         var writes = calls.Where(c => c.Action == Kt1AccessActions.Central(AttemptPolicy.Update)).ToArray();
         Assert.That(writes, Has.Length.EqualTo(2));
         Assert.That(writes.All(c => c.Subject?.Id == DemoStore.Ana.ToString("D") &&
@@ -117,6 +114,42 @@ public class AccessIntegrationTests
         Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
     }
 
+    [TestCase("ana", HttpStatusCode.OK, AuditWriteStatus.Recorded)]
+    [TestCase(null, HttpStatusCode.Unauthorized)]
+    [TestCase("marko", HttpStatusCode.NotFound)]
+    [TestCase("ana", HttpStatusCode.OK)]
+    public async Task DiagnosticAuditStatusDoesNotChangeKt1AccessResponse(string? persona, HttpStatusCode expectedStatus,
+        AuditWriteStatus status = AuditWriteStatus.Unavailable)
+    {
+        using var warnings = new AuditWarnings();
+        using var baseline = new Kt1Factory();
+        using var factory = baseline.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureLogging(logs => logs.AddProvider(warnings));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ISecurityAudit>();
+                services.AddSingleton<ISecurityAudit>(new FixedSecurityAudit(status));
+            });
+        });
+        using var client = factory.CreateClient();
+        if (persona is not null)
+        {
+            client.DefaultRequestHeaders.Add("X-Kt1-Demo", "1");
+            using var login = await client.PostAsync($"/api/kt1/session/{persona}", null);
+            Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        using var response = await client.GetAsync($"/api/kt1/attempts/{DemoStore.AnaAttempt}");
+
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+        if (status == AuditWriteStatus.Recorded)
+            Assert.That(warnings.CorrelationIds, Does.Not.Contain(correlation));
+        else
+            Assert.That(warnings.CorrelationIds, Does.Contain(correlation));
+    }
+
     [Test]
     public void Kt1RegistrationMustPrecedeCentralCatalogFreeze()
     {
@@ -126,6 +159,35 @@ public class AccessIntegrationTests
 
         using var provider = services.BuildServiceProvider();
         Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
+    }
+
+    private sealed class FixedSecurityAudit(AuditWriteStatus status) : ISecurityAudit
+    {
+        public ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default) =>
+            ValueTask.FromResult(status);
+    }
+
+    private sealed class AuditWarnings : ILoggerProvider
+    {
+        public ConcurrentQueue<string> CorrelationIds { get; } = new();
+        public ILogger CreateLogger(string categoryName) => new WarningLogger(CorrelationIds);
+        public void Dispose() { }
+
+        private sealed class WarningLogger(ConcurrentQueue<string> correlationIds) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (!IsEnabled(logLevel) || state is not IReadOnlyList<KeyValuePair<string, object?>> properties ||
+                    !properties.Any(item => item.Key == "AuditStatus"))
+                    return;
+
+                if (properties.FirstOrDefault(item => item.Key == "CorrelationId").Value is string correlation)
+                    correlationIds.Enqueue(correlation);
+            }
+        }
     }
 
     private sealed class ObservedDecision(IAccessDecision inner, ConcurrentQueue<AccessRequest> calls, bool throwDecision) : IAccessDecision

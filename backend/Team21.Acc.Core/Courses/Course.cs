@@ -8,30 +8,38 @@ public class Course : BaseEntity
     public const int MaxNameLength = 200;
     public const int MaxDescriptionLength = 4000;
 
-    // Used by EF when loading an existing course.
+    // Used by the factory and by EF when loading an existing course.
     private Course() { }
 
-    public Course(string code, string name, string? description, Guid createdBy)
+    public static Result<Course> Create(string? code, string? name, string? description, Guid createdBy)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        if (string.IsNullOrWhiteSpace(code))
+            return Error.Validation("Course code is required.");
+
         code = code.Trim().ToUpperInvariant();
         if (code.Length > MaxCodeLength)
-            throw new ArgumentException($"Course code must not exceed {MaxCodeLength} characters.", nameof(code));
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            return Error.Validation("Course code is too long.");
+
+        if (string.IsNullOrWhiteSpace(name))
+            return Error.Validation("Course name is required.");
+
         name = name.Trim();
         description = description?.Trim() ?? string.Empty;
 
         if (name.Length > MaxNameLength)
-            throw new ArgumentException($"Course name must not exceed {MaxNameLength} characters.", nameof(name));
+            return Error.Validation("Course name is too long.");
         if (description.Length > MaxDescriptionLength)
-            throw new ArgumentException($"Course description must not exceed {MaxDescriptionLength} characters.", nameof(description));
+            return Error.Validation("Course description is too long.");
         if (createdBy == Guid.Empty)
-            throw new ArgumentException("A course creator is required.", nameof(createdBy));
+            return Error.Validation("A course creator is required.");
 
-        Code = code;
-        Name = name;
-        Description = description;
-        CreatedBy = createdBy;
+        return new Course
+        {
+            Code = code,
+            Name = name,
+            Description = description,
+            CreatedBy = createdBy
+        };
     }
 
     public string Code { get; private set; } = string.Empty;
@@ -48,18 +56,19 @@ public class Course : BaseEntity
     public bool CanEnroll => Status == CourseStatus.Active && !IsDeleted;
 
     /// <summary>Repeated archiving preserves the original archive actor and time.</summary>
-    public void Archive(Guid archivedBy)
+    public Result Archive(Guid archivedBy)
     {
         if (archivedBy == Guid.Empty)
-            throw new ArgumentException("An archive actor is required.", nameof(archivedBy));
+            return Error.Validation("An archive actor is required.");
         if (IsDeleted)
-            throw new InvalidOperationException("A deleted course cannot be archived.");
+            return Error.NotFound("Course not found.");
         if (Status == CourseStatus.Archived)
-            return;
+            return Result.Success();
 
         Status = CourseStatus.Archived;
         ArchivedAt = DateTime.UtcNow;
         ArchivedBy = archivedBy;
         UpdatedBy = archivedBy;
+        return Result.Success();
     }
 }

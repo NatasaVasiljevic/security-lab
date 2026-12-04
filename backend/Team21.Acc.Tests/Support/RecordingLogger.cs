@@ -18,7 +18,10 @@ internal sealed class RecordingLogger<T> : ILogger<T>
         Func<TState, Exception?, string> formatter)
     {
         if (state is not IEnumerable<KeyValuePair<string, object?>> fields)
-            throw new InvalidOperationException("Expected structured audit fields.");
+        {
+            Assert.Fail("Expected structured audit fields.");
+            return;
+        }
 
         Entries.Add(new RecordedLog(
             logLevel,

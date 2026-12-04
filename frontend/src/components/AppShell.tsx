@@ -8,9 +8,8 @@ export default function AppShell() {
 
   async function handleLogout() {
     setLogoutError('')
-    try {
-      await logout()
-    } catch {
+    const result = await logout()
+    if (!result.ok) {
       setLogoutError('Log out failed. The session is still active.')
     }
   }
@@ -22,6 +21,7 @@ export default function AppShell() {
         {user && <div className="site-nav-links">
           <Link to="/access-demo">Laboratory</Link>
           <Link to="/account/sessions">Sessions</Link>
+          <Link to="/account/mfa">Two-factor authentication</Link>
           <Link to="/login-history">Istorija prijava</Link>
           <button type="button" className="secondary" onClick={() => void handleLogout()}>
             Log out

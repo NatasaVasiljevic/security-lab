@@ -11,5 +11,6 @@ public enum ErrorType
     Forbidden,
     Validation,
     Conflict,
-    Internal
+    Internal,
+    Unavailable
 }

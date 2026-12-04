@@ -15,6 +15,7 @@ Components and requirements are defined by the Security Lab project specificatio
 | Team 14 | LAB-07 Lokalizacija i pristupačne varijante | | Lana Gojković (PR46/2023): LAB-07; [LAB-07](components/LAB-07-localization.md) |
 | Team 15 | ASN-04 Maximum number of attempts | ASN-06 Individual deadline extension | [ASN-04 and ASN-06](components/ASN-04-ASN06-15.md); [ASN-06](components/ASN-06-ExtendDeadline.md) |
 | Team 18 | IDN-01 Account registration | IDN-08 Federated identity (OIDC) | Antonija Mitić (PR 13/2023), Nina Budjen (PR 71/2023), Milica Dukić (PR 65/2023), Anđela Javor (PR 66/2023), Jovana Boljanović (PR 72/2023); [IDN-01 i IDN-08](components/identity/IDN-01-IDN-08.md) |
+| Team 19 | LAB-05 — Laboratory search and filtering | PRG-04 — Mapping laboratories to competencies | Milija Jovanović (PR 98/2023), Igor Čižik (PR 2/2023), Zorana Jošić (PR 57/2023), Aleksandar Petrović (PR 19/2023), Petra Antić (PR 154/2023), Ivana Radovanović (PR 132/2025), Sofija Raonić (PR 25/2023), Ignjat Šajinović (PR 138/2023), Mladen Topuzović (PR 133/2023); [LAB-05](components/LAB-05-search.md), [PRG-04](components/PRG-04-competencies.md) |
 | Team 32 |  |  |  |
 
 Each student documents their component using the [component template](templates/PROJECT_COMPONENT.md). Refer to the stable requirement IDs in the specification, such as `IDN-01`, `ACC-04`, `LAB-01`, `ATT-03`, and `EVAL-02`, without changing their meaning.

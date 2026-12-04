@@ -25,6 +25,7 @@ using System.Threading.Tasks;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests;
 
@@ -90,7 +91,7 @@ public sealed class CatalogMetadataContractTests
                 });
             });
 
-        var lab = new Laboratory(CourseId, "Contract test lab", TeacherId);
+        var lab = Laboratory.Create(CourseId, "Contract test lab", TeacherId).Laboratory!;
 
         await factory.Services
             .GetRequiredService<ILaboratoryRepository>()
@@ -109,7 +110,7 @@ public sealed class CatalogMetadataContractTests
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()
             .Save(
-                LabPublicContent.Create(
+                TestLabs.NewLab(
                     lab.Id,
                     CourseId,
                     TeacherId,

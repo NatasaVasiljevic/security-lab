@@ -43,6 +43,43 @@ Parametri ruta imaju `:guid` ograničenje: sintaksno neispravan GUID ne ulazi u 
 - Nepostojeća i nedozvoljena laboratorija daju isti `404` odgovor. Zahtev se odbija pre pristupa PRG katalogu ili vezama.
 - Članstvo se proverava pri svakom pozivu. Polja iz zahteva i razvojna zaglavlja nisu dokaz identiteta, kursa ili prava.
 
+## DFD: HTTP tokovi podataka
+
+Gornji i donji čvor predstavljaju isti HTTP klijent. Server računa `canManage`
+prema aktuelnoj ACC odluci za izmenu iste laboratorije. Tokovi do tabela opisani
+su u [DFD-u skladišta](PRG-04-storage.md#dfd-kataloga-i-veza-kompetencija).
+
+```mermaid
+flowchart TB
+  C["HTTP klijent · zahtev"]
+  R["HTTP klijent · odgovor"]
+
+  subgraph SERVER["Serverska granica poverenja · PRG-04"]
+    P1(["P1 · Proveri sesiju i nalog"])
+    P2(["P2 · Vrati katalog"])
+    P3(["P3 · Proveri LAB čitanje<br/>i pripremi veze"])
+    P4(["P4 · Proveri ACC izmenu<br/>i obradi jednu vezu"])
+    P5(["P5 · Oblikuj HTTP odgovor"])
+
+    P1 -->|"GET kataloga i potvrđen identitet"| P2
+    P1 -->|"GET veza, UserId i LaboratoryId"| P3
+    P1 -->|"PUT/DELETE, UserId,<br/>LaboratoryId i CompetencyId"| P4
+    P1 -->|"401 · odgovor o identitetu"| P5
+    P2 -->|"200 · competencies<br/>ili bezbedna greška"| P5
+    P3 -->|"200 · laboratoryId, laboratoryTitle,<br/>canManage, competencies<br/>ili bezbedna greška"| P5
+    P4 -->|"201 i Location, 204<br/>ili bezbedna greška"| P5
+  end
+
+  C -->|"Sesijski cookie, metod i putanja"| P1
+  P5 -->|"Status, javni podaci i zaglavlja"| R
+
+  style SERVER fill:none,stroke:#64748b,stroke-dasharray:6 4
+```
+
+Čitanje i izmena vraćaju isti `404 laboratory_not_found` za nepostojeću i
+nedostupnu laboratoriju. Uz pravo čitanja, nedostajuća politika izmene daje
+`canManage: false`. Svaka izmena ponovo proverava pravo.
+
 ## Povezani frontend
 
 Zaštićena ruta `/laboratories/:laboratoryId/competencies` koristi `CompetenciesPage` i `LaboratoryCompetencies`. Linkovi su dostupni iz rezultata LAB pretrage i iz prikaza stvarnog laboratorijskog sadržaja. Izgled nasleđuje beli/plavi identitet aplikacije.

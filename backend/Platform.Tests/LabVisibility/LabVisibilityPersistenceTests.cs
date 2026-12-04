@@ -130,8 +130,9 @@ public class LabVisibilityPersistenceTests
         var dbFactory = new InMemoryDbFactory();
         await SeedRowsAsync(dbFactory, keyForAllTasks: false);
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
+        var error = Assert.ThrowsAsync<System.IO.InvalidDataException>(async () =>
             await new EfEvaluatorKeyStore(dbFactory).GetAsync(LabId));
+        Assert.That(error!.Message, Does.Contain(Platform.LabVisibility.Domain.LabVisibilityErrorCodes.MissingTask));
     }
 
     [Test]

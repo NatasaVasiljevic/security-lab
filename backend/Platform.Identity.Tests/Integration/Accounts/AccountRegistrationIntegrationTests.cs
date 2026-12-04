@@ -2,9 +2,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Text.Json;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Npgsql;
 using Platform.Audit.Composition;
@@ -350,11 +348,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<System.Data.Common.DbTransaction>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AuditWriteResult.Unavailable());
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
         var email = NewEmail();
@@ -407,11 +401,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 return recorded;
             });
 
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -482,11 +472,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(DatabaseFailure(failureKind));
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -515,11 +501,7 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(DatabaseFailure(failureKind));
-        using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ITransactionalAuditWriter>();
-            services.AddSingleton(audit.Object);
-        }));
+            using var host = HostWithTransactionalAudit(audit.Object);
         await using var scope = host.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
 
@@ -533,6 +515,31 @@ public sealed class AccountRegistrationIntegrationTests : IntegrationTestBase
         Assert.That(await AuditRowsAsync(), Is.Empty);
         audit.Verify(writer => writer.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
             It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    
+    [Test]
+    public async Task Register_AuditThrowsInvalidOperationWithoutDatabaseCause_PropagatesAndStoresNothing()
+    {
+        // Arrange: a programming error from the Audit writer, not a database failure.
+        var email = NewEmail();
+        var audit = new Mock<ITransactionalAuditWriter>();
+        audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Not a database failure"));
+        using var host = HostWithTransactionalAudit(audit.Object);
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAccountRegistration>();
+
+        // Act
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await service.RegisterAsync(new RegisterAccountCommand(email, StrongPassword, _administratorId)));
+
+        // Assert: the error is not hidden as Unavailable, and the uncommitted insert is rolled back.
+        Assert.That(thrown!.InnerException, Is.Null);
+        Assert.That(await CountByEmailAsync(email), Is.Zero);
+        Assert.That(await AuditRowsAsync(), Is.Empty);
     }
 
     [TestCase("ux_accounts_email", RegistrationOutcome.IdentifierTaken)]

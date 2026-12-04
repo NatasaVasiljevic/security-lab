@@ -9,6 +9,12 @@ namespace Team21.Acc.Infrastructure.Groups.Fakes;
 /// Development only. Groups A and B in the demo course, StudentA in A, StudentB in B, one assignment
 /// restricted to A and one open to the whole course, plus one material in the archived demo course.
 /// Each part is added once, a removed membership stays removed.
+/// <para>
+/// Runs only through DemoSeedHostedService (Development plus explicit Team21:DemoSeed:Enabled=true).
+/// The "assignment" audiences are synthetic fixtures for the standalone ACC-06 demo. They are not
+/// ASN visibility rules: who sees a real ASN assignment is decided by the assignment's own
+/// Scope/GroupId through IGroupMembership (M2-03), never by these rows.
+/// </para>
 /// </summary>
 public class DemoGroupsSeeder
 {

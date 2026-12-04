@@ -75,6 +75,23 @@ describe('createAccount', () => {
     expect(await createAccount('novi@example.com', 'Str0ng-Password!2026')).toEqual(expected)
   })
 
+  it('429 vraca throttled sa vremenom iz Retry-After', async () => {
+    serve(() => new Response(JSON.stringify({ code: 'rate_limited' }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '42' },
+    }))
+
+    expect(await createAccount('novi@example.com', 'Str0ng-Password!2026'))
+      .toEqual({ kind: 'throttled', retryAfterSeconds: 42 })
+  })
+
+  it('429 bez Retry-After koristi podrazumevano vreme', async () => {
+    serve(() => json(429, { code: 'rate_limited' }))
+
+    expect(await createAccount('novi@example.com', 'Str0ng-Password!2026'))
+      .toEqual({ kind: 'throttled', retryAfterSeconds: 60 })
+  })
+
   it('mrezna greska vraca error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network down') }))
 

@@ -103,8 +103,8 @@ function command(r: MockRevision, u: MockUser, action: RevisionAction, body: Rec
   const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
   if (comment.length > 1000) return json(400, { code: 'invalid_request', message: 'Komentar je predugačak.' })
   if (action === 'return' && !comment) return json(400, { code: 'invalid_input' })
-  // Kao pravi API (ReviewCommand.Parse): komentar je dozvoljen samo uz "return".
-  if (action !== 'return' && body.comment !== undefined && body.comment !== null) return json(400, { code: 'invalid_input' })
+  // Obrazlozenje: obavezno uz "return", opciono uz "approve", zabranjeno uz "submit" (dogovoreno sa REV-05 API-jem).
+  if (action === 'submit' && body.comment !== undefined && body.comment !== null) return json(400, { code: 'invalid_input' })
 
   if (body.rowVersion !== rowVersion(r) || body.contentHash !== r.contentHash)
     return json(409, { code: 'revision_changed', message: 'Revizija je izmenjena.' })
@@ -163,12 +163,18 @@ function handleLogin(body: { email?: string; password?: string }): Response {
 }
 
 export const mockFetcher: Fetcher = async (input, init) => {
-  await new Promise(r => setTimeout(r, 250)) // simulacija mreze
   const method = init?.method ?? 'GET'
-  const body = init?.body ? JSON.parse(String(init.body)) : {}
-  const headers = (init?.headers ?? {}) as Record<string, string>
   const url = new URL(input, 'http://mock')
   const path = url.pathname
+
+  if ((method === 'GET' && path === '/api/auth/me')
+    || (method === 'POST' && path === '/api/auth/logout')) {
+    return fetch(input, init)
+  }
+
+  await new Promise(r => setTimeout(r, 250)) // simulacija mreze
+  const body = init?.body ? JSON.parse(String(init.body)) : {}
+  const headers = (init?.headers ?? {}) as Record<string, string>
   const labResponse = handleLabMock(input, init)
 
     if (labResponse !== undefined) {

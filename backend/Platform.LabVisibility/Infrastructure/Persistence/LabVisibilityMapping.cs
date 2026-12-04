@@ -6,20 +6,22 @@ namespace Platform.LabVisibility.Infrastructure.Persistence;
 // Domenske klase imaju validaciju, pa podatak iz baze prolazi kroz Create(...) kao i svaki drugi.
 internal static class LabVisibilityMapping
 {
-    public static LabPublicContent ToDomain(LabPublicContentRow row)
+    public static LabVisibilityResult<LabPublicContent> ToDomain(LabPublicContentRow row)
     {
-        var tasks = row.Tasks
-            .Select(t => new PublicTask(t.TaskId, t.Order, t.Prompt, t.Options))
-            .ToArray();
+        if (!Enum.TryParse<LabVisibilityState>(row.State, out var state) || !Enum.IsDefined(state))
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.UnknownState);
 
-        return LabPublicContent.Create(
+        var tasks = LabVisibilityResults.Collect(
+            row.Tasks.Select(task => PublicTask.Create(task.TaskId, task.Order, task.Prompt, task.Options)));
+
+        return tasks.Bind(validTasks => LabPublicContent.Create(
             row.LabId,
             row.CourseId,
             row.AuthorId,
-            Enum.Parse<LabVisibilityState>(row.State),
+            state,
             row.Title,
             row.Goal,
-            tasks);
+            validTasks));
     }
 
     public static LabPublicContentRow ToRow(LabPublicContent content) => new()

@@ -60,6 +60,7 @@ Features:
 | `Credentials` | password, hashing, credential check, password change |
 | `Csrf` | CSRF token and its binding to the session |
 | `Development` | dev accounts and dev subject resolver (`Models/Development/`, `Services/Development/`) |
+| `Failures` | recognizing expected database failures; shared by several features (Accounts, Federation) |
 | `Federation` | OIDC and external logins |
 | `Login` | login, logout, lockout after failed attempts |
 | `Mfa` | TOTP, backup codes, MFA lockout |
@@ -101,10 +102,10 @@ A feature folder that does not exist yet is created by the first file that needs
 Every Identity service, store and option is registered in `IdentityModule.AddIdentityModule(configuration)`.
 **Never in `Platform.Api/Program.cs`.** `Program.cs` only calls `builder.Services.AddIdentityModule(builder.Configuration);`.
 
-Today `Program.cs` still has Identity registrations and calls two `AddIdentityModule` overloads
-(`IdentityModule.cs` and `IdentityServiceCollectionExtensions.cs`). Both are being merged into
-`Composition/IdentityModule.cs` through #261. When you move a service from Api, move its `AddScoped<...>` line from
-`Program.cs` into `IdentityModule` in the same PR.
+`IdentityModule` is in `Composition/IdentityModule.cs` (namespace `Platform.Identity.Composition`), and there is one
+`AddIdentityModule(configuration)` (#261): the former `IdentityServiceCollectionExtensions` overload, which registers
+the ASP.NET Identity store of IDN-04, was merged into it. `Program.cs` may still have some Identity registrations. When
+you move a service from Api, move its `AddScoped<...>` line from `Program.cs` into `IdentityModule` in the same PR.
 
 What stays in `Program.cs`: Api glue such as the keyed `AuthoringSessionSubjectResolver`, rate limiting, OIDC and
 the middleware pipeline.

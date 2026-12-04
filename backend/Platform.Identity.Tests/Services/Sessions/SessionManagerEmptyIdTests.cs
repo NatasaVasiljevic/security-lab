@@ -1,5 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Platform.Audit.Contracts;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Tests.Helpers;
 
@@ -19,7 +25,18 @@ public sealed class SessionManagerEmptyIdTests
         // No provider: any query would fail, proving the empty-id guards return before accessing the store.
         _db = new PlatformIdentityDbContext(
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().Options);
-        _manager = new SessionManager(_db, SessionOptionsTestDefaults.Create());
+        var policy = new Mock<IMfaPolicy>();
+        policy.Setup(value => value.IsRequiredFor(It.IsAny<AccountRole>())).Returns(false);
+        var audit = new IdentityAuditProducer(
+            Mock.Of<ITrustedAuditWriter>(),
+            Mock.Of<ITransactionalAuditWriter>(),
+            NullLogger<IdentityAuditProducer>.Instance);
+        _manager = new SessionManager(
+            _db,
+            SessionOptionsTestDefaults.Create(),
+            policy.Object,
+            audit,
+            Mock.Of<ICorrelationContext>());
     }
 
     [TearDown]

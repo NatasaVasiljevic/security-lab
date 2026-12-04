@@ -114,6 +114,27 @@ public static class UserTestData
     }
 
     /// <summary>
+    /// IDN-05: replaces the stored password hash of an existing account as it is, without hashing or validating it,
+    /// for tests that need a hash at another cost than the host's hasher, or a malformed one.
+    /// </summary>
+    public static async Task SetPasswordHashAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid id,
+        string passwordHash,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+
+        var updated = await db.Accounts
+            .Where(user => user.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(user => user.PasswordHash, passwordHash), ct);
+
+        if (updated != 1)
+            throw new InvalidOperationException($"Account {id} does not exist.");
+    }
+
+    /// <summary>
     /// Sets the status and role of an existing account directly in the store, without the administration flow
     /// and its audit, for tests that need an account in a changed state.
     /// </summary>
