@@ -9,7 +9,6 @@ public static class SessionSecurityAuditRegistration
 {
     public static IServiceCollection AddSessionSecurityAudit(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
         services.AddScoped<ISessionSecurityAuditWriter, AuditSessionSecurityAuditWriter>();
         return services;
     }

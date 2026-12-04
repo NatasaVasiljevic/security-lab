@@ -41,7 +41,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     // Rejections: nothing is rotated and the stored sessions stay as they were.
 
     [Test]
-    public async Task FindAsync_MalformedHash_ShouldReturnNull()
+    public async Task FindAsync_MalformedHash_ShouldReturnSessionNotFound()
     {
         // Arrange
         var store = GetService<ISessionRotationStore>();
@@ -50,7 +50,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         var found = await store.FindAsync(MalformedHash);
 
         // Assert
-        Assert.That(found, Is.Null);
+        Assert.That(found.Error, Is.EqualTo(SessionRotationCodes.SessionNotFound));
     }
 
     [Test]
@@ -135,7 +135,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.Expired));
             Assert.That(await CountSessionsAsync(seeded.UserId), Is.EqualTo(1));
             Assert.That(await FindAsync(issued.Value), Is.Null);
-            Assert.That(await store.ActivateAsync(issued.Hash, afterInactivity), Is.False);
+            Assert.That((await store.ActivateAsync(issued.Hash, afterInactivity)).IsSuccess, Is.False);
         });
     }
 
@@ -187,7 +187,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     }
 
     [Test]
-    public async Task RotateAsync_ChainIdMismatch_ShouldThrow_AndKeepOldToken()
+    public async Task RotateAsync_ChainIdMismatch_ShouldReturnInvalidReplacement_AndKeepOldToken()
     {
         // Arrange
         var seeded = await SeedSessionAsync(UserA);
@@ -197,14 +197,16 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         };
         var store = GetService<ISessionRotationStore>();
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await store.RotateAsync(seeded.Current.TokenHash, replacement, Now()));
+        // Act
+        var status = await store.RotateAsync(seeded.Current.TokenHash, replacement, Now());
+
+        // Assert
+        Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
         Assert.That(await IsAcceptedBySessionCheckAsync(seeded.RawToken), Is.True);
     }
 
     [Test]
-    public async Task RotateAsync_ReplacementExtendsExpiry_ShouldThrow_AndKeepOldToken()
+    public async Task RotateAsync_ReplacementExtendsExpiry_ShouldReturnInvalidReplacement_AndKeepOldToken()
     {
         // Arrange
         var seeded = await SeedSessionAsync(UserA);
@@ -214,9 +216,11 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         };
         var store = GetService<ISessionRotationStore>();
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await store.RotateAsync(seeded.Current.TokenHash, replacement, Now()));
+        // Act
+        var status = await store.RotateAsync(seeded.Current.TokenHash, replacement, Now());
+
+        // Assert
+        Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
         Assert.That(await IsAcceptedBySessionCheckAsync(seeded.RawToken), Is.True);
     }
 
@@ -251,7 +255,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         var activated = await GetService<ISessionRotationStore>().ActivateAsync(seeded.Current.TokenHash, Now());
 
         // Assert
-        Assert.That(activated, Is.False);
+        Assert.That(activated.Error, Is.EqualTo(SessionRotationCodes.RotationConflict));
     }
 
     [Test]
@@ -266,7 +270,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.Zero);
+            Assert.That(revoked.Value, Is.Zero);
             Assert.That(await IsAcceptedBySessionCheckAsync(seeded.RawToken), Is.True);
         });
     }
@@ -283,7 +287,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.Zero);
+            Assert.That(revoked.Value, Is.Zero);
             Assert.That(await IsAcceptedBySessionCheckAsync(seeded.RawToken), Is.True);
         });
     }
@@ -457,7 +461,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         var activated = await GetService<ISessionRotationStore>().ActivateAsync(seeded.Current.TokenHash, afterInactivity);
 
         // Assert
-        Assert.That(activated, Is.False);
+        Assert.That(activated.Error, Is.EqualTo(SessionRotationCodes.RotationConflict));
     }
 
     [Test]
@@ -470,7 +474,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         var activated = await GetService<ISessionRotationStore>().ActivateAsync(seeded.Current.TokenHash, Now());
 
         // Assert
-        Assert.That(activated, Is.True);
+        Assert.That(activated.IsSuccess, Is.True);
     }
 
     [Test]
@@ -532,7 +536,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.EqualTo(1));
+            Assert.That(revoked.Value, Is.EqualTo(1));
             Assert.That(await IsAcceptedBySessionCheckAsync(issued.Value), Is.False);
             Assert.That(await IsAcceptedBySessionCheckAsync(secondToken), Is.True);
             Assert.That(await CountActiveSessionsAsync(seeded.UserId), Is.EqualTo(1));
@@ -553,7 +557,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.Zero);
+            Assert.That(revoked.Value, Is.Zero);
             Assert.That(await IsAcceptedBySessionCheckAsync(secondToken), Is.True);
         });
     }
@@ -573,7 +577,7 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Assert
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.EqualTo(1));
+            Assert.That(revoked.Value, Is.EqualTo(1));
             Assert.That(await IsAcceptedBySessionCheckAsync(issued.Value), Is.False);
         });
     }
@@ -669,16 +673,23 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
         // Arrange
         var seeded = await SeedSessionAsync(UserA);
         var (secondToken, _) = await SessionTestData.CreateAsync(Factory, seeded.UserId);
+        using var aborted = new CancellationTokenSource();
         var audit = new Mock<ISessionSecurityAuditWriter>(MockBehavior.Strict);
-        // The HTTP request is aborted after the rotation committed, while the rotation is audited.
+        // The HTTP request is aborted after the rotation committed, while the rotation is audited; the
+        // audit writer reports a cancelled write as false (#323).
         audit
             .Setup(w => w.TryWriteAsync(It.IsAny<SessionSecurityAuditEntry>(), It.IsAny<CancellationToken>()))
-            .Returns(() => ValueTask.FromException<bool>(new OperationCanceledException()));
+            .Callback(aborted.Cancel)
+            .Returns(() => ValueTask.FromResult(false));
 
-        // Act & Assert
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await RotateThroughServiceAsync(seeded, audit.Object));
+        // Act
+        var result = await RotateThroughServiceAsync(seeded, audit.Object, aborted.Token);
+
+        // Assert
         await Assert.MultipleAsync(async () =>
         {
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.Cancelled));
+            Assert.That(result.NewToken, Is.Null);
             Assert.That(await IsAcceptedBySessionCheckAsync(seeded.RawToken), Is.False);
             Assert.That(await IsAcceptedBySessionCheckAsync(secondToken), Is.True);
             Assert.That(await CountActiveSessionsAsync(seeded.UserId), Is.EqualTo(1));
@@ -738,14 +749,15 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
 
     private static async Task<SessionRotationResult> RotateThroughServiceAsync(
         SeededSession seeded,
-        ISessionSecurityAuditWriter audit)
+        ISessionSecurityAuditWriter audit,
+        CancellationToken cancellationToken = default)
     {
         var service = new SessionRotationService(
             GetService<ISessionRotationStore>(), TokenGenerator, audit, GetService<TimeProvider>());
 
         return await service.RotateAsync(new RotateSessionRequest(
             seeded.RawToken, seeded.UserId.ToString("D"), RotationTrigger.MfaCompleted,
-            SessionPrivilegeLevel.Elevated, CorrelationId));
+            SessionPrivilegeLevel.Elevated, CorrelationId), cancellationToken);
     }
 
     private static Mock<ISessionSecurityAuditWriter> AuditWriter(
@@ -761,7 +773,9 @@ public sealed class IdentitySessionRotationStoreTests : IntegrationTestBase
     }
 
     private static async Task<RotatableSession?> FindAsync(string rawToken) =>
-        await GetService<ISessionRotationStore>().FindAsync(TokenGenerator.ComputeHash(rawToken));
+        await GetService<ISessionRotationStore>().FindAsync(TokenGenerator.ComputeHash(rawToken)) is { IsSuccess: true } found
+            ? found.Value
+            : null;
 
     private static async Task<bool> IsAcceptedBySessionCheckAsync(string rawToken) =>
         await GetService<ISessionManager>().ValidateAsync(rawToken) is not null;
