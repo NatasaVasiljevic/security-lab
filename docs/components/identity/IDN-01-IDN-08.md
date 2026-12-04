@@ -37,7 +37,7 @@
 | Prijava i endpointi | Antonija | admin endpoint i `CreateAccountPolicy` (zajedno sa timom) | `FederatedLoginService`, OIDC handler, `GET /api/auth/oidc/start`, callback |
 | Baza | Nina | migracija `InitialAccounts` nad `AccountDbContext` (prvobitno skladište IDN-01, sada ga koristi samo IDN-04); unique indeks `ux_accounts_email` u `identity.accounts` potiče iz IDN-02 migracije `InitialIdentity` | tabela `identity.external_logins`, migracija `AddExternalLogins`, Keycloak realm i Docker profil |
 | Servis | Milica | `AccountRegistrationService`, prebacivanje na `identity.accounts` | `ExternalIdentityLinker`, `Oidc:PublicOrigin`, usklađivanje sa ACC-05 |
-| Testovi | Anđela | `AccountRegistrationIntegrationTests` (nad `identity.accounts` i `audit.audit_events`) | `ExternalIdentityLinkerPostgresTests`, `FederatedLoginServiceTests` |
+| Testovi | Anđela | `AccountRegistrationIntegrationTests` (nad `identity.accounts` i `audit.audit_events`) | `ExternalIdentityLinkerTests`, `FederatedLoginServiceTests` |
 | Frontend i dokumentacija | Jovana | `CreateAccountForm` | dugme „Sign in with external account (OIDC)“, poruka za `?oidc=failed`, ovaj dokument |
 
 Individualni doprinos dodatnim unapređenjima proverava se kroz Git istoriju, commitove i pull requestove.
@@ -353,7 +353,7 @@ dotnet test backend/Platform.Identity.Tests -c Release --filter "Category=IDN-08
 dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~FederatedLoginServiceTests"
 
 # PostgreSQL integracioni testovi
-dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~ExternalIdentityLinkerPostgresTests"
+dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~ExternalIdentityLinkerTests"
 
 # Validacija OIDC konfiguracije
 dotnet test backend/Platform.Identity.Tests -c Release --filter "FullyQualifiedName~OidcFederationOptionsTests"
@@ -454,8 +454,8 @@ Servis koordinira operaciju preko namenskih interfejsa (IPasswordPolicy, IPasswo
 | Obavezan MFA prema ulozi | `MfaPending` sesija | `Login_LinkedIdentityWithRoleRequiringMfa_CreatesMfaPendingSession` |
 | Uključen MFA nezavisno od politike uloge | `MfaPending` sesija | `Login_LinkedIdentityWithMfaEnabledAndRoleNotRequiringMfa_CreatesMfaPendingSession` |
 | MFA nije potreban | `Active` sesija | `Login_LinkedIdentityWithRoleNotRequiringMfa_CreatesActiveSession` |
-| Konkurentno blokiranje ili arhiviranje pri prvom povezivanju | Provera statusa pod zaključavanjem; nema nove veze ako promena statusa prethodi povezivanju | `ExternalIdentityLinkerPostgresTests` |
-| Otkazivanje tokom čekanja na zaključavanje | Nema nove veze | `ExternalIdentityLinkerPostgresTests` |
+| Konkurentno blokiranje ili arhiviranje pri prvom povezivanju | Provera statusa pod zaključavanjem; nema nove veze ako promena statusa prethodi povezivanju | `ExternalIdentityLinkerTests` |
+| Otkazivanje tokom čekanja na zaključavanje | Nema nove veze | `ExternalIdentityLinkerTests` |
 | Direktni i umotani DB izuzeci | Kontrolisan ishod bez izdavanja tokena | `FederatedLoginServiceTests`, `OidcLoginEventsTests` |
 | Preuzimanje odgovora u sva tri OIDC događaja | `HandleResponse()` sprečava podrazumevanu obradu odgovora | `OidcLoginEventsTests` |
 | Registrovana OIDC middleware podešavanja | Code flow, PKCE, query mode, pravila kolačića i registracija događaja | `OidcFederationRegistrationTests` |

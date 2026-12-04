@@ -24,8 +24,7 @@ namespace Platform.Identity.Tests.Integration.Persistence.Federation;
 [TestFixture]
 [NonParallelizable]
 [Category("IDN-08")]
-public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
-{
+public sealed class ExternalIdentityLinkerTests : IntegrationTestBase{
     private const string Issuer =
         "https://idp.example.test/realms/security-lab";
 
