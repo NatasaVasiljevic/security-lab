@@ -96,7 +96,8 @@ public sealed class LaboratoryService(
             logger.LogWarning(
                 "Laboratory create not stored: laboratoryId={LaboratoryId} status={Status}",
                 laboratory.Id, added.Status);
-            return await FinishMutationAsync(LabActions.Create, LabResult.StorageFailed, courseId, laboratory.Id);
+            // Generated ID is not an existing resource until the repository accepts it.
+            return await FinishMutationAsync(LabActions.Create, LabResult.StorageFailed, courseId);
         }
 
         logger.LogInformation(

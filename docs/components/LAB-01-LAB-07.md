@@ -23,6 +23,8 @@ LAB-07 i katalog koriste proverenu IDN sesiju i `LabCaller`/centralni Access. LA
 
 Prelazak LAB-01 na pravu sesiju pripada Natasinom delu i nije uveden ovom izmenom. Fake nije pouzdan izvor revizorskog aktera: `ServerAuditContextProvider` cita iskljucivo stvarnu IDN sesiju. Zato uspesan razvojni fake zahtev bez prave sesije ne daje validan centralni zapis uspeha; writer ga odbija i adapter to prijavljuje u tehnicki log. Ne prepisujemo identitet iz `X-Test-User` u Audit.
 
+Ogranicenje atribucije (komentar na PR #440): van Development-a LAB-ov `AnonymousIdentityContext` moze vratiti neautentifikovanog pozivaoca i kada IDN sesija postoji. Tada `Denied` / `reasonCode=unauthenticated` opisuje LAB-ov lokalni pogled, dok je Audit akter korisnik iz IDN sesije. U Development-u akter takodje dolazi iz sesije, ne iz `X-Test-User`, pa ta dva identiteta mogu biti razlicita. Do zajednicke integracije ovi zapisi nisu dokaz ko je pokusao LAB izmenu; isto ogranicenje vazi za postojeci LAB-03 audit (D10).
+
 ## Arhitektura stvarne implementacije
 
 ```mermaid
@@ -105,11 +107,12 @@ LAB-01 registruje iste handlere i na `/api/labs`. LAB-07 rute su na kanonskoj pu
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
 - `laboratory.created` i `laboratory.renamed`: `Success` posle uspesnog upisa; `Denied` za odbijanje identiteta/prava; `Failure` za validaciju, nedostajuci cilj ili neuspesan upis.
-- Draft sadrzi opcioni kurs, `laboratoryId` kada postoji i fiksni `reasonCode` za neuspeh. Uspesni dogadjaj zahteva ID laboratorije. Nema naslova, starog/novog teksta, lozinke, tokena ni identiteta iz klijentskog tela.
+- Draft sadrzi opcioni kurs, `laboratoryId` kada postoji i fiksni `reasonCode` za neuspeh. Uspesni dogadjaj zahteva ID laboratorije. Neuspesno kreiranje sa `storage_failed` ne salje generisani, ali nesacuvani ID; postojece preimenovanje moze navesti ID cilja i kada ne uspe. Nema naslova, starog/novog teksta, lozinke, tokena ni identiteta iz klijentskog tela.
 - Aktera, UTC vreme i correlation ID dodaje `IAuditWriter` iz proverenog serverskog konteksta. Pozivalac ih ne moze zadati u draft-u.
-- Postojeci `access.denied` ostaje zaseban bezbednosni dogadjaj. Odbijanje u LAB-03 servisu zato moze imati i Access zapis i zapis ishoda mutacije; to nisu dva zapisa uspeha. Ako centralni middleware odbije pre servisa, nema poziva novog LAB adaptera.
+- Postojeci `access.denied` ostaje zaseban bezbednosni dogadjaj. Odbijanje u LAB-03 servisu zato moze imati i Access zapis i zapis ishoda mutacije; to nisu dva zapisa uspeha niti dve nezavisne zabrane. AUD-06 moze prikazati oba zapisa za isti pokusaj: `access.denied` opisuje odluku pristupa, a `laboratory.*` ishod operacije. Correlation ID povezuje ih sa istim zahtevom, ali nije kljuc za deduplikaciju. Ako centralni middleware odbije pre servisa, nema poziva novog LAB adaptera.
 - `Rejected` i `Unavailable` iz writer-a prijavljuju se tehnickim upozorenjem, bez sadrzaja zahteva. Ne predstavljaju se kao sacuvan audit. HTTP rezultat i vec zavrsena promena se ne prepravljaju, u skladu sa postojecim LAB-03 pristupom; nema automatskog ponavljanja mutacije.
 - Zapis nije u istoj transakciji sa laboratorijom: prekid procesa izmedju upisa laboratorije i audit-a moze izgubiti audit. Za strogu atomarnost potreban je usaglasen transactional/outbox tok; to nije implementirano ovim dodatkom.
+- Centralni ugovor i tacne liste polja/razloga: [IAuditWriter CONTRACTS.md](audit/CONTRACTS.md#laboratory-mutation-producer-lab-01-team-14).
 - Po donetoj odluci upis koristi `CancellationToken.None`, po ugovoru centralnog audit-a. Otkazivanje pre zavrsetka skladisne operacije ne predstavlja uspesnu mutaciju.
 
 ## Povezani moduli i ogranicenja
