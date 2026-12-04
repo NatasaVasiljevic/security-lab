@@ -11,7 +11,7 @@ using Testcontainers.PostgreSql;
 using Platform.Identity.Enums;
 using Platform.Identity.Composition;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Credentials;
 
 [TestFixture]
 public sealed class PasswordChangeServiceTests
