@@ -19,6 +19,12 @@ Za svaki korak ispisuje ocekivani i dobijeni status i `[OK]` ili `[FAIL]`, a na 
 
 - .NET SDK 10 i PowerShell (Windows PowerShell 5.1 ili PowerShell 7). Komande se pokrecu iz korena repozitorijuma.
 - Za ovaj demo **nije potreban** PostgreSQL ni Docker: API u Development rezimu radi sa skladistima u memoriji.
+- Build pre pokretanja API-ja (skript posle radi `dotnet test --no-build`). Pokrenut API zakljucava DLL-ove u `backend/Platform.Api/bin`, pa build dok API radi (npr. posle `git pull`) ne uspeva:
+
+  ```powershell
+  dotnet build backend/Laboratories.Tests
+  ```
+
 - Pokretanje API-ja (terminal 1):
 
   ```powershell
