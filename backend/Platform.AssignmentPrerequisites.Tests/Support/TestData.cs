@@ -1,3 +1,4 @@
+using Platform.AssignmentPrerequisites.Application;
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.Assignments.Contracts;
@@ -20,12 +21,21 @@ internal static class TestData
 
     public static readonly DateTimeOffset Now = new(2026, 11, 8, 12, 0, 0, TimeSpan.Zero);
 
+    // Ispravna veza za testove. Neispravan unos se testira direktno kroz AssignmentPrerequisite.Create.
     public static AssignmentPrerequisite Requires(
         Guid assignment,
         Guid required,
         CompletionRequirement requirement = CompletionRequirement.Passed,
         string course = Course) =>
-        new(course, assignment, required, requirement, Teacher, Now);
+        AssignmentPrerequisite.Create(course, assignment, required, requirement, Teacher, Now).Value!;
+
+    public static AddPrerequisiteRequest Request(
+        Guid assignment,
+        Guid required,
+        CompletionRequirement requirement = CompletionRequirement.Passed,
+        string? course = Course,
+        string? createdBy = Teacher) =>
+        new(course, assignment, required, requirement, createdBy);
 
     public static AttemptOutcomeSnapshot Attempt(
         Guid assignment,
@@ -76,4 +86,10 @@ internal sealed class FakeAssignmentRepository : IAssignmentRepository
         _assignments[assignment.Id] = assignment;
         return ValueTask.CompletedTask;
     }
+}
+
+// Sat koji uvek vraća isto vreme, da test ne zavisi od trenutnog datuma.
+internal sealed class FixedClock(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
 }

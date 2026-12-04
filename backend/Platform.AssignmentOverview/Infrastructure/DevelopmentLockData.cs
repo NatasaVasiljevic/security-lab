@@ -29,22 +29,26 @@ public static class DevelopmentLockData
     ];
 
     public static IReadOnlyList<AssignmentPrerequisite> CreatePrerequisites() =>
-    [
-        new AssignmentPrerequisite(
-            DevelopmentAssignmentData.CourseOib,
-            LockedAssignmentId,
-            DevelopmentAssignmentData.OibAssignmentId,
-            CompletionRequirement.Passed,
-            TeacherId,
-            CreatedAt),
-        new AssignmentPrerequisite(
-            DevelopmentAssignmentData.CourseSecurity,
-            UnlockedAssignmentId,
-            DevelopmentAssignmentData.SecurityAssignmentId,
-            CompletionRequirement.Passed,
-            TeacherId,
-            CreatedAt)
-    ];
+        new[]
+        {
+            AssignmentPrerequisite.Create(
+                DevelopmentAssignmentData.CourseOib,
+                LockedAssignmentId,
+                DevelopmentAssignmentData.OibAssignmentId,
+                CompletionRequirement.Passed,
+                TeacherId,
+                CreatedAt),
+            AssignmentPrerequisite.Create(
+                DevelopmentAssignmentData.CourseSecurity,
+                UnlockedAssignmentId,
+                DevelopmentAssignmentData.SecurityAssignmentId,
+                CompletionRequirement.Passed,
+                TeacherId,
+                CreatedAt)
+        }
+        .Select(result => result.Value)
+        .OfType<AssignmentPrerequisite>()
+        .ToList();
 
     public static IReadOnlyList<AttemptOutcomeSnapshot> CreateAttempts() =>
     [

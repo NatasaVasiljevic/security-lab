@@ -1,14 +1,12 @@
 namespace Platform.AssignmentPrerequisites.Domain;
 
+// ASN-07: provere nad grafom preduslova jednog kursa. Pozivaju ih skladišta pod zaključavanjem kursa.
 public static class PrerequisiteGraph
 {
     public static bool IsDuplicate(
         IEnumerable<AssignmentPrerequisite> existing,
         AssignmentPrerequisite candidate)
     {
-        ArgumentNullException.ThrowIfNull(existing);
-        ArgumentNullException.ThrowIfNull(candidate);
-
         return existing.Any(candidate.IsSameRelation);
     }
 
@@ -16,9 +14,6 @@ public static class PrerequisiteGraph
         IReadOnlyCollection<AssignmentPrerequisite> existing,
         AssignmentPrerequisite candidate)
     {
-        ArgumentNullException.ThrowIfNull(existing);
-        ArgumentNullException.ThrowIfNull(candidate);
-
         ILookup<Guid, Guid> requiredBy = existing
             .Where(p => string.Equals(p.CourseId, candidate.CourseId, StringComparison.Ordinal))
             .ToLookup(p => p.AssignmentId, p => p.RequiredAssignmentId);

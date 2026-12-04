@@ -8,5 +8,8 @@ public enum AddPrerequisiteOutcome
 
     WouldCreateCycle = 3,
 
-    AssignmentNotInCourse = 4
+    AssignmentNotInCourse = 4,
+
+    // Unos ne prolazi AssignmentPrerequisite.Create (prazan ID, isti zadatak, neispravan kurs...).
+    InvalidInput = 5
 }

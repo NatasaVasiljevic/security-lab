@@ -6,6 +6,8 @@ namespace Platform.AssignmentPrerequisites.Infrastructure.Persistence;
 public sealed class AssignmentPrerequisitesDbContextFactory
     : IDesignTimeDbContextFactory<AssignmentPrerequisitesDbContext>
 {
+    // Koristi je samo alat `dotnet ef` (migracije), nikad API. Bez connection string-a alat ne može ništa,
+    // pa jasna poruka u terminalu ima smisla; to nije tok zahteva i niko ne treba da je hvata.
     public AssignmentPrerequisitesDbContext CreateDbContext(string[] args)
     {
         string connectionString = LocalConnectionString.Find()
