@@ -295,25 +295,25 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
 
     private sealed class EmptyDelegationStore : IDelegationStore
     {
-        public ValueTask<CourseDelegation?> FindAsync(
+        public ValueTask<ReadResult<CourseDelegation>> FindAsync(
             Guid courseId,
             Guid delegationId,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public ValueTask<IReadOnlyList<CourseDelegation>> ListForCourseAsync(
+        public ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ListForCourseAsync(
             Guid courseId,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public ValueTask<IReadOnlySet<string>> ActiveActionsAsync(
+        public ValueTask<ReadResult<IReadOnlySet<string>>> ActiveActionsAsync(
             Guid courseId,
             Guid granteeId,
             DateTimeOffset now,
             CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+            ValueTask.FromResult(ReadResult<IReadOnlySet<string>>.Found(new HashSet<string>(StringComparer.Ordinal)));
 
-        public ValueTask<bool> AddAsync(
+        public ValueTask<AddDelegationResult> AddAsync(
             CourseDelegation delegation,
             AuditContext auditContext,
             CancellationToken cancellationToken = default) =>
@@ -328,13 +328,13 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public ValueTask<IReadOnlyList<CourseDelegation>> ExpiredWithoutRecordAsync(
+        public ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ExpiredWithoutRecordAsync(
             DateTimeOffset now,
             int maxCount,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(ReadResult<IReadOnlyList<CourseDelegation>>.Found(Array.Empty<CourseDelegation>()));
 
-        public ValueTask<bool> RecordExpiryAsync(
+        public ValueTask<RecordExpiryResult> RecordExpiryAsync(
             Guid delegationId,
             DateTimeOffset now,
             AuditContext auditContext,

@@ -36,14 +36,9 @@ public sealed class StoreMembershipReaderTests
         store = new InMemoryMembershipStore();
         store.Seed(Course, Student, MemberRole.Student);
         store.Seed(Course, Teacher, MemberRole.Teacher);
-        reader = CreateReader(store);
+        reader = Reader(store);
         access = AccessWith(reader);
     }
-
-    private static StoreMembershipReader CreateReader(
-        IMembershipStore memberships,
-        ILogger<StoreMembershipReader>? logger = null) =>
-        new(memberships, new InMemoryDelegationStore(), TimeProvider.System, logger);
 
     // Pravi delovi Tima 3: katalog akcija, politika po ulozi u kursu i podrazumevano odbijanje.
     private static IAccessDecision AccessWith(IMembershipReader memberships)
@@ -117,7 +112,7 @@ public sealed class StoreMembershipReaderTests
         // Ugovor IMembershipReader (Tim 3) nema "nedostupno": citac vraca null (odbijanje, fail-closed),
         // a upozorenje u log-u razlikuje pad baze od "nije upisan". Nista se ne baca (#323).
         var log = new RecordingLogger<StoreMembershipReader>();
-        var unavailable = CreateReader(UnreachableMembershipDatabase.Store(), log);
+        var unavailable = Reader(UnreachableMembershipDatabase.Store(), log);
 
         var membership = await unavailable.GetAsync(Student, Course);
 
@@ -132,7 +127,7 @@ public sealed class StoreMembershipReaderTests
     {
         var log = new RecordingLogger<StoreMembershipReader>();
         store.SimulateFailure = true;
-        var failing = CreateReader(store, log);
+        var failing = Reader(store, log);
 
         var membership = await failing.GetAsync(Student, Course);
 
@@ -144,7 +139,7 @@ public sealed class StoreMembershipReaderTests
     public async Task Not_enrolled_is_not_logged_as_a_database_failure()
     {
         var log = new RecordingLogger<StoreMembershipReader>();
-        var logged = CreateReader(store, log);
+        var logged = Reader(store, log);
 
         var membership = await logged.GetAsync(Outsider, Course);
 
@@ -155,10 +150,14 @@ public sealed class StoreMembershipReaderTests
     [Test]
     public async Task Enrolled_student_is_denied_while_the_database_is_unavailable()
     {
-        var decision = await LabRead(Student, AccessWith(CreateReader(UnreachableMembershipDatabase.Store())));
+        var decision = await LabRead(Student, AccessWith(Reader(UnreachableMembershipDatabase.Store())));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
+
+    // ACC-07: citac dobija i skladiste delegacija; ovde je prazno, pa niko nema delegiranih radnji.
+    private static StoreMembershipReader Reader(IMembershipStore members, ILogger<StoreMembershipReader>? log = null) =>
+        new(members, new InMemoryDelegationStore(), TimeProvider.System, log);
 
     private ValueTask<AccessDecision> LabRead(Guid accountId) => LabRead(accountId, access);
 

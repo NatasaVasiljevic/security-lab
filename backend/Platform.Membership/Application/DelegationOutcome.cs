@@ -16,7 +16,10 @@ public enum DelegationOutcome
     GranteeNotEligible,
     NotFound,
     NotActive,
-    Unavailable
+    /// <summary>Ista radnja je istom asistentu već aktivna (409); ništa nije upisano.</summary>
+    AlreadyActive,
+    Unavailable,
+    Failed
 }
 
 public sealed record DelegationResult(

@@ -2,6 +2,7 @@ using Platform.Access.Domain.Constants;
 using Platform.Audit.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Domain;
+using Platform.Membership.Tests.Testing;
 
 namespace Platform.Membership.Tests.Delegations;
 
@@ -14,18 +15,22 @@ public sealed class DelegationFoundationTests
     private static readonly Guid Teacher = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
 
-    [TestCase("lab.read")]
-    [TestCase("attempt.read.course")]
-    [TestCase("attempt.review")]
-    [TestCase("audit.events.read")]
-    public void Assistant_actions_supported_by_Access_and_Audit_can_be_delegated(string action)
+    // Review #441, tačka 3: delegira se samo radnja čija prava operacija prihvata delegaciju.
+    // Za sada je to audit.events.read (politika Tima 12); LAB i ACC-04 dodaju svoju kad je podrže.
+    [Test]
+    public void Only_actions_whose_operation_accepts_a_delegation_can_be_delegated()
     {
-        Assert.That(DelegationActions.IsDelegable(action), Is.True);
+        Assert.That(DelegationActions.Delegable, Is.EquivalentTo(new[] { "audit.events.read" }));
+        Assert.That(DelegationActions.IsDelegable("audit.events.read"), Is.True);
     }
 
     [TestCase("course.member.enroll")]
     [TestCase("course.member.delegation.grant")]
     [TestCase("lab.draft.manage")]
+    [TestCase("lab.read")]
+    [TestCase("attempt.read.course")]
+    [TestCase("attempt.review")]
+    [TestCase("AUDIT.EVENTS.READ")]
     [TestCase("")]
     [TestCase(null)]
     public void Other_actions_cannot_be_delegated(string? action)
@@ -62,12 +67,14 @@ public sealed class DelegationFoundationTests
     {
         var delegation = Grant(Now.AddHours(1));
 
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now));
+        Assert.That(delegation.MarkExpiryRecorded(Now).Error, Is.EqualTo(MemberError.NotExpired));
 
-        delegation.MarkExpiryRecorded(Now.AddHours(2));
+        var first = delegation.MarkExpiryRecorded(Now.AddHours(2));
 
+        Assert.That(first.IsSuccess, Is.True);
         Assert.That(delegation.ExpiryRecordedAt, Is.EqualTo(Now.AddHours(2)));
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now.AddHours(3)));
+        Assert.That(delegation.MarkExpiryRecorded(Now.AddHours(3)).Error, Is.EqualTo(MemberError.ExpiryAlreadyRecorded));
+        Assert.That(delegation.ExpiryRecordedAt, Is.EqualTo(Now.AddHours(2)));
     }
 
     [Test]
@@ -76,9 +83,39 @@ public sealed class DelegationFoundationTests
         var delegation = Grant(Now.AddHours(1));
         delegation.Revoke(Teacher, Now);
 
-        Assert.Throws<InvalidOperationException>(() => delegation.MarkExpiryRecorded(Now.AddHours(2)));
+        Assert.That(delegation.MarkExpiryRecorded(Now.AddHours(2)).Error, Is.EqualTo(MemberError.NotExpired));
+        Assert.That(delegation.ExpiryRecordedAt, Is.Null);
+    }
+
+    // Review #441, tačka 4: posle upisanog isteka opoziv ne uspeva ni sa ranije pročitanim vremenom,
+    // pa u auditu ne mogu da budu i istek i opoziv iste delegacije.
+    [Test]
+    public void Recorded_expiry_cannot_be_revoked_even_with_an_earlier_clock()
+    {
+        var delegation = Grant(Now.AddHours(1));
+        delegation.MarkExpiryRecorded(Now.AddHours(2));
+
+        var revoked = delegation.Revoke(Teacher, Now.AddMinutes(59));
+
+        Assert.That(revoked.Error, Is.EqualTo(MemberError.NotActive));
+        Assert.That(delegation.RevokedAt, Is.Null);
+        Assert.That(delegation.StateAt(Now.AddMinutes(59)), Is.EqualTo(DelegationState.Expired));
+    }
+
+    // Review #441, tačka 4: donja granica GrantedAt <= now pri proveri pristupa.
+    [Test]
+    public void Delegation_grants_access_only_from_GrantedAt_until_expiry()
+    {
+        var delegation = Grant(Now.AddHours(1));
+
+        Assert.That(delegation.GrantsAccessAt(Now.AddSeconds(-1)), Is.False);
+        Assert.That(delegation.GrantsAccessAt(Now), Is.True);
+        Assert.That(delegation.GrantsAccessAt(Now.AddMinutes(59)), Is.True);
+        Assert.That(delegation.GrantsAccessAt(Now.AddHours(1)), Is.False);
+        // Opoziv i dalje može i pre GrantedAt (satovi servera se razlikuju), da nastavnik ne bi čekao.
+        Assert.That(delegation.Revoke(Teacher, Now.AddSeconds(-1)).IsSuccess, Is.True);
     }
 
     private static CourseDelegation Grant(DateTimeOffset expiresAt) =>
-        CourseDelegation.Grant(Course, Assistant, "lab.read", Teacher, Now, expiresAt);
+        TestDelegations.Grant(Course, Assistant, "lab.read", Teacher, Now, expiresAt);
 }

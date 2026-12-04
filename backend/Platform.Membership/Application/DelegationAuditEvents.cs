@@ -7,6 +7,7 @@ namespace Platform.Membership.Application;
 /// ACC-07 / AUD-01: događaji delegacije iz kataloga Tima 12 (AuditEventCatalog).
 /// Kurs je obavezan, resurs je nalog asistenta, a detalji su samo action i delegationId.
 /// Istek beleži pozadinski posao kao Service akter (S11-08).
+/// Bez ThrowIfNull (#323): delegacija je obavezan parametar, a skladište je proverava pre poziva.
 /// </summary>
 public static class DelegationAuditEvents
 {
@@ -24,7 +25,6 @@ public static class DelegationAuditEvents
 
     private static AuditEventDraft Draft(string eventType, CourseDelegation delegation)
     {
-        ArgumentNullException.ThrowIfNull(delegation);
         return new AuditEventDraft(
             eventType,
             AuditOutcome.Success,
