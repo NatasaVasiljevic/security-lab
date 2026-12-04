@@ -445,6 +445,65 @@ public class UnlockAccountTests
         Assert.That(store.Commits, Is.Zero);
     }
 
+    [TestCase(false, UnlockAccountOutcome.Forbidden)]
+    [TestCase(true, UnlockAccountOutcome.Unavailable)]
+    public async Task Execute_AuditCanceledWithActiveRequest_ReturnsExpectedOutcomeWithoutCommit(
+        bool authorized, UnlockAccountOutcome expected)
+    {
+        // Arrange: the dependency cancels its own work, not the caller's request.
+        var (sut, store, audit) = Build(authorized ? Admin : Student);
+        using var request = new CancellationTokenSource();
+        using var dependency = new CancellationTokenSource();
+        dependency.Cancel();
+        audit.Writer.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                store.Transaction.Object, request.Token))
+            .Returns(() => new ValueTask<AuditWriteResult>(Task.FromCanceled<AuditWriteResult>(dependency.Token)));
+
+        // Act
+        var result = await sut.ExecuteAsync(StudentId, request.Token);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(expected));
+            Assert.That(request.IsCancellationRequested, Is.False);
+            Assert.That(store.Commits, Is.Zero);
+            Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
+            Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures));
+            Assert.That(store.Audit, Is.Empty);
+        });
+        audit.Writer.Verify(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+            store.Transaction.Object, request.Token), Times.Once());
+        store.Work.Verify(x => x.CommitAsync(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Execute_RequestCanceledDuringAudit_PreservesCanceledCompletionWithoutCommit(bool authorized)
+    {
+        // Arrange
+        var (sut, store, audit) = Build(authorized ? Admin : Student);
+        using var request = new CancellationTokenSource();
+        audit.Writer.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                store.Transaction.Object, request.Token))
+            .Callback(() => request.Cancel())
+            .Returns(() => new ValueTask<AuditWriteResult>(Task.FromCanceled<AuditWriteResult>(request.Token)));
+
+        // Act
+        var pending = sut.ExecuteAsync(StudentId, request.Token);
+        await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(pending.IsCanceled, Is.True);
+            Assert.That(request.IsCancellationRequested, Is.True);
+            Assert.That(store.Commits, Is.Zero);
+            Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
+            Assert.That(store.Audit, Is.Empty);
+        });
+    }
+
     private static async Task<AuditWriteResult> FailedAuditAsync()
     {
         await Task.Yield();
