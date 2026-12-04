@@ -1,6 +1,8 @@
+using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Audit.Infrastructure.Persistence;
 
 namespace Platform.Audit.Tests;
 
@@ -121,6 +123,69 @@ public sealed class CourseAuditQueryServiceTests
     }
 
     [Test]
+    public async Task Query_WithoutQuery_IsRefusedAsCourseRequired_WithoutStorageCall()
+    {
+        var reader = new FakeReader(0);
+
+        var result = await Service(reader).QueryAsync(null!);
+
+        Assert.That(result.Status, Is.EqualTo(CourseAuditQueryStatus.Invalid));
+        Assert.That(result.Errors, Is.EqualTo(new[]
+        {
+            new CourseAuditQueryError(CourseAuditQueryField.CourseId, CourseAuditQueryErrorCode.Required)
+        }));
+        Assert.That(reader.Calls, Is.Empty);
+    }
+
+    [Test]
+    public async Task Query_WhenReaderAnswersWithoutAList_ReturnsUnavailable()
+    {
+        var result = await Service(new FakeReader(0) { AnswersWithoutList = true })
+            .QueryAsync(new CourseAuditQuery(CourseK));
+
+        Assert.That(result.Status, Is.EqualTo(CourseAuditQueryStatus.Unavailable));
+        Assert.That(result.Page, Is.Null);
+    }
+
+    [Test]
+    public void Result_WithoutPage_FailsClosedAsUnavailable()
+    {
+        Assert.That(CourseAuditQueryResult.Ok(null!), Is.SameAs(CourseAuditQueryResult.Unavailable));
+    }
+
+    [Test]
+    public void Result_InvalidWithoutErrors_FailsClosedAsUnavailable()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CourseAuditQueryResult.Invalid([]), Is.SameAs(CourseAuditQueryResult.Unavailable));
+            Assert.That(CourseAuditQueryResult.Invalid(null!), Is.SameAs(CourseAuditQueryResult.Unavailable));
+        }
+    }
+
+    [Test]
+    public async Task Reader_WithoutCourse_SendsNoSqlAndReturnsNoRows()
+    {
+        // A closed local port: any SQL fails, so an empty answer shows that nothing was sent (T07).
+        await using var context = new AuditDbContext(new DbContextOptionsBuilder<AuditDbContext>()
+            .UseNpgsql("Host=127.0.0.1;Port=1;Database=audit_unreachable;Username=audit_unreachable;Timeout=1;Pooling=false")
+            .Options);
+        var reader = new PostgresCourseAuditEventReader(context);
+        var now = DateTimeOffset.UtcNow;
+        var withoutCourse = new NormalizedCourseAuditQuery(
+            Guid.Empty, null, null, null, now.AddDays(-1), now, null, 1, 10);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await reader.ReadPageAsync(withoutCourse), Is.Empty);
+            Assert.That(await reader.ReadPageAsync(null!), Is.Empty);
+            // Control: with a course the same reader does send SQL, and the closed port refuses it.
+            Assert.That(async () => await reader.ReadPageAsync(withoutCourse with { CourseId = CourseK }),
+                Throws.Exception);
+        }
+    }
+
+    [Test]
     public void Query_WhenCancelled_PropagatesCancellation()
     {
         using var cancellation = new CancellationTokenSource();
@@ -140,12 +205,16 @@ public sealed class CourseAuditQueryServiceTests
 
         public Exception? Failure { get; init; }
 
+        public bool AnswersWithoutList { get; init; }
+
         public Task<IReadOnlyList<CourseAuditEventDto>> ReadPageAsync(
             NormalizedCourseAuditQuery query, CancellationToken cancellationToken = default)
         {
             Calls.Add(query);
             if (Failure is not null)
                 throw Failure;
+            if (AnswersWithoutList)
+                return Task.FromResult<IReadOnlyList<CourseAuditEventDto>>(null!);
 
             IReadOnlyList<CourseAuditEventDto> result = Enumerable.Range(0, rows)
                 .Select(index => new CourseAuditEventDto(Guid.NewGuid(), query.To.AddSeconds(-index - 1),
