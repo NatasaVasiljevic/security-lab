@@ -20,8 +20,6 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Membership;
 using AccountStatus = Platform.Identity.Enums.AccountStatus;
 using CourseRole = Platform.LabVisibility.Contracts.CourseRole;
-using LabAccessDecision = Platform.Api.Modules.Laboratories.Application.IAccessDecision;
-using LabIdentity = Platform.Api.Modules.Laboratories.Application.IIdentityContext;
 
 namespace Laboratories.Tests;
 
@@ -170,6 +168,8 @@ public sealed class LaboratoriesSessionHttpTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
+             // Aplikacija sama bira pravu sesiju (kao van testova); fake je iskljucen za ovaj host.
+            builder.UseSetting("Laboratories:UseTestIdentity", "false");
             // Bez baze na racunaru (isto kao PRG-04 testovi).
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -180,12 +180,6 @@ public sealed class LaboratoriesSessionHttpTests
             builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.ConfigureTestServices(services =>
             {
-                // Prava sesija umjesto fake-a (TestIdentitySetup ukljucuje fake za ostale testove).
-                services.RemoveAll<LabIdentity>();
-                services.AddScoped<LabIdentity, SessionLabIdentityContext>();
-                services.RemoveAll<LabAccessDecision>();
-                services.AddSingleton<LabAccessDecision, SessionAccessDecision>();
-
                 services.RemoveAll<ISessionManager>();
                 services.AddSingleton<ISessionManager>(new TestSessions());
                 services.RemoveAll<IAccountStatusReader>();
