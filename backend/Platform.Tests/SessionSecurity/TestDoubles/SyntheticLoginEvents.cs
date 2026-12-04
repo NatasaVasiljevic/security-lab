@@ -1,4 +1,5 @@
 using Platform.SessionSecurity.Contracts;
+using Platform.SessionSecurity.Infrastructure;
 
 // IDN-22 TIM 09
 namespace Platform.Tests.SessionSecurity.TestDoubles;
@@ -34,4 +35,12 @@ internal static class SyntheticLoginEvents
 
     /// <summary>Events of user A followed by events of user B, for subject isolation tests.</summary>
     public static IReadOnlyList<LoginEvent> ForBothUsers() => [.. ForUserA(), .. ForUserB()];
+
+    /// <summary>An in-memory source over <paramref name="events"/>; the factory must succeed for valid events.</summary>
+    public static InMemoryLoginHistorySource Source(IEnumerable<LoginEvent> events)
+    {
+        var created = InMemoryLoginHistorySource.Create(events);
+        Assert.That(created.IsSuccess, Is.True);
+        return created.Value!;
+    }
 }

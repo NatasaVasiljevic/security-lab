@@ -11,7 +11,6 @@ public static class SessionSecurityModule
 {
     public static IServiceCollection AddSessionSecurity(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
         services.AddSessionSecuritySessions();
         services.AddSessionSecurityAudit();
         services.AddSessionSecurityLoginHistory();

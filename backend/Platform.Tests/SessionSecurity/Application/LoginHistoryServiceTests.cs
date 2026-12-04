@@ -20,7 +20,7 @@ public sealed class LoginHistoryServiceTests
     public void SetUp()
     {
         _source = new RecordingLoginHistorySource(
-            new InMemoryLoginHistorySource(SyntheticLoginEvents.ForBothUsers()));
+            SyntheticLoginEvents.Source(SyntheticLoginEvents.ForBothUsers()));
         _service = new LoginHistoryService(_source, new FixedTimeProvider(Now));
     }
 
@@ -209,12 +209,35 @@ public sealed class LoginHistoryServiceTests
     }
 
     [Test]
-    public void SearchAsync_WhenCancellationIsRequested_ThrowsOperationCanceledException()
+    public async Task SearchAsync_WhenCancellationIsRequested_ReturnsCancelled()
     {
         var cancelled = new CancellationToken(canceled: true);
 
-        Assert.ThrowsAsync<OperationCanceledException>(
-            async () => await _service.SearchAsync(UserA, new SearchLoginHistoryQuery(), cancelled));
+        var result = await _service.SearchAsync(UserA, new SearchLoginHistoryQuery(), cancelled);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(LoginHistoryCodes.Cancelled));
+            Assert.That(result.Items, Is.Empty);
+            Assert.That(_source.CallCount, Is.Zero);
+        });
+    }
+
+    [TestCase(LoginHistoryCodes.InvalidRequest)]
+    [TestCase(LoginHistoryCodes.Cancelled)]
+    public async Task SearchAsync_WhenSourceFails_ReturnsSourceCode(string code)
+    {
+        var service = new LoginHistoryService(new FailingLoginHistorySource(code), new FixedTimeProvider(Now));
+
+        var result = await service.SearchAsync(UserA, new SearchLoginHistoryQuery());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(code));
+            Assert.That(result.Items, Is.Empty);
+        });
     }
 
     private static IEnumerable<TestCaseData> InvalidQueries()

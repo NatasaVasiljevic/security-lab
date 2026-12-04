@@ -1,4 +1,5 @@
 using Platform.SessionSecurity.Contracts;
+using Platform.SessionSecurity.Domain;
 
 // IDN-11 TIM 09
 namespace Platform.Tests.SessionSecurity.TestDoubles;
@@ -6,8 +7,9 @@ namespace Platform.Tests.SessionSecurity.TestDoubles;
 /// <summary>
 /// Passes every call to a real store and injects one failure at a time, so tests can drive the
 /// failure paths of a rotation: a session that expires between the check and the rotation, a
-/// chain revoked before activation, and store errors during activation or chain revocation.
-/// With no fault set it behaves exactly like the inner store.
+/// chain revoked before activation, and failed results of the activation or the chain revocation
+/// (#323: failures are results, nothing is raised). With no fault set it behaves exactly like the
+/// inner store.
 /// </summary>
 public sealed class FaultInjectingSessionRotationStore(ISessionRotationStore inner) : ISessionRotationStore
 {
@@ -15,13 +17,14 @@ public sealed class FaultInjectingSessionRotationStore(ISessionRotationStore inn
 
     public bool RevokeChainBeforeActivate { get; set; }
 
-    public bool ThrowOnActivate { get; set; }
+    /// <summary>When set, <see cref="ActivateAsync"/> returns this failure code without activating.</summary>
+    public string? ActivationFailure { get; set; }
 
-    public bool ThrowOnRevokeChain { get; set; }
+    public bool FailRevokeChain { get; set; }
 
     public int RevokeChainCalls { get; private set; }
 
-    public ValueTask<RotatableSession?> FindAsync(
+    public ValueTask<Result<RotatableSession>> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default)
         => inner.FindAsync(tokenHash, cancellationToken);
@@ -35,36 +38,36 @@ public sealed class FaultInjectingSessionRotationStore(ISessionRotationStore inn
             ? ValueTask.FromResult(SessionRotationStoreStatus.Expired)
             : inner.RotateAsync(oldTokenHash, replacement, now, cancellationToken);
 
-    public async ValueTask<bool> ActivateAsync(
+    public async ValueTask<Result> ActivateAsync(
         string tokenHash,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        if (ThrowOnActivate)
+        if (ActivationFailure is not null)
         {
-            throw new InvalidOperationException("Simulated store failure during activation.");
+            return Result.Fail(ActivationFailure);
         }
 
-        if (RevokeChainBeforeActivate && await inner.FindAsync(tokenHash, cancellationToken) is { } pending)
+        if (RevokeChainBeforeActivate && await inner.FindAsync(tokenHash, cancellationToken) is { IsSuccess: true } pending)
         {
-            await inner.RevokeChainAsync(pending.ChainId, now, cancellationToken);
+            await inner.RevokeChainAsync(pending.Value.ChainId, now, cancellationToken);
         }
 
         return await inner.ActivateAsync(tokenHash, now, cancellationToken);
     }
 
-    public ValueTask<int> RevokeChainAsync(
+    public ValueTask<Result<int>> RevokeChainAsync(
         Guid chainId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
         RevokeChainCalls++;
-        return ThrowOnRevokeChain
-            ? throw new InvalidOperationException("Simulated store failure during chain revocation.")
+        return FailRevokeChain
+            ? ValueTask.FromResult(Result<int>.Fail(ResultCodes.Unspecified))
             : inner.RevokeChainAsync(chainId, now, cancellationToken);
     }
 
-    public ValueTask<int> RevokeAllForSubjectAsync(
+    public ValueTask<Result<int>> RevokeAllForSubjectAsync(
         string subjectId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)

@@ -35,17 +35,41 @@ GET /api/laboratories/search/filters
 
 Odgovor sadrži `{ difficulties, types, tags, metadataAvailable }`. Težine i tipovi potiču iz postojećih LAB-02 enum vrednosti, a oznake samo iz metapodataka laboratorija koje pozivalac sme da čita. Opcije ne zavise od trenutno izabrane kombinacije, pa korisnik može da proširi pretragu uklanjanjem izbora.
 
-## Tok i provera pristupa
+## DFD: pretraga, opcije i provera pristupa
+
+Kanonski DFD pretrage sa kombinovanim filterima nalazi se u [LAB-05-search.md](LAB-05-search.md#dfd-sa-granicom-poverenja-klijentserver). Ovaj dokument ga ne ponavlja; ispod je prikazan samo dodatni tok za učitavanje opcija filtera. Oba toka prolaze istu serversku proveru pristupa. U narednom dijagramu ulaz i izlaz predstavljaju isti klijent, a oznake P i D označavaju procese i logička skladišta.
+
+### Učitavanje opcija filtera
+
+Težine i tipovi dolaze iz LAB-02 enum vrednosti. Kada skladište nije konfigurisano, odgovor ima prazne oznake i `metadataAvailable: false`, uz preskakanje čitanja laboratorija i metapodataka.
 
 ```mermaid
-flowchart LR
-  UI[Pretraga i izbor filtera] --> API[LAB-05 endpoint]
-  API --> AUTH[Identitet i pravo pretrage]
-  AUTH --> READ[Postojeća vidljivost i pravo čitanja svake laboratorije]
-  READ --> META[Čitanje LAB-02 metapodataka]
-  META --> MATCH[Kombinovanje kriterijuma]
-  MATCH --> LIMIT[Redosled i limit rezultata]
-  LIMIT --> UI
+flowchart TB
+  C["Klijent pretrage · zahtev"]
+  R["Klijent pretrage · odgovor"]
+
+  subgraph SERVER["Serverska granica poverenja · LAB-05"]
+    P1(["P1 · Proveri identitet<br/>i laboratory.search"])
+    P3(["P3 · Utvrdi vidljivost<br/>laboratory.read i LabOpenPolicy"])
+    P7(["P7 · Prikupi dostupne oznake"])
+    P6(["P6 · Pripremi opcije filtera<br/>i prijavi dostupnost metapodataka"])
+    D1[("D1 · Laboratorije<br/>ILaboratoryRepository")]
+    D2[("D2 · LAB-02 metapodaci<br/>ILaboratoryMetadataStore")]
+
+    P1 -->|"Odobren zahtev za opcije"| P6
+    P1 -->|"Identitet pozivaoca<br/>kada je D2 konfigurisan"| P3
+    D1 -->|"Zapisi laboratorija"| P3
+    P3 -->|"ID dostupnih laboratorija"| P7
+    P7 -->|"ID za čitanje metapodataka"| D2
+    D2 -->|"Oznake dostupnih laboratorija"| P7
+    P7 -->|"Jedinstvene sortirane oznake"| P6
+  end
+
+  C -->|"GET /search/filters · ulaz identiteta"| P1
+  P1 -->|"401 ili 403 · odbijanje"| R
+  P6 -->|"200 · difficulties, types, tags,<br/>metadataAvailable"| R
+
+  style SERVER fill:none,stroke:#64748b,stroke-dasharray:6 4
 ```
 
 I pretraga i učitavanje opcija prolaze postojeću serversku proveru pristupa i vraćaju `Cache-Control: no-store`. Metapodaci skrivenih laboratorija se ne čitaju i njihove oznake ne ulaze u opcije. Filteri se primenjuju pre ograničavanja rezultata i računanja `truncated`. LAB-05 koristi postojeće `ICourseMembership` i `LabOpenPolicy`, kao otvaranje laboratorije, uz `laboratory.read`. Članstvo se čita za sačuvani kurs u svakom zahtevu; laboratorije bez kursa i rezultati posle oduzimanja članstva ostaju skriveni i nakon uklanjanja ili resetovanja filtera. LAB-05 ne menja pravila, upis ili izvor članstva drugih komponenti.

@@ -233,6 +233,35 @@ public sealed class ApplyLabPublicationTests
         });
     }
 
+    // #323 (AUT-07-4): status koji ugovor ne poznaje je rezultat, ne izuzetak; laboratorija ostaje kakva jeste.
+    [Test]
+    public async Task UnknownPublicationStatus_IsRejected_WithoutException_AndNothingChanges()
+    {
+        SaveContent(LabVisibilityState.Draft, "t1");
+        SetSource((LabPublicationStatus)99);
+
+        var result = await ApplyAsync();
+
+        Assert.That(result.Outcome, Is.EqualTo(LabPublicationOutcome.Rejected));
+        Assert.That(result.ReasonCode, Is.EqualTo(LabVisibilityErrorCodes.UnknownPublicationStatus));
+        Assert.That(await StateAsync(), Is.EqualTo(LabVisibilityState.Draft));
+        Assert.That(audit.Events, Is.Empty);
+    }
+
+    // #323 (AUT-07-4): stub ne baca izuzetak ni za null; odbija ga rezultatom i zadržava postojeće stanje.
+    [Test]
+    public async Task PublicationStub_SetNull_IsRejectedWithoutException()
+    {
+        var stub = provider.GetRequiredService<StubLabPublicationSource>();
+        var before = await stub.GetAsync(LabVisibilityDemoSeed.PublishedLabId);
+
+        Assert.That(stub.Set(null), Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.MissingLabId)));
+        Assert.That(
+            stub.Set(new LabPublication(Guid.Empty, Guid.NewGuid(), LabPublicationStatus.Published, DateTimeOffset.UtcNow)),
+            Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.MissingLabId)));
+        Assert.That(await stub.GetAsync(LabVisibilityDemoSeed.PublishedLabId), Is.EqualTo(before));
+    }
+
     // Uslovna promena (T27): ako stanje nije ono koje je objava očekivala, ništa se ne prepisuje.
     [Test]
     public async Task StateStore_ChangesOnlyFromExpectedState()

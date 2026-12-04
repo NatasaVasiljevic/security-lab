@@ -22,9 +22,8 @@ public sealed class CryptoSessionTokenGenerator : ISessionTokenGenerator
         return new IssuedSessionToken(token, ComputeHash(token));
     }
 
-    public string ComputeHash(string token)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(token);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-    }
+    // #323: no guard. The rotation service validates the token before hashing, and the hash of an
+    // empty token never matches a stored session.
+    public string ComputeHash(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }
