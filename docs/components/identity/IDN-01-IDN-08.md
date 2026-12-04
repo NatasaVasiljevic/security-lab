@@ -126,7 +126,8 @@ ValueTask<RegisterAccountResult> RegisterAsync(RegisterAccountCommand command, C
 |---|---|---|
 | `Linked` / `NewlyLinked`, uz uspešne ostale provere | sesija, 302 na `/` (`Oidc:SuccessRedirect`) | `auth.login` Success |
 | Isto, ali sesija `MfaPending` jer nalog ima uključen MFA | `MfaPending` sesija, 302 na `/login?mfa=verify` (`Oidc:MfaVerifyRedirect`) | `auth.login` Success |
-| Isto, ali uloga zahteva MFA, a nalog ga nema (US-19) | `MfaPending` sesija, 302 na `/login?mfa=enroll` (`Oidc:MfaEnrollRedirect`) | `auth.login` Success || `EmailNotVerified` | `/login?oidc=failed` | `oidc_email_not_verified` |
+| Isto, ali uloga zahteva MFA, a nalog ga nema (US-19) | `MfaPending` sesija, 302 na `/login?mfa=enroll` (`Oidc:MfaEnrollRedirect`) | `auth.login` Success |
+| `EmailNotVerified` | `/login?oidc=failed` | `oidc_email_not_verified` |
 | `NoMatchingAccount` | `/login?oidc=failed` | `oidc_no_account` |
 | `AccountAlreadyLinked` | `/login?oidc=failed` | `oidc_account_already_linked` |
 | `InvalidIdentity` | `/login?oidc=failed` | `oidc_invalid_identity` |
