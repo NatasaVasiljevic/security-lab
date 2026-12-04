@@ -11,4 +11,5 @@ public static class LoginHistoryCodes
     public const string RangeTooLarge = "RangeTooLarge";
     public const string InvalidPage = "InvalidPage";
     public const string InvalidPageSize = "InvalidPageSize";
+    public const string Cancelled = "Cancelled";
 }

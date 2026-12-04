@@ -95,11 +95,35 @@ public sealed class ContractsTests
         });
     }
 
-    [Test]
-    public void SessionRotationResult_Rejected_WhenCodeIsSuccessCode_Throws()
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    [TestCase(SessionRotationCodes.Rotated)]
+    public void SessionRotationResult_Rejected_WhenCodeIsMissingOrSuccessCode_ReturnsInvalidRequest(string? code)
     {
-        Assert.Throws<ArgumentException>(
-            () => SessionRotationResult.Rejected(SessionRotationCodes.Rotated));
+        var result = SessionRotationResult.Rejected(code);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.InvalidRequest));
+            Assert.That(result.NewToken, Is.Null);
+        });
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public void SessionRotationResult_Rotated_WhenTokenIsMissing_ReturnsInvalidRequest(string? newToken)
+    {
+        var result = SessionRotationResult.Rotated(newToken, Now.AddHours(8));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.InvalidRequest));
+            Assert.That(result.NewToken, Is.Null);
+        });
     }
 
     [Test]
@@ -115,11 +139,33 @@ public sealed class ContractsTests
         });
     }
 
-    [Test]
-    public void LoginHistoryResult_Rejected_WhenCodeIsSuccessCode_Throws()
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    [TestCase(LoginHistoryCodes.Ok)]
+    public void LoginHistoryResult_Rejected_WhenCodeIsMissingOrSuccessCode_ReturnsInvalidRequest(string? code)
     {
-        Assert.Throws<ArgumentException>(
-            () => LoginHistoryResult.Rejected(LoginHistoryCodes.Ok));
+        var result = LoginHistoryResult.Rejected(code);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+            Assert.That(result.Items, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void LoginHistoryResult_Ok_WhenItemsAreNull_ReturnsInvalidRequest()
+    {
+        var result = LoginHistoryResult.Ok(null, page: 1, pageSize: 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+            Assert.That(result.Items, Is.Empty);
+        });
     }
 
     [Test]

@@ -30,20 +30,15 @@ public sealed record LoginHistoryResult
 
     public int PageSize { get; }
 
-    public static LoginHistoryResult Ok(IReadOnlyList<LoginHistoryItem> items, int page, int pageSize)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        return new(true, LoginHistoryCodes.Ok, items, page, pageSize);
-    }
+    /// <summary>A success without a list is impossible, so it is reported as an invalid request (fail-closed).</summary>
+    public static LoginHistoryResult Ok(IReadOnlyList<LoginHistoryItem>? items, int page, int pageSize) =>
+        items is null
+            ? Rejected(LoginHistoryCodes.InvalidRequest)
+            : new(true, LoginHistoryCodes.Ok, items, page, pageSize);
 
-    public static LoginHistoryResult Rejected(string code)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        if (code == LoginHistoryCodes.Ok)
-        {
-            throw new ArgumentException("A rejection cannot use the success code.", nameof(code));
-        }
-
-        return new(false, code, [], 0, 0);
-    }
+    /// <summary>A missing code or the success code is reported as an invalid request (fail-closed).</summary>
+    public static LoginHistoryResult Rejected(string? code) =>
+        string.IsNullOrWhiteSpace(code) || code == LoginHistoryCodes.Ok
+            ? new(false, LoginHistoryCodes.InvalidRequest, [], 0, 0)
+            : new(false, code, [], 0, 0);
 }
