@@ -183,6 +183,11 @@ public sealed class FederatedLoginServiceTests
         Assert.That(result.Outcome,
             Is.EqualTo(LoginOutcome.Success));
 
+        // OidcLoginEvents picks /login?mfa=enroll from these flags.
+        Assert.That(result.MfaRequired, Is.True);
+
+        Assert.That(result.MfaEnrollmentRequired, Is.True);
+
         _sessions.Verify(
             store => store.CreateAsync(
                 AccountId,
