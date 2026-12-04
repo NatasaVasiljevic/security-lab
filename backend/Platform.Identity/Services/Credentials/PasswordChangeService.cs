@@ -1,11 +1,10 @@
-
 using Microsoft.AspNetCore.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Models.Credentials;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.Credentials;
 
 public sealed class PasswordChangeService(UserManager<AppUser> userManager)
     : IPasswordChangeService

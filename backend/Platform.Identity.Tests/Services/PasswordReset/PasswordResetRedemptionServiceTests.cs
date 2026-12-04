@@ -1,10 +1,10 @@
 using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
-using Platform.Identity.Services;
+using Platform.Identity.Interfaces.PasswordReset;
+using Platform.Identity.Models.PasswordReset;
+using Platform.Identity.Services.PasswordReset;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.PasswordReset;
 
 [TestFixture]
 public sealed class PasswordResetRedemptionServiceTests

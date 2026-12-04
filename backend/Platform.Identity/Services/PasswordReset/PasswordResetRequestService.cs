@@ -1,12 +1,12 @@
 using System.Net.Mail;
 using Microsoft.Extensions.Logging;
 using Platform.Identity.Enums;
-using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Credentials;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.PasswordReset;
+using Platform.Identity.Models.PasswordReset;
 using Platform.Identity.Services.Credentials;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.PasswordReset;
 
 public sealed class PasswordResetRequestService(
     ICredentialStore credentialStore,

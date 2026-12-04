@@ -1,6 +1,6 @@
-﻿using Platform.Identity.Models;
+﻿using Platform.Identity.Models.PasswordReset;
 
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.PasswordReset;
 
 public interface IPasswordResetRequestService
 {

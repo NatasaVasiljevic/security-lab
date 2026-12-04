@@ -1,5 +1,4 @@
-
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.Credentials;
 
 public enum PasswordChangeOutcome
 {

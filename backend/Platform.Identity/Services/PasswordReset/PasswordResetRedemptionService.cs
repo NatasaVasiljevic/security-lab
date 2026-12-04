@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
-using Platform.Identity.Interfaces;
-using Platform.Identity.Models;
+using Platform.Identity.Interfaces.PasswordReset;
+using Platform.Identity.Models.PasswordReset;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.PasswordReset;
 
 public sealed class PasswordResetRedemptionService(
     IPasswordResetTokenHasher tokenHasher,
