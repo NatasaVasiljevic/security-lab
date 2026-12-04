@@ -25,9 +25,10 @@
   | `ISearchLoginHistoryUseCase` | we provide | `LoginHistoryService`; called by `LoginHistoryController` |
   | `IPreviousSessionRetirement` | we provide (host) | `PreviousSessionRetirement`; called by `AuthController.Login` (Team 1, agreed in #425) |
   | `ISessionPrivilegeChangeRotation` | we provide (host) | `SessionPrivilegeChangeRotation`; called by `AuthController.MfaEnrollConfirm` (#479) |
+  | `ISensitiveChangeSessionRotation` (in `Platform.Identity`) | we provide (host) | `SensitiveChangeSessionRotation`: rotation in the caller's transaction, returns `RotatedSession` or `null` (#485); to be called by `MfaService.ConfirmEnrollAsync` (Team 1) |
   | `ISessionRotationStore` | we use | `IdentitySessionRotationStore` over `identity.sessions` (Team 1), no schema change; `InMemorySessionRotationStore` for unit tests |
   | `ISessionTokenGenerator` | we use | `CryptoSessionTokenGenerator`: `RandomNumberGenerator`, 32 bytes, Base64Url, SHA-256 hash (same token format as `Platform.Identity`) |
-  | `ISessionSecurityAuditWriter` | we use | `AuditSessionSecurityAuditWriter` -> `ITrustedAuditWriter` (Team 12), event `session.rotated` |
+  | `ISessionSecurityAuditWriter` | we use | `AuditSessionSecurityAuditWriter` -> `ITrustedAuditWriter` (Team 12), event `session.rotated`; in a caller's transaction `ITransactionalAuditWriter` (#485) |
   | `ILoginHistorySource` | we use | `AuditLoginHistorySource` -> `IAccountLoginEventReader` (our reader in `Platform.Audit`, agreed with Team 12 in #326) |
   | `IIdentityContext`, `ISessionStore` | we use | Team 1: the caller from the validated session; revocation of the incoming session on login |
 
@@ -71,7 +72,7 @@ flowchart LR
   end
 
   subgraph T12["Platform.Audit - Team 12"]
-    TW["ITrustedAuditWriter"]
+    TW["ITrustedAuditWriter, ITransactionalAuditWriter"]
     RD["PostgresAccountLoginEventReader - Team 09"]
     AUD[("audit.audit_events")]
   end
@@ -234,6 +235,7 @@ All scenarios passed on 2026-12-04 (see below).
 - **Login retires the old session instead of rotating it:** Team 1 already creates a new session on every login, so only the session of the incoming cookie has to be revoked. It is audited on the account that logged in, whoever owned the old session.
 - **Rotation in the same row:** `identity.sessions` has no chain column, so the chain is the session handle and a rotation replaces the token hash in place. "Pending activation" is logical: the new hash is stored, but the new token leaves the server only after the audit record is written; on any failure the session is revoked. `RevokeChainAsync` revokes only that session (IDN-07), `RevokeAllForSubjectAsync` all sessions of the subject (IDN-03).
 - **Lock order:** account `FOR SHARE`, then session `FOR UPDATE`, as in Team 1's status change, so a rotation and a block cannot deadlock and no session outlives a block.
+- **Rotation in a caller's transaction (#485):** a sensitive change confirmed by re-authentication (turning MFA on) must be committed together with its rotation. `SensitiveChangeSessionRotation` puts the caller's transaction into the scoped `SessionRotationTransaction` only while it runs. The store then opens and commits no transaction of its own, requires that transaction to be the context's current one and rotates only an `Active` session; the audit adapter writes `session.rotated` through `ITransactionalAuditWriter` in it. Every other rotation finds the holder empty and keeps its own transaction and the trusted writer, also when some transaction happens to be open on the context. A refused rotation returns `null`; its rejection record is rolled back with the caller, who records the failure of its own change (`auth.mfa.enabled` Failure `session_rotation_failed`, Team 1).
 - **Absolute expiry:** never extended by a rotation; the new cookie gets the old absolute expiry. A session past its inactivity timeout (US-14) is treated as expired.
 - **Concurrent rotations:** exactly one succeeds; the others get `RotationConflict` or `SessionNotFound`, and the client a generic `401`.
 - **History limits:** at most 90 days per query (30 by default), at most 50 per page (20 by default) in `LoginHistoryLimits`; at most 100 per read in `IAccountLoginEventReader.MaxTake` (#326); 30 requests per minute per client address.
@@ -289,18 +291,18 @@ All scenarios passed on 2026-12-04 (see below).
 
 ### Tests and results
 
-Run on 2026-12-04 (Release, .NET 10 SDK), `main` `41ba45a` with #479 applied:
+Run on 2026-12-05 (.NET 10 SDK), `main` `0fd268c` with the Team 09 part of #485 applied (the reader and frontend rows are from the run of 2026-12-04, their code did not change):
 
 | Suite | Result |
 |-|-|
-| `Platform.Tests`, filter `SessionSecurity` (unit and host-level) | **345 passed**, 0 failed |
-| whole `Platform.Tests` | 1006 passed, 33 skipped (other teams' database tests), 0 failed |
-| our `Platform.Identity.Tests` (HTTP and PostgreSQL): `IdentitySessionRotationStoreTests` 34, `LoginHistoryIntegrationTests` 26, `SessionFixationIntegrationTests` 15, `SessionRotationAuditIntegrationTests` 7, `LoginSourceAddressIntegrationTests` 6 | **88 passed**, 0 failed |
-| whole `Platform.Identity.Tests` | 1172 passed, 0 failed |
+| `Platform.Tests`, filter `SessionSecurity` (unit and host-level) | **361 passed**, 0 failed |
+| whole `Platform.Tests` | 1044 passed, 33 skipped (other teams' database tests), 0 failed |
+| our `Platform.Identity.Tests` (HTTP and PostgreSQL): `IdentitySessionRotationStoreTests` 34, `LoginHistoryIntegrationTests` 26, `SessionFixationIntegrationTests` 15, `SessionRotationAuditIntegrationTests` 7, `LoginSourceAddressIntegrationTests` 6, `SensitiveChangeSessionRotationIntegrationTests` 9 | **97 passed**, 0 failed |
+| whole `Platform.Identity.Tests` | 1366 passed, 0 failed |
 | `PostgresAccountLoginEventReaderTests` (isolated PostgreSQL) | **27 passed**, 0 failed |
 | frontend `loginHistory.test.ts`, `LoginHistoryPage.test.tsx` (vitest) | **26 passed**, 0 failed |
 
-`SessionSecurity` by class: IDN-11 `SessionRotationServiceTests` 34, `InMemorySessionRotationStoreTests` 25, `PreviousSessionRetirementTests` 10, `SessionPrivilegeChangeRotationTests` 10, `AuditSessionSecurityAuditWriterTests` 20, `SessionRotationAuditMappingTests` 18, `SessionTokenHashConverterTests` 10, `SessionPrivilegeLevelMapperTests` 7, `CryptoSessionTokenGeneratorTests` 5; IDN-22 `LoginHistoryRequestParserTests` 41, `LoginHistoryServiceTests` 23, `SourceAddressMaskerTests` 20, `LoginHistoryQueryValidatorTests` 18, `LoginHistoryControllerTests` 17, `InMemoryLoginHistorySourceTests` 16, `AuditLoginHistorySourceTests` 13, `LoginHistoryReadPolicyTests` 13, `LoginHistorySessionSubjectTests` 2; shared `ContractsTests` 26, `ResultTests` 11, `SessionSecurityModuleTests` 6.
+`SessionSecurity` by class: IDN-11 `SessionRotationServiceTests` 34, `InMemorySessionRotationStoreTests` 25, `PreviousSessionRetirementTests` 10, `SessionPrivilegeChangeRotationTests` 10, `SensitiveChangeSessionRotationTests` 13, `AuditSessionSecurityAuditWriterTests` 23, `SessionRotationAuditMappingTests` 18, `SessionTokenHashConverterTests` 10, `SessionPrivilegeLevelMapperTests` 7, `CryptoSessionTokenGeneratorTests` 5; IDN-22 `LoginHistoryRequestParserTests` 41, `LoginHistoryServiceTests` 23, `SourceAddressMaskerTests` 20, `LoginHistoryQueryValidatorTests` 18, `LoginHistoryControllerTests` 17, `InMemoryLoginHistorySourceTests` 16, `AuditLoginHistorySourceTests` 13, `LoginHistoryReadPolicyTests` 13, `LoginHistorySessionSubjectTests` 2; shared `ContractsTests` 26, `ResultTests` 11, `SessionSecurityModuleTests` 6.
 
 ## Known limitations
 
@@ -310,11 +312,12 @@ Run on 2026-12-04 (Release, .NET 10 SDK), `main` `41ba45a` with #479 applied:
 - Only the password login (`POST /api/auth/login`) revokes the session of the incoming cookie. The OIDC login (IDN-08, `OidcLoginEvents`) writes a new session cookie without calling `IPreviousSessionRetirement`, so a cookie that was in the browser before an OIDC login stays valid.
 - The history response has no total count; "Sledeća" stays enabled on a full last page and then shows an empty page.
 - A database error of the store or the reader gives `500` without content instead of a typed `Unavailable` result (see [Decisions](#decisions)).
-- Turning MFA on (`MfaService.ConfirmEnrollAsync`, Team 1) commits before the rotation runs, so a database error during the rotation ends with `500` while MFA stays on. If the error comes before `RotateAsync`, the old session stays valid; the user can revoke it from the session list (IDN-17). If it comes after `RotateAsync`, the old session is already revoked and the replacement is not active, so the user is signed out. Both cases are safe. A repeated confirm then gets `401 invalid_mfa`. Team 1 tracks one transaction for both steps and a better answer to the repeated confirm in #485. `MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie` checks that MFA is on after a refused rotation.
+- Turning MFA on (`MfaService.ConfirmEnrollAsync`, Team 1) commits before the rotation runs, so a database error during the rotation ends with `500` while MFA stays on. If the error comes before `RotateAsync`, the old session stays valid; the user can revoke it from the session list (IDN-17). If it comes after `RotateAsync`, the old session is already revoked and the replacement is not active, so the user is signed out. Both cases are safe. A repeated confirm then gets `401 invalid_mfa`. Team 09's part of #485 (`ISensitiveChangeSessionRotation`, rotation and `session.rotated` in the caller's transaction) is ready; the window closes when Team 1's `MfaService.ConfirmEnrollAsync` calls it inside its transaction (#485, Team 1's part). `MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie` checks that MFA is on after a refused rotation.
 - `AuthController.Login` resolves `IPreviousSessionRetirement` through `HttpContext.RequestServices`; in the real host it is always registered, which the HTTP login tests (`Login_WithCookieOfAnEarlierLogin_...`, `Login_WithPlantedCookieOfAnotherAccount_...`) prove by running it.
 
 ## Next steps and external dependencies
 
 - A future password change or role change endpoint (Team 1, ACC-03) calls `ISessionPrivilegeChangeRotation` with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
+- Team 1 (#485): `MfaService.ConfirmEnrollAsync` calls `ISensitiveChangeSessionRotation` inside its transaction and commits only when a session is returned; `AuthController.MfaEnrollConfirm` then stops calling `ISessionPrivilegeChangeRotation` and writes the cookie and CSRF token itself.
 - The OIDC login (team for IDN-08) calls `IPreviousSessionRetirement` before it writes the session cookie, as `AuthController.Login` does.
 - Team 12 has added the partial index for `auth.login` reads (`IndexAccountLoginEvents`, #374) and the reader fixture in `scripts/audit/test-postgres.ps1`, the read limit is in place (`MaxTake = 100`). Still open in #326: an `Unavailable` result of the reader together with an error result in `ILoginHistorySource` and a `503` answer (Team 09).
