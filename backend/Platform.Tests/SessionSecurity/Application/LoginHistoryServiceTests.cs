@@ -20,7 +20,7 @@ public sealed class LoginHistoryServiceTests
     public void SetUp()
     {
         _source = new RecordingLoginHistorySource(
-            new InMemoryLoginHistorySource(SyntheticLoginEvents.ForBothUsers()));
+            SyntheticLoginEvents.Source(SyntheticLoginEvents.ForBothUsers()));
         _service = new LoginHistoryService(_source, new FixedTimeProvider(Now));
     }
 
@@ -79,16 +79,16 @@ public sealed class LoginHistoryServiceTests
     [Test]
     public async Task SearchAsync_WhenResultIsReturned_ContainsNoFullAddressOrSubjectId()
     {
+        var fullAddresses = SyntheticLoginEvents.ForUserA()
+            .Select(loginEvent => loginEvent.SourceAddress)
+            .OfType<string>();
+
         var result = await _service.SearchAsync(
             UserA, new SearchLoginHistoryQuery(FromUtc: Now - LoginHistoryLimits.MaxRange, ToUtc: Now));
         var text = string.Join('|', result.Items.Select(item => item.ToString()));
 
         Assert.Multiple(() =>
         {
-            var fullAddresses = SyntheticLoginEvents.ForUserA()
-                .Select(loginEvent => loginEvent.SourceAddress)
-                .OfType<string>();
-
             foreach (var fullAddress in fullAddresses)
             {
                 Assert.That(text, Does.Not.Contain(fullAddress));
@@ -108,7 +108,7 @@ public sealed class LoginHistoryServiceTests
     }
 
     [Test]
-    public async Task SearchAsync_WhenRangeIsExactlyMaximumAndPageSizeIsMaximum_IsAccepted()
+    public async Task SearchAsync_WhenRangeIsExactlyMaximumAndPageSizeIsMaximum_ReturnsOk()
     {
         var query = new SearchLoginHistoryQuery(
             FromUtc: Now - LoginHistoryLimits.MaxRange, ToUtc: Now, PageSize: LoginHistoryLimits.MaxPageSize);
@@ -209,13 +209,34 @@ public sealed class LoginHistoryServiceTests
     }
 
     [Test]
-    public void Constructor_WhenDependencyIsNull_Throws()
+    public async Task SearchAsync_WhenCancellationIsRequested_ReturnsCancelled()
     {
-        // null! is intentional: the test checks the guard against a missing dependency.
+        var cancelled = new CancellationToken(canceled: true);
+
+        var result = await _service.SearchAsync(UserA, new SearchLoginHistoryQuery(), cancelled);
+
         Assert.Multiple(() =>
         {
-            Assert.Throws<ArgumentNullException>(() => _ = new LoginHistoryService(null!, TimeProvider.System));
-            Assert.Throws<ArgumentNullException>(() => _ = new LoginHistoryService(_source, null!));
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(LoginHistoryCodes.Cancelled));
+            Assert.That(result.Items, Is.Empty);
+            Assert.That(_source.CallCount, Is.Zero);
+        });
+    }
+
+    [TestCase(LoginHistoryCodes.InvalidRequest)]
+    [TestCase(LoginHistoryCodes.Cancelled)]
+    public async Task SearchAsync_WhenSourceFails_ReturnsSourceCode(string code)
+    {
+        var service = new LoginHistoryService(new FailingLoginHistorySource(code), new FixedTimeProvider(Now));
+
+        var result = await service.SearchAsync(UserA, new SearchLoginHistoryQuery());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(code));
+            Assert.That(result.Items, Is.Empty);
         });
     }
 
@@ -248,10 +269,5 @@ public sealed class LoginHistoryServiceTests
             Assert.That(result.Items, Is.Empty);
             Assert.That(_source.CallCount, Is.Zero);
         });
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

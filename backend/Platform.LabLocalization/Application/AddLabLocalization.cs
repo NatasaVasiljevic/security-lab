@@ -6,6 +6,8 @@ using Platform.LabLocalization.Domain;
 /// Adds a translation to a laboratory revision (LAB-07). It authorises first, on the server,
 /// before touching any data, and it only ever stores text: the revision and its evaluator
 /// are not changed. An existing translation is never overwritten.
+/// Only a draft accepts translations, so published text cannot change without a new reviewed revision.
+/// The default language is the revision's own text and is never stored as a translation.
 /// </summary>
 public sealed class AddLabLocalization(
     ILocalizationAccess access,
@@ -15,9 +17,9 @@ public sealed class AddLabLocalization(
     /// <summary>
     /// The language is required here: unlike a read, a missing value must not silently write the default language.
     /// A revision the actor may not translate gives FORBIDDEN whether or not it exists, so callers cannot probe for ids.
+    /// A failure carries FORBIDDEN, INVALID_LANGUAGE, NOT_FOUND, REVISION_NOT_DRAFT, CONFLICT or a validation code from the domain.
     /// </summary>
-    /// <exception cref="DomainRuleException">FORBIDDEN, INVALID_LANGUAGE, NOT_FOUND, CONFLICT or a validation code from the domain.</exception>
-    public async Task<LabLocalization> ExecuteAsync(
+    public async Task<LocalizationResult<LabLocalization>> ExecuteAsync(
         Guid actorId,
         Guid labId,
         Guid revisionId,
@@ -27,17 +29,23 @@ public sealed class AddLabLocalization(
         string? instructions,
         CancellationToken ct = default)
     {
-        if (!access.IsAllowed(actorId, LocalizationAction.AddTranslation, revisionId))
-            throw new DomainRuleException(LocalizationErrorCodes.Forbidden);
+        if (!await access.IsAllowedAsync(actorId, LocalizationAction.AddTranslation, revisionId, ct))
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.Forbidden);
 
-        if (string.IsNullOrWhiteSpace(language) || !LabLanguages.TryParse(language, out var parsedLanguage))
-            throw new DomainRuleException(LocalizationErrorCodes.InvalidLanguage);
+        if (string.IsNullOrWhiteSpace(language) || !LabLanguages.TryParse(language, out var parsedLanguage) ||
+            parsedLanguage == LabLanguages.Default)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.InvalidLanguage);
 
-        var revision = await revisions.FindForLabAsync(labId, revisionId, ct)
-            ?? throw new DomainRuleException(LocalizationErrorCodes.NotFound);
+        if (await revisions.FindForLabAsync(labId, revisionId, ct) is not { } revision)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.NotFound);
 
-        var localization = LabLocalization.Create(revision.RevisionId, parsedLanguage, title, description, instructions);
-        await localizations.AddAsync(localization, ct);
-        return localization;
+        if (!revision.IsDraft)
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.RevisionNotDraft);
+
+        var created = LabLocalization.Create(revision.RevisionId, parsedLanguage, title, description, instructions);
+        if (!created.IsSuccess)
+            return created;
+
+        return await localizations.AddAsync(created.Value, ct);
     }
 }

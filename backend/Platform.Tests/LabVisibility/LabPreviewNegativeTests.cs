@@ -8,6 +8,7 @@ using Platform.LabVisibility.Application.StudentView;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -38,7 +39,7 @@ public sealed class LabPreviewNegativeTests
 
         // Ključ postoji na serveru za ovu istu laboratoriju.
         await factory.Services.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(draft, [new TaskAnswerKey("t1", SecretAnswer)]));
+            TestLabs.NewKey(draft, [TestLabs.NewAnswer("t1", SecretAnswer)]));
     }
 
     [OneTimeTearDown]
@@ -57,7 +58,7 @@ public sealed class LabPreviewNegativeTests
         var actualView = JsonNode.Parse(body)!["view"];
         var published = CreateContent(LabVisibilityState.Published);
         var expectedView = JsonSerializer.SerializeToNode(
-            StudentViewProjector.Project(published),
+            StudentViewProjector.Project(published).RequireSuccess(),
             JsonSerializerOptions.Web);
 
         Assert.That(
@@ -100,12 +101,12 @@ public sealed class LabPreviewNegativeTests
     }
 
     private static LabPublicContent CreateContent(LabVisibilityState state) =>
-        LabPublicContent.Create(
+        TestLabs.NewLab(
             LabId,
             DemoCourse,
             Guid.Parse(Teacher),
             state,
             "Nacrt: SQL injection",
             "Prepoznati ranjiv upit",
-            [new PublicTask("t1", 1, "Koji upit je ranjiv?", ["A", "B", "C"])]);
+            [TestLabs.NewTask("t1", 1, "Koji upit je ranjiv?", ["A", "B", "C"])]);
 }

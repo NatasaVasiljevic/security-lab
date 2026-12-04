@@ -9,14 +9,21 @@ public sealed class Competency
     public string Name { get; }
     public string? Description { get; }
 
-    public Competency(Guid id, string name, string? description = null)
+    public static CompetencyResult<Competency> Create(Guid id, string? name, string? description = null)
     {
-        if (id == Guid.Empty) throw new ArgumentException("Competency ID is required.", nameof(id));
+        if (id == Guid.Empty)
+            return new(CompetencyResultStatus.InvalidCompetencyId);
         if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > MaxNameLength)
-            throw new ArgumentException($"Name must contain 1–{MaxNameLength} characters.", nameof(name));
+            return new(CompetencyResultStatus.InvalidName);
         if (description?.Trim().Length > MaxDescriptionLength)
-            throw new ArgumentException($"Description must not exceed {MaxDescriptionLength} characters.", nameof(description));
+            return new(CompetencyResultStatus.InvalidDescription);
 
+        return new(CompetencyResultStatus.Ok, new Competency(id, name, description));
+    }
+
+    // Also bound by EF when loading a row validated by the catalog schema.
+    internal Competency(Guid id, string name, string? description)
+    {
         Id = id;
         Name = name.Trim();
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();

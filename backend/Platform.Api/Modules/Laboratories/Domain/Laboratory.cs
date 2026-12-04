@@ -3,91 +3,61 @@ namespace Platform.Api.Modules.Laboratories.Domain;
 public sealed class Laboratory
 {
     public const int MaxTitleLength = 200;
-
     public Guid Id { get; }
-    // LAB-03: kurs kome laboratorija pripada. Ne menja se posle kreiranja.
     public Guid CourseId { get; }
     public string Title { get; private set; }
     public LabStatus Status { get; }
     public Guid CreatedBy { get; }
     public DateTimeOffset CreatedAt { get; }
 
-    // Naslov je namerno izmedju dva Guid-a, da se kurs i autor ne zamene slucajno.
-    public Laboratory(Guid courseId, string title, Guid createdBy, TimeProvider? timeProvider = null)
-        : this(Guid.NewGuid(), RequireCourse(courseId), title, LabStatus.Draft, createdBy,
-            (timeProvider ?? TimeProvider.System).GetUtcNow())
-    {
-    }
-
     private Laboratory(Guid id, Guid courseId, string title, LabStatus status, Guid createdBy, DateTimeOffset createdAt)
     {
-        if (id == Guid.Empty)
-        {
-            throw new ArgumentException("Laboratory ID is required.", nameof(id));
-        }
-
-        if (createdBy == Guid.Empty)
-        {
-            throw new ArgumentException("Laboratory creator is required.", nameof(createdBy));
-        }
-
-        if (!Enum.IsDefined(status))
-        {
-            throw new ArgumentOutOfRangeException(nameof(status));
-        }
-
-        if (createdAt == default)
-        {
-            throw new ArgumentException("Laboratory creation time is required.", nameof(createdAt));
-        }
-
         Id = id;
         CourseId = courseId;
-        Title = ValidateTitle(title);
+        Title = title;
         Status = status;
         CreatedBy = createdBy;
         CreatedAt = createdAt.ToUniversalTime();
     }
 
-    // For trusted persistence adapters; incoming API data must not select these values.
-    public static Laboratory Rehydrate(
-        Guid id, Guid courseId, string title, LabStatus status, Guid createdBy, DateTimeOffset createdAt) =>
-        new(id, RequireCourse(courseId), title, status, createdBy, createdAt);
+    public static LaboratoryResult Create(Guid courseId, string? title, Guid createdBy, TimeProvider? timeProvider = null) =>
+        Rehydrate(Guid.NewGuid(), courseId, title, LabStatus.Draft, createdBy,
+            (timeProvider ?? TimeProvider.System).GetUtcNow());
 
-    // Legacy stored rows may have an unknown course. Resource checks must reject them.
-    public static Laboratory Rehydrate(
-        Guid id, string title, LabStatus status, Guid createdBy, DateTimeOffset createdAt) =>
-        new(id, Guid.Empty, title, status, createdBy, createdAt);
-
-    public void Rename(string title)
+    // Trusted storage adapter, not direct mapping of a client creation request.
+    public static LaboratoryResult Rehydrate(Guid id, Guid courseId, string? title, LabStatus status, Guid createdBy, DateTimeOffset createdAt)
     {
-        Title = ValidateTitle(title);
+        if (courseId == Guid.Empty) return LaboratoryResult.Failure(LaboratoryError.EmptyCourseId);
+        return Restore(id, courseId, title, status, createdBy, createdAt);
     }
 
-    // Laboratorija ne postoji van kursa.
-    private static Guid RequireCourse(Guid courseId)
-    {
-        if (courseId == Guid.Empty)
-        {
-            throw new ArgumentException("Laboratory course is required.", nameof(courseId));
-        }
+    // Legacy rows remain inaccessible under course/resource policies.
+    public static LaboratoryResult Rehydrate(Guid id, string? title, LabStatus status, Guid createdBy, DateTimeOffset createdAt) =>
+        Restore(id, Guid.Empty, title, status, createdBy, createdAt);
 
-        return courseId;
+    private static LaboratoryResult Restore(Guid id, Guid courseId, string? title, LabStatus status, Guid createdBy, DateTimeOffset createdAt)
+    {
+        if (id == Guid.Empty) return LaboratoryResult.Failure(LaboratoryError.EmptyId);
+        if (createdBy == Guid.Empty) return LaboratoryResult.Failure(LaboratoryError.EmptyCreatorId);
+        if (!Enum.IsDefined(status)) return LaboratoryResult.Failure(LaboratoryError.InvalidStatus);
+        if (createdAt == default) return LaboratoryResult.Failure(LaboratoryError.MissingCreationTime);
+        LaboratoryError? error = ValidateTitle(title);
+        return error is { } invalid
+            ? LaboratoryResult.Failure(invalid)
+            : LaboratoryResult.Success(new Laboratory(id, courseId, title!.Trim(), status, createdBy, createdAt));
     }
 
-    private static string ValidateTitle(string title)
+    public LaboratoryResult Rename(string? title)
     {
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            throw new ArgumentException("Laboratory title is required.", nameof(title));
-        }
+        LaboratoryError? error = ValidateTitle(title);
+        if (error is { } invalid) return LaboratoryResult.Failure(invalid);
+        Title = title!.Trim();
+        return LaboratoryResult.Success(this);
+    }
 
-        string normalized = title.Trim();
-        if (normalized.Length > MaxTitleLength)
-        {
-            throw new ArgumentException($"Laboratory title must not exceed {MaxTitleLength} characters.", nameof(title));
-        }
-
-        return normalized;
+    private static LaboratoryError? ValidateTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return LaboratoryError.EmptyTitle;
+        return title.Trim().Length > MaxTitleLength ? LaboratoryError.TitleTooLong : null;
     }
 }

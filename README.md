@@ -66,6 +66,64 @@ The database listens on `127.0.0.1:5432` only. Stop it with `docker compose down
 
 Locally, the API applies the identity migrations and seeds the development accounts when it starts. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for configuration, migrations, and the database reset.
 
+### 5. Reset the LabVisibility demo data (AUT-04/AUT-07)
+
+One command brings the student view and preview demo back to a known state without losing data. It first checks everything it needs (the `db` service, a real login over TCP with the user and password from `.env`, the build, a free API port) and does a dry run of the drop. It then renames the current `lab_visibility` schema to `lab_visibility_reset_backup` instead of dropping it, starts the API once in Development to apply the `InitialLabVisibility` migration and the demo seed, and checks the result. Only then is the backup dropped (`RESTRICT`, never `CASCADE`); if anything fails, the new schema is removed and the backup is renamed back. `-CheckOnly` runs every check without changing anything.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
+```
+
+It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
+
+## LAB module – running and demo (LAB-01 / LAB-07)
+
+The laboratory routes (`/api/laboratories`) accept only a real login (IDN session). The `X-Test-User` header is used only by the automated tests.
+
+### Setup (first run on an empty database)
+
+1. Create `.env` and start PostgreSQL as in step 4 above, then wait until `docker compose ps` shows `healthy`. Do not set `AUDIT_RUNTIME_PASSWORD` yourself: leave it empty or as in `.env.example`, and the script in step 3 generates a strong one (at least 32 characters).
+2. Start the API in Development as in step 2 (if it is already running, stop it with `Ctrl+C` and start it again). Wait for `Now listening on: http://localhost:5080`. On this start the API applies the Identity and Audit migrations, so the `audit` schema and the `audit.audit_events` table exist.
+3. Stop the API with `Ctrl+C` and create the Audit database role once:
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts/audit/bootstrap-runtime.ps1
+   ```
+   Expected: `Audit runtime role configured; credentials remain in the ignored local .env.`
+4. Start the API again, so it reads the generated password from `.env`. The log shows `LAB-01 demo laboratorija 77777777-7777-7777-7777-777777777777 je spremna.`
+5. Start the frontend as in step 3.
+6. Teachers must use MFA (US-19). At the first login as teacher@example.com choose "Set up authenticator" and add the key to an authenticator app (Google Authenticator, Microsoft Authenticator). Later logins ask for the 6-digit code. Students do not need MFA.
+
+### Test accounts and demo data
+
+| Account | Password | Role on the demo course `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` |
+| --- | --- | --- |
+| teacher@example.com | value of `Seed__DevelopmentPassword` in `.env` | teacher |
+| student@example.com | value of `Seed__DevelopmentPassword` in `.env` | student |
+
+Demo laboratory: `77777777-7777-7777-7777-777777777777`, "LAB-01 demo: Kontrola pristupa", created by teacher@example.com.
+
+### Demo steps
+
+Open <http://localhost:5173/login>, then the section "Laboratorije i jezičke verzije" on the home page.
+
+1. Log in as **teacher@example.com**. In "Promena naslova" enter the demo laboratory id and a new title → success.
+2. Log out and log in as **student@example.com**. The same rename is refused with `404` ("Laboratorija ne postoji ili nemate pristup"), so a student does not even learn that the laboratory exists.
+3. Without login the laboratory routes return `401`; `X-Test-User` does not grant access.
+
+### Tests
+
+```
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj
+```
+
+Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. Demo data: `LaboratoryDemoSeedTests`.
+
+### Known limitations
+
+- In Development laboratories are kept in memory: they are lost when the API restarts, and the demo laboratory is created again.
+- The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
+- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
@@ -137,32 +195,10 @@ Use short-lived branches and pull requests for changes (for example `feature/AUT
 
 See the course specification for the full requirements.
 
-## ACC-04 and ADM-08 KT1 implementation
+## Team 21 Part 9 — ACC-01 / ACC-06 integration (historical KT1 snapshot)
 
-The started coursework component adds concrete attempt ownership checks and course-scoped administrative delegation through the existing shared `Platform.Access` contract. It includes read/update of an own draft, version checks, two isolated courses, limited delegation/revocation, metadata-only audit, automated negative tests and a React demonstration.
+Part 9 connects Team 21 contracts to the platform without taking over identity, enrollment, content delivery or audit storage. The integrated host uses scoped `SessionCurrentActor` over the existing validated IDN `IIdentityContext`; client identity headers cannot authenticate a caller. ACC-06 services still enforce account, course and group authorization on the server. Negative HTTP tests cover invalid sessions, impersonation attempts, resource isolation and account status changes between requests. Structured application logs use server-generated correlation IDs; they are not central AUD persistence.
 
-Start the synthetic API with `dotnet run --project backend/Platform.Api/Platform.Api.csproj --launch-profile AccessKt1`, then run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/kt1-demo.ps1` in a second terminal. The frontend starts with the existing commands above. Docker is not needed for this in-memory demonstration.
+ACC-01 is on `main`, and ACC-06 reads course state from it through the real `CourseStateReader`. Account status and course membership still use Development fakes and deny-all defaults elsewhere. KT2 requires a real IDN account status adapter, real ACC-02 membership, real ACC-01 roles, and an agreed central AUD event/persistence integration.
 
-Build/test: `dotnet test backend/SecurityLab.slnx --configuration Release`. The existing backend/frontend CI jobs are retained; the backend job additionally runs the KT1 tests and live demo and uploads their results. A new remote run must still be confirmed after pushing.
-
-See [the KT1 checklist](docs/components/coursework/KT1.md), [startup and demonstration](docs/components/coursework/DEMO.md), [architecture and DFD diagrams](docs/components/coursework/diagrams), [domain/access matrix](docs/components/coursework/DOMAIN_MODEL.md), [threat model](docs/components/coursework/THREAT_MODEL.md), [provider contracts](docs/components/coursework/CONTRACTS.md), [backlog](docs/components/coursework/BACKLOG.md) and [actual local validation](docs/components/coursework/VALIDATION.md) and [external closure steps](docs/components/coursework/CLOSURE.md).
-
-The synthetic login is enabled only in Development with `Kt1Demo:Enabled=true`; no production authentication, persistent database or actual external contract acceptance is claimed. Other teams' shared components are preserved.
-
-## ACC-04 and ADM-08 KT2 work in progress
-
-ADM-08 has a PostgreSQL adapter with transactional producer audit and a real-session
-API at `/api/course-administration/{courseId}`. Enable it explicitly with
-`CourseworkAdministration:Enabled=true` and configure the Identity/administration
-connections. It consumes the existing Identity login/session and shared Access
-contracts. The existing KT1 React screen remains its separate simulator.
-
-Run the isolated database and real-session HTTP checks with Docker Desktop running:
-`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-coursework-postgres.ps1`.
-Add `-Demonstrate` to display the full login/delegation/update/revocation lifecycle.
-Operator migration and local HTTPS startup are documented in
-[KT2 scope, setup and remaining work](docs/components/coursework/KT2.md).
-See [the actual verification](docs/components/coursework/KT2-VALIDATION.md) and
-[current ADM-08 architecture/DFD](docs/components/coursework/diagrams/README.md).
-ACC-04 real ATT/membership adapters, trusted course/root provisioning and central
-delivery of administrative outbox events remain open.
+See the [Team 21 setup](docs/team-21/README.md), [integration contracts](docs/team-21/acc-integration/INTEGRATION_PLAN.md), [architecture diagram](docs/team-21/acc-integration/ARCHITECTURE.md), [data flow diagram](docs/team-21/acc-integration/DFD.md) and [KT1 evidence, checks and blockers](docs/team-21/acc-integration/KT1_READINESS.md) for the setup and historical verification details.

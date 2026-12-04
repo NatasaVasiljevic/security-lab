@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Security.IdentityAccess;
@@ -43,6 +43,7 @@ public sealed class RevisionEndpointMetadataTests
     [TestCase("api/auth/login", IdentityAccessActions.Login, ActionScope.Public)]
     [TestCase("api/auth/logout", IdentityAccessActions.Logout, ActionScope.Public)]
     [TestCase("api/auth/me", IdentityAccessActions.SessionRead, ActionScope.Authenticated)]
+    [TestCase("api/admin/accounts/{id:guid}/unlock", IdentityAccessActions.AccountUnlock, ActionScope.System)]
     public void AuthRoutes_RequireExactlyOneRegisteredPolicy_WithoutMigrationMarkers(
         string route, string action, ActionScope scope)
     {

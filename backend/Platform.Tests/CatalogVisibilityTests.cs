@@ -3,6 +3,7 @@ using NUnit.Framework;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
+using Platform.TestSupport;
 
 namespace Platform.Tests;
 
@@ -39,7 +40,7 @@ public class CatalogVisibilityTests
     private static LabPublicContent CreateLaboratory(
         LabVisibilityState state)
     {
-        return LabPublicContent.Create(
+        return TestLabs.NewLab(
             Guid.NewGuid(),
             Guid.NewGuid(),
             Guid.NewGuid(),

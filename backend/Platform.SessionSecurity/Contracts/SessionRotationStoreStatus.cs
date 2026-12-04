@@ -24,5 +24,15 @@ public enum SessionRotationStoreStatus
     /// The old session reached its absolute expiry. Nothing was changed: no replacement was
     /// stored and the old session was left as it was.
     /// </summary>
-    Expired = 3
+    Expired = 3,
+
+    /// <summary>
+    /// The replacement breaks a precondition of <see cref="ISessionRotationStore.RotateAsync"/>
+    /// (another chain or absolute expiry, not pending, revoked, or a token hash that is malformed or
+    /// already used). A programming error of the caller; nothing was changed (#323).
+    /// </summary>
+    InvalidReplacement = 4,
+
+    /// <summary>The call was cancelled before anything was changed (#323).</summary>
+    Cancelled = 5
 }

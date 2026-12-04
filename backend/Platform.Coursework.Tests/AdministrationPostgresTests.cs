@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NUnit.Framework;
 using Platform.Access.Composition;
@@ -46,7 +47,7 @@ public sealed class AdministrationPostgresTests
         }
         var builder = new NpgsqlConnectionStringBuilder(input) { Database = databaseName, Timeout = 5, CommandTimeout = 5 };
         connectionString = builder.ConnectionString;
-        await AdministrationSchema.MigrateAsync(connectionString);
+        Assert.That(await AdministrationSchema.MigrateAsync(connectionString), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         accounts = new(NullLogger<DemoStore>.Instance);
         await Sql("""
             INSERT INTO coursework_admin.course_settings(course_id, administrative_label)
@@ -57,6 +58,7 @@ public sealed class AdministrationPostgresTests
             ("root", DemoStore.RootGrant), ("actor", DemoStore.Admin),
             ("otherRoot", DemoStore.OtherRootGrant), ("otherActor", DemoStore.OtherAdmin));
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddSingleton<IAccountReader>(accounts);
         services.AddSingleton(new AdministrationDatabase(connectionString));
         foreach (var action in new[] { AdministrationPolicy.Read, AdministrationPolicy.Rename, AdministrationPolicy.Delegate, AdministrationPolicy.Revoke })
@@ -99,6 +101,37 @@ public sealed class AdministrationPostgresTests
         RenameCourseRequest? rename = null, DelegateRequest? delegation = null, Guid? grantId = null, RevokeRequest? revoke = null)
         => service.Execute(actor, course ?? DemoStore.Course, action, "cw-" + Guid.NewGuid().ToString("N"), rename, delegation, grantId, revoke);
 
+    [Test]
+    public async Task StorageQueryFailureIsDistinguishableFromNormalPolicyDecisions()
+    {
+        var diagnostic = new PolicyWarnings();
+        var policy = new PersistentAdministrationPolicy(new(connectionString), accounts, diagnostic);
+        AccessRequest Request(Guid actor, string correlation) => new(new(actor.ToString("D"), AccountState.Active),
+            AdministrationPolicy.Read, new("course", DemoStore.Course.ToString("D")), correlation);
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "allowed")), Is.True);
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.DelegateUser, "no-grant")), Is.False);
+        Assert.That(diagnostic.Correlations, Is.Empty);
+
+        // This database is private to this test; open succeeds but the authority query fails.
+        await Sql("ALTER TABLE coursework_admin.grants RENAME TO unavailable_grants");
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "sql-down")), Is.False);
+        Assert.That(diagnostic.Correlations, Is.EqualTo(new[] { "sql-down" }));
+    }
+
+    private sealed class PolicyWarnings : ILogger<PersistentAdministrationPolicy>
+    {
+        public List<string> Correlations { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => level == LogLevel.Warning;
+        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(level) && state is IEnumerable<KeyValuePair<string, object?>> fields &&
+                fields.FirstOrDefault(field => field.Key == "CorrelationId").Value is string id)
+                Correlations.Add(id);
+        }
+    }
+
     private async Task<GrantView> Delegate(string[]? caps = null)
     {
         var result = await Run(DemoStore.Admin, AdministrationPolicy.Delegate,
@@ -111,8 +144,8 @@ public sealed class AdministrationPostgresTests
     public async Task MigrationIsRepeatableAndDoesNotChangeAnotherSchema()
     {
         await Sql("CREATE SCHEMA neighbor; CREATE TABLE neighbor.marker(value text); INSERT INTO neighbor.marker VALUES ('preserve');");
-        await AdministrationSchema.MigrateAsync(connectionString);
-        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.schema_versions"), Is.EqualTo(1L));
+        Assert.That(await AdministrationSchema.MigrateAsync(connectionString), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
+        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.schema_versions"), Is.EqualTo(2L));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.grants"), Is.EqualTo(2L));
         Assert.That(await Sql("SELECT value FROM neighbor.marker"), Is.EqualTo("preserve"));
     }
@@ -137,7 +170,9 @@ public sealed class AdministrationPostgresTests
     public async Task CachedGrantCannotReadOrWriteAfterRevocationCommits()
     {
         var grant = await Delegate();
-        await using var earlierRequest = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using var earlierRequest = opened.Value!;
         var captured = (await earlierRequest.FindAuthorityAsync(DemoStore.DelegateUser, DemoStore.Course)).Value!;
         await Run(DemoStore.Admin, AdministrationPolicy.Revoke, grantId: grant.Id, revoke: new(1));
         Assert.That((await earlierRequest.ReadAdministrationAsync(captured)).Status, Is.EqualTo(PortStatus.NotFound));
@@ -193,13 +228,17 @@ public sealed class AdministrationPostgresTests
     [Test]
     public async Task MissingOrMismatchedProducerAuditCannotCommitAMutation()
     {
-        await using (var session = await PostgresAdministrationSession.OpenAsync(connectionString, accounts))
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using (var session = opened.Value!)
         {
             var authority = (await session.FindAuthorityAsync(DemoStore.Admin, DemoStore.Course)).Value!;
             Assert.That((await session.RenameAsync(authority, new("cannot commit", 1))).Status, Is.EqualTo(WriteStatus.Updated));
-            Assert.ThrowsAsync<InvalidOperationException>(() => session.CommitAsync());
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await session.WriteAsync(new(DateTimeOffset.UtcNow, "wrong-target", DemoStore.Admin,
-                AdministrationPolicy.Rename, DemoStore.OtherCourse, DemoStore.Course, "ALLOW", "ADMIN_CHANGE", "adm08:v1", 1, 2)));
+            Assert.That(await session.CommitAsync(), Is.EqualTo(AdministrationCommitStatus.AuditRequired));
+            Assert.That(await session.WriteAsync(new(DateTimeOffset.UtcNow, "wrong-target", DemoStore.Admin,
+                AdministrationPolicy.Rename, DemoStore.OtherCourse, DemoStore.Course, "ALLOW", "ADMIN_CHANGE", "adm08:v1", 1, 2)),
+                Is.EqualTo(AuditWriteStatus.DoesNotMatchMutation));
+            Assert.That(await session.CommitAsync(), Is.EqualTo(AdministrationCommitStatus.AuditRequired));
         }
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));
@@ -272,7 +311,9 @@ public sealed class AdministrationPostgresTests
     public async Task AdministrativeGrantDoesNotGrantTeachingOrStudentAnswerAccess()
     {
         await Delegate();
-        await using var snapshot = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        var opened = await PostgresAdministrationSession.OpenAsync(connectionString, accounts);
+        Assert.That(opened.Status, Is.EqualTo(PortStatus.Ok));
+        await using var snapshot = opened.Value!;
         Assert.That((await snapshot.FindAuthorityAsync(DemoStore.DelegateUser, DemoStore.Course)).Status, Is.EqualTo(PortStatus.Ok));
         Assert.That(accounts.FindMembership(DemoStore.DelegateUser, DemoStore.Course).Status, Is.EqualTo(PortStatus.NotFound));
         var attempts = new AttemptPolicy(accounts, accounts, accounts);
@@ -311,7 +352,7 @@ public sealed class AdministrationPostgresTests
         // Generated hex only. These credentials live only in the disposable test cluster.
         var password = Guid.NewGuid().ToString("N");
         await Sql($"CREATE ROLE {runtimeRole} LOGIN PASSWORD '{password}'");
-        await AdministrationSchema.GrantRuntimeRoleAsync(connectionString, runtimeRole);
+        Assert.That(await AdministrationSchema.GrantRuntimeRoleAsync(connectionString, runtimeRole), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
         var runtime = new NpgsqlConnectionStringBuilder(connectionString) { Username = runtimeRole, Password = password }.ConnectionString;
         var administration = connectionString;
         connectionString = runtime;
@@ -336,7 +377,7 @@ public sealed class AdministrationPostgresTests
     {
         using var cancellation = new CancellationTokenSource();
         service = NewService(new CancelDuringDecision(cancellation));
-        Assert.ThrowsAsync<OperationCanceledException>(() => service.Execute(DemoStore.Admin, DemoStore.Course,
+        Assert.CatchAsync<OperationCanceledException>(() => service.Execute(DemoStore.Admin, DemoStore.Course,
             AdministrationPolicy.Rename, "cancelled-transaction", rename: new("must roll back", 1), ct: cancellation.Token));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox"), Is.EqualTo(0L));

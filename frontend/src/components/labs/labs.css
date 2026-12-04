@@ -85,3 +85,10 @@
   .labs .labs-segment { display: flex; }
   .labs .labs-segment-option { flex: 1; text-align: center; }
 }
+
+/* KT2: poziv na prijavu i polja za prevod */
+.labs .labs-signin { margin: 6px 0 0; }
+.labs .labs-signin a { color: var(--labs-blue-dark); font-weight: 700; }
+.labs .labs-signin a:focus-visible { outline: 3px solid #1f4468; outline-offset: 2px; }
+.labs textarea { width: 100%; padding: 10px 12px; border: 1px solid #b9c5d3; border-radius: 8px; font: inherit; background: #fff; color: var(--labs-ink); resize: vertical; }
+.labs textarea:focus-visible { outline: 3px solid #1f4468; outline-offset: 2px; }

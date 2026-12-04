@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Security.IdentityAccess;

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Team21.Acc.Api.Services;
 using Team21.Acc.Core.Interfaces;
+using Team21.Acc.Tests.Support;
 
 namespace Team21.Acc.Tests.Api;
 
@@ -10,9 +11,9 @@ public class HeaderCurrentActorTests
     {
         var context = new DefaultHttpContext();
         if (headerValues.Length > 0)
-            context.Request.Headers[HeaderCurrentActor.HeaderName] = headerValues;
+            context.Request.Headers[TestHeaderCurrentActor.HeaderName] = headerValues;
 
-        return new HeaderCurrentActor(new HttpContextAccessor { HttpContext = context });
+        return new TestHeaderCurrentActor(new HttpContextAccessor { HttpContext = context });
     }
 
     [Test]
@@ -51,7 +52,7 @@ public class HeaderCurrentActorTests
     [Test]
     public void NoRequestIsAnonymous()
     {
-        var actor = new HeaderCurrentActor(new HttpContextAccessor());
+        var actor = new TestHeaderCurrentActor(new HttpContextAccessor());
 
         Assert.That(actor.IsAuthenticated, Is.False);
     }

@@ -21,9 +21,12 @@ function Assert-AuditPostgresResults($resultsDirectory) {
         'Platform.Audit.Tests.AuditRuntimePermissionsTests'
         'Platform.Audit.Tests.AuditHostPostgresTests'
         'Platform.Audit.Tests.PostgresCourseAuditQueryTests'
+        'Platform.Audit.Tests.AuditBackupRestoreTests'
+        'Platform.Audit.Tests.PostgresAccountLoginEventReaderTests'
         'Platform.Audit.Tests.AccessDenialAuditPostgresTests'
+        'Platform.Audit.Tests.LabVisibilityAuditPostgresTests'
+        'Platform.Audit.Tests.AuditLoginIndexTests'
         'Platform.Audit.Tests.AuditRegressionPostgresTests'
-        'Platform.Audit.Tests.AuditRestorePostgresTests'
     )
     $required = $remaining
     foreach ($file in Get-ChildItem -LiteralPath $resultsDirectory -Filter '*.trx' -Recurse) {
@@ -56,8 +59,7 @@ $resultsDirectory = Join-Path $repositoryRoot "TestResults/audit-s09-$runId"
 $container = $null
 $savedEnvironment = @{}
 foreach ($name in 'POSTGRES_PASSWORD', 'AUDIT_RUNTIME_PASSWORD', 'AUDIT_MIGRATION_CONNECTION_STRING',
-    'AUDIT_TEST_ADMIN_CONNECTION_STRING', 'AUDIT_TEST_RUNTIME_CONNECTION_STRING',
-    'AUDIT_TEST_POSTGRES_CONTAINER') {
+    'AUDIT_TEST_ADMIN_CONNECTION_STRING', 'AUDIT_TEST_RUNTIME_CONNECTION_STRING', 'AUDIT_TEST_CONTAINER_ID') {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -78,7 +80,6 @@ try {
         --env POSTGRES_PASSWORD --env POSTGRES_HOST_AUTH_METHOD=scram-sha-256 `
         --health-cmd 'pg_isready -h 127.0.0.1 -U securitylab_bootstrap -d securitylab_audit_tests' `
         --health-interval 1s --health-timeout 3s --health-retries 30 postgres:17-alpine
-    $env:AUDIT_TEST_POSTGRES_CONTAINER = $container
 
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
@@ -97,6 +98,7 @@ try {
         throw 'Expected a single loopback PostgreSQL port.'
     }
     $port = $Matches[1]
+    $env:AUDIT_TEST_CONTAINER_ID = $container
     $env:AUDIT_TEST_ADMIN_CONNECTION_STRING =
         New-AuditTestConnectionString $port 'securitylab_bootstrap' $env:POSTGRES_PASSWORD
     $env:AUDIT_TEST_RUNTIME_CONNECTION_STRING =

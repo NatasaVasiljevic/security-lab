@@ -4,9 +4,10 @@ namespace Platform.LabVisibility.Application.StudentView;
 
 public static class StudentViewProjector
 {
-	public static StudentLabView Project(LabPublicContent content)
+	public static LabVisibilityResult<StudentLabView> Project(LabPublicContent? content)
 	{
-		ArgumentNullException.ThrowIfNull(content);
+		if (content is null)
+			return new LabVisibilityResult<StudentLabView>.Failure(LabVisibilityErrorCodes.LabNotFound);
 
 		var tasks = content.Tasks
 			.Select(task => new StudentTaskView(
@@ -16,10 +17,12 @@ public static class StudentViewProjector
 				Array.AsReadOnly(task.Options.ToArray())))
 			.ToArray();
 
-		return new StudentLabView(
+		var view = new StudentLabView(
 			content.LabId,
 			content.Title,
 			content.Goal,
 			Array.AsReadOnly(tasks));
+
+		return new LabVisibilityResult<StudentLabView>.Success(view);
 	}
 }

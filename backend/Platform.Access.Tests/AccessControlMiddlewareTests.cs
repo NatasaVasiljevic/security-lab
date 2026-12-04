@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Application.Options;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -60,10 +60,16 @@ public class AccessControlMiddlewareTests
     private sealed class FakeSubjects : IAccessSubjectProvider
     {
         public SubjectRef? Subject { get; set; } = new("user-1", AccountState.Active);
-        public bool Throw { get; set; }
+        public bool Fail { get; set; }
 
         public ValueTask<SubjectRef?> GetSubjectAsync(HttpContext httpContext, CancellationToken cancellationToken = default) =>
-            Throw ? throw new InvalidOperationException("boom") : new(Subject);
+            new(Subject);
+
+        public ValueTask<AccessResult<SubjectRef>> GetSubjectResultAsync(
+            HttpContext httpContext, CancellationToken cancellationToken = default) =>
+            new(Fail
+                ? AccessResult<SubjectRef>.Failure(new AccessError(AccessErrorCode.DependencyFailure, "Subject provider unavailable."))
+                : AccessResult<SubjectRef>.Success(Subject));
     }
 
     private sealed class FakeAuditWriter : IAccessAuditWriter
@@ -291,7 +297,6 @@ public class AccessControlMiddlewareTests
         Assert.That(_audit.CancellationObserved.Task.IsCompleted, Is.False);
         await _audit.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
         Assert.That(stopwatch.Elapsed, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(60)));
-        Assert.That(_logs.Count(log => log.EventId == AccessAuditEventIds.Lost), Is.EqualTo(1));
 
         try
         {
@@ -306,6 +311,8 @@ public class AccessControlMiddlewareTests
         {
             // TestServer may surface the explicitly cancelled RequestAborted token as a disconnected response.
         }
+
+        Assert.That(_logs.Count(log => log.EventId == AccessAuditEventIds.Lost), Is.EqualTo(1));
     }
 
     [Test]
@@ -390,9 +397,9 @@ public class AccessControlMiddlewareTests
     }
 
     [Test]
-    public async Task ACC05_Engine_timeout_is_denied_not_propagated()
+    public async Task ACC05_Engine_cancelled_task_is_denied_while_client_connected()
     {
-        _decision.Handler = (_, _) => throw new OperationCanceledException();   // our own CTS fired, client still connected
+        _decision.Handler = (_, _) => ValueTask.FromCanceled<AccessDecision?>(new CancellationToken(canceled: true));
         var res = await _client.GetAsync($"/labs/{Id()}");
         Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(_handlerCalls, Is.Zero);
@@ -401,7 +408,7 @@ public class AccessControlMiddlewareTests
     [Test]
     public async Task ACC05_Subject_provider_failure_is_denied()
     {
-        _subjects.Throw = true;
+        _subjects.Fail = true;
         _decision.Handler = (r, _) => Allow(r);
         var res = await _client.GetAsync($"/labs/{Id()}");
         Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
@@ -443,12 +450,14 @@ public class AccessControlMiddlewareTests
         Assert.That(body, Does.Not.Contain("client-chosen"));
     }
 
-    [Test]
-    public void ACC05_RequireAccess_rejects_invalid_registrations()
+    [TestCase("Lab.Read", null, null)]
+    [TestCase("lab.read", "laboratory", null)]
+    [TestCase("lab.read", "Lab Type", "id")]
+    public async Task ACC05_RequireAccess_reports_invalid_registrations(string action, string? type, string? routeParam)
     {
-        var app = WebApplication.CreateBuilder().Build();
-        Assert.Throws<ArgumentException>(() => app.MapGet("/a", () => "x").RequireAccess("Lab.Read"));
-        Assert.Throws<ArgumentException>(() => app.MapGet("/b", () => "x").RequireAccess("lab.read", "laboratory", null));
-        Assert.Throws<ArgumentException>(() => app.MapGet("/c", () => "x").RequireAccess("lab.read", "Lab Type", "id"));
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapGet("/a", () => "x").RequireAccess(action, type, routeParam);
+
+        Assert.That(app.ValidateAccessEndpoints().Error?.Code, Is.EqualTo(AccessErrorCode.InvalidEndpoint));
     }
 }

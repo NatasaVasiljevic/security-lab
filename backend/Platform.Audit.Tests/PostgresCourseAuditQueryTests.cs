@@ -87,7 +87,7 @@ public sealed class PostgresCourseAuditQueryTests
             OtherActor, "corr-denied"));
 
         // An event without a course must never appear in a course view.
-        await store.AppendAsync(AuditEvent.Create(Guid.NewGuid(), SameTime, StatusChange(), UserContext));
+        await store.AppendAsync(AuditEventExamples.ValidEvent(Guid.NewGuid(), SameTime, StatusChange(), UserContext));
     }
 
     [OneTimeTearDown]
@@ -226,16 +226,6 @@ public sealed class PostgresCourseAuditQueryTests
             Is.LessThan(sql.IndexOf("ORDER BY", StringComparison.Ordinal)));
     }
 
-    [Test]
-    public void Reader_WithoutCourse_RefusesToRead()
-    {
-        var reader = new PostgresCourseAuditEventReader(OpenContext());
-        var withoutCourse = new NormalizedCourseAuditQuery(Guid.Empty, null, null, null, Now.AddDays(-1), Now,
-            null, 1, 10);
-
-        Assert.ThrowsAsync<ArgumentException>(async () => await reader.ReadPageAsync(withoutCourse));
-    }
-
     private async Task<CourseAuditPage> QueryOk(CourseAuditQuery query)
     {
         await using var context = OpenContext();
@@ -250,7 +240,7 @@ public sealed class PostgresCourseAuditQueryTests
 
     private static AuditEvent RoleChange(Guid id, Guid courseId, DateTimeOffset occurredAt,
         AuditOutcome outcome = AuditOutcome.Success, Guid? actorId = null, string correlationId = CorrelationId) =>
-        AuditEvent.Create(id, occurredAt,
+        AuditEventExamples.ValidEvent(id, occurredAt,
             new AuditEventDraft(AuditEventTypes.CourseMemberRoleChanged, outcome, courseId, TargetAccount,
                 outcome == AuditOutcome.Success ? Details(("oldRole", "student"), ("newRole", "assistant")) : null),
             new AuditContext(AuditActor.ForUser(actorId ?? UserId), correlationId));

@@ -1,6 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 
@@ -26,32 +25,68 @@ public sealed class PrerequisiteAccessService : IPrerequisiteAccessService
     {
         if (studentId == Guid.Empty)
         {
-            throw new ArgumentException(
-                "Student ID cannot be empty.",
-                nameof(studentId));
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.InvalidStudentId);
         }
 
         if (laboratoryId == Guid.Empty)
         {
-            throw new ArgumentException(
-                "Laboratory ID cannot be empty.",
-                nameof(laboratoryId));
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.InvalidLaboratoryId);
         }
 
-        IReadOnlyList<LabPrerequisite> prerequisites =
+        var prerequisitesResult =
             await _prerequisiteRepository.GetForLaboratoryAsync(
                 laboratoryId,
                 cancellationToken);
 
-        IReadOnlySet<Guid> completedLaboratories =
-            await _completedLaboratories.GetCompletedAsync(
-                studentId,
-                cancellationToken);
+        if (!prerequisitesResult.IsSuccess)
+        {
+            var error = prerequisitesResult.Error switch
+            {
+                PrerequisiteRepositoryError.InvalidPrerequisite =>
+                    PrerequisiteAccessError.InvalidPrerequisite,
+
+                _ => PrerequisiteAccessError.StorageUnavailable
+            };
+
+            return PrerequisiteAccessResult.Failure(error);
+        }
+
+        IReadOnlyList<LabPrerequisite> prerequisites =
+            prerequisitesResult.Value!;
+
+        IReadOnlySet<Guid> completedLaboratories;
+
+        try
+        {
+            completedLaboratories =
+                await _completedLaboratories.GetCompletedAsync(
+                    studentId,
+                    cancellationToken);
+        }
+        catch (DbException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
+        catch (DbUpdateException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
+        catch (TimeoutException)
+        {
+            return PrerequisiteAccessResult.Failure(
+                PrerequisiteAccessError.StorageUnavailable);
+        }
 
         List<Guid> missingPrerequisites = prerequisites
             .Where(prerequisite =>
-                !completedLaboratories.Contains(prerequisite.RequiredLaboratoryId))
-            .Select(prerequisite => prerequisite.RequiredLaboratoryId)
+                !completedLaboratories.Contains(
+                    prerequisite.RequiredLaboratoryId))
+            .Select(prerequisite =>
+                prerequisite.RequiredLaboratoryId)
             .ToList();
 
         return new PrerequisiteAccessResult(

@@ -1,12 +1,23 @@
+using Platform.SessionSecurity.Domain;
+
 // IDN-11 TIM 09
 namespace Platform.SessionSecurity.Contracts;
 
 /// <summary>
 /// IDN-11: storage of rotatable sessions. Sessions are looked up only by token hash.
+/// Implementations never raise an error for their own failures (#323): invalid input gives
+/// <see cref="SessionRotationCodes.InvalidRequest"/> (or <see cref="SessionRotationStoreStatus.InvalidReplacement"/>),
+/// a cancelled call gives <see cref="SessionRotationCodes.Cancelled"/>. Errors of a database driver are not
+/// handled by the implementation; they reach the host, which answers 500 (fail-closed).
 /// </summary>
 public interface ISessionRotationStore
 {
-    ValueTask<RotatableSession?> FindAsync(
+    /// <summary>
+    /// The session with <paramref name="tokenHash"/>. Failures: <see cref="SessionRotationCodes.SessionNotFound"/>
+    /// (no such session, or a malformed hash), <see cref="SessionRotationCodes.InvalidRequest"/> and
+    /// <see cref="SessionRotationCodes.Cancelled"/>.
+    /// </summary>
+    ValueTask<Result<RotatableSession>> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default);
 
@@ -37,7 +48,9 @@ public interface ISessionRotationStore
     /// </list>
     /// <para>
     /// For every result other than <see cref="SessionRotationStoreStatus.Rotated"/> nothing is
-    /// changed: the replacement is not stored and the old session is not modified.
+    /// changed: the replacement is not stored and the old session is not modified. A replacement
+    /// that breaks the preconditions below gives <see cref="SessionRotationStoreStatus.InvalidReplacement"/>,
+    /// a cancelled call <see cref="SessionRotationStoreStatus.Cancelled"/>.
     /// </para>
     /// <para>
     /// Preconditions: <paramref name="replacement"/> has the same
@@ -54,12 +67,14 @@ public interface ISessionRotationStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Atomically activates a replacement stored by <see cref="RotateAsync"/>. Returns true only
+    /// Atomically activates a replacement stored by <see cref="RotateAsync"/>. Succeeds only
     /// when the session exists, is pending activation, is not revoked and has not reached its
     /// absolute expiry at <paramref name="now"/>. Otherwise nothing is changed and the result is
-    /// false, for example when the chain was revoked by a logout in the meantime.
+    /// <see cref="SessionRotationCodes.RotationConflict"/>, for example when the chain was revoked
+    /// by a logout in the meantime. Other failures: <see cref="SessionRotationCodes.InvalidRequest"/>
+    /// and <see cref="SessionRotationCodes.Cancelled"/>.
     /// </summary>
-    ValueTask<bool> ActivateAsync(
+    ValueTask<Result> ActivateAsync(
         string tokenHash,
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
@@ -68,8 +83,9 @@ public interface ISessionRotationStore
     /// Revokes every session of the chain that is not revoked yet, including a replacement that
     /// is pending activation. Returns how many were revoked. Idempotent: sessions that are
     /// already revoked are not changed, so a repeated call returns 0 and is safe to retry.
+    /// Failures: <see cref="SessionRotationCodes.Cancelled"/>.
     /// </summary>
-    ValueTask<int> RevokeChainAsync(
+    ValueTask<Result<int>> RevokeChainAsync(
         Guid chainId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
@@ -77,9 +93,10 @@ public interface ISessionRotationStore
     /// <summary>
     /// Revokes every session of the subject that is not revoked yet, including sessions created
     /// by rotation (IDN-03, UC-05). Returns how many were revoked. Idempotent in the same way as
-    /// <see cref="RevokeChainAsync"/>.
+    /// <see cref="RevokeChainAsync"/>. Failures: <see cref="SessionRotationCodes.InvalidRequest"/> and
+    /// <see cref="SessionRotationCodes.Cancelled"/>.
     /// </summary>
-    ValueTask<int> RevokeAllForSubjectAsync(
+    ValueTask<Result<int>> RevokeAllForSubjectAsync(
         string subjectId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default);

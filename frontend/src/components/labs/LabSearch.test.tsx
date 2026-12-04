@@ -52,6 +52,16 @@ describe('LAB-05 laboratory search', () => {
     expect(screen.getByRole('region', { name: 'Dostupne laboratorije' })).toBeTruthy()
   })
 
+  it('shows the localized status for a published result', async () => {
+    const published = { ...lab('id-1', 'RBAC i kontrola pristupa'), status: 'Published' }
+    serverReturns(200, { items: [published], truncated: false })
+    render(<LabSearch user={student} />)
+
+    search('rbac')
+
+    expect(await screen.findByText('Objavljena')).toBeTruthy()
+  })
+
   it('clearly indicates when no results are available', async () => {
     serverReturns(200, { items: [], truncated: false })
     render(<LabSearch user={student} />)

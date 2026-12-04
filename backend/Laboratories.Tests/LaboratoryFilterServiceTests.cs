@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -5,7 +6,9 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -18,6 +21,7 @@ public sealed class LaboratoryFilterServiceTests
     private MetadataStore _metadata = null!;
     private LaboratorySearchService _service = null!;
     private InMemoryCourseMembership _membership = null!;
+    private InMemoryLabPublicContentReader _publicContent = null!;
 
     [SetUp]
     public void SetUp()
@@ -25,8 +29,9 @@ public sealed class LaboratoryFilterServiceTests
         _repository = new();
         _metadata = new();
         _membership = LabSearchTestContext.CreateMembership();
+        _publicContent = new();
         _service = new(_repository, _membership, new FakeAccessDecision(),
-            NullLogger<LaboratorySearchService>.Instance, _metadata);
+            NullLogger<LaboratorySearchService>.Instance, _publicContent, _metadata);
     }
 
     [Test]
@@ -102,23 +107,56 @@ public sealed class LaboratoryFilterServiceTests
         });
     }
 
-    [Test]
-    public async Task Options_OnlyReadAndExposeMetadataOfVisibleLaboratories()
+    [TestCase(PlatformRole.Teacher)]
+    [TestCase(PlatformRole.Student)]
+    public async Task Options_OnlyReadAndExposeMetadataOfVisibleLaboratories(PlatformRole platformRole)
     {
         Laboratory own = await AddAsync("Own", LaboratoryDifficulty.Easy, tags: ["visible", "shared"]);
-        Laboratory hidden = await AddAsync("Hidden", LaboratoryDifficulty.Easy, tags: ["secret", "shared"], owner: OtherTeacher);
-        var options = await _service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
-        var studentOptions = await _service.GetFilterOptionsAsync(new Caller("marko", PlatformRole.Student), CancellationToken.None);
+        await AddAsync("Hidden", LaboratoryDifficulty.Easy, tags: ["secret", "shared"], owner: OtherTeacher);
+        var options = await _service.GetFilterOptionsAsync(new Caller("marko", platformRole), CancellationToken.None);
 
         Assert.Multiple(() =>
         {
+            Assert.That(options.Status, Is.EqualTo(LabSearchStatus.Ok));
             Assert.That(options.Difficulties, Is.EqualTo(Enum.GetNames<LaboratoryDifficulty>()));
             Assert.That(options.Types, Is.EqualTo(Enum.GetNames<LaboratoryType>()));
             Assert.That(options.Tags, Is.EqualTo(new[] { "shared", "visible" }));
             Assert.That(options.MetadataAvailable, Is.True);
-            Assert.That(studentOptions.Tags, Is.Empty);
             Assert.That(_metadata.Reads, Is.EqualTo(new[] { own.Id }));
-            Assert.That(_metadata.Reads, Does.Not.Contain(hidden.Id));
+        });
+    }
+
+    [TestCase(PlatformRole.Student)]
+    [TestCase(PlatformRole.Teacher)]
+    public async Task SearchAndOptions_WhenCourseStudentSearches_UsePublishedTitleAndVisibleTags(PlatformRole platformRole)
+    {
+        const string publishedTitle = "Published laboratory";
+        Laboratory published = await AddAsync("Working title", LaboratoryDifficulty.Easy, tags: ["visible"]);
+        await AddAsync("Published query match in draft", LaboratoryDifficulty.Easy, tags: ["draft-only"]);
+        Laboratory foreign = await AddAsync("Foreign working title", LaboratoryDifficulty.Easy,
+            tags: ["other-course"], courseId: Guid.NewGuid());
+        _publicContent.Save(LabPublicContent.Create(published.Id, published.CourseId, published.CreatedBy,
+            LabVisibilityState.Published, publishedTitle, "Objective", []).RequireSuccess());
+        _publicContent.Save(LabPublicContent.Create(foreign.Id, foreign.CourseId, foreign.CreatedBy,
+            LabVisibilityState.Published, "Published laboratory on another course", "Objective", []).RequireSuccess());
+        var student = new Caller("ana", platformRole);
+
+        LabSearchResult result = await _service.SearchAsync("published", student, CancellationToken.None,
+            new(LaboratoryDifficulty.Easy));
+        LabSearchResult byWorkingTitle = await _service.SearchAsync("working", student, CancellationToken.None);
+        LabSearchFilterOptions options = await _service.GetFilterOptionsAsync(student, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { published.Id }));
+            Assert.That(result.Items.Select(item => item.Title), Is.EqualTo(new[] { publishedTitle }));
+            Assert.That(result.Items.Select(item => item.Status), Is.EqualTo(new[] { "Published" }));
+            Assert.That(byWorkingTitle.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(byWorkingTitle.Items, Is.Empty);
+            Assert.That(options.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(options.Tags, Is.EqualTo(new[] { "visible" }));
+            Assert.That(_metadata.Reads, Is.EqualTo(new[] { published.Id, published.Id }));
         });
     }
 
@@ -126,7 +164,8 @@ public sealed class LaboratoryFilterServiceTests
     public async Task MissingStore_DoesNotDisableTitleSearchOrSilentlyIgnoreFilters()
     {
         Laboratory lab = await AddAsync("Lab", LaboratoryDifficulty.Easy);
-        var service = new LaboratorySearchService(_repository, _membership, new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance);
+        var service = new LaboratorySearchService(_repository, _membership, new FakeAccessDecision(),
+            NullLogger<LaboratorySearchService>.Instance, _publicContent);
 
         LabSearchResult title = await service.SearchAsync("lab", Teacher, CancellationToken.None);
         LabSearchResult filtered = await service.SearchAsync(null, Teacher, CancellationToken.None, new(LaboratoryDifficulty.Easy));
@@ -209,7 +248,9 @@ public sealed class LaboratoryFilterServiceTests
         var result = await SearchAsync("lab", new(LaboratoryDifficulty.Easy));
         var options = await _service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
         var reader = new LaboratoryService(_repository, _membership, TimeProvider.System,
-            NullLogger<LaboratoryService>.Instance);
+            NullLogger<LaboratoryService>.Instance,
+            _publicContent,
+            new TestLabAccessAudit(), new TestLaboratoryMutationAudit());
         var opened = await reader.GetAsync(lab.Id, Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>
@@ -247,9 +288,9 @@ public sealed class LaboratoryFilterServiceTests
     public async Task LegacyLaboratoryWithoutCourse_IsNotReturnedOrReadForTags()
     {
         var legacy = Laboratory.Rehydrate(Guid.NewGuid(), "Lab legacy", LabStatus.Draft,
-            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow);
+            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow).Laboratory!;
         var service = new LaboratorySearchService(new LegacyRepository(legacy), _membership,
-            new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _metadata);
+            new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _publicContent, _metadata);
         _metadata.Items[legacy.Id] = new(legacy.Id, "Legacy objective", LaboratoryDifficulty.Easy,
             LaboratoryType.LogAnalysis, ["legacy-secret"]);
 
@@ -262,11 +303,11 @@ public sealed class LaboratoryFilterServiceTests
     {
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Laboratory>>([legacy]);
-        public Task AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<LabRevision> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<LabRevision>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Test]
@@ -274,7 +315,7 @@ public sealed class LaboratoryFilterServiceTests
     {
         await AddAsync("Lab member", LaboratoryDifficulty.Easy);
         var service = new LaboratorySearchService(_repository, new UnavailableMembership(),
-            new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _metadata);
+            new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _publicContent, _metadata);
 
         Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SearchAsync("lab", Teacher, CancellationToken.None, new(LaboratoryDifficulty.Easy)));
@@ -293,9 +334,9 @@ public sealed class LaboratoryFilterServiceTests
         _service.SearchAsync(query, Teacher, CancellationToken.None, filters);
 
     private async Task<Laboratory> AddAsync(string title, LaboratoryDifficulty? difficulty = null,
-        LaboratoryType type = LaboratoryType.LogAnalysis, string[]? tags = null, Caller? owner = null)
+        LaboratoryType type = LaboratoryType.LogAnalysis, string[]? tags = null, Caller? owner = null, Guid? courseId = null)
     {
-        var lab = new Laboratory(LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value);
+        var lab = Laboratory.Create(courseId ?? LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value).Laboratory!;
         await _repository.AddAsync(lab);
         if (difficulty is not null)
             _metadata.Items[lab.Id] = new(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []);

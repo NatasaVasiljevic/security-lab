@@ -1,10 +1,11 @@
 ﻿
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
+using Platform.LaboratoryPersistence.Application;
 
 namespace Platform.Api.Modules.Laboratories;
 
@@ -18,7 +19,8 @@ public static class CatalogModule
             new ActionDefinition(CatalogReadPolicy.ActionId, ActionScope.Authenticated, null, false));
 
         if (!string.IsNullOrWhiteSpace(
-            configuration.GetConnectionString("Authoring")))
+            configuration.GetConnectionString("Authoring")) ||
+            services.Any(service => service.ServiceType == typeof(ILaboratoryMetadataStore)))
         {
             services.AddScoped<CatalogService>();
         }
@@ -26,9 +28,12 @@ public static class CatalogModule
         return services;
     }
 
+        // Sesija se provjerava PRIJE centralnog ACC-05 za katalog i za LAB rute,
+    // da bi identitet bio poznat kad centralna provjera trazi subjekta.
     internal static bool RequiresSession(HttpContext context) =>
         context.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action
-            == CatalogReadPolicy.ActionId;
+            == CatalogReadPolicy.ActionId
+        || LaboratorySubjectProvider.IsLaboratoryRoute(context);
 
     public static IEndpointRouteBuilder MapCatalog(
         this IEndpointRouteBuilder app,
@@ -37,7 +42,9 @@ public static class CatalogModule
         // Test hosts can apply configuration after service registration. Only map
         // routes when AddCatalog actually registered their required service.
         if (app.ServiceProvider.GetRequiredService<IServiceProviderIsService>()
-            .IsService(typeof(CatalogService)))
+            .IsService(typeof(CatalogService)) &&
+            app.ServiceProvider.GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(ILaboratoryMetadataStore)))
         {
             app.MapCatalogEndpoints();
         }
