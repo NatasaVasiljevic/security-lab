@@ -85,7 +85,7 @@ public class AuthoritativeIdentityPostgreSqlTests
             await memberships.SaveChangesAsync();
 
             var sessions = services.GetRequiredService<ISessionCreator>();
-            var session = await sessions.CreateAsync(id, AuthLevel.Active);
+            var session = (await sessions.CreateAsync(id, AuthLevel.Active)).Session;
             Assert.That(session is not null, Is.True, "The real Identity store must issue an active session.");
             var reader = services.GetRequiredService<Team21AccountStatusReader>();
             Assert.That(services.GetServices<Team21AccountStatusReader>(), Has.Exactly(1).Items);

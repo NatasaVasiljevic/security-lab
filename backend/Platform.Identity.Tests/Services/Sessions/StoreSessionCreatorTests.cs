@@ -6,7 +6,7 @@ using Moq;
 using Platform.Identity.Options.Sessions;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
-using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Enums.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Services.Sessions;
 
@@ -39,7 +39,7 @@ public class StoreSessionCreatorTests
     {
         var userId = Guid.NewGuid();
 
-        var issued = await _creator.CreateAsync(userId, AuthLevel.Active);
+        var issued = (await _creator.CreateAsync(userId, AuthLevel.Active)).Session;
 
         Assert.That(issued!.Token, Is.EqualTo(Token));
         Assert.That(issued.Handle, Is.EqualTo(_store.Created!.SessionHandle));
@@ -64,7 +64,7 @@ public class StoreSessionCreatorTests
     }
 
     [Test]
-    public async Task Create_UndefinedLevel_ReturnsNull_AndStoresNoSession()
+    public async Task Create_UndefinedLevel_ReturnsUnavailable_AndStoresNoSession()
     {
         // Arrange
         var userId = Guid.NewGuid();
@@ -73,10 +73,11 @@ public class StoreSessionCreatorTests
         var creator = new StoreSessionCreator(store.Object, _options, logger.Object);
 
         // Act
-        var issued = await creator.CreateAsync(userId, (AuthLevel)99);
+        var result = await creator.CreateAsync(userId, (AuthLevel)99);
 
         // Assert
-        Assert.That(issued, Is.Null);
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.Unavailable));
+        Assert.That(result.Session, Is.Null);
         store.VerifyNoOtherCalls();
         logger.Verify(l => l.Log(
             LogLevel.Error,
@@ -88,19 +89,25 @@ public class StoreSessionCreatorTests
     }
 
     [Test]
-    public async Task Create_DatabaseFailure_ReturnsNull()
+    public async Task Create_DatabaseFailure_ReturnsUnavailable()
     {
         _store.Failure = new DbUpdateException("database is down");
 
-        Assert.That(await _creator.CreateAsync(Guid.NewGuid(), AuthLevel.Active), Is.Null);
+        var result = await _creator.CreateAsync(Guid.NewGuid(), AuthLevel.Active);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.Unavailable));
+        Assert.That(result.Session, Is.Null);
     }
 
     [Test]
-    public async Task Create_AccountNoLongerActive_Throws_AndStoresNoSession()
+    public async Task Create_AccountNoLongerActive_ReturnsAccountNotActive_AndStoresNoSession()
     {
         _store.AccountIsActive = false;
 
-        await Assert.ThrowsAsync<AccountNotActiveException>(() => _creator.CreateAsync(Guid.NewGuid(), AuthLevel.Active));
+        var result = await _creator.CreateAsync(Guid.NewGuid(), AuthLevel.Active);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.AccountNotActive));
+        Assert.That(result.Session, Is.Null);
         Assert.That(_store.Created, Is.Null);
     }
 
