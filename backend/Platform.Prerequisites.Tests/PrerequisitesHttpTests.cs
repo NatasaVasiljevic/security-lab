@@ -14,6 +14,8 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Identity.Testing;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
+using Platform.LabVisibility.Infrastructure.Membership;
+using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -85,6 +87,14 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(requiredLaboratory);
 
+        var memberships = scope.ServiceProvider
+            .GetRequiredService<InMemoryCourseMembership>();
+
+        memberships.Set(
+            laboratoryA.CourseId,
+            authorA,
+            LabVisibilityCourseRole.Teacher);
+
         using var client = factory.CreateCsrfClient();
         PrerequisiteSessionTestSupport.Authenticate(client, authorA);
 
@@ -94,6 +104,77 @@ public class PrerequisitesHttpTests
 
         Assert.That(response.StatusCode,
             Is.EqualTo(HttpStatusCode.Created));
+    }
+
+    [Test]
+    public async Task Author_CannotCreatePrerequisiteCycle()
+    {
+        var authorId = Guid.NewGuid();
+
+        using var factory = CreateFactory(authorId, authorId);
+
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
+            .GetRequiredService<ILaboratoryRepository>();
+
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory B", authorId,
+            TimeProvider.System).Laboratory!;
+
+        await laboratories.AddAsync(laboratoryA);
+        await laboratories.AddAsync(laboratoryB);
+
+        var memberships = scope.ServiceProvider
+            .GetRequiredService<InMemoryCourseMembership>();
+
+        memberships.Set(
+            laboratoryA.CourseId,
+            authorId,
+            LabVisibilityCourseRole.Teacher);
+
+        memberships.Set(
+            laboratoryB.CourseId,
+            authorId,
+            LabVisibilityCourseRole.Teacher);
+
+        using var client = factory.CreateCsrfClient();
+        PrerequisiteSessionTestSupport.Authenticate(client, authorId);
+
+        using var firstResponse = await client.PostAsJsonAsync(
+            $"/api/laboratories/{laboratoryA.Id}/prerequisites",
+            new { RequiredLaboratoryId = laboratoryB.Id });
+
+        Assert.That(firstResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.Created));
+
+        using var secondResponse = await client.PostAsJsonAsync(
+            $"/api/laboratories/{laboratoryB.Id}/prerequisites",
+            new { RequiredLaboratoryId = laboratoryA.Id });
+
+        Assert.That(secondResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.Conflict));
+
+        var error = await secondResponse.Content
+            .ReadFromJsonAsync<System.Text.Json.JsonElement>();
+
+        Assert.That(error.GetProperty("code").GetString(),
+            Is.EqualTo("prerequisite_cycle"));
+
+        using var readResponse = await client.GetAsync(
+            $"/api/laboratories/{laboratoryB.Id}/prerequisites");
+
+        Assert.That(readResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.OK));
+
+        var prerequisites = await readResponse.Content
+            .ReadFromJsonAsync<Guid[]>();
+
+        Assert.That(prerequisites, Is.Empty);
     }
 
     [Test]
@@ -213,6 +294,14 @@ public class PrerequisitesHttpTests
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
 
+        var memberships = scope.ServiceProvider
+            .GetRequiredService<InMemoryCourseMembership>();
+
+        memberships.Set(
+            laboratory.CourseId,
+            authorId,
+            LabVisibilityCourseRole.Teacher);
+
         using var client = factory.CreateCsrfClient();
         PrerequisiteSessionTestSupport.Authenticate(client, authorId);
 
@@ -256,6 +345,14 @@ public class PrerequisitesHttpTests
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
+
+        var memberships = scope.ServiceProvider
+            .GetRequiredService<InMemoryCourseMembership>();
+
+        memberships.Set(
+            laboratory.CourseId,
+            authorId,
+            LabVisibilityCourseRole.Teacher);
 
         using var client = factory.CreateCsrfClient();
         PrerequisiteSessionTestSupport.Authenticate(client, authorId);
@@ -302,6 +399,14 @@ public class PrerequisitesHttpTests
             TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
+
+        var memberships = scope.ServiceProvider
+            .GetRequiredService<InMemoryCourseMembership>();
+
+        memberships.Set(
+            laboratory.CourseId,
+            authorId,
+            LabVisibilityCourseRole.Teacher);
 
         using var client = factory.CreateCsrfClient();
         PrerequisiteSessionTestSupport.Authenticate(client, authorId);
