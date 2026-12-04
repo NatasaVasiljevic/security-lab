@@ -32,8 +32,8 @@ public sealed class GuardedStartAttemptServiceTests
         _locked = NewAssignment();
  
         _store = new InMemoryAssignmentPrerequisiteStore();
-        await _store.AddAsync(new AssignmentPrerequisite(
-            "oib", _locked.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow));
+        await _store.AddAsync(AssignmentPrerequisite.Create(
+            "oib", _locked.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow).Value!);
  
         _outcomes = new InMemoryAttemptOutcomeReader();
         _assignments = new FakeAssignmentRepository();
@@ -143,8 +143,8 @@ public sealed class GuardedStartAttemptServiceTests
             3,
             AssignmentScope.Course);
         _assignments.Add(notYetAvailable);
-        await _store.AddAsync(new AssignmentPrerequisite(
-            "oib", notYetAvailable.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow));
+        await _store.AddAsync(AssignmentPrerequisite.Create(
+            "oib", notYetAvailable.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow).Value!);
         _outcomes.AddPassed(Ana, _first.Id);
 
         Assert.ThrowsAsync<InvalidOperationException>(

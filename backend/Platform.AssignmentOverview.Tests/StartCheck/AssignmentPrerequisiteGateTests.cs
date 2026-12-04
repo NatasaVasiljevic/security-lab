@@ -29,8 +29,8 @@ public sealed class AssignmentPrerequisiteGateTests
         _store = new InMemoryAssignmentPrerequisiteStore();
         _outcomes = new InMemoryAttemptOutcomeReader();
  
-        await _store.AddAsync(new AssignmentPrerequisite(
-            "oib", _second.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow));
+        await _store.AddAsync(AssignmentPrerequisite.Create(
+            "oib", _second.Id, _first.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow).Value!);
  
         _gate = new AssignmentPrerequisiteGate(_store, _outcomes);
     }
