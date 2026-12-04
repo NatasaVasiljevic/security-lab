@@ -14,6 +14,11 @@ public sealed class EfPasswordResetTokenStore(
 {
     private const int HashLength = 64;
 
+    private const long TicksPerMicrosecond = 10;
+
+    private const string AccountForeignKeyConstraint =
+        "FK_password_reset_tokens_accounts_user_id";
+
     public async Task<bool> TrySaveAsync(
         PasswordResetToken token,
         CancellationToken cancellationToken = default)
@@ -23,7 +28,25 @@ public sealed class EfPasswordResetTokenStore(
         if (!token.IsValid() ||
             token.IsUsed ||
             token.CreatedAt.Offset != TimeSpan.Zero ||
-            token.ExpiresAt.Offset != TimeSpan.Zero)
+            token.ExpiresAt.Offset != TimeSpan.Zero ||
+            token.ExpiresAt == DateTimeOffset.MaxValue)
+        {
+            return false;
+        }
+
+        DateTimeOffset createdAt =
+            NormalizeTimestamp(token.CreatedAt);
+
+        DateTimeOffset expiresAt =
+            NormalizeTimestamp(token.ExpiresAt);
+
+        if (createdAt == default ||
+            expiresAt <= createdAt)
+        {
+            return false;
+        }
+
+        if (HasTrackedToken(token.TokenHash, token.Id))
         {
             return false;
         }
@@ -45,11 +68,11 @@ public sealed class EfPasswordResetTokenStore(
                         ({token.Id},
                          {token.UserId},
                          {token.TokenHash},
-                         {token.CreatedAt},
-                         {token.ExpiresAt},
+                         {createdAt},
+                         {expiresAt},
                          {token.IsUsed},
                          {token.UsedAt})
-                    ON CONFLICT (token_hash) DO NOTHING
+                    ON CONFLICT DO NOTHING
                     """,
                     cancellationToken);
 
@@ -58,7 +81,9 @@ public sealed class EfPasswordResetTokenStore(
         catch (PostgresException exception)
             when (!cancellationToken.IsCancellationRequested &&
                   exception.SqlState ==
-                      PostgresErrorCodes.ForeignKeyViolation)
+                      PostgresErrorCodes.ForeignKeyViolation &&
+                  exception.ConstraintName ==
+                      AccountForeignKeyConstraint)
         {
             logger.LogWarning(
                 "Password reset token could not be persisted because its account does not exist.");
@@ -79,9 +104,10 @@ public sealed class EfPasswordResetTokenStore(
         }
 
         List<PasswordResetToken> tokens =
-            await dbContext.Set<PasswordResetToken>()
+            await dbContext.PasswordResetTokens
                 .AsNoTracking()
                 .Where(token => token.TokenHash == tokenHash)
+                .OrderBy(token => token.Id)
                 .Take(2)
                 .ToListAsync(cancellationToken);
 
@@ -111,16 +137,25 @@ public sealed class EfPasswordResetTokenStore(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!IsValidHash(tokenHash) || now == default)
+        if (!IsValidHash(tokenHash) ||
+            now == default ||
+            now == DateTimeOffset.MaxValue)
         {
             return false;
         }
 
-        DateTimeOffset utcNow = now.ToUniversalTime();
+        DateTimeOffset utcNow = NormalizeTimestamp(now);
+
+        if (utcNow == default ||
+            HasTrackedToken(tokenHash, Guid.Empty))
+        {
+            return false;
+        }
+
         DateTimeOffset unusedAt = default;
 
         int updatedRows =
-            await dbContext.Set<PasswordResetToken>()
+            await dbContext.PasswordResetTokens
                 .Where(token =>
                     token.TokenHash == tokenHash &&
                     token.Id != Guid.Empty &&
@@ -141,6 +176,33 @@ public sealed class EfPasswordResetTokenStore(
                     cancellationToken);
 
         return updatedRows == 1;
+    }
+
+    private bool HasTrackedToken(
+        string tokenHash,
+        Guid tokenId)
+    {
+        return dbContext.ChangeTracker
+            .Entries<PasswordResetToken>()
+            .Any(entry =>
+                entry.Entity.TokenHash == tokenHash ||
+                entry.Property(token => token.TokenHash)
+                    .OriginalValue == tokenHash ||
+                (tokenId != Guid.Empty &&
+                 entry.Entity.Id == tokenId));
+    }
+
+    private static DateTimeOffset NormalizeTimestamp(
+        DateTimeOffset timestamp)
+    {
+        long utcTicks = timestamp.UtcDateTime.Ticks;
+
+        long normalizedTicks =
+            utcTicks - utcTicks % TicksPerMicrosecond;
+
+        return new DateTimeOffset(
+            normalizedTicks,
+            TimeSpan.Zero);
     }
 
     private static PasswordResetTokenState MissingTokenState()
