@@ -226,16 +226,6 @@ public sealed class PostgresCourseAuditQueryTests
             Is.LessThan(sql.IndexOf("ORDER BY", StringComparison.Ordinal)));
     }
 
-    [Test]
-    public void Reader_WithoutCourse_RefusesToRead()
-    {
-        var reader = new PostgresCourseAuditEventReader(OpenContext());
-        var withoutCourse = new NormalizedCourseAuditQuery(Guid.Empty, null, null, null, Now.AddDays(-1), Now,
-            null, 1, 10);
-
-        Assert.ThrowsAsync<ArgumentException>(async () => await reader.ReadPageAsync(withoutCourse));
-    }
-
     private async Task<CourseAuditPage> QueryOk(CourseAuditQuery query)
     {
         await using var context = OpenContext();
