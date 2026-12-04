@@ -11,6 +11,7 @@ using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Assignments;
+using Platform.Api.Modules.Assignments.Commands;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
@@ -159,6 +160,9 @@ builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
 // ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
 builder.Services.AddAssignments(builder.Environment);
+// ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
+// fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
+builder.Services.AddAssignmentCommands();
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
