@@ -59,50 +59,13 @@ Ostala dva su posebno dokumentovana:
 
 ## Component architecture
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}} }%%
-flowchart LR
-  C(["Klijent / browser"])
+![Arhitektura komponente IDN-05](diagrams/idn05-architecture.png)
 
-  subgraph API["Platform.Api"]
-    PIPE["Correlation + routing<br/>US-15 CSRF<br/>ACC-05 Access"]
-    FH["ForwardedHeaders<br/><i>isključen: KnownProxies prazno</i>"]
-    RL{{"Rate limiter<br/>IdentityRateLimitPolicyCatalog"}}
-    EP["AuthController<br/>Login · MFA verify/confirm<br/>AdminAccountsController<br/>status naloga"]
-    REJ["OnRejected<br/>429 · Retry-After · no-store"]
-    AUD["IdentityAuditProducer<br/>LoginThrottled · MfaThrottled<br/><i>rok 1 s, poseban scope</i>"]
-    CFG["IdentityRateLimitOptions<br/>+ validator"]
-    CNT[("Brojači po politici i IP<br/>u memoriji · sliding window")]
-    LOG[("ILogger")]
-  end
+[Otvori SVG za uvećavanje i uređivanje](diagrams/idn05-architecture.svg).
 
-  ENV[("env<br/>RateLimiting__*")]
-  ADB[("Audit baza<br/>Audit modul")]
-
-  C -->|HTTP| PIPE --> FH --> RL
-  RL <--> CNT
-  RL -->|dozvoljeno| EP
-  RL -->|prekoračeno| REJ
-  REJ -->|"politika, IP, correlation ID"| LOG
-  REJ --> AUD --> ADB
-  REJ -->|"429"| C
-  ENV --> CFG --> RL
-
-  classDef actor fill:#eef2f7,stroke:#475569,stroke-width:1.5px,color:#0f172a
-  classDef comp fill:#e0ecff,stroke:#2563eb,stroke-width:1.5px,color:#0f172a
-  classDef limiter fill:#2563eb,stroke:#1e3a8a,stroke-width:2px,color:#ffffff
-  classDef deny fill:#fde8e8,stroke:#dc2626,stroke-width:1.5px,color:#7f1d1d
-  classDef store fill:#fff7e6,stroke:#d97706,stroke-width:1.5px,color:#78350f
-  classDef ext fill:#f1f5f9,stroke:#64748b,stroke-width:1px,stroke-dasharray:4 3,color:#334155
-  class C actor
-  class PIPE,FH,EP,AUD,CFG comp
-  class RL limiter
-  class REJ deny
-  class CNT,LOG,ENV,ADB store
-  style API fill:#f8fafc,stroke:#94a3b8,stroke-width:1px
-  linkStyle 5,9 stroke:#dc2626,stroke-width:2px
-  linkStyle 4 stroke:#16a34a,stroke-width:2px
-```
+Plavi pravougaonici su delovi IDN-05; beli su drugi moduli, sa oznakom ispod naziva. Zahtev ide sleva
+nadesno kroz zajednički pipeline do limitera; zahtev unutar limita stiže do kontrolera, a odbijen ide
+kroz `OnRejected` (429, log i audit odbijanja).
 
 | Element | Fajl |
 | --- | --- |
@@ -119,60 +82,18 @@ Nova politika je jedan red u `IdentityRateLimitPolicyCatalog` (ime, prozor iz op
 
 ## Data flow diagram
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 45, "rankSpacing": 60}} }%%
-flowchart LR
-  subgraph TB1["Granica poverenja 1 · klijent (nepoverljivo)"]
-    U(["Korisnik / napadač"])
-  end
+![DFD: IDN-05 ograničenje pokušaja po IP adresi](diagrams/idn05-dfd.png)
 
-  subgraph TB2["Granica poverenja 2 · proces Platform.Api"]
-    P0(("0<br/>CSRF i Access"))
-    P1(("1<br/>Utvrdi IP<br/>klijenta"))
-    P2(("2<br/>Proveri limit"))
-    P3(("3<br/>Odgovor 429"))
-    P4(("4<br/>Audit<br/>odbijanja"))
-    D1[("D1 Brojači<br/>po politici i IP")]
-    D2[("D2 Konfiguracija<br/>pragovi")]
-    D3[("D3 Aplikacioni log")]
-    E["Endpoint<br/>prijava · MFA kod · status naloga"]
-  end
+[Otvori SVG za uvećavanje i uređivanje](diagrams/idn05-dfd.svg).
 
-  subgraph TB3["Granica poverenja 3 · Audit modul"]
-    D4[("D4 Audit zapisi")]
-  end
+Kako čitati prikaz:
 
-  U -->|"zahtev + opciono lažni X-Forwarded-For"| P0
-  P0 -->|"403 bez CSRF tokena · ne broji se"| U
-  P0 --> P1
-  P1 -->|"IP konekcije / IPv6 /64<br/>X-Forwarded-For ignorisan"| P2
-  D2 -->|"PermitLimit, WindowSeconds"| P2
-  P2 <-->|"čitanje / umanjenje"| D1
-  P2 -->|dozvoljeno| E
-  P2 -->|prekoračeno| P3
-  P3 -->|"politika, IP, correlation ID<br/>bez emaila, lozinke, koda"| D3
-  P3 -->|"login / MFA politika"| P4
-  P4 -->|"auth.*.throttled · Anonymous · Denied<br/>samo correlation ID"| D4
-  P3 -->|"429 + Retry-After · generičko telo"| U
-
-  classDef actor fill:#eef2f7,stroke:#475569,stroke-width:1.5px,color:#0f172a
-  classDef proc fill:#e0ecff,stroke:#2563eb,stroke-width:1.5px,color:#0f172a
-  classDef deny fill:#fde8e8,stroke:#dc2626,stroke-width:1.5px,color:#7f1d1d
-  classDef store fill:#fff7e6,stroke:#d97706,stroke-width:1.5px,color:#78350f
-  classDef ep fill:#e7f6ec,stroke:#16a34a,stroke-width:1.5px,color:#14532d
-  class U actor
-  class P0,P1,P2,P4 proc
-  class P3 deny
-  class D1,D2,D3,D4 store
-  class E ep
-  style TB1 fill:#fff5f5,stroke:#dc2626,stroke-width:2px,stroke-dasharray:6 4
-  style TB2 fill:#f8fafc,stroke:#2563eb,stroke-width:2px,stroke-dasharray:6 4
-  style TB3 fill:#fffbeb,stroke:#d97706,stroke-width:2px,stroke-dasharray:6 4
-  linkStyle 1,7,11 stroke:#dc2626,stroke-width:2px
-  linkStyle 6 stroke:#16a34a,stroke-width:2px
-```
-
-Legenda: plavo su procesi, narandžasto skladišta podataka, zeleno dozvoljen tok, crveno odbijanje; isprekidani okviri su granice poverenja.
+- Pravougaonik je spoljni akter, krugovi su procesi (P1–P6), a cilindri skladišta podataka (D1–D4).
+  Strelice nose podatke i pokazuju smer prenosa.
+- Isprekidani okviri su granice poverenja: klijent (nepoverljivo), proces Platform.Api i Audit modul.
+- P1 (CSRF i Access) i P6 (endpoint prijave, MFA koda i promene statusa naloga) nisu deo IDN-05;
+  prikazani su da se vidi gde je limiter u odnosu na njih. P6 je zato nacrtan isprekidano.
+- IDN-05 čine P2–P5 i skladišta D1–D3; D4 pripada Audit modulu.
 
 Bitne odluke na granicama poverenja:
 
@@ -184,7 +105,7 @@ Bitne odluke na granicama poverenja:
   nalog ni sesijski cookie. Akter je uvek `Anonymous`, čak i kada zahtev nosi cookie.
 - Audit ima sopstveni rok i DI scope, nezavisno od `RequestAborted`: prekid klijenta ne otkazuje
   započet upis, a spor ili nedostupan Audit ne zadržava i ne menja `429`.
-- Odbijen zahtev ne stiže do E: ne troši proveru lozinke, brojač blokade naloga ni brojač MFA
+- Odbijen zahtev ne stiže do P6: ne troši proveru lozinke, brojač blokade naloga ni brojač MFA
   zaključavanja.
 
 ## Security requirements
