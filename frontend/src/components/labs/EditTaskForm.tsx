@@ -37,6 +37,7 @@ function emptyTask(taskId: string): TaskData {
 export interface EditTaskFormProps {
   /** Identifier selected by the calling task list; never editable by the user. */
   taskId: string
+  onClose?: () => void
 }
 
 function isValidLabType(value: unknown): value is typeof LAB_TYPES[number] {
@@ -79,7 +80,7 @@ function validateServerTask(taskId: string, data: unknown): TaskData {
   }
 }
 
-export function EditTaskForm({ taskId }: EditTaskFormProps) {
+export function EditTaskForm({ taskId, onClose }: EditTaskFormProps) {
   const [task, setTask] = useState<TaskData>(() => emptyTask(taskId))
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -202,7 +203,10 @@ export function EditTaskForm({ taskId }: EditTaskFormProps) {
 
   return (
     <section className="labs-form" aria-labelledby="edit-task-heading">
-      <h3 id="edit-task-heading">Uređivanje zadatka (AUT-01)</h3>
+      <div className="labs-panel-head">
+        <h3 id="edit-task-heading">Uređivanje zadatka (AUT-01)</h3>
+        {onClose && <button type="button" className="labs-search-secondary" onClick={onClose}>Zatvori</button>}
+      </div>
       <p>ID zadatka: <span>{task.id}</span></p>
       {error && <p role="alert">{error}</p>}
       {success && <p role="status">{success}</p>}
