@@ -116,6 +116,8 @@ Dijagram prikazuje direktan persistence ugovor. `Program.cs` poziva `AddLaborato
 
 ## Dijagram toka podataka
 
+[Matijin individualni DFD](REV-05-domain/DFD-MATIJA.md) prikazuje domenska pravila, politiku kursa i transakcioni upis odluke.
+
 ```mermaid
 flowchart LR
   USER["Autor ili pregledalac"] -->|"ID revizije, verzija, hash i zahtev"| API["REV API i serverski identitet"]
