@@ -57,17 +57,19 @@ U primerima je `$B = "http://localhost:5080/api/laboratories"`, a `<ID>` je ID i
 $B = "http://localhost:5080/api/laboratories"
 
 # 1) nastavnik kreira -> 201 (zapamtiti "id" iz tela)
+Set-Content -Encoding ascii -Path lab03-create.json -Value '{"title":"LAB-03 demo","courseId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}'
 curl.exe -i -X POST "$B/" -H "Content-Type: application/json" `
   -H "X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher" `
-  -d '{\"title\":\"LAB-03 demo\",\"courseId\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\"}'
+  --data-binary "@lab03-create.json"
 
 # 2) nastavnik otvara -> 200
 curl.exe -i "$B/<ID>" -H "X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher"
 
 # 3) nastavnik preimenuje -> 200
+Set-Content -Encoding ascii -Path lab03-rename.json -Value '{"title":"LAB-03 demo (izmenjeno)"}'
 curl.exe -i -X PATCH "$B/<ID>/title" -H "Content-Type: application/json" `
   -H "X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher" `
-  -d '{\"title\":\"LAB-03 demo (izmenjeno)\"}'
+  --data-binary "@lab03-rename.json"
 
 # 4) student kursa i nacrt -> 404
 curl.exe -i "$B/<ID>" -H "X-Test-User: 22222222-2222-2222-2222-222222222222:Student"
@@ -80,15 +82,22 @@ curl.exe -i "$B/00000000-0000-0000-0000-000000000001" -H "X-Test-User: 33333333-
 curl.exe -i "$B/<ID>"
 
 # 7) nastavnik kursa koji nije autor preimenuje -> 404
+Set-Content -Encoding ascii -Path lab03-rename-other.json -Value '{"title":"Tudja izmena"}'
 curl.exe -i -X PATCH "$B/<ID>/title" -H "Content-Type: application/json" `
   -H "X-Test-User: 44444444-4444-4444-4444-444444444444:Teacher" `
-  -d '{\"title\":\"Tudja izmena\"}'
+  --data-binary "@lab03-rename-other.json"
 
 # 8) nastavnik na tudjem kursu -> 403
+Set-Content -Encoding ascii -Path lab03-create-other.json -Value '{"title":"Tudji kurs","courseId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}'
 curl.exe -i -X POST "$B/" -H "Content-Type: application/json" `
   -H "X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher" `
-  -d '{\"title\":\"Tudji kurs\",\"courseId\":\"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\"}'
+  --data-binary "@lab03-create-other.json"
+
+# na kraju demoa: obrisati privremene JSON fajlove
+Remove-Item lab03-*.json
 ```
+
+JSON telo se salje iz fajla (`--data-binary "@fajl"`), a ne kao argument komande, jer Windows PowerShell 5.1 i PowerShell 7.3+ razlicito prosledjuju navodnike nativnim programima (`$PSNativeCommandArgumentPassing`): isti `'{\"title\":...}'` u jednom radi, a u drugom curl dobije neispravan JSON. Iz fajla curl salje tacno ono sto je u fajlu, u obe verzije. `-Encoding ascii` je tu da fajl nema BOM (Windows PowerShell 5.1 sa `utf8` dodaje BOM).
 
 Odbijanje u koracima 4, 5 i 7 namerno ima isti `404` i isto telo (`{"code":"NOT_FOUND","message":"Laboratory was not found."}`) kao nepostojeca laboratorija, da odgovor ne otkrije da ID postoji. Razlog odbijanja (`StudentDraft`, `NotCourseMember`, `NotOwner`, `NotCourseTeacher`) vidi samo server.
 
