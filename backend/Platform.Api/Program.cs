@@ -428,6 +428,7 @@ if (app.Environment.IsDevelopment())
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
     var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
     var startupCancellation = app.Lifetime.ApplicationStopping;
+    await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,
@@ -465,7 +466,7 @@ if (app.Environment.IsDevelopment())
     }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
-    var secondDemoCourse = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+    var secondDemoCourse = LaboratoryDemoSeed.SecondDemoCourseId;
     membership.Set(secondDemoCourse, Guid.Parse("33333333-3333-3333-3333-333333333333"), LabVisibilityCourseRole.Student);
 }
 
