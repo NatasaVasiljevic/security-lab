@@ -156,12 +156,12 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   | Caller has no user identifier | `401`; session manager is not called | `CallerWithoutUserId_Returns401` |
   | User has no sessions | `200` with an empty list | `ActiveCaller_WithNoSessions_ReturnsEmptyList` |
   | User requests their sessions | manager receives the caller's `UserId` and cancellation token | `ActiveCaller_ReturnsOwnSessions` |
-  | Revoked session belongs to the user | `RevokedAt == null` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
-  | Expired session belongs to the user | `ExpiresAt > now` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
-  | Session is inactive | shared activity-timeout rule filters it from the list; validation lazily revokes it | `ListForUser_SessionPastItsActivityTimeout_IsLeftOut_AndNotRevoked` (`SessionManagerListForUserTests`, PostgreSQL), `ValidateAsync_ActiveSessionPastItsActivityTimeout_IsRejected_AndRevoked`, `ValidateAsync_MfaPendingSessionJustBeforeItsTimeout_IsValid`, `ValidateAsync_MfaPendingSessionAtExactlyItsTimeout_IsRejected`, `ValidateAsync_MfaPendingSessionPastItsTimeout_IsRejected` |
-  | `MfaPending` session belongs to the user (IDN-06) | `AuthLevel == Active` filter | `ListForUser_LeavesOutMfaPendingSessions` |
-  | Active session belongs to another user | `UserId == userId` filter | `ListForUser_ReturnsOnlyUnrevokedUnexpiredSessionsForRequestedUser` |
-  | Response contains credential material | `SessionInfo` has no token, hash, or cookie property | `SessionInfo_ExposesNoTokenOrHash`, `ListSessions_ReturnsOnlyTheCallersActiveSessions_WithoutCredentialMaterial` |
+  | Revoked session belongs to the user | `RevokedAt == null` filter | `ListForUser_RevokedExpiredAndForeignSessions_ShouldReturnOnlyTheActiveSessionOfTheUser` |
+  | Expired session belongs to the user | `ExpiresAt > now` filter | `ListForUser_RevokedExpiredAndForeignSessions_ShouldReturnOnlyTheActiveSessionOfTheUser` |
+  | Session is inactive | shared activity-timeout rule filters it from the list; validation lazily revokes it | `ListForUser_SessionPastItsActivityTimeout_IsLeftOut_AndNotRevoked` (`SessionManagerListForUserTests`, PostgreSQL), `ValidateAsync_ActiveSessionPastItsActivityTimeout_ShouldReturnNull_AndRevokeIt`, `ValidateAsync_MfaPendingSessionJustBeforeItsTimeout_ShouldReturnSession`, `ValidateAsync_MfaPendingSessionAtExactlyItsTimeout_ShouldReturnNull`, `ValidateAsync_MfaPendingSessionPastItsTimeout_ShouldReturnNull` |
+  | `MfaPending` session belongs to the user (IDN-06) | `AuthLevel == Active` filter | `ListForUser_MfaPendingSession_ShouldLeaveItOut` |
+  | Active session belongs to another user | `UserId == userId` filter | `ListForUser_RevokedExpiredAndForeignSessions_ShouldReturnOnlyTheActiveSessionOfTheUser` |
+  | Response contains credential material | `SessionInfo` has no token, hash, or cookie property | `SessionInfo_Properties_ShouldExposeNoTokenOrHash`, `ListSessions_ReturnsOnlyTheCallersActiveSessions_WithoutCredentialMaterial` |
   | Request without a session cookie | `401 session_invalid`, no cookie to clear | `ProtectedRoute_WithoutCookie_Returns401SessionInvalid_AndHasNoCookieToClear` |
   | Request with an unknown token | `401 session_invalid`, cookie cleared | `ProtectedRoute_WithUnknownToken_Returns401SessionInvalid_AndClearsTheCookie` |
   | Valid session without permission | `403` (Access `ProblemDetails`), nothing changed, session stays valid | `ProtectedRoute_ValidSessionWithoutPermission_Returns403_AndChangesNothing` |
@@ -209,12 +209,12 @@ Data-isolation rule: `SessionManager.ListForUser` applies `session.UserId == use
   - `SessionControllerTests` use a mocked `ISessionManager` to test controller behavior and authorization branches.
   - `IdentityAuditProducerTests` verify session-revoke audit event shape and that producer methods do not accept or write credential material.
   - `IdentityAuditIntegrationTests` cover the real login-and-revoke HTTP flow and persistence of `auth.session.revoked` with the request correlation ID, using the shared PostgreSQL Testcontainers database and restricted Audit runtime role.
-  - `SessionManagerTests` and `SessionManagerValidationTests` use the real `SessionManager` on the shared PostgreSQL host, with a mocked clock, to test ownership, revocation, expiration, account status, and projection behavior.
+  - `SessionManagerTests` and `SessionManagerValidationTests` use the real `SessionManager` on the shared PostgreSQL host, with a mocked clock, to test ownership, revocation, expiration, inactivity and projection behavior.
   - `SessionCheckMiddlewareTests` test the middleware branches with a mocked `ISessionManager`.
   - `SessionReviewRevokeIntegrationTests` send real HTTP requests through the whole pipeline to the real `SessionManager` and PostgreSQL. They confirm that no session is `401 session_invalid`, a valid session without permission is `403`, a revoked session is `401` on its next request (also in the `Production` environment) while the caller's other sessions stay valid, and another user's handle is `404`. `ProtectedRoute_AccountBlockedWhileInactiveSessionIsRevoked_Returns401SessionInvalid` deterministically races a real IDN-03 status-store transaction against inactivity revocation and verifies the request remains `401`. The `403` route is the IDN-03 admin endpoint `PUT /api/admin/accounts/{id}/status`.
   - To check that these tests can fail, `Session.IsActiveAt` was temporarily changed to ignore revocation; four of the nine tests failed, and the change was reverted.
   - `Platform.Identity.Tests` (`dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj`) on 2026-11-29 (US-14 after merging US-19 #291, with Docker): 835 passed, 0 failed, 0 skipped; `dotnet build backend/SecurityLab.slnx` passed.
-  - The runtime application uses PostgreSQL; InMemory is used only for deterministic service tests.
+  - The runtime application and the `SessionManager` integration tests both use PostgreSQL; the tests replace only the clock.
 
 - Scope of the end-to-end evidence:
 

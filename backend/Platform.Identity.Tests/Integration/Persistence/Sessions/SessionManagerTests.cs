@@ -36,6 +36,33 @@ public sealed class SessionManagerTests : SessionClockIntegrationTestBase
         Assert.That(await ValidateAsync(foreignToken), Is.Not.Null);
     }
 
+    // Ported from main (IDN-03): the count is part of the ISessionManager contract, and only this test notices an
+    // already revoked session being counted (or its RevokedAt overwritten) by RevokeAllForUser.
+    [Test]
+    [Category("IDN-03")]
+    public async Task RevokeAllForUser_AlreadyRevokedAndForeignSessions_ShouldRevokeOnlyTheActiveSessionsOfTheUser()
+    {
+        // Arrange
+        var userId = await AddUserAsync();
+        var otherUserId = await AddUserAsync();
+        var (_, active) = await CreateSessionAsync(userId);
+        var (_, secondActive) = await CreateSessionAsync(userId);
+        var (_, alreadyRevoked) = await CreateSessionAsync(userId);
+        var (_, foreign) = await CreateSessionAsync(otherUserId);
+        await InRequestAsync(manager => manager.RevokeSession(userId, alreadyRevoked.SessionHandle));
+        Advance(TimeSpan.FromMinutes(15));
+
+        // Act
+        var count = await InRequestAsync(manager => manager.RevokeAllForUser(userId, "test"));
+
+        // Assert
+        Assert.That(count, Is.EqualTo(2));
+        Assert.That((await ReadSavedAsync(active.Id)).RevokedAt, Is.EqualTo(Now));
+        Assert.That((await ReadSavedAsync(secondActive.Id)).RevokedAt, Is.EqualTo(Now));
+        Assert.That((await ReadSavedAsync(alreadyRevoked.Id)).RevokedAt, Is.EqualTo(Start));
+        Assert.That((await ReadSavedAsync(foreign.Id)).RevokedAt, Is.Null);
+    }
+
     [Test]
     public async Task ListForUser_RevokedExpiredAndForeignSessions_ShouldReturnOnlyTheActiveSessionOfTheUser()
     {
