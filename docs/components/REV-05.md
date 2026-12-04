@@ -205,6 +205,35 @@ Kada je promenljiva `ConnectionStrings__Laboratories` lokalno podešena, migraci
 dotnet ef database update --project backend/Platform.Laboratories.Infrastructure --startup-project backend/Platform.Laboratories.Infrastructure --context LaboratoriesDbContext
 ```
 
+### Demo politike i HTTP provera
+
+**Prvo primeni migracije za `LaboratoriesDbContext` prethodnom komandom, pa pokreni API.** Ako je API pokrenut pre migracija, seed prijavljuje upozorenje i politike ostaju neupisane. Primeni migracije i restartuj API da se seed ponovo izvrši.
+
+Pokreni `dotnet tool restore` pre migracija. Ako demonstriraš HTTP tok, podesi i [lokalni Identity i Audit](../DEVELOPMENT.md#local-identity-database) i primeni migraciju eksplicitnih REV prava. Za lokalnu bazu postavi `REVISION_SECURITY_MIGRATION_CONNECTION_STRING` na istu vrednost kao `ConnectionStrings__Laboratories`.
+
+```sh
+dotnet ef database update --project backend/Platform.Api --startup-project backend/Platform.Api --context RevisionSecurityDbContext
+dotnet run --project backend/Platform.Api --launch-profile Platform.Api
+```
+
+Profil `Platform.Api` uključuje `Development` i `LabDemo__Enabled=true`. Pri pokretanju, uz podešen `ConnectionStrings:Laboratories` i primenjene migracije, seed upisuje nedostajuće politike u PostgreSQL.
+
+| Demo kurs | `RequiresIndependentApproval` |
+| --- | --- |
+| `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` (LAB-01) | `true` — potreban je drugi odobravalac |
+| `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb` (drugi LAB-03 demo kurs) | `false` — autor sme da odobri uz odgovarajuća REV prava |
+
+Ponovni start ostavlja postojeću politiku kakva jeste, uključujući prethodno promenjenu vrednost. Za LAB-01 demo laboratoriju `77777777-7777-7777-7777-777777777777` koristi profil bez `ConnectionStrings:Authoring`, jer LAB-01 seed priprema tu laboratoriju u memorijskom skladištu. Njen autor je `teacher@example.com` (`44444444-4444-4444-4444-444444444444`).
+
+**Ograničenje kartice #27.** [Specifikacija, §4.5, REV-05](../spec/PROJECT_SPECIFICATION_OIB.pdf#page=15) zahteva da se samoodobrenje odbije kada ga politika zabranjuje. Poseban zahtev kartice da vlasnik sam podešava politiku ostaje otvoren. Seed priprema samo razvojne politike, a aplikacija još nema endpoint za njihovo podešavanje.
+
+Za ručnu proveru pripremi drugog aktivnog nastavnika. Pomoću [postojećeg SQL skripta za REV prava](REV-05-authorization/provision-permission.sql) dodeli autoru `revision.create`, `revision.read`, `revision.submit` i `revision.approve` na prvom kursu, a drugom nastavniku `revision.read` i `revision.approve` na istom kursu. Prijavi se u dve sesije i završi MFA za oba nastavnika. Iz svake aktivne sesije pozovi `GET /api/auth/csrf` i koristi dobijeni `X-CSRF-TOKEN` uz zahteve koji menjaju stanje.
+
+1. Kao autor pošalji `POST /api/revisions` sa ID-jem LAB-01 laboratorije, ID-jem prvog kursa i validnom definicijom vežbe. Odgovor `201` daje `id`, `rowVersion` i `contentHash`.
+2. Pošalji `POST /api/revisions/{id}/submit` kao autor sa dobijenom verzijom i hash-om i zaglavljem `Idempotency-Key`. Očekivani odgovor je `200`.
+3. Pošalji `POST /api/revisions/{id}/approve` kao autor sa verzijom i hash-om iz odgovora na predaju i novim ključem. Očekivani odgovor je `403` iako autor ima `revision.approve`.
+4. Pošalji isti zahtev kao drugi nastavnik sa njegovom sesijom, CSRF tokenom i novim ključem. Očekivani odgovor je `200` i status `Published`. Oblik definicije i tela zahteva opisan je u [REV-05 HTTP ugovoru](REV-05-use-cases-api.md).
+
 ## Solution i CI
 
 REV-05 projekti su u solution folderu `Publication`. API referencira domenski i infrastrukturni projekat i registruje persistence servise pri pokretanju. [REV-05 workflow](../../.github/workflows/rev05.yml) pokreće domenske i PostgreSQL testove, proverava migracioni snapshot i čuva TRX izveštaje kao CI artefakte pri izvršavanju na PR-u i posle push-a na `main`.
