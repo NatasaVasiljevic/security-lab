@@ -16,6 +16,11 @@ using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
 using Platform.LabVisibility.Infrastructure.Membership;
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Models;
+using Platform.Access.Domain.Enums;
+using Platform.LabVisibility.Contracts;
+using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -429,6 +434,136 @@ public class PrerequisitesHttpTests
         var ids = await getResponse.Content.ReadFromJsonAsync<Guid[]>();
 
         Assert.That(ids, Is.Empty);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Author_CannotModifyPrerequisites_WhenMembershipIsLostOrUnavailable(
+    bool membershipUnavailable)
+    {
+        var authorId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+
+        var reader = new PrerequisiteMembershipReader(
+            authorId, courseId);
+
+        using var baseFactory = CreateFactory(authorId, authorId);
+
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IMembershipReader>();
+                services.AddSingleton<IMembershipReader>(reader);
+
+                services.RemoveAll<ICourseMembership>();
+                services.AddSingleton<
+                    ICourseMembership,
+                    AccCourseMembership>();
+            }));
+
+        using var scope = factory.Services.CreateScope();
+
+        var laboratories = scope.ServiceProvider
+            .GetRequiredService<ILaboratoryRepository>();
+
+        var laboratory = Laboratory.Create(
+            courseId, "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var existingPrerequisite = Laboratory.Create(
+            courseId, "Existing prerequisite", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var newPrerequisite = Laboratory.Create(
+            courseId, "New prerequisite", authorId,
+            TimeProvider.System).Laboratory!;
+
+        await laboratories.AddAsync(laboratory);
+        await laboratories.AddAsync(existingPrerequisite);
+        await laboratories.AddAsync(newPrerequisite);
+
+        using var client = factory.CreateCsrfClient();
+
+        PrerequisiteSessionTestSupport.Authenticate(
+            client, authorId);
+
+        var endpoint =
+            $"/api/laboratories/{laboratory.Id}/prerequisites";
+
+        using var initialResponse = await client.PostAsJsonAsync(
+            endpoint,
+            new { RequiredLaboratoryId = existingPrerequisite.Id });
+
+        Assert.That(initialResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.Created));
+
+        if (membershipUnavailable)
+            reader.Unavailable = true;
+        else
+            reader.Enrolled = false;
+
+        using var addResponse = await client.PostAsJsonAsync(
+            endpoint,
+            new { RequiredLaboratoryId = newPrerequisite.Id });
+
+        Assert.That(addResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.Forbidden));
+
+        using var deleteResponse = await client.DeleteAsync(
+            $"{endpoint}/{existingPrerequisite.Id}");
+
+        Assert.That(deleteResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.Forbidden));
+
+        using var readResponse = await client.GetAsync(endpoint);
+
+        Assert.That(readResponse.StatusCode,
+            Is.EqualTo(HttpStatusCode.OK));
+
+        var ids = await readResponse.Content
+            .ReadFromJsonAsync<Guid[]>();
+
+        Assert.That(ids,
+            Is.EquivalentTo(new[] { existingPrerequisite.Id }));
+    }
+
+    private sealed class PrerequisiteMembershipReader(
+    Guid authorId,
+    Guid courseId) : IMembershipReader
+    {
+        public bool Enrolled { get; set; } = true;
+
+        public bool Unavailable { get; set; }
+
+        public ValueTask<CourseMembership?> GetAsync(
+            Guid accountId,
+            Guid requestedCourseId,
+            CancellationToken cancellationToken = default)
+        {
+            if (Unavailable)
+            {
+                return ValueTask.FromException<CourseMembership?>(
+                    new InvalidOperationException(
+                        "Simulated membership source failure"));
+            }
+
+            if (!Enrolled ||
+                accountId != authorId ||
+                requestedCourseId != courseId)
+            {
+                return ValueTask.FromResult<CourseMembership?>(null);
+            }
+
+            var membership = new CourseMembership(
+                accountId,
+                requestedCourseId,
+                AccessCourseRole.Teacher,
+                MembershipStatus.Active,
+                new HashSet<string>());
+
+            return ValueTask.FromResult<CourseMembership?>(
+                membership);
+        }
     }
 
     private static WebApplicationFactory<Program> CreateFactory(
