@@ -80,17 +80,18 @@ It needs `.env` from step 4 and Docker Desktop. The connection string is built f
 
 The laboratory routes (`/api/laboratories`) accept only a real login (IDN session). The `X-Test-User` header is used only by the automated tests.
 
-### Setup
+### Setup (first run on an empty database)
 
-1. Follow steps 2–4 above (API, frontend, PostgreSQL and `.env`). Do not set `AUDIT_RUNTIME_PASSWORD` yourself: leave it empty or as in `.env.example`, and the script below generates a strong one (at least 32 characters).
-
-2. Create the Audit database role once. Without it login fails, because every login is written to the audit log:
+1. Create `.env` and start PostgreSQL as in step 4 above, then wait until `docker compose ps` shows `healthy`. Do not set `AUDIT_RUNTIME_PASSWORD` yourself: leave it empty or as in `.env.example`, and the script in step 3 generates a strong one (at least 32 characters).
+2. Start the API in Development as in step 2 (if it is already running, stop it with `Ctrl+C` and start it again). Wait for `Now listening on: http://localhost:5080`. On this start the API applies the Identity and Audit migrations, so the `audit` schema and the `audit.audit_events` table exist.
+3. Stop the API with `Ctrl+C` and create the Audit database role once:
    ```
    powershell -ExecutionPolicy Bypass -File scripts/audit/bootstrap-runtime.ps1
    ```
-3. Teachers must use MFA (US-19). At the first login as teacher@example.com choose "Set up authenticator" and add the key to an authenticator app (Google Authenticator, Microsoft Authenticator). Later logins ask for the 6-digit code. Students do not need MFA.
-
-4. Restart the API. On start it creates the development accounts and one demo laboratory (`LabDemo:Enabled` in the launch profile, Development only).
+   Expected: `Audit runtime role configured; credentials remain in the ignored local .env.`
+4. Start the API again, so it reads the generated password from `.env`. The log shows `LAB-01 demo laboratorija 77777777-7777-7777-7777-777777777777 je spremna.`
+5. Start the frontend as in step 3.
+6. Teachers must use MFA (US-19). At the first login as teacher@example.com choose "Set up authenticator" and add the key to an authenticator app (Google Authenticator, Microsoft Authenticator). Later logins ask for the 6-digit code. Students do not need MFA.
 
 ### Test accounts and demo data
 
