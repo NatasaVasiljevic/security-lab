@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using Platform.Identity.Interfaces;
+using Platform.Identity.Interfaces.PasswordReset;
 
-namespace Platform.Identity.Services;
+namespace Platform.Identity.Services.PasswordReset;
 
 public sealed class ResetTokenGenerator : IResetTokenGenerator
 {

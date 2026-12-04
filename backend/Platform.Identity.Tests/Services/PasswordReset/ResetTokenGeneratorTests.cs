@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using Platform.Identity.Services;
+using Platform.Identity.Services.PasswordReset;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.PasswordReset;
 
 [TestFixture]
 [Category("IDN-04")]

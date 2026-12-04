@@ -1,4 +1,4 @@
-﻿namespace Platform.Identity.Interfaces;
+﻿namespace Platform.Identity.Interfaces.PasswordReset;
 
 public interface IPasswordResetTokenIssuer
 {

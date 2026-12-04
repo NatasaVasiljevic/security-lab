@@ -1,7 +1,6 @@
+using Platform.Identity.Models.PasswordReset;
 
-using Platform.Identity.Models;
-
-namespace Platform.Identity.Tests;
+namespace Platform.Identity.Tests.Models.PasswordReset;
 
 [TestFixture]
 public sealed class PasswordResetTokenTests

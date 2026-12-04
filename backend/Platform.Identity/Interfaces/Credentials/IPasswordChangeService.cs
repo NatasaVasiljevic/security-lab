@@ -1,7 +1,6 @@
+using Platform.Identity.Models.Credentials;
 
-using Platform.Identity.Models;
-
-namespace Platform.Identity.Interfaces;
+namespace Platform.Identity.Interfaces.Credentials;
 
 public interface IPasswordChangeService
 {

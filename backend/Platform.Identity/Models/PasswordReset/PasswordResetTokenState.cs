@@ -1,4 +1,4 @@
-namespace Platform.Identity.Models;
+namespace Platform.Identity.Models.PasswordReset;
 
 public sealed record PasswordResetTokenState(
     bool Exists,
