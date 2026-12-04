@@ -9,9 +9,18 @@ public static class DevelopmentAssignmentData
     // Isti ID kao nalog student@example.com iz razvojnog seed-a identiteta.
     public const string StudentId = "22222222-2222-2222-2222-222222222222";
 
-    public const string CourseOib = "course-oib";
-    public const string CourseSecurity = "course-security";
-    public const string CourseOther = "course-other";
+    // Isti ID-jevi i nazivi kao razvojni kursevi Tima 21 (ACC-01), da se lista poklapa sa ostatkom platforme.
+    public const string CourseOib = "21000000-0000-0000-0000-000000000001";
+    public const string CourseSecurity = "21000000-0000-0000-0000-000000000002";
+    public const string CourseOther = "21000000-0000-0000-0000-000000000003";
+
+    public static IReadOnlyDictionary<string, string> CourseNames { get; } =
+        new Dictionary<string, string>
+        {
+            [CourseOib] = "Osnove informacione bezbednosti",
+            [CourseSecurity] = "Bezbednost veb aplikacija",
+            [CourseOther] = "OIB — prethodna generacija"
+        };
 
     public static readonly Guid OibAssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
     public static readonly Guid SecurityAssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000002");
