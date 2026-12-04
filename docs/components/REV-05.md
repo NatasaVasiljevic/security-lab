@@ -207,6 +207,8 @@ dotnet ef database update --project backend/Platform.Laboratories.Infrastructure
 
 ### Demo politike i HTTP provera
 
+**Prvo primeni migracije za `LaboratoriesDbContext` prethodnom komandom, pa pokreni API.** Ako je API pokrenut pre migracija, seed prijavljuje upozorenje i politike ostaju neupisane. Primeni migracije i restartuj API da se seed ponovo izvrši.
+
 Pokreni `dotnet tool restore` pre migracija. Ako demonstriraš HTTP tok, podesi i [lokalni Identity i Audit](../DEVELOPMENT.md#local-identity-database) i primeni migraciju eksplicitnih REV prava. Za lokalnu bazu postavi `REVISION_SECURITY_MIGRATION_CONNECTION_STRING` na istu vrednost kao `ConnectionStrings__Laboratories`.
 
 ```sh
@@ -222,6 +224,8 @@ Profil `Platform.Api` uključuje `Development` i `LabDemo__Enabled=true`. Pri po
 | `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb` (drugi LAB-03 demo kurs) | `false` — autor sme da odobri uz odgovarajuća REV prava |
 
 Ponovni start ostavlja postojeću politiku kakva jeste, uključujući prethodno promenjenu vrednost. Za LAB-01 demo laboratoriju `77777777-7777-7777-7777-777777777777` koristi profil bez `ConnectionStrings:Authoring`, jer LAB-01 seed priprema tu laboratoriju u memorijskom skladištu. Njen autor je `teacher@example.com` (`44444444-4444-4444-4444-444444444444`).
+
+**Ograničenje kartice #27.** [Specifikacija, §4.5, REV-05](../spec/PROJECT_SPECIFICATION_OIB.pdf#page=15) zahteva da se samoodobrenje odbije kada ga politika zabranjuje. Poseban zahtev kartice da vlasnik sam podešava politiku ostaje otvoren. Seed priprema samo razvojne politike, a aplikacija još nema endpoint za njihovo podešavanje.
 
 Za ručnu proveru pripremi drugog aktivnog nastavnika. Pomoću [postojećeg SQL skripta za REV prava](REV-05-authorization/provision-permission.sql) dodeli autoru `revision.create`, `revision.read`, `revision.submit` i `revision.approve` na prvom kursu, a drugom nastavniku `revision.read` i `revision.approve` na istom kursu. Prijavi se u dve sesije i završi MFA za oba nastavnika. Iz svake aktivne sesije pozovi `GET /api/auth/csrf` i koristi dobijeni `X-CSRF-TOKEN` uz zahteve koji menjaju stanje.
 
