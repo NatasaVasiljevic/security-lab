@@ -289,11 +289,21 @@ public sealed class PostgresAccountLoginEventReaderTests
     [TestCase(0, 0)]
     [TestCase(0, -1)]
     [TestCase(-1, 10)]
+    [TestCase(0, IAccountLoginEventReader.MaxTake + 1)]
     public async Task ReadAsync_WithInvalidPaging_ReturnsInvalid(int skip, int take)
     {
         var result = await ReadResultAsync(AccountA, From, Now, skip, take);
 
         AssertInvalid(result);
+    }
+
+    // #326: the largest allowed page is still a valid read.
+    [Test]
+    public async Task ReadAsync_WithMaxTake_ReturnsOk()
+    {
+        var result = await ReadResultAsync(AccountA, From, Now, 0, IAccountLoginEventReader.MaxTake);
+
+        Assert.That(result.Status, Is.EqualTo(AccountLoginEventReadStatus.Ok));
     }
 
     [Test]
