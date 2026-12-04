@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Platform.Api.Modules.SessionSecurity.Sessions;
 using Platform.Audit.Contracts;
 using Platform.SessionSecurity.Contracts;
 
@@ -14,9 +15,14 @@ namespace Platform.Api.Modules.SessionSecurity.Audit;
 /// #323: a cancelled call returns false before anything is written. An error raised by the Audit
 /// module itself is not intercepted: it reaches the host (500), the rotation does not complete and
 /// its chain stays unusable (fail-closed).
+/// #485: while <see cref="SessionRotationTransaction"/> holds a caller's transaction, the record is written in
+/// that transaction through <see cref="ITransactionalAuditWriter"/>, so it is committed or rolled back with the
+/// rotation and the caller's change. Every other rotation writes through <see cref="ITrustedAuditWriter"/>.
 /// </summary>
 internal sealed class AuditSessionSecurityAuditWriter(
     ITrustedAuditWriter writer,
+    ITransactionalAuditWriter transactionalWriter,
+    SessionRotationTransaction rotationTransaction,
     ILogger<AuditSessionSecurityAuditWriter> logger) : ISessionSecurityAuditWriter
 {
     public async ValueTask<bool> TryWriteAsync(
@@ -34,7 +40,9 @@ internal sealed class AuditSessionSecurityAuditWriter(
             return false;
         }
 
-        var result = await writer.WriteAsync(draft, context, cancellationToken);
+        var result = rotationTransaction.Current is { } transaction
+            ? await transactionalWriter.WriteAsync(draft, context, transaction, cancellationToken)
+            : await writer.WriteAsync(draft, context, cancellationToken);
         if (result.IsRecorded)
         {
             return true;
