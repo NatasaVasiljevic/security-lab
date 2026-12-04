@@ -25,6 +25,7 @@ using System.Threading.Tasks;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests;
 
@@ -109,7 +110,7 @@ public sealed class CatalogMetadataContractTests
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()
             .Save(
-                LabPublicContent.Create(
+                TestLabs.NewLab(
                     lab.Id,
                     CourseId,
                     TeacherId,

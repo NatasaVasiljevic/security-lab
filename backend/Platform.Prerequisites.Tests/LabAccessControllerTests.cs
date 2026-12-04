@@ -13,6 +13,7 @@ using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -174,7 +175,7 @@ public class LabAccessControllerTests
         new(true, UserId, AuthLevel.Active, Guid.NewGuid());
 
     private static LabPublicContent Lab(LabVisibilityState state) =>
-        LabPublicContent.Create(LabId, CourseId, Guid.NewGuid(), state, "Naslov", "Cilj", Array.Empty<PublicTask>());
+        TestLabs.NewLab(LabId, CourseId, Guid.NewGuid(), state, "Naslov", "Cilj", Array.Empty<PublicTask>());
 
     private static FakeAccessService Unlocked() =>
         new(new PrerequisiteAccessResult(true, Array.Empty<Guid>()));

@@ -16,4 +16,7 @@
     <ProjectReference Include="../Platform.Api/Platform.Api.csproj" />
     <ProjectReference Include="../Platform.Identity.Testing/Platform.Identity.Testing.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Platform.Tests\TestSupport\TestLabs.cs" Link="TestSupport\TestLabs.cs" />
+  </ItemGroup>
 </Project>
