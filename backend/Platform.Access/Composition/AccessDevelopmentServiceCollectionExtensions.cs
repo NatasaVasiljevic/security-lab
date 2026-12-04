@@ -62,7 +62,9 @@ public static class AccessDevelopmentServiceCollectionExtensions
 
         foreach (var resolver in resolvers.Value!)
         {
-            services.AddSingleton<IResourceAttributeResolver>(resolver);
+            services.AddSingleton<IResourceAttributeResolver>(resolver.ResourceType == "assignment"
+                ? new DevelopmentAssignmentAttributeResolver(resolver)
+                : resolver);
         }
 
         return AccessResult.Success;

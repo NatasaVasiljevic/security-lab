@@ -266,6 +266,42 @@ public sealed class Acc08DevelopmentEndpointTests
     }
 
     [Test]
+    public async Task ACC08_DevelopmentAssignments_UseStudentFactsAndFailClosed()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, "true");
+                builder.UseSetting(AttemptEndpoints.EnabledSetting, "false");
+            });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+
+        var scenarios = new (string Persona, ResourceRef Assignment, HttpStatusCode Expected)[]
+        {
+            ("student-a", AccessDevelopmentSeed.AssignmentExtendedA, HttpStatusCode.OK),
+            ("student-b", AccessDevelopmentSeed.AssignmentExtendedA, HttpStatusCode.Forbidden),
+            ("student-a", AccessDevelopmentSeed.AssignmentLateStartA, HttpStatusCode.OK),
+            ("student-a", AccessDevelopmentSeed.AssignmentAtLimitA, HttpStatusCode.Forbidden),
+            ("student-a", AccessDevelopmentSeed.AssignmentArchivedA, HttpStatusCode.Forbidden),
+            ("student-a", AccessDevelopmentSeed.AssignmentArchivedLabA, HttpStatusCode.Forbidden),
+            ("student-a", AccessDevelopmentSeed.AssignmentMissingAttemptCountA, HttpStatusCode.Forbidden),
+            ("student-a", AccessDevelopmentSeed.AssignmentIncompleteA, HttpStatusCode.Forbidden)
+        };
+        foreach (var (persona, assignment, expected) in scenarios)
+        {
+            using var response = await client.PostAsync($"/api/acc08-demo/{persona}/attempts/create/{assignment.Id}", null);
+            Assert.That(response.StatusCode, Is.EqualTo(expected), $"{persona} on {assignment.Id}");
+        }
+
+        const string manage = "/api/acc08-demo/teacher-a/assignments/";
+        using var activeCourse = await client.PutAsync($"{manage}{AccessDevelopmentSeed.AssignmentA.Id}/manage", null);
+        using var archivedCourse = await client.PutAsync($"{manage}{AccessDevelopmentSeed.AssignmentArchivedCourse.Id}/manage", null);
+        Assert.That(activeCourse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(archivedCourse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+    }
+
+    [Test]
     public async Task ACC08_DemoRoutes_UseCentralAuthorizationWithIsolatedTestSources()
     {
         using var factory = new WebApplicationFactory<Program>()

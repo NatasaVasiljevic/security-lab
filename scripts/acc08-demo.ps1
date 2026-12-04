@@ -19,7 +19,12 @@ function Check([string]$Name, [string]$Method, [string]$Path, [int]$Expected)
         throw "${Name}: expected HTTP $Expected, got HTTP $status"
     }
 
-    $body = ConvertFrom-Json -InputObject $response.Content
+    $content = $response.Content
+    if ($content -is [byte[]])
+    {
+        $content = [System.Text.Encoding]::UTF8.GetString($content)
+    }
+    $body = ConvertFrom-Json -InputObject $content
     if ($status -eq 200)
     {
         if ($Path -notmatch '/(?<resourceId>[0-9a-f-]{36})(?:/|$)' -or
@@ -63,12 +68,20 @@ Check "Student cannot create attempt on an expired assignment" "Post" "/api/acc0
 Check "Student cannot create attempt without assignment attributes" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000a3" 403
 Check "Student cannot create attempt in archived course" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000c1" 403
 Check "Student can read own historical attempt in archived course" "Get" "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000d1" 200
+Check "Student starts using an individual extension" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e1" 200
+Check "Classmate cannot use another student's extension" "Post" "/api/acc08-demo/student-b/attempts/create/10000000-0000-0000-0000-0000000000e1" 403
+Check "Assignment explicitly allows late start" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e2" 200
+Check "Attempt limit denies start" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e3" 403
+Check "Archived assignment denies start" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e4" 403
+Check "Archived laboratory denies start" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e5" 403
+Check "Unavailable attempt count denies start" "Post" "/api/acc08-demo/student-a/attempts/create/10000000-0000-0000-0000-0000000000e6" 403
 Check "Teacher cannot create attempt" "Post" "/api/acc08-demo/teacher-a/attempts/create/10000000-0000-0000-0000-0000000000a1" 403
 Check "Administrator without course membership denied" "Get" "/api/acc08-demo/administrator/attempts/20000000-0000-0000-0000-0000000000a1" 403
 Check "Blocked student denied despite active membership" "Get" "/api/acc08-demo/blocked-student-a/attempts/20000000-0000-0000-0000-0000000000a1" 403
 Check "Student reads own assignment" "Get" "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/own" 200
 Check "Student cannot read another student's assignment" "Get" "/api/acc08-demo/student-b/assignments/10000000-0000-0000-0000-0000000000a1/own" 403
 Check "Teacher manages assignment" "Put" "/api/acc08-demo/teacher-a/assignments/10000000-0000-0000-0000-0000000000a1/manage" 200
+Check "Teacher cannot manage an assignment in an archived course" "Put" "/api/acc08-demo/teacher-a/assignments/10000000-0000-0000-0000-0000000000c1/manage" 403
 Check "Student cannot manage assignment" "Put" "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/manage" 403
 $labId = "30000000-0000-0000-0000-000000000001"
 Check "Student reads laboratory" "Get" "/api/acc08-demo/student-a/labs/$labId" 200

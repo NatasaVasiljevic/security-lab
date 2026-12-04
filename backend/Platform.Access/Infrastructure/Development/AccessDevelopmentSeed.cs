@@ -35,6 +35,12 @@ public static class AccessDevelopmentSeed
     public static readonly ResourceRef AssignmentIncompleteA = new("assignment", "10000000-0000-0000-0000-0000000000a3");
     public static readonly ResourceRef AssignmentB = new("assignment", "10000000-0000-0000-0000-0000000000b1");
     public static readonly ResourceRef AssignmentArchivedCourse = new("assignment", "10000000-0000-0000-0000-0000000000c1");
+    public static readonly ResourceRef AssignmentExtendedA = new("assignment", "10000000-0000-0000-0000-0000000000e1");
+    public static readonly ResourceRef AssignmentLateStartA = new("assignment", "10000000-0000-0000-0000-0000000000e2");
+    public static readonly ResourceRef AssignmentAtLimitA = new("assignment", "10000000-0000-0000-0000-0000000000e3");
+    public static readonly ResourceRef AssignmentArchivedA = new("assignment", "10000000-0000-0000-0000-0000000000e4");
+    public static readonly ResourceRef AssignmentArchivedLabA = new("assignment", "10000000-0000-0000-0000-0000000000e5");
+    public static readonly ResourceRef AssignmentMissingAttemptCountA = new("assignment", "10000000-0000-0000-0000-0000000000e6");
 
     public static readonly ResourceRef AttemptA = new("attempt", "20000000-0000-0000-0000-0000000000a1");
     public static readonly ResourceRef AttemptSubmittedA = new("attempt", "20000000-0000-0000-0000-0000000000a2");
@@ -158,9 +164,26 @@ public static class AccessDevelopmentSeed
         AssignmentDescriptor(AssignmentArchivedCourse, CourseOib2025, StudentA,
             ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 0,
             courseStatus: ResourceAttributeKeys.CourseStatuses.Archived),
+        AssignmentDescriptor(AssignmentExtendedA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, PastDue, maxAttempts: 3, attemptsUsed: 1,
+            individualDueAtUtc: FutureDue),
+        AssignmentDescriptor(AssignmentLateStartA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, PastDue, maxAttempts: 3, attemptsUsed: 1,
+            allowStartAfterDeadline: true),
+        AssignmentDescriptor(AssignmentAtLimitA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 3),
+        AssignmentDescriptor(AssignmentArchivedA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Archived, FutureDue, maxAttempts: 3, attemptsUsed: 1,
+            assignmentStatus: ResourceAttributeKeys.AssignmentStatuses.Archived),
+        AssignmentDescriptor(AssignmentArchivedLabA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 1,
+            laboratoryStatus: ResourceAttributeKeys.LaboratoryStatuses.Archived),
+        AssignmentDescriptor(AssignmentMissingAttemptCountA, CourseA, StudentA,
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: null),
 
         Descriptor(AssignmentIncompleteA, CourseA, StudentA, ResourceAttributeKeys.AssignmentStatuses.Active,
             Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active),
+            Text(ResourceAttributeKeys.LaboratoryStatus, ResourceAttributeKeys.LaboratoryStatuses.Draft),
             Missing(ResourceAttributeKeys.Availability),
             Missing(ResourceAttributeKeys.DueAtUtc),
             Missing(ResourceAttributeKeys.MaxAttempts),
@@ -187,16 +210,23 @@ public static class AccessDevelopmentSeed
         string availability,
         DateTimeOffset dueAtUtc,
         int maxAttempts,
-        int attemptsUsed,
-        string courseStatus = ResourceAttributeKeys.CourseStatuses.Active) =>
-        Descriptor(resource, courseId, ownerId, ResourceAttributeKeys.AssignmentStatuses.Active,
+        int? attemptsUsed,
+        string courseStatus = ResourceAttributeKeys.CourseStatuses.Active,
+        DateTimeOffset? individualDueAtUtc = null,
+        bool allowStartAfterDeadline = false,
+        string assignmentStatus = ResourceAttributeKeys.AssignmentStatuses.Active,
+        string laboratoryStatus = ResourceAttributeKeys.LaboratoryStatuses.Draft) =>
+        Descriptor(resource, courseId, ownerId, assignmentStatus,
             Text(ResourceAttributeKeys.CourseStatus, courseStatus),
-            Text(ResourceAttributeKeys.LaboratoryStatus, ResourceAttributeKeys.LaboratoryStatuses.Draft),
+            Text(ResourceAttributeKeys.LaboratoryStatus, laboratoryStatus),
             Text(ResourceAttributeKeys.Availability, availability),
-            (ResourceAttributeKeys.DueAtUtc, AttributeValue.Of(dueAtUtc)),
-            (ResourceAttributeKeys.AllowStartAfterDeadline, AttributeValue.Of(false)),
+            (ResourceAttributeKeys.DueAtUtc, AttributeValue.Of(
+                individualDueAtUtc is { } extension && extension > dueAtUtc ? extension : dueAtUtc)),
+            (ResourceAttributeKeys.AllowStartAfterDeadline, AttributeValue.Of(allowStartAfterDeadline)),
             (ResourceAttributeKeys.MaxAttempts, AttributeValue.Of(maxAttempts)),
-            (ResourceAttributeKeys.AttemptsUsed, AttributeValue.Of(attemptsUsed)));
+            (ResourceAttributeKeys.AttemptsUsed, attemptsUsed is { } used
+                ? AttributeValue.Of(used)
+                : AttributeValue.Missing));
 
     private static ResourceDescriptor AttemptDescriptor(
         ResourceRef resource,

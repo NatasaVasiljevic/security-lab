@@ -243,6 +243,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             Assert.That(write.Request.Action, Is.EqualTo(AccessActions.LabDraftManage.Id));
             Assert.That(write.Request.CorrelationId, Is.EqualTo(correlationId));
             Assert.That(write.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(write.Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
             Assert.That(write.Decision.CorrelationId, Is.EqualTo(correlationId));
         });
     }

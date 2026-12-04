@@ -342,6 +342,7 @@ public sealed class ContextualRulesCompositionTests
             var attributes = new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
             {
                 [ResourceAttributeKeys.Availability] = AttributeValue.Of(availability),
+                [ResourceAttributeKeys.LaboratoryStatus] = AttributeValue.Of(ResourceAttributeKeys.LaboratoryStatuses.Draft),
                 [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(deadline),
                 [ResourceAttributeKeys.AttemptsUsed] = AttributeValue.Of(attemptsUsed),
                 [ResourceAttributeKeys.MaxAttempts] = AttributeValue.Of(maxAttempts)

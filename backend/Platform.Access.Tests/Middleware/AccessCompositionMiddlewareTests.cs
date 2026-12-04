@@ -86,6 +86,8 @@ public sealed class AccessCompositionMiddlewareTests
             {
                 [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
                     ResourceAttributeKeys.CourseStatuses.Active),
+                [ResourceAttributeKeys.LaboratoryStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.LaboratoryStatuses.Draft),
                 [ResourceAttributeKeys.Availability] = AttributeValue.Of(
                     ResourceAttributeKeys.AssignmentAvailabilities.Available),
                 [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(1)),

@@ -106,9 +106,11 @@ public class EvaluationSnapshotLoaderTests
         Assert.That(snapshot.Now, Is.EqualTo(Start));
     }
 
-    [TestCase("Active")]
-    [TestCase("Archived")]
-    public async Task ACC08_AttemptCreate_UsesAuthoritativeCourseStatus(string status)
+    [TestCase("attempt.create", "Active")]
+    [TestCase("attempt.create", "Archived")]
+    [TestCase("assignment.manage", "Active")]
+    [TestCase("assignment.manage", "Archived")]
+    public async Task ACC08_AssignmentActions_UseAuthoritativeCourseStatus(string action, string status)
     {
         var source = new FakeCourseStatusAttributeReader(
             (_, _) => ValueTask.FromResult(AttributeValue.Of(status)));
@@ -126,7 +128,7 @@ public class EvaluationSnapshotLoaderTests
                 courseStatus: source)
             .LoadSnapshotAsync(
                 Request(
-                    action: AccessActions.AttemptCreate.Id,
+                    action: action,
                     resource: new ResourceRef("assignment", "assignment-1")),
                 CancellationToken.None);
 

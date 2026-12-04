@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 
@@ -81,6 +82,36 @@ public static class SnapshotConditions
 
     public static AccessResult<ICondition<EvaluationSnapshot>> NowAtOrBefore(string attribute) =>
         TimeCondition(attribute, ValueComparison.IsAtOrBefore);
+
+    internal static AccessResult<ICondition<EvaluationSnapshot>> CanStartWithinAssignmentDeadline() =>
+        Create(snapshot =>
+        {
+            if (SnapshotAttributes.Read(snapshot, ResourceAttributeKeys.DueAtUtc) is not DateTimeOffset dueAt)
+            {
+                return Tri.Unknown;
+            }
+
+            return SnapshotAttributes.Read(snapshot, ResourceAttributeKeys.AllowStartAfterDeadline) switch
+            {
+                true => Tri.True,
+                null or false => ValueComparison.IsAtOrBefore(snapshot.Now, dueAt),
+                _ => Tri.Unknown
+            };
+        });
+
+    internal static AccessResult<ICondition<EvaluationSnapshot>> AssignmentHasAttemptsRemaining() =>
+        Create(snapshot =>
+        {
+            var used = SnapshotAttributes.Read(snapshot, ResourceAttributeKeys.AttemptsUsed);
+            var limit = SnapshotAttributes.Read(snapshot, ResourceAttributeKeys.MaxAttempts);
+            return (used, limit) switch
+            {
+                (int attemptsUsed, int maxAttempts) => attemptsUsed >= 0 && attemptsUsed < maxAttempts
+                    ? Tri.True
+                    : Tri.False,
+                _ => Tri.Unknown
+            };
+        });
 
     public static AccessResult<ICondition<EvaluationSnapshot>> NowAfter(string attribute) =>
         TimeCondition(attribute, ValueComparison.IsAtOrAfter);

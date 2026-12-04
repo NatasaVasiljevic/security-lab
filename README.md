@@ -99,17 +99,17 @@ Set both Development environment and seed sources before starting the API:
 ```powershell
 $env:ASPNETCORE_ENVIRONMENT="Development"
 $env:Access__DevelopmentSources="true"
-cd backend/Platform.Api
-dotnet run --urls http://localhost:5080
+$env:CourseworkAttempts__Enabled="false"
+dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj --urls http://localhost:5080
 ```
 
 In another terminal:
 
 ```powershell
-.\scripts\acc08-demo.ps1
+pwsh -NoProfile -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
 ```
 
-Available personas: `student-a`, `student-b`, `teacher-a`, `teacher-b`, `assistant-a`, `former-student-a`. Demo routes use synthetic GUIDs under `/api/acc08-demo/{persona}` and are mapped only in Development. They are not available outside Development.
+The demo seeds synthetic resources at startup. Its routes show authorization decisions for course roles, student-specific deadlines, attempt limits and archived resources. The component guide lists the scenarios, remaining production integrations and verification commands. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
 
 ## Trying the authoring API
 

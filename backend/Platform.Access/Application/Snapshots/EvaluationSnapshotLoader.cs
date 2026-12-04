@@ -148,7 +148,8 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "Resolver returned a descriptor for a different resource.");
         }
 
-        if (action == AccessActions.AttemptCreate.Id && courseStatusAttributeReader is not null)
+        if (courseStatusAttributeReader is not null &&
+            (action == AccessActions.AttemptCreate.Id || action == AccessActions.AssignmentManage.Id))
         {
             var status = descriptor.CourseId is { } courseId && courseId != Guid.Empty
                 ? await courseStatusAttributeReader.GetStatusAttributeAsync(courseId, cancellationToken)

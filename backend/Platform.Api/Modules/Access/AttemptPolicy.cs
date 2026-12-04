@@ -1,4 +1,5 @@
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Models;
 
 namespace Platform.Api.Modules.Access;
@@ -25,14 +26,16 @@ public sealed class AttemptPolicy(IAccountReader accounts, IMembershipReader mem
 
     public async ValueTask<bool> CheckSnapshotAsync(Guid actor, AttemptSnapshot a, string action, CancellationToken ct = default)
     {
+        var isReview = action == AccessActions.AttemptReadCourse.Id;
         if (actor == Guid.Empty || a.Id == Guid.Empty || a.OwnerId == Guid.Empty || a.CourseId == Guid.Empty ||
-            a.Version < 1 || !Enum.IsDefined(a.State) || action is not (Read or Update)) return false;
+            a.Version < 1 || !Enum.IsDefined(a.State) || (!isReview && action is not (Read or Update))) return false;
         var account = await accounts.FindAccountAsync(actor, ct);
         if (account is not { Status: PortStatus.Ok, Value.IsActive: true } || account.Value.Id != actor) return false;
         var member = await memberships.FindMembershipAsync(actor, a.CourseId, ct);
         if (member is not { Status: PortStatus.Ok, Value.IsActive: true } || member.Value.AccountId != actor ||
             member.Value.CourseId != a.CourseId || !Enum.IsDefined(member.Value.Role)) return false;
         var role = member.Value.Role;
+        if (isReview) return role == CourseRole.Teacher && a.State == AttemptState.AwaitingManualReview;
         return action == Update ? a.OwnerId == actor && role == CourseRole.Student && a.State == AttemptState.InProgress
             : a.OwnerId == actor || (role == CourseRole.Teacher && a.State != AttemptState.InProgress);
     }
