@@ -10,10 +10,12 @@ using Platform.Membership.Contracts;
 using Platform.Membership.Infrastructure;
 using Platform.Membership.Infrastructure.Accounts;
 using Platform.Membership.Infrastructure.Courses;
+using Platform.Membership.Infrastructure.Delegations;
 using Platform.Membership.Infrastructure.Persistence;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 namespace Platform.Membership.Composition;
+using Platform.Membership.Application;
 
 public static class MembershipServiceCollectionExtensions
 {
@@ -39,6 +41,11 @@ public static class MembershipServiceCollectionExtensions
         // AUD-01: audit zapis o upisu ide u istu transakciju kao upis (javni ugovor Tima 12).
         services.TryAddSingleton<ITransactionalAuditWriter, PostgresTransactionalAuditWriter>();
         services.AddSingleton<IMembershipStore, EfMembershipStore>();
+        // ACC-07-2: skladište delegacija.
+        services.AddSingleton<IDelegationStore, EfDelegationStore>();
+        // ACC-07-8: audit zapis kada delegacija sama istekne (na 5 minuta, Service akter).
+        services.AddHostedService<DelegationExpiryRecorder>();
+
         // Platform.Api registruje pravi adapter nad nalozima; dok ga nema, ništa ne prolazi.
         services.TryAddSingleton<IAccountStatusReader, UnavailableAccountStatusReader>();
         if (isDevelopment)
@@ -49,7 +56,13 @@ public static class MembershipServiceCollectionExtensions
         {
             services.AddSingleton<ICourseReader, UnavailableCourseReader>();
         }
+
         services.AddScoped<IMembershipService, MembershipService>();
+
+        // ACC-07-4: servis za dodelu delegacija.
+        services.AddScoped<GrantDelegationService>();
+        services.AddScoped<RevokeDelegationService>();
+        services.AddScoped<ListDelegationsService>();
 
         // Ranije (u svim okruzenjima):
         // services.AddSingleton<IMembershipReader, StoreMembershipReader>();
