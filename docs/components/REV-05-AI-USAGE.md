@@ -4,21 +4,19 @@ Ovaj dokument ispunjava deo pravila 10.1 Pravila polaganja: upotreba alata vešt
 
 Dokument ne tvrdi da student razume kod. To pravilo 10.1 traži odvojeno, a proverava se lično, na kontrolnim tačkama i odbrani, bez AI alata.
 
-> **[DOPUNI]** Delovi označeni ovako su nacrt. Student ih dopunjuje sopstvenim rečima pre spajanja.
-
 ## 1. Alati
 
 | Alat | Verzija | Upotreba | Proverljiv trag |
 |---|---|---|---|
 | Claude Code (desktop aplikacija, Windows) | Claude Opus 5.5 (`claude-opus-5-5`) | izmene koda, testova i dokumentacije; pokretanje build-a i testova; pregled PR-ova drugih; praćenje pomena na GitHub-u | commit-ovi sa `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (tabela u §2) |
-| **[DOPUNI]** drugi alati, ako ih je bilo (npr. ChatGPT, Copilot) | | | |
+| ChatGPT | verziju modela student nije zabeležio | prema izjavi studenta: izrada prve verzije REV-01, REV-02 i REV-05 API-ja i vezivanja revizije za kurs laboratorije | razgovori nisu deo repozitorijuma; commit-ovi `e3c8f035` i `70783de9` nemaju AI trag u poruci |
 
 ## 2. Šta je urađeno uz AI
 
 | Commit / PR | Šta | Uloga AI-a |
 |---|---|---|
-| `e3c8f035` (#90), `70783de9` (#214) | REV-01, REV-02, REV-05 API, vezivanje revizije za kurs laboratorije | **[DOPUNI]** da li je i kako korišćen AI |
-| `4b29f336` (#456) | opciono obrazloženje uz odobrenje, email u istoriji odluka | **[DOPUNI]** |
+| `e3c8f035` (#90), `70783de9` (#214) | REV-01, REV-02, REV-05 API, vezivanje revizije za kurs laboratorije | prema izjavi studenta, nastalo uz ChatGPT; student je kod preneo u repozitorijum, pokretao ga i testirao |
+| `4b29f336` (#456) | opciono obrazloženje uz odobrenje, email u istoriji odluka | napisano u Claude Code-u (commit nosi `Co-Authored-By: Claude Opus 5.5`), po dogovoru sa Danielom Radovanovićem za UI iz #455 |
 | `54579804` (#456) | prikaz ID-a kad čitanje e-maila ne uspe, test obrazloženja uz odobrenje | kod i testove napisao Claude Code, po predlogu iz review-a Daniela Radovanovića |
 | `c300af10`, `ebead6c6` i završni commit #463 | Result Pattern u REV-05 API modulu: bez hvatanja i bacanja izuzetaka (#323), svaki javni ulaz vraća rezultat | kod, testovi i dokumentacija napisani u Claude Code-u, na osnovu zadatka studenta i pravila iz #323 i odeljka 5.2 |
 
@@ -31,7 +29,7 @@ Claude Code je pripremio i predloge review-a za PR #455 (Daniel Radovanović). O
 - Automatizovani testovi su stvarno izvršeni posle svake izmene, na PostgreSQL-u preko Testcontainers-a: `Platform.Laboratories.IntegrationTests`, `Platform.Laboratories.Tests` i `Laboratories.Tests`. Brojevi su navedeni u opisu odgovarajućeg PR-a.
 - Statička provera pravila iz #323: `git grep -n -E "catch|Exception|throw" -- backend/Platform.Api/Modules/RevisionReviews` ne vraća ništa.
 - Provera uz pomoć AI-a nije nezavisan dokaz. Spajanje traži review člana drugog tima i zeleni CI (odeljak 2.4).
-- **[DOPUNI]** šta je student proverio lično (ručno pokretanje, čitanje izmena, pitanja na review-u).
+- Student je lično, bez AI-a, ručno pokretao API (predaja, odobrenje i vraćanje revizije) i sam pokretao `dotnet test` lokalno.
 
 ## 4. Greške AI-a otkrivene tokom rada
 
