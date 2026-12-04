@@ -13,17 +13,25 @@ internal static class SessionPrivilegeLevelMapper
 {
     // Mapped by name, never by numeric cast: a cast would store Elevated (2) as a value Identity does not
     // define (StoreSessionCreator rejects an undefined AuthLevel for the same reason).
-    public static SessionPrivilegeLevel ToCore(AuthLevel level) => level switch
+    // #323: an unknown level is false, never an error; the store treats it as an unknown session (fail-closed).
+    public static bool TryToCore(AuthLevel level, out SessionPrivilegeLevel result)
     {
-        AuthLevel.MfaPending => SessionPrivilegeLevel.PreAuthentication,
-        AuthLevel.Active => SessionPrivilegeLevel.Authenticated,
-        _ => throw new ArgumentOutOfRangeException(nameof(level), level, "Unknown Identity session level."),
-    };
+        result = level switch
+        {
+            AuthLevel.MfaPending => SessionPrivilegeLevel.PreAuthentication,
+            AuthLevel.Active => SessionPrivilegeLevel.Authenticated,
+            _ => default,
+        };
 
-    // PreAuthentication is a programming error: SessionRotationService rejects it before the store.
-    public static AuthLevel ToIdentity(SessionPrivilegeLevel level) => level switch
+        return level is AuthLevel.MfaPending or AuthLevel.Active;
+    }
+
+    // PreAuthentication is refused: SessionRotationService rejects it before the store, so false here is a
+    // programming error of the caller and the store answers InvalidReplacement.
+    public static bool TryToIdentity(SessionPrivilegeLevel level, out AuthLevel result)
     {
-        SessionPrivilegeLevel.Authenticated or SessionPrivilegeLevel.Elevated => AuthLevel.Active,
-        _ => throw new ArgumentOutOfRangeException(nameof(level), level, "A rotated session needs an authenticated level."),
-    };
+        var known = level is SessionPrivilegeLevel.Authenticated or SessionPrivilegeLevel.Elevated;
+        result = known ? AuthLevel.Active : default;
+        return known;
+    }
 }
