@@ -154,6 +154,12 @@ Schemas may require a caller-supplied event ID through `AuditEventSchema.Require
 `EventIdConflict` before the clock or store is used. Existing event types retain
 their optional-ID behavior. A retry must reuse the saved ID, not ask the writer to generate one.
 
+For compatibility with the existing writer's empty-ID rejection, `EventIdConflict`
+also covers a missing required ID here; it does not always mean that a stored row
+with different content was found. Dispatchers must distinguish invalid saved input
+(missing/empty ID) from a conflict returned for a valid ID during delivery. Both
+remain unacknowledged and require a safe diagnostic; neither is a transient retry.
+
 ## Producer obligations
 
 1. **Privileged change that was allowed** (status change, role change, delegation): the business
@@ -358,6 +364,12 @@ An already locked account must not create another transition message. The pure
 UTC without changing the instant, fixes the service actor, and rejects missing IDs,
 invalid saved correlation or a non-positive interval. It does not access storage,
 generate replacement values or prove that the supplied facts were committed.
+
+The catalog validator checks the format of both UTC timestamps, not their ordering.
+`lockoutEnd > lockoutStartedAt` is deliberately an Identity producer invariant enforced
+by the mapper; syntactically valid reversed/equal times can pass the shared validator
+if a trusted producer bypasses that mapper. A future dispatcher must retain this
+producer validation rather than treating catalog acceptance as proof of a real transition.
 
 The eventual outbox must retain the prepared actor as well as the correlation and
 payload. First delivery and retries must use the same persisted representation,

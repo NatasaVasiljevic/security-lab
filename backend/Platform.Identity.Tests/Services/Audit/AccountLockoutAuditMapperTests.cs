@@ -109,4 +109,30 @@ public sealed class AccountLockoutAuditMapperTests
             Assert.That(retry.Value.Context, Is.EqualTo(first.Value.Context));
         });
     }
+
+    private static IEnumerable<TestCaseData> Correlations()
+    {
+        foreach (var value in new string?[] { null, "", "a", "A0-_.z", new('a', 64), new('a', 65),
+                     "has space", "server\n", "server\r\n", "user@example.com", "č", "server\t", "server/1" })
+            yield return new TestCaseData(value);
+    }
+
+    [TestCaseSource(nameof(Correlations))]
+    public void Create_CorrelationBoundary_MatchesSharedValidator(string? correlation)
+    {
+        // Arrange
+        var valid = (AuditMappingResult<AccountLockoutAuditMessage>.Success)AccountLockoutAuditMapper.Create(
+            EventId, AccountId, Correlation, Started, Started.AddMinutes(15));
+        var context = valid.Value.Context with { CorrelationId = correlation! };
+
+        // Act
+        var mapped = AccountLockoutAuditMapper.Create(EventId, AccountId, correlation, Started, Started.AddMinutes(15));
+        var validated = new AuditDraftValidator().Validate(valid.Value.Draft, context);
+
+        // Assert
+        Assert.That(mapped is AuditMappingResult<AccountLockoutAuditMessage>.Success,
+            Is.EqualTo(validated == AuditRejectionCode.None));
+        if (mapped is AuditMappingResult<AccountLockoutAuditMessage>.Failure failure)
+            Assert.That(failure.Reason, Is.EqualTo(validated));
+    }
 }
