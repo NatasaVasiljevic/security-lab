@@ -123,9 +123,9 @@ public sealed class AuditSessionSecurityAuditWriterTests
     }
 
     [Test]
-    public async Task TryWriteAsync_WhenAuditThrows_ReturnsFalse()
+    public async Task TryWriteAsync_WhenAuditRejectsDetails_ReturnsFalse()
     {
-        var trusted = new RecordingTrustedAuditWriter(exception: new InvalidOperationException("storage failed"));
+        var trusted = new RecordingTrustedAuditWriter(AuditWriteResult.Rejected(AuditRejectionCode.InvalidDetailValue));
 
         var written = await CreateWriter(trusted).TryWriteAsync(Entry());
 
@@ -133,26 +133,17 @@ public sealed class AuditSessionSecurityAuditWriterTests
     }
 
     [Test]
-    public void TryWriteAsync_WhenAuditIsCancelled_PropagatesCancellation()
-    {
-        var trusted = new RecordingTrustedAuditWriter(exception: new OperationCanceledException());
-
-        Assert.That(
-            async () => await CreateWriter(trusted).TryWriteAsync(Entry()),
-            Throws.InstanceOf<OperationCanceledException>());
-    }
-
-    [Test]
-    public void TryWriteAsync_WhenTokenIsCancelled_PropagatesCancellationWithoutWriting()
+    public async Task TryWriteAsync_WhenCancellationIsRequested_ReturnsFalseAndDoesNotWrite()
     {
         var trusted = new RecordingTrustedAuditWriter();
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
 
-        Assert.That(
-            async () => await CreateWriter(trusted).TryWriteAsync(Entry(), cancellation.Token),
-            Throws.InstanceOf<OperationCanceledException>());
-        Assert.That(trusted.Writes, Is.Empty);
+        var written = await CreateWriter(trusted).TryWriteAsync(Entry(), new CancellationToken(canceled: true));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written, Is.False);
+            Assert.That(trusted.Writes, Is.Empty);
+        });
     }
 
     // Positive: the draft and the context follow the session.rotated schema.

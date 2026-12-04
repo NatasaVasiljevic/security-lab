@@ -92,9 +92,11 @@ public sealed class OidcLoginEvents(
                 session.Token,
                 SessionCookie.Options(session.ExpiresAt));
 
+            // A MfaPending session also gets the cookie: the MFA endpoints
+            // need it. The path only tells the login page which screen to open.
             Redirect(
                 http,
-                _settings.SuccessRedirect);
+                SuccessPathFor(result));
 
             return;
         }
@@ -207,6 +209,24 @@ public sealed class OidcLoginEvents(
             operation,
             exception.GetType().Name,
             http.TraceIdentifier);
+    }
+
+    /// <summary>
+    /// IDN-06 / US-19: picks the page after a successful login.
+    /// Enrollment is checked first, because MfaRequired is also true
+    /// when the account must enroll (the session is MfaPending in both cases).
+    /// Exactly one hint is sent; the MFA endpoints still accept only a
+    /// MfaPending session, so the hint cannot skip the second factor.
+    /// </summary>
+    private string SuccessPathFor(LoginResult result)
+    {
+        if (result.MfaEnrollmentRequired)
+            return _settings.MfaEnrollRedirect;
+
+        if (result.MfaRequired)
+            return _settings.MfaVerifyRedirect;
+
+        return _settings.SuccessRedirect;
     }
 
     /// <summary>

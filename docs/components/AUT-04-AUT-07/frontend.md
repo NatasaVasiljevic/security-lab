@@ -275,23 +275,19 @@ Uspešno je provereno kroz prijavu nalogom `student@example.com`:
 | Studentski prikaz nacrta `55555555-5555-5555-5555-555555555555` | „Laboratorija nije dostupna“, bez javnog sadržaja nacrta i bez forme za ključ; preduslovi nisu dostupni |
 | Pregled pre objave istog nacrta studentskim nalogom | „Laboratorija nije dostupna“, bez sadržaja nacrta i bez forme za ključ |
 
-Pokušaj prijave nalogom `teacher@example.com` prikazuje
-„MFA setup required“. MFA upis nije dostupan kroz taj ekran.
-Dokumentovani API postupak za upis opisan je u
+U probi od 2.12.2026. prijava nalogom `teacher@example.com`
+zaustavljala se na „MFA setup required“, a tadašnji ekran nije imao
+postupak za MFA upis. Nastavnička sesija u toj probi nije uspostavljena.
+Uz to, nalog nastavnika sa ID-jem `4444…` nije bio član demo kursa,
+dok je razvojno članstvo koristilo ID `1111…` (razvojni admin nalog).
+
+**Status: rešeno.** PR #428 dodao je `teacher@example.com` kao
+nastavnika demo kursa, uz očuvano članstvo za `1111…`. Nakon sync-a
+sa main-om, 4.12.2026. završen je MFA upis kroz postojeći Identity
+ekran i potvrđena stvarna nastavnička prijava, preview i PUT 204.
+Detaljni rezultati su u odeljku „Provera nakon spajanja main-a“.
+Dokumentovani API postupak za MFA ostaje dostupan u
 [uputstvu za MFA](../../DEVELOPMENT.md#mfa-for-adminexamplecom-and-teacherexamplecom-us-19).
-Ovaj pokušaj nije uspostavio nastavničku sesiju.
-
-Dodatno je provereno nepoklapanje demo podataka:
-
-- `DevelopmentAccountSeeder` daje nalogu `teacher@example.com`
-  ID `44444444-4444-4444-4444-444444444444`;
-- `LabVisibilityDemoSeed.TeacherId` i razvojno članstvo demo kursa
-  u `Program.cs` koriste nastavnika
-  `11111111-1111-1111-1111-111111111111`;
-- taj drugi ID pripada razvojnom nalogu `admin@example.com`.
-
-Potrebno je uskladiti demo nastavnika i njegovo članstvo i obezbediti
-MFA upis pre nastavka pozitivne nastavničke provere.
 
 U ovom lokalnom pokretanju LabVisibility koristi skladište u memoriji,
 jer `ConnectionStrings:LabVisibility` nije postavljen. Uspešne
@@ -307,8 +303,9 @@ skladišta i zaključavanje reda pri upisu ključa) i #457 (domenski Result).
 
 Pozitivni nastavnički tok kroz stvarnu sesiju potvrđen je 4.12.2026.
 Nastavnička prijava i unos ključa više nisu otvorena blokada ovog
-frontenda. Rezultati ove probe opisani su ispod. Review i CI za nove
-commitove prate se zasebno na PR-u #358.
+frontenda. Rezultati ove probe opisani su ispod. Nakon Dušanovog
+odobrenja i prolaska sva tri PR CI check-a, #358 je spojen u `main`
+merge commitom `39c9a207` (4.12.2026).
 
 Za zajedničku završnu probu ostaje da tim potvrdi:
 

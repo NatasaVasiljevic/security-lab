@@ -30,6 +30,8 @@ public sealed class OidcLoginEventsTests
     private const string Origin = "https://lab.example.org";
     private const string SuccessPath = "/";
     private const string FailurePath = "/login?oidc=failed";
+    private const string MfaVerifyPath = "/login?mfa=verify";
+    private const string MfaEnrollPath = "/login?mfa=enroll";
     private const string Token = "opaque-session-token-value";
     private const string CorrelationId = "oidc-test-correlation";
 
@@ -66,7 +68,9 @@ public sealed class OidcLoginEventsTests
                     Enabled = true,
                     PublicOrigin = Origin,
                     SuccessRedirect = SuccessPath,
-                    FailureRedirect = FailurePath
+                    FailureRedirect = FailurePath,
+                    MfaVerifyRedirect = MfaVerifyPath,
+                    MfaEnrollRedirect = MfaEnrollPath
                 });
 
         var producer = new IdentityAuditProducer(
@@ -136,6 +140,60 @@ public sealed class OidcLoginEventsTests
 
             Assert.That(_events, Is.Empty);
         });
+    }
+
+    // ---------- MFA after an OIDC login (IDN-06, US-19) ----------
+
+    [Test]
+    public async Task TicketReceived_MfaPendingWithMfaEnabled_SetsCookie_AndRedirectsToVerify()
+    {
+        // Arrange
+        GivenLogin(SuccessfulLogin(
+            mfaRequired: true,
+            mfaEnrollmentRequired: false));
+
+        var context = TicketContext(AuthenticatedPrincipal());
+
+        // Act
+        await _handler.TicketReceived(context);
+
+        // Assert
+        AssertMfaRedirect(context.HttpContext.Response, MfaVerifyPath);
+    }
+
+    [Test]
+    public async Task TicketReceived_MfaPendingWithRequiredEnrollment_SetsCookie_AndRedirectsToEnroll()
+    {
+        // Arrange
+        // The service reports both flags for a required enrollment.
+        GivenLogin(SuccessfulLogin(
+            mfaRequired: true,
+            mfaEnrollmentRequired: true));
+
+        var context = TicketContext(AuthenticatedPrincipal());
+
+        // Act
+        await _handler.TicketReceived(context);
+
+        // Assert
+        AssertMfaRedirect(context.HttpContext.Response, MfaEnrollPath);
+    }
+
+    [Test]
+    public async Task TicketReceived_EnrollmentFlagAlone_StillRedirectsToEnroll()
+    {
+        // Arrange
+        GivenLogin(SuccessfulLogin(
+            mfaRequired: false,
+            mfaEnrollmentRequired: true));
+
+        var context = TicketContext(AuthenticatedPrincipal());
+
+        // Act
+        await _handler.TicketReceived(context);
+
+        // Assert
+        AssertMfaRedirect(context.HttpContext.Response, MfaEnrollPath);
     }
 
     [Test]
@@ -677,6 +735,51 @@ public sealed class OidcLoginEventsTests
                 : new AuthenticationTicket(
                     principal,
                     OidcFederationExtensions.Scheme));
+
+    private static LoginResult SuccessfulLogin(
+        bool mfaRequired,
+        bool mfaEnrollmentRequired) =>
+        new(
+            LoginOutcome.Success,
+            Guid.NewGuid(),
+            new IssuedSession(
+                Token,
+                Guid.NewGuid(),
+                DateTimeOffset.UtcNow.AddMinutes(5)),
+            mfaRequired,
+            mfaEnrollmentRequired);
+
+    private void AssertMfaRedirect(
+        HttpResponse response,
+        string expectedPath)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                response.StatusCode,
+                Is.EqualTo(StatusCodes.Status302Found));
+
+            Assert.That(
+                response.Headers.Location.ToString(),
+                Is.EqualTo(Origin + expectedPath));
+
+            Assert.That(
+                response.Headers.CacheControl.ToString(),
+                Is.EqualTo("no-store"));
+
+            // The MFA endpoints need the MfaPending session cookie.
+            Assert.That(
+                response.Headers.SetCookie.ToString(),
+                Does.Contain($"{SessionCookie.Name}={Token}"));
+
+            // The token never travels in the URL.
+            Assert.That(
+                response.Headers.Location.ToString(),
+                Does.Not.Contain(Token));
+
+            Assert.That(_events, Is.Empty);
+        });
+    }
 
     private void GivenLogin(LoginResult result) =>
         _login

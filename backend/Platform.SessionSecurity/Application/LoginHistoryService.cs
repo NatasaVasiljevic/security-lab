@@ -21,6 +21,11 @@ public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider
         SearchLoginHistoryQuery? query,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return LoginHistoryResult.Rejected(LoginHistoryCodes.Cancelled);
+        }
+
         if (subject is null || !subject.IsAuthenticated)
         {
             return LoginHistoryResult.Rejected(LoginHistoryCodes.NotAuthenticated);
@@ -39,7 +44,7 @@ public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider
             return LoginHistoryResult.Rejected(validation.Code);
         }
 
-        var events = await source.FindAsync(
+        var found = await source.FindAsync(
             subject.SubjectId,
             window.FromUtc,
             window.ToUtc,
@@ -48,7 +53,13 @@ public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider
             window.PageSize,
             cancellationToken);
 
-        return LoginHistoryResult.Ok(events.Select(ToHistoryItem).ToArray(), window.Page, window.PageSize);
+        // #323: a failed read is a rejection with the source's code, never a partial or empty success.
+        if (!found.IsSuccess)
+        {
+            return LoginHistoryResult.Rejected(found.Error);
+        }
+
+        return LoginHistoryResult.Ok(found.Value.Select(ToHistoryItem).ToArray(), window.Page, window.PageSize);
     }
 
     private static LoginHistoryItem ToHistoryItem(LoginEvent loginEvent) =>
