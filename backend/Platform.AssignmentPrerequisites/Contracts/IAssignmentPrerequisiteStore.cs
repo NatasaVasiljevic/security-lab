@@ -12,7 +12,9 @@ public interface IAssignmentPrerequisiteStore
         Guid assignmentId,
         CancellationToken cancellationToken = default);
 
-    ValueTask<bool> AddAsync(
+    // Provera duplikata, provera ciklusa i upis su jedan korak: dok traje, drugi upis u isti kurs čeka.
+    // Vraća Added, Duplicate ili WouldCreateCycle.
+    ValueTask<AddPrerequisiteOutcome> AddAsync(
         AssignmentPrerequisite prerequisite,
         CancellationToken cancellationToken = default);
 

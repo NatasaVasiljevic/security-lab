@@ -44,7 +44,7 @@ public class PostgresStoreIntegrationTests
     public async Task DeleteTestRows()
     {
         await using AssignmentPrerequisitesDbContext db = CreateContext();
-        await db.Prerequisites.Where(p => p.CourseId == _course).ExecuteDeleteAsync();
+        await db.Prerequisites.Where(p => p.CourseId.StartsWith(_course)).ExecuteDeleteAsync();
     }
 
     [Test]
@@ -55,9 +55,9 @@ public class PostgresStoreIntegrationTests
 
         await using (AssignmentPrerequisitesDbContext db = CreateContext())
         {
-            bool added = await new PostgresAssignmentPrerequisiteStore(db)
+            AddPrerequisiteOutcome added = await new PostgresAssignmentPrerequisiteStore(db)
                 .AddAsync(Requires(x, y, CompletionRequirement.PassedOrPartial, _course));
-            Assert.That(added, Is.True);
+            Assert.That(added, Is.EqualTo(AddPrerequisiteOutcome.Added));
         }
 
         await using (AssignmentPrerequisitesDbContext db = CreateContext())
@@ -78,7 +78,7 @@ public class PostgresStoreIntegrationTests
     }
 
     [Test]
-    public async Task Duplicate_IsRejectedByPrimaryKey()
+    public async Task Duplicate_IsReportedAsOutcome()
     {
         Guid x = Guid.NewGuid();
         Guid y = Guid.NewGuid();
@@ -86,9 +86,85 @@ public class PostgresStoreIntegrationTests
         await using AssignmentPrerequisitesDbContext db = CreateContext();
         var store = new PostgresAssignmentPrerequisiteStore(db);
 
-        Assert.That(await store.AddAsync(Requires(x, y, course: _course)), Is.True);
-        Assert.That(await store.AddAsync(Requires(x, y, course: _course)), Is.False);
+        Assert.That(await store.AddAsync(Requires(x, y, course: _course)), Is.EqualTo(AddPrerequisiteOutcome.Added));
+        Assert.That(await store.AddAsync(Requires(x, y, course: _course)), Is.EqualTo(AddPrerequisiteOutcome.Duplicate));
         Assert.That(await store.GetForCourseAsync(_course), Has.Count.EqualTo(1));
+    }
+
+    // Ista veza već postoji pod drugim kursom: provera u kursu je ne vidi, ali ON CONFLICT
+    // vraća 0 upisanih redova, pa je ishod Duplicate umesto greške primarnog ključa.
+    [Test]
+    public async Task SameLinkInOtherCourse_IsDuplicate_WithoutException()
+    {
+        Guid x = Guid.NewGuid();
+        Guid y = Guid.NewGuid();
+        string otherCourse = _course + "-b";
+
+        await using AssignmentPrerequisitesDbContext db = CreateContext();
+        var store = new PostgresAssignmentPrerequisiteStore(db);
+
+        await store.AddAsync(Requires(x, y, course: _course));
+        AddPrerequisiteOutcome outcome = await store.AddAsync(Requires(x, y, course: otherCourse));
+
+        Assert.That(outcome, Is.EqualTo(AddPrerequisiteOutcome.Duplicate));
+        Assert.That(await store.GetForCourseAsync(otherCourse), Is.Empty);
+    }
+
+    [Test]
+    public async Task Cycle_IsRejected_AndNothingIsWritten()
+    {
+        Guid a = Guid.NewGuid();
+        Guid b = Guid.NewGuid();
+        Guid c = Guid.NewGuid();
+
+        await using AssignmentPrerequisitesDbContext db = CreateContext();
+        var store = new PostgresAssignmentPrerequisiteStore(db);
+        await store.AddAsync(Requires(b, a, course: _course));
+        await store.AddAsync(Requires(c, b, course: _course));
+
+        AddPrerequisiteOutcome outcome = await store.AddAsync(Requires(a, c, course: _course));
+
+        Assert.That(outcome, Is.EqualTo(AddPrerequisiteOutcome.WouldCreateCycle));
+        Assert.That(await store.GetForCourseAsync(_course), Has.Count.EqualTo(2));
+    }
+
+    // Dva zahteva u isto vreme, svaki sa svojom vezom ka bazi: A→B i B→A.
+    // Zaključavanje kursa ih ređa, pa drugi vidi prvi upis i dobija WouldCreateCycle.
+    [Test]
+    public async Task ConcurrentOppositeLinks_OnlyOneIsAdded()
+    {
+        Guid a = Guid.NewGuid();
+        Guid b = Guid.NewGuid();
+
+        AddPrerequisiteOutcome[] outcomes = await Task.WhenAll(
+            AddInOwnContextAsync(Requires(a, b, course: _course)),
+            AddInOwnContextAsync(Requires(b, a, course: _course)));
+
+        Assert.That(outcomes, Is.EquivalentTo(new[]
+        {
+            AddPrerequisiteOutcome.Added,
+            AddPrerequisiteOutcome.WouldCreateCycle
+        }));
+
+        await using AssignmentPrerequisitesDbContext db = CreateContext();
+        Assert.That(await new PostgresAssignmentPrerequisiteStore(db).GetForCourseAsync(_course), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task ConcurrentSameLink_IsStoredOnce()
+    {
+        Guid x = Guid.NewGuid();
+        Guid y = Guid.NewGuid();
+
+        AddPrerequisiteOutcome[] outcomes = await Task.WhenAll(
+            AddInOwnContextAsync(Requires(x, y, course: _course)),
+            AddInOwnContextAsync(Requires(x, y, course: _course)));
+
+        Assert.That(outcomes, Is.EquivalentTo(new[]
+        {
+            AddPrerequisiteOutcome.Added,
+            AddPrerequisiteOutcome.Duplicate
+        }));
     }
 
     [Test]
@@ -143,6 +219,13 @@ public class PostgresStoreIntegrationTests
         command.Parameters.AddWithValue("creator", Teacher);
 
         await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<AddPrerequisiteOutcome> AddInOwnContextAsync(AssignmentPrerequisite prerequisite)
+    {
+        await Task.Yield();
+        await using AssignmentPrerequisitesDbContext db = CreateContext();
+        return await new PostgresAssignmentPrerequisiteStore(db).AddAsync(prerequisite);
     }
 
     private AssignmentPrerequisitesDbContext CreateContext()

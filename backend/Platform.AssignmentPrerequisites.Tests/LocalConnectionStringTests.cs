@@ -5,6 +5,25 @@ namespace Platform.AssignmentPrerequisites.Tests;
 [TestFixture]
 public class LocalConnectionStringTests
 {
+    private string _root = null!;
+
+    // Svaki test dobija svoju privremenu fasciklu; TearDown je briše i kada test padne.
+    [SetUp]
+    public void CreateTempFolder()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "asn07-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+    }
+
+    [TearDown]
+    public void DeleteTempFolder()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
     [Test]
     public void Parse_ReplacesReferencesToEarlierKeys()
     {
@@ -37,40 +56,21 @@ public class LocalConnectionStringTests
     [Test]
     public void ReadEnvFile_StopsAtRepositoryRoot()
     {
-        string root = Path.Combine(Path.GetTempPath(), "asn07-" + Guid.NewGuid().ToString("N"));
-        string nested = Path.Combine(root, "backend", "Module");
+        string nested = Path.Combine(_root, "backend", "Module");
         Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(_root, "docker-compose.yml"), "services: {}");
+        File.WriteAllText(Path.Combine(_root, ".env"), "ConnectionStrings__Assignments=Host=db");
 
-        try
-        {
-            File.WriteAllText(Path.Combine(root, "docker-compose.yml"), "services: {}");
-            File.WriteAllText(Path.Combine(root, ".env"), "ConnectionStrings__Assignments=Host=db");
+        IReadOnlyDictionary<string, string> values = LocalConnectionString.ReadEnvFile(nested);
 
-            IReadOnlyDictionary<string, string> values = LocalConnectionString.ReadEnvFile(nested);
-
-            Assert.That(values[LocalConnectionString.AssignmentsKey], Is.EqualTo("Host=db"));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.That(values[LocalConnectionString.AssignmentsKey], Is.EqualTo("Host=db"));
     }
 
     [Test]
     public void ReadEnvFile_WithoutRepositoryRoot_ReturnsNothing()
     {
-        string folder = Path.Combine(Path.GetTempPath(), "asn07-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(_root, ".env"), "ConnectionStrings__Assignments=Host=db");
 
-        try
-        {
-            File.WriteAllText(Path.Combine(folder, ".env"), "ConnectionStrings__Assignments=Host=db");
-
-            Assert.That(LocalConnectionString.ReadEnvFile(folder), Is.Empty);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+        Assert.That(LocalConnectionString.ReadEnvFile(_root), Is.Empty);
     }
 }

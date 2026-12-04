@@ -3,6 +3,7 @@ using Platform.AssignmentPrerequisites.Domain;
 
 namespace Platform.AssignmentPrerequisites.Infrastructure;
 
+// ASN-07: skladište u memoriji za testove i Development podatke.
 public sealed class InMemoryAssignmentPrerequisiteStore : IAssignmentPrerequisiteStore
 {
     private readonly List<AssignmentPrerequisite> _rows = [];
@@ -36,21 +37,25 @@ public sealed class InMemoryAssignmentPrerequisiteStore : IAssignmentPrerequisit
         }
     }
 
-    public ValueTask<bool> AddAsync(
+    public ValueTask<AddPrerequisiteOutcome> AddAsync(
         AssignmentPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(prerequisite);
-
+        // Ista pravila kao PostgreSQL store: provera i upis pod jednim zaključavanjem.
         lock (_gate)
         {
             if (_rows.Any(prerequisite.IsSameRelation))
             {
-                return ValueTask.FromResult(false);
+                return ValueTask.FromResult(AddPrerequisiteOutcome.Duplicate);
+            }
+
+            if (PrerequisiteGraph.WouldCreateCycle(_rows, prerequisite))
+            {
+                return ValueTask.FromResult(AddPrerequisiteOutcome.WouldCreateCycle);
             }
 
             _rows.Add(prerequisite);
-            return ValueTask.FromResult(true);
+            return ValueTask.FromResult(AddPrerequisiteOutcome.Added);
         }
     }
 
