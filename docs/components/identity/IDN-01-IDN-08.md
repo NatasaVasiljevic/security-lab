@@ -123,7 +123,18 @@ ValueTask<RegisterAccountResult> RegisterAsync(RegisterAccountCommand command, C
 10. Ako audit uspešne prijave nije evidentiran, korisniku se ne izdaje token. Sistem pokušava opoziv novokreirane sesije.
 11. Ako opoziv sesije ne uspe, problem se evidentira kroz strukturisani log, bez izlaganja osetljivih podataka.
 12. Uspeh: isti `SecurityLab.Session` kolačić kao kod prijave lozinkom (IDN-02), pa preusmerenje na `/`. Dalji pristup zavisi od nivoa autentikacije sesije.
+    Za `MfaPending` sesiju preusmerenje ide na `/login?mfa=enroll` (uloga traži MFA, a nalog ga nema) ili na `/login?mfa=verify` (nalog ima MFA i unosi kod). Vidi „MFA posle OIDC prijave“ ispod.
 13. Odbijanje: preusmerenje na `/login?oidc=failed` i jedna generička poruka. Tehnički razlozi se ne prikazuju korisniku.
+
+#### MFA posle OIDC prijave (IDN-06, #435)
+
+OIDC odgovor je preusmeravanje, pa klijent ne dobija `mfaRequired` i `mfaEnrollmentRequired` u telu odgovora kao kod prijave lozinkom. Umesto toga backend parametrom `?mfa=` kaže koji ekran treba prikazati.
+
+- **Izbor ekrana:** `/login` čita `?mfa=` (`useOidcMfaRedirect`) i bira samo ekran: `enroll` → `RequiredMfaEnrollment`, `verify` → `MfaVerificationForm`. Svaka druga vrednost se ignoriše i prikazuje se obična forma. Ako su prisutne obe vrednosti, enrollment ima prednost, kao kod `LoginForm`.
+- **Isti tok kao kod prijave lozinkom:** URL samo uključuje postojeća stanja (`onMfaEnrollmentRequired`, `onMfaRequired`). Posle enrollment-a sledi verifikacija koda, a posle verifikacije `completeSignIn` (IDN-02, US-21). Nova logika za enrollment i verifikaciju ne postoji.
+- **Backend je jedini izvor odluke:** vrednost iz URL-a se nikad ne prikazuje i ne šalje. Frontend ne pita `/api/auth/me` da li je sesija `MfaPending`, jer ta adresa za takvu sesiju vraća `401`. Lažiran `?mfa=` bez `MfaPending` sesije samo otvara MFA ekran: za `enroll` prvi zahtev ide kad korisnik klikne „Set up authenticator“, a za `verify` kad pošalje kod. Taj zahtev dobija `401 session_invalid`, i korisnik se kroz `onSessionExpired` vraća na formu za lozinku.
+- **Čišćenje URL-a:** `?mfa=` se uklanja zamenom trenutnog unosa u istoriji (`replace`, bez novog unosa) posle uspešne verifikacije, posle isteka sesije i posle „Start sign-in again“. Zato osvežavanje stranice ili dugme „nazad“ ne otvaraju MFA korak ponovo. Ostali parametri i `from` stanje rutera ostaju.
+- `/login?oidc=failed` radi kao ranije.
 
 | Ishod | Odgovor klijentu | Audit `reasonCode` / obrada |
 |---|---|---|
@@ -377,7 +388,7 @@ dotnet test backend/Platform.Audit.Tests -c Release --filter "FullyQualifiedName
 
 # Frontend IDN-01 i IDN-08
 cd frontend
-npm test -- OidcLogin createAccount
+npm test -- OidcLogin createAccount login/page
 ```
 
 Testovi nad PostgreSQL-om koriste Testcontainers, pa mora da radi Docker Desktop.
@@ -410,6 +421,7 @@ Ovaj rezultat ne predstavlja potvrdu kompletnog solution build-a, svih Identity 
 | IDN-08: generičan odgovor i blokiran nalog | generičko odbijanje i IDN-03 provera | `RefusedIdentity_GetsTheGenericAnswer_AndNoSession`, `BlockedAccount_GetsNoSession_AndTheAuditNamesTheConfirmedAccount` |
 | IDN-08: neuspešan audit | nema izdavanja tokena i pokušava se opoziv | `SuccessThatCannotBeAudited_RevokesTheNewSession` |
 | IDN-08: UI ne prikazuje podatke iz URL-a | samo fiksna poruka za `oidc=failed` | `OidcLogin.test.tsx` |
+| IDN-06 posle OIDC prijave: `?mfa=` bira samo ekran | `enroll` → enrollment → verifikacija, `verify` → verifikacija, nepoznata vrednost → obična forma; lažiran URL → `401 session_invalid` → forma za lozinku; `?mfa=` uklonjen sa `replace` | `login/page.test.tsx`, `LoginPage MFA step after an OIDC login (#435)` |
 | ACC-05: svaka ruta ima tačno jednu radnju | `[RequireAccess]` na endpointima prema pravilima projekta | `ACC05_Every_real_route_has_exactly_one_access_requirement` |
 
 ### Dodatni IDN-01 regresioni scenariji
@@ -790,7 +802,7 @@ Frontend:
 cd frontend
 npm ci
 npm run build
-npm test -- OidcLogin createAccount
+npm test -- OidcLogin createAccount login/page
 ```
 
 Pre odbrane potrebno je potvrditi da se projekat može pokrenuti iz čistog klona prema zvaničnim pravilima odbrane, bez oslanjanja na lokalne nekomitovane izmene.
