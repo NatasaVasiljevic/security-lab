@@ -204,7 +204,7 @@ public sealed class AccessCompositionMeasurementsTests
         var p95 = elapsedMilliseconds[(int)Math.Ceiling(Samples * 0.95) - 1];
         TestContext.Progress.WriteLine(
             $"Access composition with deterministic in-memory readers: samples={Samples}, " +
-            $"sourceCallsPerDecision=6, meanMs={average:F3}, p95Ms={p95:F3}; " +
+            $"sourceCallsPerDecision=5, meanMs={average:F3}, p95Ms={p95:F3}; " +
             $"membership={Describe(harness.Memberships.ElapsedMilliseconds)}, " +
             $"course={Describe(harness.Resources.CourseElapsedMilliseconds)}, " +
             $"owner={Describe(harness.Resources.OwnerElapsedMilliseconds)}, " +
@@ -217,12 +217,12 @@ public sealed class AccessCompositionMeasurementsTests
             Assert.That(harness.Resources.CourseCalls, Is.EqualTo(Samples));
             Assert.That(harness.Resources.OwnerCalls, Is.EqualTo(Samples));
             Assert.That(harness.Attributes.Calls, Is.EqualTo(Samples));
-            Assert.That(harness.Grants.Calls, Is.EqualTo(Samples));
+            Assert.That(harness.Grants.Calls, Is.Zero);
             Assert.That(harness.Memberships.ElapsedMilliseconds, Has.Count.EqualTo(2 * Samples));
             Assert.That(harness.Resources.CourseElapsedMilliseconds, Has.Count.EqualTo(Samples));
             Assert.That(harness.Resources.OwnerElapsedMilliseconds, Has.Count.EqualTo(Samples));
             Assert.That(harness.Attributes.ElapsedMilliseconds, Has.Count.EqualTo(Samples));
-            Assert.That(harness.Grants.ElapsedMilliseconds, Has.Count.EqualTo(Samples));
+            Assert.That(harness.Grants.ElapsedMilliseconds, Is.Empty);
             Assert.That(harness.Memberships.ElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
             Assert.That(harness.Resources.CourseElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));
             Assert.That(harness.Resources.OwnerElapsedMilliseconds, Has.All.GreaterThanOrEqualTo(0));

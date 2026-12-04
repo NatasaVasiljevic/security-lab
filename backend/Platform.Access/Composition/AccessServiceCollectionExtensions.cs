@@ -125,7 +125,8 @@ public static class AccessServiceCollectionExtensions
         services.TryAddSingleton<IEvaluationSnapshotLoader>(sp => new EvaluationSnapshotLoader(
             sp.GetRequiredService<IMembershipReader>(),
             sp.GetServices<IResourceAttributeResolver>(),
-            sp.GetRequiredService<IElevatedGrantReader>(),
+            new ActionScopedElevatedGrantReader(
+                sp.GetRequiredService<IElevatedGrantReader>(), [AccessActions.ResultsSensitiveRead.Id]),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ICourseStatusAttributeReader>()));
         services.TryAddSingleton<IElevatedGrantReader, EmptyElevatedGrantReader>();
