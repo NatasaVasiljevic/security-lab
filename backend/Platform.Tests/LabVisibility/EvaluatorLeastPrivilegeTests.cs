@@ -7,6 +7,7 @@ using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -35,14 +36,14 @@ public class EvaluatorLeastPrivilegeTests
         var labs = provider.GetRequiredService<InMemoryLabPublicContentReader>();
         foreach (var (labId, state) in new[] { (DraftLabId, LabVisibilityState.Draft), (PublishedLabId, LabVisibilityState.Published) })
         {
-            labs.Save(LabPublicContent.Create(
+            labs.Save(TestLabs.NewLab(
                 labId,
                 CourseId,
                 TeacherId,
                 state,
                 "Analiza dnevnika",
                 "Pronađi povezane događaje",
-                [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]));
+                [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]));
         }
     }
 

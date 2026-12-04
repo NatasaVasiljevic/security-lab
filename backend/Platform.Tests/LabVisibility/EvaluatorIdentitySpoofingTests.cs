@@ -7,6 +7,7 @@ using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -34,18 +35,18 @@ public class EvaluatorIdentitySpoofingTests
             ValidateOnBuild = true
         });
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             LabId,
             CourseId,
             TeacherId,
             LabVisibilityState.Published,
             "Analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
         provider.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
 
         await provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", "SECRET-ANSWER-42")]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", "SECRET-ANSWER-42")]));
     }
 
     [TearDown]

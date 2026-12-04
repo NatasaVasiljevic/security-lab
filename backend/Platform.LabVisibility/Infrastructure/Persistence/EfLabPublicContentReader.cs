@@ -17,6 +17,11 @@ public sealed class EfLabPublicContentReader(IDbContextFactory<LabVisibilityDbCo
             .Include(x => x.Tasks)
             .SingleOrDefaultAsync(x => x.LabId == labId, cancellationToken);
 
-        return row is null ? null : LabVisibilityMapping.ToDomain(row);
+        if (row is null)
+            return null;
+
+        return LabVisibilityMapping.ToDomain(row).Match<LabPublicContent>(
+            content => content,
+            code => throw new System.IO.InvalidDataException($"Neispravan sadržaj laboratorije u bazi: {code}"));
     }
 }

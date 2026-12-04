@@ -11,11 +11,13 @@ public sealed class InMemoryEvaluatorKeyStore : IEvaluatorKeyStore, IEvaluatorKe
     public ValueTask<EvaluatorKey?> GetAsync(Guid labId, CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(keys.TryGetValue(labId, out var key) ? key : null);
 
-    public ValueTask SaveAsync(EvaluatorKey key, CancellationToken cancellationToken = default)
+    // T27, opcija (b) iz plana tima: InMemory skladište ne zna stanje laboratorije i ne daje garanciju
+    // za istovremenu objavu i upis ključa. Stanje proverava SaveEvaluatorKey pre upisa, a zaštitu pod
+    // lock-om daje EfEvaluatorKeyStore (dokaz: PostgreSQL testovi). InMemory služi za testove i rad bez baze.
+    public ValueTask<LabVisibilityResult> SaveAsync(EvaluatorKey key, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(key);
         keys[key.LabId] = key;
-        return ValueTask.CompletedTask;
+        return ValueTask.FromResult(LabVisibilityResult.Ok);
     }
 
     // AUT-07 (KT2): samo ID-jevi zadataka, bez odgovora.

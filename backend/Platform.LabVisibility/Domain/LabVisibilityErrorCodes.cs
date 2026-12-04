@@ -30,6 +30,8 @@ public static class LabVisibilityErrorCodes
     public const string DuplicateTask = "key.duplicate_task";
     public const string EmptyAnswer = "key.empty_answer";
     public const string AnswerTooLong = "key.answer_too_long";
+    // Ključ i sadržaj nove laboratorije nisu za istu laboratoriju (LabVisibilityDemoSeed.AddLabWithKey).
+    public const string KeyLabMismatch = "key.lab_mismatch";
 
     // Objava (ApplyLabPublication).
     public const string UnknownPublicationStatus = "publication.unknown_status";

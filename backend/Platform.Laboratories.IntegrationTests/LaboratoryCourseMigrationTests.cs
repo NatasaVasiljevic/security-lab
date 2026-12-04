@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Laboratories.IntegrationTests;
 
@@ -51,9 +52,11 @@ public partial class PublicationDatabaseTests
         legacy.Rename("Legacy renamed");
         await repository.UpdateAsync(legacy);
         Assert.That((await store.GetByIdAsync(id))!.CourseId, Is.Null);
-        Assert.ThrowsAsync<PostgresException>(async () =>
-            await upgraded.Database.ExecuteSqlInterpolatedAsync($"""
+        var result = await PersistenceOperation.RunAsync(() =>
+            upgraded.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE authoring.laboratories SET "CourseId" = {Guid.Empty} WHERE "Id" = {id}
                 """));
+        Assert.That(result, Is.TypeOf<PersistenceResult<int>.Failure>());
+        Assert.That((await store.GetByIdAsync(id))!.CourseId, Is.Null);
     }
 }
