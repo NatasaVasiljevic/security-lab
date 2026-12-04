@@ -29,7 +29,34 @@ public sealed class ReviewService(
     public const string PendingAction = "revision.pending.reviews";
     public const string MineAction = "revision.mine";
 
-    public async Task<IResult> ApplyAsync(Guid id, Guid actor, SubjectRef subject, ReviewCommand command,
+    public Task<IResult> ApplyAsync(Guid id, Guid actor, SubjectRef subject, ReviewCommand command,
+        string traceId, CancellationToken ct) =>
+        Guarded(() => ApplyCoreAsync(id, actor, subject, command, traceId, ct), logger, traceId, ct);
+
+    public Task<IResult> GetAsync(Guid id, SubjectRef subject, string traceId, CancellationToken ct) =>
+        Guarded(() => GetCoreAsync(id, subject, traceId, ct), logger, traceId, ct);
+
+    public Task<IResult> ListAsync(Guid? course, Guid actor, SubjectRef subject, bool pending,
+        string traceId, CancellationToken ct) =>
+        Guarded(() => ListCoreAsync(course, actor, subject, pending, traceId, ct), logger, traceId, ct);
+
+    /// <summary>
+    /// Every REV-05 entry point returns a result: a failure anywhere in the request (context, locks, reads,
+    /// Access, Audit) becomes 500 storage_failure, and the open transaction is rolled back on disposal.
+    /// </summary>
+    internal static async Task<IResult> Guarded(Func<Task<IResult>> operation, ILogger? log, string traceId,
+        CancellationToken ct)
+    {
+        var result = await PersistenceOperation.RunAsync(operation, ct);
+        if (result is PersistenceResult<IResult>.Success done)
+            return done.Value;
+        if (result is PersistenceResult<IResult>.Canceled)
+            return Error(499, "request_canceled");
+        log?.LogWarning("REV request could not be completed. CorrelationId: {CorrelationId}", traceId);
+        return Error(500, "storage_failure");
+    }
+
+    private async Task<IResult> ApplyCoreAsync(Guid id, Guid actor, SubjectRef subject, ReviewCommand command,
         string traceId, CancellationToken ct)
     {
         if (!await Allows(subject, "revision." + command.Action, id, traceId, ct) ||
@@ -146,7 +173,7 @@ public sealed class ReviewService(
         return Results.Ok(await Detail(db, revision, subject, traceId, ct, operation));
     }
 
-    public async Task<IResult> GetAsync(Guid id, SubjectRef subject, string traceId, CancellationToken ct)
+    private async Task<IResult> GetCoreAsync(Guid id, SubjectRef subject, string traceId, CancellationToken ct)
     {
         if (!await Allows(subject, ReadAction, id, traceId, ct))
             return Error(404, "not_found");
@@ -156,7 +183,7 @@ public sealed class ReviewService(
             Results.Ok(await Detail(db, revision, subject, traceId, ct));
     }
 
-    public async Task<IResult> ListAsync(Guid? course, Guid actor, SubjectRef subject, bool pending,
+    private async Task<IResult> ListCoreAsync(Guid? course, Guid actor, SubjectRef subject, bool pending,
         string traceId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);

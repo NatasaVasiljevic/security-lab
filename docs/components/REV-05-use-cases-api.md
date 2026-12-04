@@ -83,6 +83,9 @@ flowchart LR
   - Neuspešan upis odluke ili potvrda transakcije daje `500 storage_failure`. Ako je revizija u međuvremenu dobila drugu verziju (sveže čitanje posle neuspeha), odgovor je `409 revision_changed`. Transakcija se pri izlasku poništava.
   - Nedostupno skladište laboratorija pri pravljenju nacrta daje `503 laboratory_unavailable` bez upisa.
   - Oštećena sačuvana definicija nema pregled u detalju, a odobrenje vraća `422 validation_failed`.
+  - Svaki javni ulaz (`ApplyAsync`, `GetAsync`, `ListAsync`, `CreateAsync`) ide kroz `ReviewService.Guarded`: neuspeh bilo gde u zahtevu (kontekst, zaključavanje, čitanje, Access, Audit) vraća `500 storage_failure` i upozorenje u log sa `CorrelationId`, bez detalja greške; otkazan zahtev vraća `499 request_canceled`. Nijedan izuzetak ne izlazi iz modula (odeljak 5.2 Pravila polaganja), a otvorena transakcija se poništava pri izlasku.
+  - `StoredPublicationSource` pri nedostupnoj bazi ne vraća kandidata, pa odobrenje odgovara sa `503 publication_unavailable`.
+- Upotreba AI alata za ovaj deo opisana je u [`REV-05-AI-USAGE.md`](REV-05-AI-USAGE.md).
 - Ponovljeni uspešan zahtev istog aktera za istu reviziju vraća stanje i istoriju do originalne operacije, uz trenutno izračunate dozvole. Provera pristupa važi i pri ponavljanju. Ključ, verzija, odluka, komentar i rezultat ostaju upisani posle restarta.
 
 `FOR UPDATE` zaključava red revizije, `FOR SHARE` štiti politiku tokom odluke, a EF proverava `RowVersion`. Pri objavi se SHA-256 računa nad kopijom tačnih validiranih bajtova. Zaključavanje po ID-u laboratorije i jedinstveni indeks sprečavaju dodelu istog broja dvema objavama. Brojevi počinju od 1 u ovom skladištu. U slučaju zajedničkog REV-01 skladišta treba usaglasiti jedan izvor brojeva. Transakcija upisuje stanje, odluku i potvrdu zajedno.
@@ -133,6 +136,8 @@ Ovaj ugovor validira konfiguraciju pre objave. Izvršavanje evaluacije nad stude
 | REV-05 / AUD-02 | Istorija odluka sa poznatim i nepoznatim nalogom | Autor se prikazuje e-mailom, nepoznat akter ID-jem | `Detail_ShowsAccountEmailsAndFallsBackToIdForUnknownAccount` |
 | REV-05 | Čitanje e-mailova iz Identity modula ne uspe | Detalj revizije se vraća, autor i akteri se prikazuju ID-jevima | `Detail_EmailLookupFails_FallsBackToIdsInsteadOfFailing` |
 | REV-02 / SEC-08 | Sačuvana definicija nije ispravan JSON, recenzent otvara detalj i odobrava | Detalj bez pregleda; odobrenje `422`, revizija ostaje na pregledu bez operacije | `CorruptStoredDefinition_RejectsApproveAndHidesPreview` |
+| REV-05 / OPS | Baza nije dostupna, pozivaju se detalj, lista i odobrenje | Svaki ulaz vraća `500`, bez izuzetka | `UnavailableDatabase_EveryEntryPointReturnsStorageFailure` |
+| REV-01 / OPS | Baza nije dostupna pri učitavanju definicije za objavu | Nema kandidata (odobrenje daje `503`) | `UnavailableDatabase_PublicationSourceReturnsNoCandidate` |
 | OPS-01 | Učitan model i poslednja migracija | Migracija je registrovana i odgovara modelu | `ReviewOperationsMigration_MatchesRuntimeModel` |
 
 ```sh

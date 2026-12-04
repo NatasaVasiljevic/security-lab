@@ -13,11 +13,17 @@ public sealed class DraftRevisionService(
     IDbContextFactory<LaboratoriesDbContext> contexts,
     ILaboratoryRepository laboratories,
     Platform.Access.Contracts.IAccessDecision access,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<DraftRevisionService>? logger = null)
 {
     public const string CreateAction = "revision.create";
 
-    public async Task<IResult> CreateAsync(Guid labId, Guid courseId, Guid actor, SubjectRef subject,
+    public Task<IResult> CreateAsync(Guid labId, Guid courseId, Guid actor, SubjectRef subject,
+        PublicationDefinition definition, string traceId, CancellationToken ct) =>
+        ReviewService.Guarded(() => CreateCoreAsync(labId, courseId, actor, subject, definition, traceId, ct),
+            logger, traceId, ct);
+
+    private async Task<IResult> CreateCoreAsync(Guid labId, Guid courseId, Guid actor, SubjectRef subject,
         PublicationDefinition definition, string traceId, CancellationToken ct)
     {
         if (labId == Guid.Empty || courseId == Guid.Empty)

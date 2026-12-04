@@ -166,10 +166,41 @@ public partial class PublicationDatabaseTests
         });
     }
 
-    private ReviewService CreateWorkflow(IPublicationSource source, IAccountEmailReader? emails = null)
+    [Test]
+    public async Task UnavailableDatabase_EveryEntryPointReturnsStorageFailure()
+    {
+        var service = CreateWorkflow(new SnapshotSource(null), connectionString: UnreachableDatabase);
+        var reviewer = Guid.NewGuid();
+        var subject = new SubjectRef(reviewer.ToString(), AccountState.Active);
+
+        var results = new[]
+        {
+            await service.GetAsync(Guid.NewGuid(), subject, "test", default),
+            await service.ListAsync(null, reviewer, subject, true, "test", default),
+            await Apply(service, Guid.NewGuid(), reviewer, new ReviewCommand("approve", 2, ValidHash, "down-1", null))
+        };
+
+        Assert.That(results.Select(Status), Is.All.EqualTo(500));
+    }
+
+    [Test]
+    public async Task UnavailableDatabase_PublicationSourceReturnsNoCandidate()
+    {
+        var options = new DbContextOptionsBuilder<LaboratoriesDbContext>().UseNpgsql(UnreachableDatabase).Options;
+        var source = new StoredPublicationSource(new ReviewContextFactory(options));
+
+        Assert.That(await source.LoadAndValidateAsync(Guid.NewGuid(), default), Is.Null);
+    }
+
+    // Nothing listens on port 1; the short timeout keeps the test fast.
+    private const string UnreachableDatabase =
+        "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=1;Pooling=false";
+
+    private ReviewService CreateWorkflow(IPublicationSource source, IAccountEmailReader? emails = null,
+        string? connectionString = null)
     {
         var options = new DbContextOptionsBuilder<LaboratoriesDbContext>()
-            .UseNpgsql(database.GetConnectionString()).Options;
+            .UseNpgsql(connectionString ?? database.GetConnectionString()).Options;
         return new ReviewService(new ReviewContextFactory(options), new AllowReviewAccess(), source, TimeProvider.System,
             new Platform.Audit.Composition.PostgresTransactionalAuditWriter(TimeProvider.System),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ReviewService>.Instance, emails);
