@@ -19,6 +19,23 @@ foreach ($group in $groups) {
         }
     }
 }
+$namedCases = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+foreach ($group in $groups) {
+    foreach ($entry in $group.namedCases) {
+        if ($entry.method -cnotin $group.methods -or $null -eq $entry.names -or @($entry.names).Count -eq 0) {
+            throw "Invalid named cases in group $($group.id)."
+        }
+        $fixture = $entry.method.Substring(0, $entry.method.LastIndexOf('.'))
+        foreach ($name in $entry.names) {
+            if ([string]::IsNullOrWhiteSpace($name)) { throw "Invalid named case in group $($group.id)." }
+            $key = "$fixture.$name"
+            if ($namedCases.ContainsKey($key) -and $namedCases[$key] -cne $entry.method) {
+                throw "Conflicting named case mapping: $key."
+            }
+            $namedCases[$key] = $entry.method
+        }
+    }
+}
 $requiredFixtures = @($groups.methods | ForEach-Object {
     $_.Substring(0, $_.LastIndexOf('.'))
 } | Sort-Object -Unique -CaseSensitive)
@@ -43,10 +60,16 @@ foreach ($file in $files) {
     $seen = @{}
     foreach ($test in $document.SelectNodes('/t:TestRun/t:TestDefinitions/t:UnitTest', $ns)) {
         $fixture = ($test.TestMethod.className -split ',', 2)[0]
-        # NUnit puts parameter values in TestMethod.name; the matrix identifies the C# method.
-        $method = ([string]$test.TestMethod.name -split '\(', 2)[0]
+        # NUnit SetName can replace the method entirely; only explicit matrix mappings restore it.
+        $reportedMethod = [string]$test.TestMethod.name
+        $fullCase = "$fixture.$reportedMethod"
+        $method = ($reportedMethod -split '\(', 2)[0]
+        $fullMethod = if ($namedCases.ContainsKey($fullCase)) { $namedCases[$fullCase] }
+            else { "$fixture.$method" }
+        $method = $fullMethod.Substring($fullMethod.LastIndexOf('.') + 1)
         $definitions[$test.id] = @{
-            fixture = $fixture; method = $method; fullMethod = "$fixture.$method"; name = [string]$test.name
+            fixture = $fixture; method = $method; fullMethod = $fullMethod; fullCase = $fullCase
+            name = [string]$test.name
         }
     }
     foreach ($result in $document.SelectNodes('/t:TestRun/t:Results/t:UnitTestResult', $ns)) {
@@ -61,6 +84,7 @@ foreach ($file in $files) {
             fixture = $definition.fixture
             method = $definition.method
             fullMethod = $definition.fullMethod
+            fullCase = $definition.fullCase
             name = [string]$result.testName
             outcome = [string]$result.outcome
             trx = [IO.Path]::GetRelativePath($ResultsDirectory, $file.FullName)
@@ -73,6 +97,7 @@ foreach ($file in $files) {
             if ($definition.fixture -cin $requiredFixtures) {
                 $cases.Add([ordered]@{
                     fixture = $definition.fixture; method = $definition.method; fullMethod = $definition.fullMethod
+                    fullCase = $definition.fullCase
                     name = $definition.name; outcome = 'MissingResult'
                     trx = [IO.Path]::GetRelativePath($ResultsDirectory, $file.FullName)
                 })
@@ -85,15 +110,22 @@ $summary = @(
         $fixtures = @($group.methods | ForEach-Object { $_.Substring(0, $_.LastIndexOf('.')) } | Sort-Object -Unique -CaseSensitive)
         $selected = @($cases | Where-Object { $_.fixture -cin $fixtures })
         $missing = @($group.methods | Where-Object { $_ -cnotin $selected.fullMethod })
+        $requiredNamedCases = @(foreach ($entry in $group.namedCases) {
+            $fixture = $entry.method.Substring(0, $entry.method.LastIndexOf('.'))
+            foreach ($name in $entry.names) { "$fixture.$name" }
+        })
+        $missingNamedCases = @($requiredNamedCases | Where-Object { $_ -cnotin $selected.fullCase })
         $notPassed = @($selected | Where-Object outcome -NE 'Passed')
         foreach ($method in $missing) { $problems.Add("$($group.id): missing required method $method.") }
+        foreach ($name in $missingNamedCases) { $problems.Add("$($group.id): missing required named case $name.") }
         foreach ($test in $notPassed) { $problems.Add("$($group.id): $($test.name) is $($test.outcome).") }
-        $status = if ($missing.Count -gt 0 -or $notPassed.Count -gt 0) { 'NotVerified' }
+        $status = if ($missing.Count -gt 0 -or $missingNamedCases.Count -gt 0 -or $notPassed.Count -gt 0) { 'NotVerified' }
             elseif ($group.pending.Count -gt 0) { 'Partial' } else { 'Passed' }
         [ordered]@{
             id = $group.id; requirement = $group.requirement; status = $status
             passed = @($selected | Where-Object outcome -EQ 'Passed').Count
             notPassed = $notPassed.Count; requiredMethods = @($group.methods); missingMethods = $missing
+            requiredNamedCases = $requiredNamedCases; missingNamedCases = $missingNamedCases
             pending = @($group.pending)
         }
     }

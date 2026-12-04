@@ -51,8 +51,10 @@ procesa, ne spremnost baze.
 
 Obavezna metoda koja je obrisana ili potpuno isfiltrirana daje NotVerified,
 cak i kada drugi test iz iste klase prolazi. Sve prijavljene parametarske
-varijante moraju proci; sama matrica ne otkriva brisanje jedne varijante
-ako ista metoda i dalje ima druge izvrsene varijante.
+varijante moraju proci. `namedCases` eksplicitno povezuje NUnit `SetName`
+slucajeve sa C# metodom i zahteva svaki navedeni slucaj, u odgovarajucem
+fixture-u. Za ostale parametarske metode matrica ne otkriva brisanje jedne
+varijante ako ista metoda i dalje ima druge izvrsene varijante.
 Definicija bez rezultata daje MissingResult i obara i pripadajucu grupu.
 Pad drugog modula obara zbirni rezultat, bez izmisljenog pada Audit grupe.
 
@@ -79,19 +81,40 @@ Provera samog evidence guard-a, bez baze:
 pwsh ./scripts/audit/test-s17-evidence.ps1
 ```
 
-Postoji 13 guard scenarija. `missing-result` i `other-module-failed`
+Postoji 20 guard scenarija. `missing-result` i `other-module-failed`
 zadrzavaju prolazan obavezni test i proveravaju tacnu poruku u `problems`.
+Named-case provere pokrivaju nedostajuci, preskocen, pao slucaj,
+slucaj bez rezultata i pogresan fixture. Obican rezultat metode ne moze
+zameniti njene obavezne imenovane slucajeve.
 
 ## Provera 04.12.2026.
 
-- Release build celog `backend/SecurityLab.slnx`: 0 gresaka i 0 upozorenja
-  u zavrsnom lokalnom build-u.
+- Release build celog `backend/SecurityLab.slnx` prolazi bez gresaka.
+  Ponovljeni build prijavljuje postojeca upozorenja iz drugih modula
+  (zastareli metadata atributi i nullable Identity test).
 - Audit bez Docker-a: 631 prosao, 0 palo, 81 PostgreSQL test preskocen;
   ukupno 712. Ovi brojevi nisu dokaz izvrsavanja PostgreSQL testova.
-- Evidence guard: svih 13 scenarija proslo.
+- Evidence guard: svih 20 scenarija proslo.
+- Ciljana `CourseAuditViewQueryServiceTests` klasa: 34 prosla, bez padova
+  i preskakanja; ukljucuje svih pet imenovanih slucajeva.
 - Lokalni Windows testovi zahtevaju pristup privremenom MFA sertifikatu;
   ponovljeni prolaz van sandbox-a je uspesan.
-- Puni Docker prolaz i SHA/run link dodaju se nakon svezeg CI izvrsavanja.
+- [CI run 47415468829](https://github.com/owlCoder/security-lab/actions/runs/47415468829)
+  za head `e275bd437d7ae1e4269bce3778db66ea7656ec81` (probni merge SHA
+  `17f3178703f31d8eac205aadc0e74a24b0fd09d2`): build je prosao;
+  svih 712 Audit testova je proslo, bez padova i preskakanja, uz Docker.
+- Backend korak je zatim pao pri izradi S-17 dokaza: NUnit `SetName`
+  zamenjuje ime metode u TRX-u, pa T06 nije prepoznao
+  `Query_WithoutConfirmedRecordedEvent_WithholdsThePage`.
+- Matrica sada eksplicitno navodi svih pet imenovanih slucajeva te metode.
+  Lokalni ponovni obracun nad istih 18 CI TRX fajlova prolazi: nema
+  problema, nedostajucih metoda ili imenovanih slucajeva; T06 i zbirni
+  status su Partial samo zbog dokumentovanih preostalih granica.
+- Provera svih deset obaveznih PostgreSQL fixture-a iz runner-a takodje
+  prolazi nad sacuvanim CI rezultatima.
+- Ovo je lokalna provera popravke izvestaja, ne novi zeleni CI.
+  Kasniji backend koraci u navedenom run-u nisu izvrseni. Za potvrdu cele
+  pipeline potrebno je poslati ovu izmenu i sacekati novo CI izvrsavanje.
 
 ## Result pattern i preostale granice
 

@@ -81,6 +81,18 @@
       "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WhenViewWriterThrows_WithholdsAlreadyReadPageAndTechnicalText",
       "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WithoutConfirmedRecordedEvent_WithholdsThePage"
     ],
+    "namedCases": [
+      {
+        "method": "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WithoutConfirmedRecordedEvent_WithholdsThePage",
+        "names": [
+          "Query_WhenWriterRejects_WithholdsPage",
+          "Query_WhenWriterIsUnavailableEvenWithEventId_WithholdsPage",
+          "Query_WhenWriterReportsRecordedWithEmptyEventId_WithholdsPage",
+          "Query_WhenWriterReportsRecordedWithoutEventId_WithholdsPage",
+          "Query_WhenWriterReturnsNull_WithholdsPage"
+        ]
+      }
+    ],
     "pending": ["The IDN-03 transaction proof does not establish atomicity for every other privileged producer."]
   },
   {

@@ -27,11 +27,14 @@ function Add-SyntheticTest($document, $id, $fixture, $method, $outcome = 'Passed
 $count = 0
 try {
     foreach ($scenario in 'passed', 'snapshot', 'partial', 'strict-partial', 'skipped', 'missing-fixture',
-        'missing-method', 'missing-result', 'failed', 'other-module-failed', 'parameterized', 'parameter-skipped', 'empty') {
+        'missing-method', 'missing-result', 'failed', 'other-module-failed', 'parameterized', 'parameter-skipped',
+        'named-cases', 'named-case-missing', 'named-case-skipped', 'named-case-failed',
+        'named-case-missing-result', 'named-case-wrong-fixture', 'named-case-method-only', 'empty') {
         $directory = Join-Path $root $scenario
         $null = New-Item -ItemType Directory -Path $directory
         $fixture = 'Audit.EvidenceTests'
         $methods = @("$fixture.Example")
+        $namedCases = @()
         $pending = if ($scenario -in 'partial', 'strict-partial') { @('Not integrated.') } else { @() }
         [xml]$trx = @'
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
@@ -80,7 +83,32 @@ try {
             Add-SyntheticTest $trx 'test-2' $fixture 'Example(2)' $outcome
             if ($scenario -eq 'parameter-skipped') { $expectedProblem = 'T01: Example(2) is NotExecuted.' }
         }
-        @(@{ id = 'T01'; requirement = 'Synthetic guard check'; methods = $methods; pending = $pending }) |
+        if ($scenario -like 'named-*') {
+            $namedCases = @(@{ method = "$fixture.Example"; names = @('WriterRejects', 'WriterUnavailable') })
+            $expectedProblem = "T01: missing required named case $fixture.WriterUnavailable."
+            if ($scenario -ne 'named-case-method-only') {
+                $trx.TestRun.TestDefinitions.UnitTest.TestMethod.name = 'WriterRejects'
+                $trx.TestRun.TestDefinitions.UnitTest.name = 'WriterRejects'
+                $trx.TestRun.Results.UnitTestResult.testName = 'WriterRejects'
+                if ($scenario -ne 'named-case-missing') {
+                    $outcome = switch ($scenario) {
+                        'named-case-skipped' { 'NotExecuted' }
+                        'named-case-failed' { 'Failed' }
+                        default { 'Passed' }
+                    }
+                    $caseFixture = if ($scenario -eq 'named-case-wrong-fixture') { 'Other.Tests' } else { $fixture }
+                    Add-SyntheticTest $trx 'test-2' $caseFixture 'WriterUnavailable' $outcome `
+                        ($scenario -ne 'named-case-missing-result')
+                }
+            }
+            switch ($scenario) {
+                'named-cases' { $expectedProblem = $null }
+                'named-case-skipped' { $expectedProblem = 'T01: WriterUnavailable is NotExecuted.' }
+                'named-case-failed' { $expectedProblem = 'T01: WriterUnavailable is Failed.' }
+                'named-case-missing-result' { $expectedProblem = 'Defined test has no result: WriterUnavailable.' }
+            }
+        }
+        @(@{ id = 'T01'; requirement = 'Synthetic guard check'; methods = $methods; namedCases = $namedCases; pending = $pending }) |
             ConvertTo-Json -Depth 5 -AsArray | Set-Content -LiteralPath (Join-Path $directory 'matrix.json')
         if ($scenario -eq 'snapshot') {
             @{
@@ -90,7 +118,7 @@ try {
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'run-context.json')
         }
         if ($scenario -ne 'empty') { $trx.Save((Join-Path $directory 'synthetic.trx')) }
-        $shouldFail = $scenario -notin 'passed', 'snapshot', 'partial', 'parameterized'
+        $shouldFail = $scenario -notin 'passed', 'snapshot', 'partial', 'parameterized', 'named-cases'
         $failed = $false
         try {
             & $writer -ResultsDirectory $directory -MatrixPath (Join-Path $directory 'matrix.json') `
@@ -112,6 +140,17 @@ try {
         }
         $expectedGroup = if ($scenario -eq 'other-module-failed') { 'Passed' } else { $expected }
         if ($report.groups[0].status -ne $expectedGroup) { throw "Wrong group status: $scenario." }
+        if ($scenario -like 'named-*' -and $scenario -ne 'named-case-method-only') {
+            if ($report.groups[0].missingMethods.Count -ne 0 -or
+                @($report.tests | Where-Object { $_.fullMethod -eq "$fixture.Example" -and $_.name -eq 'WriterRejects' }).Count -ne 1) {
+                throw "Named cases were not mapped to their required method: $scenario."
+            }
+            if ($scenario -in 'named-case-missing', 'named-case-wrong-fixture') {
+                if ($report.groups[0].missingNamedCases -cnotcontains "$fixture.WriterUnavailable") {
+                    throw "A missing named case was not detected: $scenario."
+                }
+            }
+        }
         if ($scenario -in 'missing-result', 'other-module-failed') {
             if ($report.groups[0].missingMethods.Count -gt 0 -or
                 @($report.problems | Where-Object { $_ -match 'missing required method' }).Count -gt 0) {
