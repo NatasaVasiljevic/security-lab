@@ -80,6 +80,31 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         });
     }
 
+
+    [Test]
+    public async Task ACC10_LaboratoryMetadata_AuthenticatedUserWithoutMembership_IsDeniedWithoutWrite()
+    {
+        // Deliberately do not seed any membership.
+        var membershipStore = new TestMembershipStore();
+
+        var laboratories = new InMemoryLaboratoryRepository();
+        await laboratories.AddAsync(CreateLaboratory(CourseId));
+
+        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var audit = new RecordingAccessAuditWriter();
+
+        using var factory = CreateHost(membershipStore, laboratories, metadata, audit);
+        using var client = CreateAuthenticatedClient(factory);
+
+        using var response = await client.PostAsJsonAsync(MetadataPath, Payload());
+
+        await AssertDeniedWithoutWriteAsync(response, metadata, audit);
+
+        Assert.That(membershipStore.ReadCount, Is.GreaterThan(0),
+            "The membership source should be checked for the authenticated user.");
+    }
+
+
     [Test]
     public async Task ACC08_LaboratoryMetadata_TeacherFromAnotherCourse_IsDeniedWithoutWrite()
     {
