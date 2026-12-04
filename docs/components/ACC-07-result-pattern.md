@@ -64,7 +64,7 @@ aplikaciju, što #323 dozvoljava za neispravnu konfiguraciju.
 |---|---|---|
 | 1. Validna sesija ne prolazi na ACC-07 rutama | `course.member.delegation.grant/revoke/read` su u `IdentityAccessActions.SessionBound`; `IdentitySessionSubjectProvider` čuva potvrđenu sesiju za radnje iz `HandlerReadsSession`, a `DelegationEndpoints` čita pozivaoca iz `IIdentityContext` (isto kao ACC-02 na `main`-u). Access i handler vide isti identitet u svim okruženjima. | `DelegationEndpointTests` (prava sesija + CSRF, Development i Production; MFA na čekanju → 401) |
 | 2. Dodela van Development-a vraća 404 | Rešeno na `main`-u: `Program.cs` koristi `Team21CourseReader` nad `ICourseEnrollmentPolicy` (ACC-01). | `DelegationEndpointTests.Grant_follows_the_ACC01_course_state`: kroz pravi `Team21CourseReader` aktivan kurs → 201, arhiviran → 409, nepostojeći → 404, nedostupan izvor → 503 |
-| 3. Delegirane radnje se ne proveravaju na pravim operacijama | `DelegationActions.Delegable` je sužen na `audit.events.read`, jedinu radnju čiju pravu proveru (`CourseAuditReadPolicy`, Tim 12) asistent sa delegacijom prolazi. `lab.read`, `attempt.read.course` i `attempt.review` se odbijaju (400 `invalid_input`), jer LAB i ACC-04 rute delegaciju još ne prihvataju. Vidi „Kako se dodaje nova radnja" ispod. | `DelegationFoundationTests`, `GrantDelegationServiceTests`; `DelegationAcceptancePostgresTests`: dodela → odluka kroz pravu kompoziciju Access-a i politiku Tima 12 → istek → odbijanje → audit |
+| 3. Delegirane radnje se ne proveravaju na pravim operacijama | `DelegationActions.Delegable` je sužen na `audit.events.read`. Na zajedničkom kandidatu je AUD-06 ruta `GET /api/courses/{courseId}/audit-events`: S-15 servis Tima 12 (#450, spojen bez izmena) i tanak HTTP adapter (`Platform.Api/Modules/Audit/CourseAuditEventsEndpoint.cs`) koji samo mapira S-15 rezultate. `lab.read`, `attempt.read.course` i `attempt.review` se odbijaju (400 `invalid_input`), jer LAB i ACC-04 rute delegaciju još ne prihvataju. Vidi „Zajednički kandidat sa AUD-06" ispod. | `DelegatedAuditReadHttpTests` (HTTP, prave sesije, PostgreSQL); `DelegationFoundationTests`, `GrantDelegationServiceTests`; `DelegationAcceptancePostgresTests` |
 | 4. Opoziv i istek oba u auditu | Opoziv traži `ExpiryRecordedAt IS NULL` (kao što zapis isteka traži `RevokedAt IS NULL`); u domenu je upisan istek konačan (`StateAt`). Provera pristupa ima donju granicu `GrantedAt <= now` (`GrantsAccessAt`, `ActiveActionsAsync`). | `DelegationPostgresTests`: kasni opoziv posle upisanog isteka, istovremeni opoziv i istek (tačno jedan audit događaj), pristup od `GrantedAt`; `DelegationFoundationTests` |
 | Log bez sirovog izuzetka | `EfDelegationStore` i `EfMembershipStore` beleže samo operaciju i tip greške (kao `Team21CourseReader`). | — |
 | HTTP ishod bez connection string-a | `EfDelegationStore` bez `ConnectionStrings:Membership` vraća `Unavailable` pre pristupa bazi (kao `EfMembershipStore`), bez izuzetka iz Npgsql-a. | `DelegationUnavailableDatabaseTests` (svih 7 operacija); `DelegationEndpointTests`: 503 posle autorizacije, 403 tokom nje |
@@ -76,11 +76,26 @@ opoziv jedne inače ne bi ukinuo pristup. `EfDelegationStore.AddAsync` proverava
 što je HTTP 409 `delegation_already_active`. Testovi: `GrantDelegationServiceTests`,
 `DelegationPostgresTests` (i osam istovremenih dodela), `DelegationEndpointTests`.
 
-### Kako se dodaje nova radnja (tačka 3)
+### Zajednički kandidat sa AUD-06 (tačka 3)
 
 ACC-07 nudi samo radnju čija prava operacija prihvata delegaciju, da nastavnik ne bi dao pravo koje
-ništa ne otvara. Danas je to samo `audit.events.read`: politika Tima 12 pušta asistenta sa tačno tom
-delegacijom, a ruta je u #450 i na grani `feature/AUD-06-course-audit-endpoint`.
+ništa ne otvara. Danas je to samo `audit.events.read`. Da bi se ta operacija videla kroz API, ova grana
+je zajednički kandidat:
+
+| Deo | Odakle | Šta radi |
+|---|---|---|
+| S-15 `ICourseAuditViewQueryService` | #450 (Tim 12), spojeno bez izmena | Na svaki poziv razrešava pozivaoca iz sesije, ponovo pita Access za `audit.events.read`, čita jednu stranu (S-07), beleži `audit.events.viewed` i tek onda vraća stranu. |
+| S-14 HTTP adapter `CourseAuditEventsEndpoint` | ova grana (`Platform.Api/Modules/Audit`) | `RequireAccess(audit.events.read, course, courseId)` pre handler-a; mapira S-15: Ok 200 (`no-store`), Unauthenticated 401, Forbidden 403, Invalid 400, Unavailable 503. Bez izuzetaka, bez detalja iz baze. |
+| `Program.cs` | dva reda | `AddCourseAuditViewQueries()` posle `AddAudit(...)` i `MapCourseAuditEvents()` posle `MapMembershipAsync()`. |
+
+`DelegatedAuditReadHttpTests` (Production host, prave sesije i CSRF, PostgreSQL za Membership i Audit u
+istoj bazi): bez delegacije 403; posle dodele asistent dobija audit stranu kursa (sa zapisom dodele);
+posle opoziva 403; nova dodela 200, posle isteka 403; posao za istek ga beleži tačno jednom; nastavnik
+kroz isti API vidi obe dodele, opoziv, istek i asistentove preglede (`audit.events.viewed`).
+Ruta i S-15 su deo Tima 12: adapter prati tabelu iz `docs/components/audit/S15-COURSE-AUDIT-VIEW-QUERY.md`
+i Tim 12 ga može zameniti svojom S-14 implementacijom bez izmena u ACC-07.
+
+Radnje koje ACC-07 još ne nudi:
 
 | Radnja | Zašto još nije ponuđena |
 |---|---|
@@ -191,6 +206,8 @@ registracija u `MembershipApiExtensions` se brišu.
   otkazani krug staje bez izuzetka; bez connection string-a posao se ne pokreće i ne dira bazu;
   servis se i dalje čisto zaustavlja.
 - `DelegationPostgresTests`, `DelegationAcceptancePostgresTests`: novi tipovi rezultata na pravoj bazi.
+- `DelegatedAuditReadHttpTests`: AUD-06 ruta na zajedničkom kandidatu, asistent čita audit samo dok
+  delegacija važi; opoziv i istek zatvaraju pristup i beleže se u auditu (Docker, Testcontainers).
 - `DelegationFoundationTests`, `GrantDelegationServiceTests`: delegira se samo `audit.events.read`;
   `lab.read` i `attempt.*` se odbijaju. Test prihvatanja koristi pravu kompoziciju Access-a sa
   politikom Tima 12 (`RealAccess`), kao `CourseAuditAccessDecisionTests` Tima 12.
@@ -202,4 +219,4 @@ dotnet build backend/SecurityLab.slnx
 dotnet test backend/Platform.Membership.Tests
 ```
 
-`DelegationPostgresTests`, `DelegationAcceptancePostgresTests` i `MembershipPostgresTests` traže Docker (Testcontainers).
+`DelegationPostgresTests`, `DelegationAcceptancePostgresTests`, `DelegatedAuditReadHttpTests` i `MembershipPostgresTests` traže Docker (Testcontainers).

@@ -20,8 +20,9 @@ public static class DelegationActions
     public static readonly TimeSpan MaxDuration = TimeSpan.FromDays(90);
 
     /// <summary>
-    /// Za sada samo audit.events.read: politika Tima 12 (CourseAuditReadPolicy) pušta asistenta
-    /// sa tačno ovom delegacijom. lab.read, attempt.read.course i attempt.review jesu u katalogu
+    /// Za sada samo audit.events.read: ruta GET /api/courses/{courseId}/audit-events (AUD-06, S-15 #450)
+    /// i politika Tima 12 (CourseAuditReadPolicy) puštaju asistenta sa tačno ovom delegacijom
+    /// (DelegatedAuditReadHttpTests). lab.read, attempt.read.course i attempt.review jesu u katalogu
     /// Tima 3 sa AllowAssistantDelegation, ali ih LAB i ACC-04 rute još ne prihvataju
     /// (LAB traži laboratory.read, ACC-04 ne prenosi DelegatedActions do AttemptPolicy).
     /// Vlasnik rute dodaje svoju radnju ovde kada njegova ruta prihvati delegaciju, uz test.
