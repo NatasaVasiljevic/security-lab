@@ -12,7 +12,6 @@ public static class SessionSecuritySessionsRegistration
 {
     public static IServiceCollection AddSessionSecuritySessions(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
         services.AddScoped<ISessionRotationStore, IdentitySessionRotationStore>();
         return services;
     }

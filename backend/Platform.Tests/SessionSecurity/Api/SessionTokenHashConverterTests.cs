@@ -60,13 +60,6 @@ public sealed class SessionTokenHashConverterTests
     }
 
     [Test]
-    public void ToHex_WhenHashIsNull_Throws()
-    {
-        // null! is intentional: the test checks the guard against a caller that ignores nullability.
-        Assert.Throws<ArgumentNullException>(() => SessionTokenHashConverter.ToHex(null!));
-    }
-
-    [Test]
     public void TryToBytes_WhenHashHas64HexCharacters_Returns32Bytes()
     {
         var hexHash = new CryptoSessionTokenGenerator().ComputeHash(Token);

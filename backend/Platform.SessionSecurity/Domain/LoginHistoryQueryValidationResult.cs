@@ -20,20 +20,15 @@ public sealed record LoginHistoryQueryValidationResult
 
     public LoginHistorySearchWindow? Window { get; }
 
-    public static LoginHistoryQueryValidationResult Valid(LoginHistorySearchWindow window)
-    {
-        ArgumentNullException.ThrowIfNull(window);
-        return new(LoginHistoryCodes.Ok, window);
-    }
+    /// <summary>A valid result without a window is impossible, so it is reported as an invalid request (fail-closed, #323).</summary>
+    public static LoginHistoryQueryValidationResult Valid(LoginHistorySearchWindow? window) =>
+        window is null
+            ? Invalid(LoginHistoryCodes.InvalidRequest)
+            : new(LoginHistoryCodes.Ok, window);
 
-    public static LoginHistoryQueryValidationResult Invalid(string code)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        if (code == LoginHistoryCodes.Ok)
-        {
-            throw new ArgumentException("An invalid result cannot use the success code.", nameof(code));
-        }
-
-        return new(code, null);
-    }
+    /// <summary>A missing code or the success code is reported as an invalid request (fail-closed, #323).</summary>
+    public static LoginHistoryQueryValidationResult Invalid(string? code) =>
+        string.IsNullOrWhiteSpace(code) || code == LoginHistoryCodes.Ok
+            ? new(LoginHistoryCodes.InvalidRequest, null)
+            : new(code, null);
 }
