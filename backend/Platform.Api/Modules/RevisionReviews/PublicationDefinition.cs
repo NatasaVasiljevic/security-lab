@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Platform.LabMetadata;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Api.Modules.RevisionReviews;
 
@@ -45,8 +46,17 @@ public sealed record PublicationDefinition(
 
     public byte[] Serialize() => JsonSerializer.SerializeToUtf8Bytes(this, JsonSerializerOptions.Web);
 
+    // Kept for the LAB-07 StoredLabRevisionReader caller; the REV flow uses ReadStoredAsync.
     internal static PublicationDefinition? Read(byte[] snapshot) =>
         JsonSerializer.Deserialize<PublicationDefinition>(snapshot, JsonSerializerOptions.Web);
+
+    /// <summary>
+    /// Reads stored definition bytes as an explicit result: corrupt or empty content is a failure the caller
+    /// handles, never an error that escapes the REV flow.
+    /// </summary>
+    internal static async Task<PublicationDefinition?> ReadStoredAsync(byte[] snapshot, CancellationToken ct) =>
+        await PersistenceOperation.RunAsync(() => Task.FromResult(Read(snapshot)), ct)
+            is PersistenceResult<PublicationDefinition?>.Success { Value: { } definition } ? definition : null;
 
     private static void RequireText(string? value, int maxLength, string field, List<PublicationError> errors)
     {

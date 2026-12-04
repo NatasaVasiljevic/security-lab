@@ -302,8 +302,11 @@ internal sealed class FederatedLoginService(
         FederatedLoginOutcome.AccountAlreadyLinked =>
             "oidc_account_already_linked",
 
-        FederatedLoginOutcome.AccountInactive =>
+                FederatedLoginOutcome.AccountInactive =>
             "oidc_account_inactive",
+
+        FederatedLoginOutcome.PrivilegedLinkRequiresApproval =>
+            "oidc_privileged_link",
 
         _ => "oidc_refused"
     };

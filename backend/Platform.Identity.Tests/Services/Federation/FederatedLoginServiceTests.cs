@@ -389,6 +389,10 @@ public sealed class FederatedLoginServiceTests
         FederatedLoginOutcome.AccountInactive,
         "oidc_account_inactive")]
 
+    [TestCase(
+        FederatedLoginOutcome.PrivilegedLinkRequiresApproval,
+        "oidc_privileged_link")]
+
     public async Task RefusedIdentity_GetsTheGenericAnswer_AndNoSession(
         FederatedLoginOutcome outcome,
         string reasonCode)

@@ -17,11 +17,48 @@ Dokument povezuje stvarne implementacije i navodi preostale integracije. Odeljci
 | Audit | `IAuditWriter` je postojeci centralni writer. Novi LAB adapter salje dva kataloska dogadjaja, samo sa identifikatorima i kodom ishoda. Aktera, vreme i korelaciju odredjuje centralni Audit. |
 | Frontend | React forme i prikaz sadrzaja koriste postojece API klijente i CSRF. Podrazumevano se salje prava sesija. Detalji i individualni doprinos su u odeljku ispod. |
 
-### Prijava: stvarno stanje i granica integracije
+### Prijava i provera prava (Natasa)
 
-LAB-07 i katalog koriste proverenu IDN sesiju i `LabCaller`/centralni Access. LAB-01 trenutno registruje `FakeIdentityContext` i `FakeAccessDecision` u Development-u, a anonimni identitet i odbijanje van njega. `LaboratorySubjectProvider` za `laboratory.*` radnje i dalje koristi taj lokalni identitet. Frontendovo slanje kolacica samo po sebi ne povezuje LAB-01 sa IDN sesijom.
+LAB-01 rute koriste pravu IDN sesiju, isto kao katalog i LAB-07. Fake identitet (`X-Test-User`) postoji samo u testovima: ukljucuje se izricito podesavanjem `Laboratories:UseTestIdentity=true`, i to samo u Development-u.
 
-Prelazak LAB-01 na pravu sesiju pripada Natasinom delu i nije uveden ovom izmenom. Fake nije pouzdan izvor revizorskog aktera: `ServerAuditContextProvider` cita iskljucivo stvarnu IDN sesiju. Zato uspesan razvojni fake zahtev bez prave sesije ne daje validan centralni zapis uspeha; writer ga odbija i adapter to prijavljuje u tehnicki log. Ne prepisujemo identitet iz `X-Test-User` u Audit.
+| Deo | Uloga |
+| --- | --- |
+| `SessionLabIdentityContext` | LAB port `IIdentityContext` nad proverenom IDN sesijom. Bez sesije, sa nedovrsenim MFA ili praznim ID-em korisnik je neprijavljen, bez izuzetka. Globalne uloge nema (`Role = null`). |
+| `SessionAccessDecision` | Podrazumevano odbijanje: neprijavljen -> `Unauthenticated` (401), nepoznata radnja -> `UnknownAction` (403). Poznata radnja prijavljenog korisnika ide dalje; ulogu na kursu i vlasnistvo proverava `LaboratoryService` (LAB-03). Ishod je uvek `AccessResult`. |
+| `CatalogModule.RequiresSession` | Za katalog i LAB rute sesija se proverava pre centralnog ACC-05, da bi subjekat bio poznat. |
+| `LaboratorySubjectProvider` | Uz pravu sesiju subjekat dobija stvarni status naloga preko `LabCaller` (IDN-03); blokiran ili arhiviran nalog centralni ACC-05 odbija. |
+| `LaboratoriesModule` | Bira implementaciju: u aplikaciji prava sesija; fake samo uz `Laboratories:UseTestIdentity=true` u Development-u. |
+| `LaboratoryDemoSeed` | Development demo (`LabDemo:Enabled` u launch profilu): laboratorija `77777777-...` nastavnika teacher@example.com na demo kursu. |
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as SessionCheck (IDN)
+  participant A as ACC-05
+  participant F as LAB filter
+  participant L as LaboratoryService (LAB-03)
+  B->>S: zahtev, kolacic sesije, CSRF za izmene
+  S-->>B: 401 ako sesija nije vazeca
+  S->>A: proverena sesija
+  A->>A: subjekat i status naloga (LabCaller)
+  A-->>B: 401 / 403 (neaktivan nalog, nepoznata radnja)
+  A->>F: dozvoljeno
+  F->>L: SessionAccessDecision: Allow
+  L-->>B: 200 / 201 ili 403 / 404 (kurs, vlasnistvo)
+```
+
+Odluke:
+
+- Nema globalne uloge iz klijenta: specifikacija razlikuje status naloga od uloge na kursu, a uloga iz zaglavlja bila bi eskalacija privilegija.
+- Student koji pokusa da preimenuje tudju laboratoriju dobija 404, ne 403, pa ne saznaje da laboratorija postoji.
+- Sa pravom sesijom `ServerAuditContextProvider` dobija stvarnog aktera, pa se uspesi kreiranja i preimenovanja upisuju u centralni audit.
+- Test Tima 8 (`Kt1Factory`) ukljucuje test identitet jednom linijom, dogovoreno sa Bojanom Kovacic (Tim 8).
+
+Testovi: `SessionIdentityAndAccessTests` (11), `LaboratoriesSessionHttpTests` (7), `LaboratoryDemoSeedTests` (2). Pokretanje i demo: README, sekcija „LAB module – running and demo“.
+
+Ogranicenja: nastavnik mora imati MFA (US-19), pa prva prijava trazi podesavanje authenticator aplikacije. U Development-u clanstvo na kursu je demo memorija iz `Program.cs`; van njega dolazi iz ACC-02 (`AccCourseMembership`, #299).
+
+Upotreba AI alata: AI asistent (Claude) mi je pomagao da razumem postojeci kod i integraciju sa drugim modulima (IDN sesija, ACC-05, LAB-03) i predlagao kako resenje i testovi treba da izgledaju. Izmene sam realizovala, pregledala i prilagodila stanju na `main` grani, pokrenula testove i rucno proverila tok kroz aplikaciju.
 
 ## Arhitektura stvarne implementacije
 
@@ -49,7 +86,7 @@ flowchart TB
   USE --> TR[("Prevodi: InMemoryLabLocalizationRepository")]
   IDN["IDN sesija"] --> LC
   IDN --> AUD
-  IDN -.->|"preostala LAB-01 integracija"| LAB
+  IDN -->|"SessionLabIdentityContext"| LAB
 ```
 
 Domen ne zavisi od HTTP-a, Audit-a ili baze. Servis orkestrira slucaj upotrebe preko portova; adapteri pozivaju centralne ugovore. Dodavanje audit-a ne menja `ILaboratoryRepository`, URL-ove ni JSON ugovor API-ja.
@@ -84,7 +121,7 @@ flowchart LR
   B -->|"tekst i poruke"| U
 ```
 
-Dijagram povezuje procese, ne predstavlja jedan atomski poziv: kreiranje LAB-01 ne pravi automatski REV reviziju. Prevod je dozvoljen za nacrt; `GET /content` bira objavljenu reviziju. Veza IDN -> LAB-01 guard jos zahteva Natasinu integraciju opisanu iznad. Streljice ka odvojenim skladistima prolaze iskljucivo kroz njihove serverske adaptere; browser nema direktan pristup bazama.
+Dijagram povezuje procese, ne predstavlja jedan atomski poziv: kreiranje LAB-01 ne pravi automatski REV reviziju. Prevod je dozvoljen za nacrt; `GET /content` bira objavljenu reviziju. Veza IDN -> LAB-01 guard je prava sesija (odeljak „Prijava i provera prava“). Streljice ka odvojenim skladistima prolaze iskljucivo kroz njihove serverske adaptere; browser nema direktan pristup bazama.
 
 ## Rute i statusni kodovi
 
@@ -149,7 +186,7 @@ Demonstracija sa pravom prijavom ceka prelazak LAB-01 na IDN sesiju (Natasin deo
 
 | Modul | Veza i trenutno ogranicenje |
 | --- | --- |
-| IDN / Natasa | LAB-07 cita pravu sesiju; LAB-01 jos zahteva adapter. Razvojni fake nije izvor audit aktera. |
+| IDN / Natasa | LAB-01 i LAB-07 citaju pravu sesiju (`SessionLabIdentityContext`, `LabCaller`). Fake identitet postoji samo u testovima. |
 | ACC / LAB-03 | Prava nad kursom i resursom proverava server. `ICourseMembership` je port; konkretan izvor clanstva i demo podaci moraju biti usaglaseni sa pravom prijavom. |
 | AUD (Tim 12) | Koristi se javni `IAuditWriter`; katalog je prosiren sa dva LAB dogadjaja, bez izmene starih pravila, context provider-a ili skladista. Baza Audit mora biti podesena da bi zapis zaista bio trajan. |
 | Tim 20 / Gordana | Postojeci store i PostgreSQL adapter ostaju izvor laboratorija. Nema migracija baze u ovoj izmeni. Stari red bez kursa se obnavlja, ali LAB politike mu odbijaju pristup. |
@@ -162,7 +199,7 @@ Adapter citanja trenutno koristi nullable/list ugovor repozitorijuma: neispravan
 
 ## Testovi i pokretanje
 
-Potreban je .NET SDK 10; Docker Desktop je potreban za izolovane PostgreSQL provere. Komande su iz korena repozitorijuma. README pokretanje aplikacije i demo korisnici ostaju Natasin doprinos; ovde su komande provere modula.
+Potreban je .NET SDK 10; Docker Desktop je potreban za izolovane PostgreSQL provere. Komande su iz korena repozitorijuma. Pokretanje aplikacije, demo korisnici i demo laboratorija su u README sekciji „LAB module – running and demo“; ovde su komande provere modula.
 
 ```powershell
 dotnet build backend/SecurityLab.slnx --configuration Release
@@ -177,6 +214,7 @@ dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories
 ```
 
 `LaboratoryTests` proverava domenska pravila i nepromenljive podatke, `LaboratoryServiceTests` stvarne ishode slucajeva upotrebe, `LaboratoryMutationAuditTests` adapter i nedostupan writer, a `LaboratoryAuditContractTests` prihvatanje dogadjaja, zabranu sadrzaja i pouzdani akter/vreme/korelaciju. Lokalni test nije GitHub CI odobrenje niti demonstracija celog toka sa prijavom.
+Pravu prijavu proveravaju `SessionIdentityAndAccessTests` (adapter sesije i podrazumevano odbijanje), `LaboratoriesSessionHttpTests` (HTTP sa kolacicem sesije i CSRF: 401 bez i sa nevazecom sesijom, `X-Test-User` bez sesije ne daje pristup, student 403, nastavnik kursa 201, blokiran nalog odbijen) i `LaboratoryDemoSeedTests` (demo podaci). Ceo tok sa prijavom je rucno proveren po README-u.
 
 ## Izvrsene lokalne provere KT2
 
@@ -195,7 +233,7 @@ Izvestaji su u lokalnom `TestResults/` (`lab01-kt2-final-*.trx`; metadata izvest
 
 ### Napomene uz sacuvane timske odeljke
 
-Izbor "Bez test korisnika" pripada frontendu. Trenutni LAB-01 server u svakom Development okruzenju cita `X-Test-User`; dodatni serverski opt-in prekidac jos nije implementiran. To ogranicenje vazi i uz sacuvani Marijin opis podrazumevane prave prijave.
+Izbor "Bez test korisnika" pripada frontendu. LAB-01 server cita `X-Test-User` samo kad je u Development-u izricito ukljuceno `Laboratories:UseTestIdentity=true` (automatski testovi); aplikacija koristi pravu IDN sesiju (odeljak „Prijava i provera prava“).
 
 Za Gocine ugovorne testove proverena NUnit/VSTest komanda je `--filter "TestCategory=LAB-01"`, kao u odeljku testova iznad. Gocin originalni tekst i novi dodatak iz PR-a #432 zadrzani su.
 
@@ -300,6 +338,18 @@ npm run dev   # http://localhost:5173, sekcija "Laboratorije i jezicke verzije"
 Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; prikazuje se samo objavljena revizija, pa za demonstraciju treba laboratorija sa objavljenom revizijom (demo podaci: prijava i demo, Natasa). Bez servera: `VITE_LAB07_FAKE_CONTENT=true npm run dev`.
 
 **Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
+
+**Demo scenario za frontend** (nalozi i demo laboratorija iz README sekcije „LAB module – running and demo“, sekcija „Laboratorije i jezicke verzije“ na `http://localhost:5173`):
+
+1. Bez prijave, u „Prikaz laboratorije“ unesite bilo koji ID: poruka „Niste prijavljeni…“ i link „Prijavite se“ (401), sadrzaj se ne prikazuje.
+2. Prijava kao `teacher@example.com`, „Promena naslova“ sa ID-em `77777777-7777-7777-7777-777777777777`: poruka da je naslov promenjen, ID ostaje isti.
+3. Prijava kao `student@example.com`, ista promena: „Laboratorija ne postoji ili nemate pristup.“, bez otkrivanja da laboratorija postoji.
+4. Prikaz po jeziku i XSS bez REV baze, u FAKE rezimu (`$env:VITE_LAB07_FAKE_CONTENT="true"; npm run dev`, test korisnik nije potreban):
+   - „Primer: veb server (sr i en)“, pa prebacivanje Srpski / English: menja se samo tekst, revizija i evaluator ostaju isti;
+   - „Primer: tekst sa HTML-om (samo sr)“: `<script>` i HTML se vide kao obican tekst; na English se prikazuje napomena da prevod ne postoji i srpski tekst.
+5. Sve se prolazi tastaturom: Tab kroz polja, strelice za jezik, Enter za slanje.
+
+**Upotreba AI alata:** AI asistent (Claude) mi je pomagao pri izradi frontend dela (komponente, API klijent, testovi) i pri proveri uskladjenosti sa `main` granom i radom ostalih timova. Sve izmene sam pregledala, pokrenula testove i build i rucno proverila tok u pretrazivacu pre slanja.
 
 
 ## KT2: Skladiste i PostgreSQL (LAB-01, Gordana)

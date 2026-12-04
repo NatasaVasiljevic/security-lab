@@ -6,7 +6,7 @@
 // Ovde se odgovori servera samo prevode u poruke za korisnika.
 
 import { csrfFetch } from '../auth/csrf'
-import { fakeLabContentResponse } from './fakeLabContent'
+import { fakeLabContentResponse, fakeSessionFor } from './fakeLabContent'
 
 /** Putanja iz LAB-01 kostura u main grani. Timski plan pominje /api/labs; ako se to usvoji, menja se samo ova linija. */
 export const LABS_BASE_PATH = '/api/laboratories'
@@ -193,7 +193,7 @@ export async function getLabContent(labId: string, language: string, user: TestU
   let res: Response
   try {
     res = USE_FAKE_LAB_CONTENT
-      ? await fakeLabContentResponse(labId, language, user)
+      ? await fakeLabContentResponse(labId, language, fakeSessionFor(user))
       // LAB-07 rute primaju samo pravu sesiju (kolačić), pa se X-Test-User ovde ne šalje.
       : await fetch(`${LABS_BASE_PATH}/${encodeURIComponent(labId)}/content?lang=${encodeURIComponent(language)}`, {
           headers: { Accept: 'application/json' },
