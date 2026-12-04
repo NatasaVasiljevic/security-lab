@@ -94,22 +94,50 @@ If you add a backend module or a test project, add it to the solution so that CI
 
 ## ACC-08 Development demo
 
-Set both Development environment and seed sources before starting the API:
+Prerequisites: .NET 10 SDK, PowerShell 7 (`pwsh`) for the demo script, `curl`
+for the Linux/macOS health check, and an available port 5080. Open both
+terminals from the repository root and ensure no local environment setup
+overrides the values below.
 
-```powershell
-$env:ASPNETCORE_ENVIRONMENT="Development"
-$env:Access__DevelopmentSources="true"
-$env:CourseworkAttempts__Enabled="false"
-dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj --urls http://localhost:5080
+Linux/macOS (Bash, Zsh, or fish):
+
+```sh
+env DOTNET_ENVIRONMENT=Development \
+    ASPNETCORE_ENVIRONMENT=Development \
+    Access__DevelopmentSources=true \
+    CourseworkAttempts__Enabled=false \
+    dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
 ```
 
-In another terminal:
+Windows (PowerShell 7):
 
 ```powershell
+$env:DOTNET_ENVIRONMENT = 'Development'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:Access__DevelopmentSources = 'true'
+$env:CourseworkAttempts__Enabled = 'false'
+dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
+```
+
+In another terminal, run the demo script with PowerShell 7 (`pwsh`), available
+on Windows, Linux, and macOS:
+
+Linux/macOS (Bash, Zsh, or fish):
+
+```sh
 pwsh -NoProfile -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
 ```
 
-The demo seeds synthetic resources at startup. Its 40 requests check course roles, student-specific deadlines, attempt limits and archived resources. The component guide lists the scenarios, remaining production integrations and verification commands. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
+Windows (PowerShell 7):
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
+```
+
+`-ExecutionPolicy Bypass` only affects this `pwsh` process and cannot override
+Group Policy. The demo seeds synthetic resources at startup. Its 40 requests
+check course roles, student-specific deadlines, attempt limits and archived
+resources. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
 
 ## Trying the authoring API
 

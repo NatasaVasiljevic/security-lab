@@ -118,43 +118,62 @@ trag privilegovanog `Allow` su odvojeni izlazi. Interni razlog i
 
 ## Demonstracija
 
-Iz korena repozitorijuma pokrenuti razvojni API sa .NET 10 SDK-om:
+Preduslovi: .NET 10 SDK, PowerShell 7 (`pwsh`) za demo skriptu, `curl` na
+Linuxu/macOS-u za HTTP provere, slobodan port 5080 i dva terminala otvorena u
+korenu repozitorijuma. Proveriti da lokalna podešavanja ili aktivni procesi ne
+postavljaju drugačije vrednosti za promenljive navedene ispod.
 
-```bash
-ASPNETCORE_ENVIRONMENT=Development Access__DevelopmentSources=true \
-  CourseworkAttempts__Enabled=false dotnet run \
-  --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj \
-  --urls http://localhost:5080
+API se pokreće bez launch profila i sa oba environment ključa eksplicitno
+postavljena na `Development`. Sintaksa zavisi od ljuske.
+
+### Linux/macOS (Bash, Zsh ili fish)
+
+U prvom terminalu pokrenuti razvojni API i ostaviti ga aktivnim. `env` oblik
+radi u Bash, Zsh i fish ljuskama.
+
+```sh
+env DOTNET_ENVIRONMENT=Development \
+    ASPNETCORE_ENVIRONMENT=Development \
+    Access__DevelopmentSources=true \
+    CourseworkAttempts__Enabled=false \
+    dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
+```
+
+### Windows (PowerShell 7)
+
+```powershell
+$env:DOTNET_ENVIRONMENT = 'Development'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:Access__DevelopmentSources = 'true'
+$env:CourseworkAttempts__Enabled = 'false'
+
+dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
 ```
 
 Za ovu demonstraciju ACC-04 runtime treba da bude isključen. Njegov ATT
 atributni resolver je u konfliktu sa ACC-08 probnim izvorom za `attempt`.
 [Development kompozicija](../../backend/Platform.Access/Composition/AccessDevelopmentServiceCollectionExtensions.cs) · [ACC-04 registracija](../../backend/Platform.Api/Modules/Access/Api/AttemptEndpoints.cs)
 
-### ACC-05 · odluka engine-a i HTTP odbijanje
+### ACC-08 i ACC-05 · Development demo centralne odluke
 
-```bash
-curl -i http://localhost:5080/api/health
-curl -i http://localhost:5080/api/access/demo-deny
-curl -i http://localhost:5080/api/acc08-demo/teacher-b/attempts/20000000-0000-0000-0000-0000000000a3/course
+Demo skripta zahteva PowerShell 7 (`pwsh`), koji je dostupan na Windowsu,
+Linuxu i macOS-u. U drugom terminalu, iz korena repozitorijuma, pokrenuti:
+
+Linux/macOS (Bash, Zsh ili fish):
+
+```sh
+pwsh -NoProfile -File ./scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
 ```
 
-- Health vraća HTTP 200 i `status: "ok"`.
-- Development dijagnostika `demo-deny` vraća HTTP 200 sa
-  `outcome: "deny"` i `denialReason: "UnknownAction"`.
-- Zahtev nastavnika drugog kursa dobija generički HTTP 403 iz middleware-a.
-  Javni odgovor sadrži korelaciju, dok interni razlog ostaje u dijagnostici.
-  [Registracija ACC-05 dijagnostike](../../backend/Platform.Api/Program.cs)
+Windows (PowerShell 7):
 
-### ACC-08 · Development demo centralne odluke
-
-U drugom terminalu, iz korena repozitorijuma, pokrenuti PowerShell 7 skriptu i sačuvati izlaz uz SHA i konfiguraciju.
-
-```bash
-git rev-parse HEAD
-set -o pipefail
-pwsh -NoProfile -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080 | tee /tmp/acc08-demo.log
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
 ```
+
+`-ExecutionPolicy Bypass` važi samo za ovaj `pwsh` proces; ne menja trajno
+sistemsku politiku i ne može nadjačati Group Policy.
+
 
 ACC-08 rute u režimu `Development` sa `Access__DevelopmentSources=true` koriste sintetičke persone bez sesije. Svaka ruta ima `RequireAccess` i prolazi kroz centralnu odluku. Predaja, objava i kreiranje prikazuju odluku nad probnim resursom bez poslovnog upisa. Odvojeni ACC-04 HTTPS demo koristi `Access__DevelopmentSources=false`, `CourseworkAttempts__Enabled=true`, stvarnu sesiju i testni ATT provider. Pokreće se iz korena komandom `pwsh -NoProfile -File scripts/demo-coursework-live.ps1 -AttemptDemo`. [Demo rute](../../backend/Platform.Api/Modules/Access/Development/Acc08DevelopmentEndpoints.cs) · [ACC-04 konfiguracija](coursework/KT2.md#acc-04-actual-provider-boundary-remains-open)
 
@@ -174,7 +193,7 @@ Izlaz živog ACC-08 demoa još nije prikupljen. HTTP regresioni test koristi ist
 
 Za proveru integrisanog kandidata iz korena repozitorijuma pokrenuti naredbe uz dostupnu PostgreSQL testnu infrastrukturu.
 
-```bash
+```powershell
 dotnet build backend/SecurityLab.slnx --configuration Release
 pwsh -NoLogo -NoProfile -File scripts/audit/test-postgres.ps1 -NoBuild
 pwsh -NoLogo -NoProfile -File scripts/test-coursework-postgres.ps1
