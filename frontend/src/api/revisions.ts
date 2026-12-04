@@ -72,9 +72,10 @@ export function runRevisionAction(
     rowVersion: revision.rowVersion,
     contentHash: revision.contentHash,
   }
-  // Server prihvata komentar samo uz "return"; za submit/approve komentar daje 400 invalid_input.
+  // Obrazlozenje: obavezno uz "return", opciono uz "approve" (REV-05 istorija: ko, kada i zasto).
+  // Uz "submit" se nikad ne salje. Prazno obrazlozenje se ne salje, pa server dobija null.
   const trimmed = comment?.trim()
-  if (action === 'return' && trimmed) body.comment = trimmed
+  if (action !== 'submit' && trimmed) body.comment = trimmed
   return apiRequest('POST', `${base}/${enc(revision.id)}/${action}`, body, { 'Idempotency-Key': idempotencyKey })
 }
 

@@ -6,10 +6,14 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Identity.Testing;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NUnit.Framework;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
+using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.Identity.Testing;
+using Platform.Prerequisites.Contracts;
+using Platform.Prerequisites.Infrastructure;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -22,31 +26,20 @@ public class PrerequisitesHttpTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorA, authorA);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorA);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
-        var laboratoryB = Laboratory.Create(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System).Laboratory!;
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory B", authorB,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
@@ -62,43 +55,32 @@ public class PrerequisitesHttpTests
             Is.EqualTo(HttpStatusCode.Forbidden));
     }
 
-
     [Test]
     public async Task AuthorOfLaboratoryA_CanAddPrerequisiteToOwnLaboratory()
     {
         var authorA = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorA, authorA);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorA);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorA.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var authors = factory.Services
-             .GetRequiredService<Platform.Authoring.Application.IAuthorDirectory>();
+        var authors = scope.ServiceProvider
+            .GetRequiredService<
+                Platform.Authoring.Application.IAuthorDirectory>();
 
         Assert.That(authors.IsAuthor(authorA), Is.True,
             "Testni korisnik nije registrovan kao autor.");
 
-        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
-        var requiredLaboratory = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorA, TimeProvider.System).Laboratory!;
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var requiredLaboratory = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorA,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(requiredLaboratory);
@@ -120,30 +102,16 @@ public class PrerequisitesHttpTests
         var studentId = Guid.NewGuid();
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(studentId, authorId);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, studentId);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
@@ -163,30 +131,16 @@ public class PrerequisitesHttpTests
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(null, authorId);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, null);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
 
@@ -197,7 +151,7 @@ public class PrerequisitesHttpTests
             new { RequiredLaboratoryId = Guid.NewGuid() });
 
         Assert.That(response.StatusCode,
-    Is.EqualTo(HttpStatusCode.Unauthorized));
+            Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
@@ -206,32 +160,20 @@ public class PrerequisitesHttpTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorA, authorA, authorB);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorA);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                    new Dictionary<string, string?>
-                    {
-                        ["Authoring:AuthorAccountIds:0"] = authorA.ToString(),
-                        ["Authoring:AuthorAccountIds:1"] = authorB.ToString()
-                    });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratoryA = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorA, TimeProvider.System).Laboratory!;
-        var laboratoryB = Laboratory.Create(Guid.NewGuid(), "Laboratory B", authorB, TimeProvider.System).Laboratory!;
+        var laboratoryA = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorA,
+            TimeProvider.System).Laboratory!;
+
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory B", authorB,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratoryA);
         await laboratories.AddAsync(laboratoryB);
@@ -248,37 +190,25 @@ public class PrerequisitesHttpTests
             Is.EqualTo(HttpStatusCode.Forbidden));
     }
 
-
     [Test]
     public async Task Author_CanReadOwnLaboratoryPrerequisites()
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorId, authorId);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorId);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
-        var required = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System).Laboratory!;
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var required = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
@@ -309,31 +239,20 @@ public class PrerequisitesHttpTests
     {
         var authorId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorId, authorId);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorId);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
-        var laboratory = Laboratory.Create(Guid.NewGuid(), "Laboratory A", authorId, TimeProvider.System).Laboratory!;
-        var required = Laboratory.Create(Guid.NewGuid(), "Required Laboratory", authorId, TimeProvider.System).Laboratory!;
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratory A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var required = Laboratory.Create(
+            Guid.NewGuid(), "Required Laboratory", authorId,
+            TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
         await laboratories.AddAsync(required);
@@ -371,33 +290,15 @@ public class PrerequisitesHttpTests
         var authorId = Guid.NewGuid();
         var nonexistentId = Guid.NewGuid();
 
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
+        using var factory = CreateFactory(authorId, authorId);
 
-                builder.ConfigureTestServices(services =>
-                {
-                    PrerequisiteSessionTestSupport.Register(services, authorId);
-                });
+        using var scope = factory.Services.CreateScope();
 
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["Authoring:AuthorAccountIds:0"] = authorId.ToString()
-                        });
-                });
-            });
-
-        var laboratories = factory.Services
+        var laboratories = scope.ServiceProvider
             .GetRequiredService<ILaboratoryRepository>();
 
         var laboratory = Laboratory.Create(
-            Guid.NewGuid(),
-            "Laboratory A",
-            authorId,
+            Guid.NewGuid(), "Laboratory A", authorId,
             TimeProvider.System).Laboratory!;
 
         await laboratories.AddAsync(laboratory);
@@ -425,4 +326,47 @@ public class PrerequisitesHttpTests
         Assert.That(ids, Is.Empty);
     }
 
+    private static WebApplicationFactory<Program> CreateFactory(
+        Guid? subjectId,
+        params Guid[] authorIds)
+    {
+        return new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+
+                builder.ConfigureTestServices(services =>
+                {
+                    // Preserve in-memory repository isolation.
+                    services.RemoveAll<ILaboratoryRepository>();
+                    services.AddSingleton<
+                        ILaboratoryRepository,
+                        InMemoryLaboratoryRepository>();
+
+                    services.RemoveAll<IPrerequisiteRepository>();
+                    services.AddSingleton<
+                        IPrerequisiteRepository,
+                        InMemoryPrerequisiteRepository>();
+
+                    // Use the new session authentication.
+                    PrerequisiteSessionTestSupport.Register(
+                        services, subjectId);
+                });
+
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                {
+                    var settings = authorIds
+                        .Select((id, index) => new
+                        {
+                            Key = $"Authoring:AuthorAccountIds:{index}",
+                            Value = id.ToString()
+                        })
+                        .ToDictionary(
+                            item => item.Key,
+                            item => (string?)item.Value);
+
+                    configuration.AddInMemoryCollection(settings);
+                });
+            });
+    }
 }

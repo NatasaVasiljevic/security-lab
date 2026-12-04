@@ -100,6 +100,7 @@ public static class IdentityModule
         services.TryAddSingleton<IResetTokenGenerator, ResetTokenGenerator>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
+        services.AddScoped<IAccountEmailReader, EfAccountEmailReader>();
         services.AddScoped<ICredentialVerifier, CredentialVerifier>();
         services.AddScoped<IdentityAuditProducer>();
         services.AddScoped<ISessionStore, SessionStore>();

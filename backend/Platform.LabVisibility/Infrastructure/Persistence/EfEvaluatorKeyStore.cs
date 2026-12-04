@@ -38,14 +38,26 @@ public sealed class EfEvaluatorKeyStore(IDbContextFactory<LabVisibilityDbContext
         return EvaluatorKey.Create(content, answers);
     }
 
-    public async ValueTask SaveAsync(EvaluatorKey key, CancellationToken cancellationToken = default)
+    public async ValueTask<LabVisibilityResult> SaveAsync(EvaluatorKey key, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(key);
-
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
 
         // Stari ključ se menja celim novim, u jednoj transakciji.
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        // T27: red laboratorije se zaključava do kraja transakcije (FOR UPDATE) i stanje se proverava
+        // tek pod lock-om. Objava (EfLabPublicationStateStore) menja isti red uslovnim UPDATE-om, pa
+        // jedna operacija čeka drugu: ili upis ide pre objave, ili upis posle objave vidi Published i odustaje.
+        var states = await db.Database
+            .SqlQuery<string>($"""SELECT state AS "Value" FROM lab_visibility.lab_public_content WHERE lab_id = {key.LabId} FOR UPDATE""")
+            .ToListAsync(cancellationToken);
+
+        // Rano vraćanje: transakcija se ne potvrđuje, pa se na Dispose poništi i lock se pušta.
+        if (states.Count == 0)
+            return new LabVisibilityResult.Failure(LabVisibilityErrorCodes.LabNotFound);
+
+        if (states[0] != nameof(LabVisibilityState.Draft))
+            return new LabVisibilityResult.Failure(LabVisibilityErrorCodes.StateChanged);
 
         await db.EvaluatorKeys
             .Where(x => x.LabId == key.LabId)
@@ -55,5 +67,6 @@ public sealed class EfEvaluatorKeyStore(IDbContextFactory<LabVisibilityDbContext
         await db.SaveChangesAsync(cancellationToken);
 
         await tx.CommitAsync(cancellationToken);
+        return LabVisibilityResult.Ok;
     }
 }
