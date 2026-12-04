@@ -167,6 +167,41 @@ public partial class PublicationDatabaseTests
     }
 
     [Test]
+    public async Task ResponseFailsAfterCommit_RetryWithSameKeyReturnsStoredDecision()
+    {
+        var (id, author) = await SeedReview();
+        var reviewer = Guid.NewGuid();
+        var service = CreateWorkflow(new SnapshotSource(null));
+        Assert.That(Status(await Apply(service, id, reviewer,
+            new ReviewCommand("return", 2, ValidHash, "return-before-commit-test", "Popravi šemu"))), Is.EqualTo(200));
+
+        // After the submit is committed, the response lists the actions for the revision in review.
+        // The "revision.return" check is made only there, so it fails after the commit.
+        var submit = new ReviewCommand("submit", 3, ValidHash, "submit-after-commit", null);
+        var failing = CreateWorkflow(new SnapshotSource(null), access: new FailingAfterCommitAccess("revision.return"));
+        Assert.That(Status(await Apply(failing, id, author, submit)), Is.EqualTo(500));
+
+        await using (var reader = CreateContext())
+        {
+            var revision = await reader.LabRevisions.SingleAsync(value => value.Id == id);
+            Assert.That(revision.Status, Is.EqualTo(LabRevisionStatus.InReview), "the decision is committed");
+        }
+
+        var retry = await Apply(service, id, author, submit);
+        var stale = await Apply(service, id, author, submit with { Key = "submit-new-key" });
+
+        await using var check = CreateContext();
+        var submits = await check.ReviewOperations.CountAsync(value => value.RevisionId == id && value.Action == "submit");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Status(retry), Is.EqualTo(200));
+            Assert.That(((ReviewDetail)((IValueHttpResult)retry).Value!).Status, Is.EqualTo("InReview"));
+            Assert.That(Status(stale), Is.EqualTo(409));
+            Assert.That(submits, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
     public async Task UnavailableDatabase_EveryEntryPointReturnsStorageFailure()
     {
         var service = CreateWorkflow(new SnapshotSource(null), connectionString: UnreachableDatabase);
@@ -197,11 +232,11 @@ public partial class PublicationDatabaseTests
         "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=1;Pooling=false";
 
     private ReviewService CreateWorkflow(IPublicationSource source, IAccountEmailReader? emails = null,
-        string? connectionString = null)
+        string? connectionString = null, IAccessDecision? access = null)
     {
         var options = new DbContextOptionsBuilder<LaboratoriesDbContext>()
             .UseNpgsql(connectionString ?? database.GetConnectionString()).Options;
-        return new ReviewService(new ReviewContextFactory(options), new AllowReviewAccess(), source, TimeProvider.System,
+        return new ReviewService(new ReviewContextFactory(options), access ?? new AllowReviewAccess(), source, TimeProvider.System,
             new Platform.Audit.Composition.PostgresTransactionalAuditWriter(TimeProvider.System),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ReviewService>.Instance, emails);
     }
@@ -234,6 +269,18 @@ public partial class PublicationDatabaseTests
     {
         public Task<PublicationCandidate?> LoadAndValidateAsync(Guid revisionId, CancellationToken cancellationToken) =>
             Task.FromResult(candidate);
+    }
+
+    /// <summary>Allows everything except one action, whose task faults, like an unavailable Access store.</summary>
+    private sealed class FailingAfterCommitAccess(string failingAction) : IAccessDecision
+    {
+        public async ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            if (request.Action == failingAction)
+                _ = int.Parse("access-unavailable");
+            return AccessDecision.Allow("test", request.CorrelationId);
+        }
     }
 
     private sealed class AllowReviewAccess : IAccessDecision

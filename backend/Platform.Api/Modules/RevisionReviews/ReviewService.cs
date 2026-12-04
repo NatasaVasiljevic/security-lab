@@ -42,7 +42,9 @@ public sealed class ReviewService(
 
     /// <summary>
     /// Every REV-05 entry point returns a result: a failure anywhere in the request (context, locks, reads,
-    /// Access, Audit) becomes 500 storage_failure, and the open transaction is rolled back on disposal.
+    /// Access, Audit) becomes 500 storage_failure. Before the commit the open transaction is rolled back on disposal.
+    /// After a successful commit only building the response can still fail: the client then gets 500 although the
+    /// decision and its Audit record are stored, and a retry with the same Idempotency-Key returns that decision.
     /// </summary>
     internal static async Task<IResult> Guarded(Func<Task<IResult>> operation, ILogger? log, string traceId,
         CancellationToken ct)
