@@ -52,7 +52,7 @@ Detailed documents: [contract](audit/CONTRACTS.md), [decisions and KT1 scope](au
 | `ICorrelationContext` + `UseCorrelationContext()` | host → Audit | **implemented**: runs right after `UseRouting()`, before the session and Access middleware | any module |
 | Access policy for `audit.events.read` | Audit → Access | **implemented**: registered through `AddAccessPolicy` | Access decision |
 | `IAccessAuditWriter` | Access → host → Audit | **implemented** by Team 3 (PR #197): the host registers `CentralAccessAuditWriter`, which writes Deny decisions as `access.denied`. A subject ID that is not a GUID gets no record, only an alarm (D15). It replaces the planned S-13 forwarder. `RevisionAuditForwarder` is still in the code, but the host does not register it | Access engine and middleware |
-| `ICourseAuditQueryService` | API → Audit | **partial**: implemented and tested, not registered in DI and not exposed | S-14 endpoint (PR #182, open) |
+| `ICourseAuditQueryService` | Audit internal | **implemented**: S-07 stays internal; only the protected `ICourseAuditViewQueryService` (S-15, PR #450) is published, and the route calls it ([S-14](audit/S14-COURSE-AUDIT-ENDPOINT.md)) | course audit route |
 | `IAccountLoginEventReader` | SessionSecurity → Audit | **partial**: reads the `auth.login` events of one account (IDN-22, PR #317) and has a partial index (PR #374); registered, no caller yet. There is no upper page limit, and database errors are not turned into a result; both belong to Team 09 (#326). The caller must take the account from the validated session and mask the address | planned IDN-22 login history |
 
 Dependency rules: `Platform.Audit` references `Platform.Access` only for its policy hook. Access does
@@ -78,7 +78,7 @@ The catalog accepts these 8 of its 25 event types, but nothing in the running sy
 | `auth.mfa.backup_codes.generated`, `auth.mfa.backup_code.redeemed`, `auth.mfa.backup_code.rejected`, `auth.mfa.backup_codes.revoked` | `MfaBackupCodeAuditService` (PR #170) | The host does not call `AddMfaBackupCodeAudit` |
 | `session.rotated` | `AuditSessionSecurityAuditWriter`, registered | Nothing calls `IRotateSessionUseCase` |
 | `course.delegation.expired` | Catalog entry | A producer; a background job with a `Service` actor is proposed in S11-08 |
-| `audit.events.viewed` | Catalog entry | The endpoint (S-14, S-15) |
+| `audit.events.viewed` | Catalog entry | S-15, on every successful view of the course audit route |
 
 `course.delegation.granted` and `course.delegation.revoked` are written only when an operator runs
 the administration relay (`relay-once`), so those records can be later than the change.
@@ -127,8 +127,8 @@ of this document describe `698f6440` and do not cover these changes.
 | Agreements with other teams | S-11 | partial: S11-12 is accepted (PR #301), and in S11-13 the reader placement is agreed (#326), both with links; S11-01 to S11-10 have no linked confirmation |
 | Identity producers through the Audit contract | S-12 | implemented (PR #113); extended by the IDN-05 and IDN-06 teams |
 | Access denials in the audit record | S-13 | implemented by Team 3 (PR #197); our PR #151 was closed without merging, so denials are not stored twice |
-| Course endpoint | S-14 | planned: PR #182 open, conflicts with `main` |
-| Authorization in the query path, `audit.events.viewed` | S-15 | planned |
+| Course endpoint | S-14 | route on `main` (adapter in PR #441, session subject PR #433); PR #182 adds the SEC-04 limit, session reuse and the route tests |
+| Authorization in the query path, `audit.events.viewed` | S-15 | implemented: PR #450 merged |
 | Append-only history, rollback evidence | S-16 | implemented (PR #203) |
 | Backup and restore check | T13 | implemented for the Identity and Audit schemas in a test database (PR #269); this is not a full platform restore |
 | Regression tests and CI evidence for T01–T13 | S-17 | planned: PR #221 open, conflicts with `main` |
@@ -165,7 +165,7 @@ flowchart LR
     CORRMW["CorrelationMiddleware (S-10)"]
     CTX["ServerAuditContextProvider (S-12)\nactor from session,\ncorrelation from middleware"]
     CENTRAL["CentralAccessAuditWriter\n(Team 3, PR #197)\nDeny decisions only"]
-    API["Course audit endpoint (S-14)\nPR #182 open, not exposed"]
+    API["Course audit route (S-14/S-15)\nGET /api/courses/{id}/audit-events"]
   end
 
   subgraph Tool["Platform.Coursework.AdminTool (operator process)"]
@@ -258,7 +258,7 @@ flowchart LR
   RELAY -->|"INSERT through the same writer"| EVENTS
   RELAY -->|"acknowledge only after Recorded"| OUTBOX
   MIG -->|"DDL and grants"| EVENTS
-  CLIENT -.->|"planned: course audit request (S-14)"| HOST
+  CLIENT -->|"course audit request (S-14)"| HOST
   HOST -.->|"planned"| AUTHZ
   AUTHZ -.->|"Allow only"| QUERY
   QUERY -.->|"SELECT ... WHERE course_id = K"| EVENTS
@@ -360,7 +360,7 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 
 | Item | State | Evidence or what is missing |
 |-|-|-|
-| Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06 has no endpoint (S-14, S-15) |
+| Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06: the course route is on `main` (S-14, S-15); ACC-03 has no owner, so real teachers come only from Development seeds |
 | Functional flow and integrations demonstrated | partial | Producers are connected and tested; the demo script (S-19) and the AUD-06 flow are missing |
 | Positive and negative tests | partial | Tests and CI results are listed below; AUD-06 API tests and the S-17 evidence (PR #221) are missing |
 | Architecture diagrams, DFD and run instructions | done for `698f6440` | This document; the detailed S-18 DFD has the differences listed above |
@@ -383,7 +383,7 @@ tests describe only merged work.
 | 6 | Nikola Zeković | `nikolazekovic` | S-09, S-17 | #82; #221 open | `AuditHostFactory`, PostgreSQL CI job, `S09-TESTING.md` | `AuditHostPostgresTests`, `AuditProductionIsolationTests` | Tests against real PostgreSQL; no test stubs in Production |
 | 7 | Vanja Jovanov | `VanjaSigma` | S-04 | #76 | First versions of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` | — (documentation) | Threat → control → test → owner |
 | 8 | Nikola Jevtić | `jevt1c` | S-02, S-03, S-20, #336 | #42, #51, #177, #341, this PR | `Contracts/*` from S-02 (writer interfaces, draft, catalog, schemas), `AuditDraftValidator`, `AuditDetailFormats`, `Domain/AuditEvent.cs`, `Domain/AuditEventResult.cs`, `CONTRACTS.md`, `DECISIONS.md`, this document | `AuditDraftValidatorTests`, `AuditEventCatalogTests`, `AuditEventTests` | T03: unknown type, disallowed outcome or detail schema rejected; immutable record; a refused record is a code, not an exception |
-| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #151 closed without merging; #182 open | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). The plan assigns S-14 to member 4, but member 9 opened PR #182 |
+| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191, #433; #151 closed without merging; #182 open | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). The plan assigns S-14 to member 4, but member 9 opened PR #182 and #433. The route adapter came with #441; #182 now adds the SEC-04 limit, session reuse and the route tests |
 | 10 | Kristijan Oros | `Kikiriki007` | S-10, #336 | #88; #427 merged after `698f6440` | `Correlation/*`, `ICorrelationContext`, `UseCorrelationContext`, `CORRELATION.md` | `CorrelationContextTests` | Server-generated correlation ID, assigned once per request |
 
 Main contributions from other teams to the module or its integration:
@@ -471,7 +471,7 @@ member 1 and S-21 from member 1 to member 7.
 
 | Item | Owner | Depends on |
 |-|-|-|
-| Course query registration and endpoint (S-14): resolve conflicts and review PR #182 | 4 in the plan; 9 opened the PR | S-07, S-08, D4, D5 |
+| SEC-04 limit, session reuse and route tests for the course audit route (S-14): review PR #182 | 9 | S-15 (#450), #441, D4, D5 |
 | Authorization in the query path and `audit.events.viewed` (S-15) | 5 | S-14, D5 |
 | Result pattern (#336), target for pull requests 2026-12-05 and for the refactor 2026-12-07: course query | 4 | — |
 | Regression tests and evidence for T01–T13 (S-17): resolve conflicts in PR #221 and adapt it to PR #341, PR #347 and PR #374 | 6 | S-14, S-15 |

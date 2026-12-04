@@ -23,7 +23,7 @@ public sealed class CourseAuditRateLimitOptions
 }
 
 /// <summary>Result of <see cref="CourseAuditRateLimiter.TryAcquire"/>.</summary>
-internal readonly record struct CourseAuditRateDecision(bool Allowed, int RetryAfterSeconds)
+public readonly record struct CourseAuditRateDecision(bool Allowed, int RetryAfterSeconds)
 {
     public static CourseAuditRateDecision Permit { get; } = new(true, 0);
 }
@@ -31,16 +31,17 @@ internal readonly record struct CourseAuditRateDecision(bool Allowed, int RetryA
 /// <summary>
 /// Fixed window per account, held in memory by this process (singleton).
 /// <list type="bullet">
-/// <item>It is called only after the authorization check. A refused caller therefore gets the same
-/// 401/403 whatever the limit state is, and an outsider cannot use up a teacher's budget.</item>
+/// <item>The route calls it only after the Access middleware allowed <c>audit.events.read</c> on the
+/// route course. A refused caller therefore gets the same 401/403 whatever the limit state is, and an
+/// outsider cannot use up a teacher's budget.</item>
 /// <item>The key is the account alone, not the course, so asking for many courses does not multiply
 /// the budget.</item>
-/// <item>Requests with refused filters count too.</item>
+/// <item>Requests with refused filters count too; a limited request reaches neither S-15 nor storage.</item>
 /// </list>
 /// The process-wide ASP.NET limiter (IDN-05) is not used, because it runs before the subject is
 /// known and its partitions are per IP address. A teaching lab often shares one address.
 /// </summary>
-internal sealed class CourseAuditRateLimiter : IDisposable
+public sealed class CourseAuditRateLimiter : IDisposable
 {
     private readonly PartitionedRateLimiter<Guid> limiter;
     private readonly int windowSeconds;
