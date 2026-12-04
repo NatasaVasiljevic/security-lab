@@ -10,7 +10,7 @@
 - **Logout (IDN-02): implemented.** The API revokes the session identified by the presented cookie and deletes the cookie. Calling logout without a usable session is idempotent.
 - **Session validation (IDN-02): implemented.** Protected endpoints validate the cookie against the session store; revoked, expired, unknown, or missing sessions receive `401`. Last activity is updated on successful validation.
 - **Identity context: implemented.** `IIdentityContext.Current` is populated from the session validated by middleware. A `MfaPending` identity is not authenticated, but middleware itself does not restrict it to MFA endpoints.
-- **MFA (IDN-06): enrollment, verification and the mandatory MFA policy are implemented (US-17, US-18, US-19).** A user with an `Active` session can enroll TOTP (`POST /api/auth/mfa/enroll`, `.../enroll/confirm`) after re-entering the current password (step-up, #252: the same `ICredentialVerifier` as login, so a wrong password counts toward the IDN-05 lockout). A role listed in `Identity:Mfa:RequiredForRoles` (US-19, `IMfaPolicy`) must use MFA: an account of such a role without MFA enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm` with a `MfaPending` session only. Login of an account with MFA enabled, or of such a role, creates a `MfaPending` session, which `POST /api/auth/mfa/verify` replaces with a new `Active` session (new token, IDN-11) after a valid code. Replay protection and the MFA lockout are enforced with conditional `UPDATE`s. Details: [IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md), [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
+- **MFA (IDN-06): enrollment, verification and role policy are implemented (US-17, US-18, US-19, US-32).** A user with an `Active` session can enroll TOTP (`POST /api/auth/mfa/enroll`, `.../enroll/confirm`) after re-entering the current password (step-up, #252: the same `ICredentialVerifier` as login, so a wrong password counts toward the IDN-05 lockout). A role listed in `Identity:Mfa:RequiredForRoles` (`IMfaPolicy`) must use MFA: an account of such a role without MFA enrolls through `POST /api/auth/mfa/enroll/required` and `.../required/confirm` with a `MfaPending` session only. Login of an account with MFA enabled, or of such a role, creates a `MfaPending` session, which `POST /api/auth/mfa/verify` replaces with a new `Active` session (new token, IDN-11) after a valid code. On each later validation, US-32 revokes an `Active` session for a required role without MFA and returns `401`. Replay protection and the MFA lockout are enforced with conditional `UPDATE`s. Details: [IDN-02_TOTP_MFA.md](IDN-02_TOTP_MFA.md), [ADR-US-19-mfa-role-policy.md](ADR-US-19-mfa-role-policy.md).
 
 ### Contracts and integrations
 
@@ -19,7 +19,7 @@
 | `IIdentityContext` | we provide | Implemented by `SessionIdentityContext`; see [contract](../../contracts/IIdentityContext.md). |
 | `ISessionManager` | we provide | Database-backed validation, revocation, and listing; see [contract](../../contracts/ISessionManagement.md). |
 | `ISessionCreator` | internal dependency | Implemented by `StoreSessionCreator`; creates sessions through `ISessionStore`. |
-| Audit (`ITrustedAuditWriter`, `ITransactionalAuditWriter`) | we use, owned by AUD | `IdentityAuditProducer` maps login, logout and MFA outcomes to the Audit catalog (`auth.login`, `auth.logout`, `auth.mfa.*`) in `audit.audit_events`. MFA enabled and MFA verified are written in the identity transaction: no record, no commit. No secrets are included. |
+| Audit (`ITrustedAuditWriter`, `ITransactionalAuditWriter`) | we use, owned by AUD | `IdentityAuditProducer` maps login, logout, MFA outcomes and US-32 policy revocations to the Audit catalog in `audit.audit_events`. MFA enabled and MFA verified are written in the identity transaction: no record, no commit. Session-policy audits use a service actor and account resource, without session identifiers or credentials. |
 | Account status | we use, owned by IDN-03 | `LoginService` denies non-active accounts. IDN-03 writes the status to `identity.accounts` and revokes all sessions of a blocked or archived account in the same transaction (`EfAccountStatusStore`). |
 | Access control | we use, owned by ACC-05 | Every endpoint declares an action (`RequireAccess`); MFA uses `identity.mfa.enroll`, `identity.mfa.enroll.confirm` and `identity.mfa.verify`. |
 | Attempt limiting | we use, owned by IDN-05 | Per-account lockout runs inside `CredentialVerifier`, see [IDN-05 lockout](IDN-05-lockout.md). |
@@ -37,6 +37,7 @@ Not our responsibility: user registration (IDN-01), account status rules (IDN-03
 | Login, logout, and request session check | US-04, US-05, US-06 | Implemented. |
 | MFA enrollment and verification | US-17, US-18 | Implemented (`MfaService`, `identity.mfa_credentials`). |
 | Mandatory MFA policy for selected groups | US-19 | Implemented (`IMfaPolicy`, `RoleMfaPolicy`, `Identity:Mfa:RequiredForRoles`; password and OIDC login). |
+| MFA policy for existing sessions | US-32 | Implemented in `SessionManager.ValidateAsync`; policy revocations are audited as `auth.session.revoked` (`mfa_policy`). |
 
 ## Implemented component architecture
 
@@ -54,6 +55,8 @@ flowchart LR
 
   Browser -->|protected request with cookie| Middleware[SessionCheckMiddleware]
   Middleware --> Manager[SessionManager: ValidateAsync]
+  Manager --> Policy[IMfaPolicy]
+  Manager --> Audit[IdentityAuditProducer]
   Manager --> DB
   Middleware -->|validated session in HttpContext.Items| Context[SessionIdentityContext]
   Context --> Consumers[IIdentityContext consumers]
@@ -82,7 +85,7 @@ flowchart LR
 
 The middleware places a `ValidateSession` in `HttpContext.Items`; `SessionIdentityContext` maps it to `CallerIdentity`. `IsAuthenticated` is true only for `Active`. Middleware accepts a valid `MfaPending` session as a validated session and does not apply endpoint-specific MFA policy.
 
-`Program.cs` registers a single `ISessionManager`, `SessionManager`. The older `StoreSessionManager` stub (no-op list/revocation) has been deleted. `SessionManager.ValidateAsync` refuses a session whose account is not `Active`, so a blocked or archived account is refused on its very next request (IDN-03, SEC-03).
+`Program.cs` registers a single `ISessionManager`, `SessionManager`. The older `StoreSessionManager` stub (no-op list/revocation) has been deleted. `SessionManager.ValidateAsync` refuses a session whose account is not `Active`, so a blocked or archived account is refused on its very next request (IDN-03, SEC-03). It reads account status, role and `MfaEnabled` in one query. If the `Active` session's role requires MFA and MFA is disabled, it revokes the session, records `auth.session.revoked` with `revocationCause=mfa_policy`, and returns invalid; no session identifier or token enters the audit event. `MfaPending` sessions are not revoked by this check.
 
 ## Data flow and trust boundary
 
@@ -90,7 +93,7 @@ Everything received from the browser, including credentials and cookies, is untr
 
 1. Login validates request lengths/presence, normalizes e-mail, verifies the password, and rejects non-active accounts using the same public `invalid_credentials` response as other credential failures.
 2. On success, the session store creates a fresh random token and stores only its hash, user id, level, timestamps, and public handle. The token is returned in the cookie, never the response body.
-3. On a protected request, middleware validates the token against the database, rejects missing/unknown/revoked/expired sessions with `401`, updates last activity, and makes the validated session available to the identity context.
+3. On a protected request, middleware validates the token against the database, rejects missing/unknown/revoked/expired sessions with `401`, checks the current MFA role policy for `Active` sessions, revokes and audits a policy-violating session, updates last activity for a valid session, and makes it available to the identity context.
 4. Logout looks up and revokes the session presented in the cookie before deleting the cookie. The old token is rejected on the next protected request.
 5. Session revocation/listing for other modules uses `ISessionManager`; logout uses `ISessionStore.RevokeByTokenAsync`.
 
@@ -103,6 +106,7 @@ The cookie token and its hash, passwords, and password hashes are not included i
 - Login fails with the same public credential response for unknown e-mail, wrong password, missing password hash, and inactive account. Credential verification checks the password even for an unknown e-mail to reduce timing-based account discovery.
 - A new token is created on login; cookie flags are configured centrally as HttpOnly, Secure, and SameSite Strict.
 - Only a SHA-256 token hash is stored in the database. Session validation checks revocation and expiry on each protected request.
+- US-32 checks role and MFA state on every `Active` session validation; a newly privileged account without MFA is immediately revoked and receives `401`. The audit identifies the system service and target account, not the session.
 - `MfaPending` maps to `IsAuthenticated == false` in `IIdentityContext`.
 - Session revocation by public handle checks both owner id and handle; `false` is returned for both unknown and foreign handles.
 - Login, logout and MFA audit records do not include passwords, tokens, hashes, TOTP secrets or codes.
@@ -117,7 +121,7 @@ The cookie token and its hash, passwords, and password hashes are not included i
 
 ## Test evidence and local verification
 
-Identity tests cover login, logout, credential checking, session validation and middleware behavior, identity mapping (including `MfaPending` being unauthenticated) and MFA (unit tests of `MfaService` in `Services/Mfa/`: enroll, confirm, verify, lockout and audit; the PostgreSQL tests in `Integration/Mfa/`: enrollment, verification, lockout, audit, writes racing a block or revocation, and the end-to-end flow). Tests are in `backend/Platform.Identity.Tests`.
+Identity tests cover login, logout, credential checking, session validation and middleware behavior, identity mapping (including `MfaPending` being unauthenticated) and MFA (unit tests of `MfaService` in `Services/Mfa/`: enroll, confirm, verify, lockout and audit; the PostgreSQL tests in `Integration/Mfa/`: enrollment, verification, lockout, audit, writes racing a block or revocation, the end-to-end flow, and US-32 role changes on existing sessions). Tests are in `backend/Platform.Identity.Tests`.
 
 From the repository root:
 

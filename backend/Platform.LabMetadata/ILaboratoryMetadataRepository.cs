@@ -1,5 +1,4 @@
-﻿
-namespace Platform.LabMetadata;
+﻿namespace Platform.LabMetadata;
 
 public interface ILaboratoryMetadataRepository
 {
@@ -13,6 +12,21 @@ public interface ILaboratoryMetadataRepository
     Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(
         Guid laboratoryId,
         CancellationToken cancellationToken = default);
+
+    async Task<MetadataReadResult> ReadMetadataAsync(
+        Guid laboratoryId,
+        CancellationToken cancellationToken = default)
+    {
+        var metadata = await GetByLaboratoryIdAsync(
+            laboratoryId,
+            cancellationToken);
+
+        return metadata is null
+            ? new MetadataReadResult(MetadataReadStatus.NotFound)
+            : new MetadataReadResult(
+                MetadataReadStatus.Found,
+                metadata);
+    }
 
     Task SaveAsync(
         LaboratoryMetadata metadata,

@@ -28,7 +28,7 @@ public class LaboratoryPersistenceIntegrationTests
     }
 
     // LAB-03: konstruktor sada trazi kurs; minimalna izmena da build prodje (vidi docs/components/LAB-03.md).
-    private static Laboratory NewLab(string title) => new(Guid.NewGuid(), title, Guid.NewGuid());
+    private static Laboratory NewLab(string title) => Laboratory.Create(Guid.NewGuid(), title, Guid.NewGuid()).Laboratory!;
 
     private static async Task DeleteLabs(params Guid[] ids)
     {

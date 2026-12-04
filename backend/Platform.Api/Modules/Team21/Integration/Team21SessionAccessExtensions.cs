@@ -1,6 +1,8 @@
 using Platform.Access.Middleware;
 using Platform.Api.Middleware;
+using Platform.Identity.Interfaces.Sessions;
 using Team21.Acc.Api;
+using Team21.Acc.Core.Common;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
 
@@ -11,15 +13,16 @@ public static class Team21SessionAccessExtensions
 {
     private static readonly object InnerProviderKey = new();
 
-    public static IServiceCollection AddTeam21SessionAccess(this IServiceCollection services)
+    public static Result AddTeam21SessionAccess(this IServiceCollection services)
     {
         // A keyed copy preserves the original provider's lifetime, activation and disposal.
         if (services.Any(d => d.IsKeyedService && ReferenceEquals(d.ServiceKey, InnerProviderKey)))
-            return services;
+            return Result.Success();
 
         var original = services.LastOrDefault(d =>
-            d.ServiceType == typeof(IAccessSubjectProvider) && !d.IsKeyedService)
-            ?? throw new InvalidOperationException("Register the existing Access subject provider first.");
+            d.ServiceType == typeof(IAccessSubjectProvider) && !d.IsKeyedService);
+        if (original is null)
+            return Error.Internal("Register the existing Access subject provider before Team 21 session access.");
 
         ServiceDescriptor preserved;
         if (original.ImplementationInstance is { } instance)
@@ -37,7 +40,16 @@ public static class Team21SessionAccessExtensions
             provider.GetRequiredKeyedService<IAccessSubjectProvider>(InnerProviderKey),
             () => provider.GetRequiredService<ICurrentActor>(),
             () => provider.GetRequiredService<IAccountStatusReader>()));
-        return services;
+        return Result.Success();
+    }
+
+    public static async ValueTask<Result> ValidateTeam21SessionIdentityAsync(this IServiceProvider services)
+    {
+        await using var scope = services.CreateAsyncScope();
+        if (scope.ServiceProvider.GetService<IIdentityContext>() is null)
+            return Error.Internal("Team 21 session access requires a resolvable Identity context.");
+
+        return Result.Success();
     }
 
     public static IApplicationBuilder UseTeam21SessionBeforeAccess(this IApplicationBuilder app) =>

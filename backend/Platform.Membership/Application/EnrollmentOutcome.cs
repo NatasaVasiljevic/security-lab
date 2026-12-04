@@ -12,7 +12,9 @@ public enum EnrollmentOutcome
     AccountNotFound,
     AccountNotActive,
     AlreadyEnrolled,
-    Unavailable
+    Unavailable,
+    // Greška izvora koja nije nedostupnost (npr. 42703): 500, beleži se kao greška (#323).
+    Failed
 }
 public sealed record EnrollmentResult(EnrollmentOutcome Outcome, CourseMember? Member = null)
 {

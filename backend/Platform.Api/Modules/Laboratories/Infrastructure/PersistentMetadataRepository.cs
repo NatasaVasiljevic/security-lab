@@ -13,6 +13,11 @@ public sealed class PersistentMetadataRepository(
     public Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         store.GetAsync(id, cancellationToken);
 
+    public Task<MetadataReadResult> ReadMetadataAsync(
+        Guid id,
+        CancellationToken cancellationToken = default) =>
+        store.ReadMetadataAsync(id, cancellationToken);
+
     public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default) =>
         store.SaveAsync(metadata, cancellationToken);
 
@@ -26,7 +31,7 @@ public sealed class PersistentMetadataRepository(
         // Metadata is absent under the same rule used by PostgresLaboratoryStore.GetAsync.
         var affected = await context.Laboratories
             .Where(row => row.Id == metadata.LaboratoryId &&
-                (row.Goal == null || row.Difficulty == null || row.Type == null))
+                (row.Goal == null && row.Difficulty == null && row.Type == null))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(row => row.Goal, metadata.Objective)
                 .SetProperty(row => row.Difficulty, difficulty)

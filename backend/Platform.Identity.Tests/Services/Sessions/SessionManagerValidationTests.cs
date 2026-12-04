@@ -1,13 +1,18 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using Platform.Identity.Options.Sessions;
 using Platform.Api.Services.Identity;
+using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Sessions;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Services.Sessions;
@@ -35,7 +40,7 @@ public class SessionManagerValidationTests
         _optionsTime = SessionOptionsTestDefaults.Create();
         _clock = new MovableClock();
         _db = new PlatformIdentityDbContext(_options);
-        _manager = new SessionManager(_db, _optionsTime, _clock);
+        _manager = CreateManager(_db, _optionsTime, _clock);
         _lifetime = TimeSpan.FromMinutes(_optionsTime.Value.AbsoluteLifetimeMinutes);
     }
 
@@ -89,7 +94,7 @@ public class SessionManagerValidationTests
         await RevokeAsync(token);
 
         using var nextRequestDb = new PlatformIdentityDbContext(_options);
-        Assert.That(await new SessionManager(nextRequestDb, _optionsTime, _clock).ValidateAsync(token), Is.Null);
+        Assert.That(await CreateManager(nextRequestDb, _optionsTime, _clock).ValidateAsync(token), Is.Null);
     }
 
     [Test]
@@ -130,7 +135,7 @@ public class SessionManagerValidationTests
             ActivityTimeoutMinutes = (int)_lifetime.TotalMinutes + 1,
             MfaPendingTimeoutMinutes = _optionsTime.Value.MfaPendingTimeoutMinutes
         });
-        var manager = new SessionManager(_db, optionsWithoutEarlierInactivityExpiry, _clock);
+        var manager = CreateManager(_db, optionsWithoutEarlierInactivityExpiry, _clock);
 
         _clock.Advance(_lifetime - TimeSpan.FromSeconds(1));
         Assert.That((await manager.ListForUser(userId)).Select(info => info.Handle),
@@ -293,6 +298,28 @@ public class SessionManagerValidationTests
     {
         using var fresh = new PlatformIdentityDbContext(_options);
         return fresh.Sessions.AsNoTracking().Single(s => s.Id == id);
+    }
+
+    private static SessionManager CreateManager(
+        PlatformIdentityDbContext db,
+        IOptions<SessionOptions> options,
+        TimeProvider clock)
+    {
+        var policy = new Mock<IMfaPolicy>();
+        policy.Setup(value => value.IsRequiredFor(It.IsAny<AccountRole>())).Returns(false);
+
+        var audit = new IdentityAuditProducer(
+            Mock.Of<ITrustedAuditWriter>(),
+            Mock.Of<ITransactionalAuditWriter>(),
+            NullLogger<IdentityAuditProducer>.Instance);
+
+        return new SessionManager(
+            db,
+            options,
+            policy.Object,
+            audit,
+            Mock.Of<ICorrelationContext>(),
+            clock);
     }
 
     private sealed class MovableClock : TimeProvider

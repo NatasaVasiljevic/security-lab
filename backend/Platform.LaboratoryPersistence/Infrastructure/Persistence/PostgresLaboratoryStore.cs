@@ -72,17 +72,25 @@ public sealed class PostgresLaboratoryStore(
     Guid laboratoryId,
     CancellationToken ct = default)
     {
+        var result = await ReadMetadataAsync(laboratoryId, ct);
+        return result.Metadata;
+    }
+
+    public async Task<MetadataReadResult> ReadMetadataAsync(
+        Guid laboratoryId,
+        CancellationToken ct = default)
+    {
         var r = await context.Laboratories
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
 
         if (r is null)
-            return null;
+            return new(MetadataReadStatus.NotFound);
 
         if (r.Goal is null &&
             r.Difficulty is null &&
             r.Type is null)
-            return null;
+            return new(MetadataReadStatus.NotFound);
 
         if (r.Goal is null ||
             r.Difficulty is null ||
@@ -92,7 +100,7 @@ public sealed class PostgresLaboratoryStore(
                 "Incomplete metadata for laboratory {LaboratoryId}.",
                 laboratoryId);
 
-            return null;
+            return new(MetadataReadStatus.InvalidStoredData);
         }
 
         if (!Enum.TryParse<LaboratoryDifficulty>(
@@ -103,7 +111,7 @@ public sealed class PostgresLaboratoryStore(
                 "Invalid stored difficulty for laboratory {LaboratoryId}.",
                 laboratoryId);
 
-            return null;
+            return new(MetadataReadStatus.InvalidStoredData);
         }
 
         if (!Enum.TryParse<LaboratoryType>(
@@ -114,7 +122,7 @@ public sealed class PostgresLaboratoryStore(
                 "Invalid stored type for laboratory {LaboratoryId}.",
                 laboratoryId);
 
-            return null;
+            return new(MetadataReadStatus.InvalidStoredData);
         }
 
         var result = LaboratoryMetadata.Restore(
@@ -130,10 +138,10 @@ public sealed class PostgresLaboratoryStore(
                 "Stored metadata validation failed for laboratory {LaboratoryId}.",
                 laboratoryId);
 
-            return null;
+            return new(MetadataReadStatus.InvalidStoredData);
         }
 
-        return result.Value;
+        return new(MetadataReadStatus.Found, result.Value);
     }
 
     public async Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default)

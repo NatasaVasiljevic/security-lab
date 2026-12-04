@@ -10,6 +10,7 @@ using Platform.Identity.Testing;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Platform.Audit.Contracts;
 
 namespace Platform.Identity.Tests.Integration;
 
@@ -29,7 +30,7 @@ public abstract class IntegrationTestBase
     [OneTimeSetUp]
     public void BaseClassSetup()
     {
-        Factory = new CustomWebApplicationFactory<Program>();
+        Factory = CreateFactory();
         Client = Factory.CreateCsrfClient();
     }
 
@@ -64,6 +65,9 @@ public abstract class IntegrationTestBase
     }
 
     #region Helper methods
+    protected virtual CustomWebApplicationFactory<Program> CreateFactory() =>
+        new();
+
     // Insert u bazu
     protected static async Task InsertAsync<TEntity>(TEntity entity) where TEntity : class
     {
@@ -115,6 +119,16 @@ public abstract class IntegrationTestBase
         }));
     #endregion
 
+    /// <summary>
+    /// A variant of <see cref="IntegrationTestBase.Factory"/> whose ITransactionalAuditWriter is <paramref name="audit"/>,
+    /// for tests that make the Audit write fail or cancel at an exact point. Factory itself stays unchanged.
+    /// </summary>
+    protected static WebApplicationFactory<Program> HostWithTransactionalAudit(ITransactionalAuditWriter audit) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ITransactionalAuditWriter>();
+            services.AddSingleton(audit);
+        }));
     private sealed class ClientAddressStartupFilter(IPAddress clientAddress) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>

@@ -26,5 +26,9 @@
     <ProjectReference Include="..\Platform.Membership\Platform.Membership.csproj" />
     <ProjectReference Include="..\Platform.Api\Platform.Api.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\scripts\team21\bootstrap-course-enrollment-lock.sql"
+          Link="bootstrap-course-enrollment-lock.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Constants;
 using Platform.Api.Modules.Laboratories.Application;
+using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 
 namespace Platform.Api.Modules.Laboratories.Api;
@@ -37,9 +38,20 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
-                var metadata = await metadataRepository.GetByLaboratoryIdAsync(id, cancellationToken);
-                if (metadata is null)
+                var readResult = await metadataRepository
+                    .ReadMetadataAsync(id, cancellationToken);
+
+                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Laboratory metadata could not be read.");
+
+                if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound();
+
+                if (readResult.Metadata is not { } metadata)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
                 return Results.Ok(new LaboratoryMetadataDetailResponse(
                     metadata.LaboratoryId,
@@ -68,9 +80,11 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
+                if (laboratory.Status == LabStatus.Archived)
+                    return Results.Conflict(new { error = "laboratory_archived" });
+
                 var (request, error) = await ReadRequestAsync(
                     httpContext, cancellationToken);
-
                 if (error is not null)
                     return error;
 
@@ -95,11 +109,22 @@ public static class LaboratoryMetadataEndpoints
                     return Results.StatusCode(
                         StatusCodes.Status500InternalServerError);
 
-                if (!await metadataRepository.TryAddAsync(metadata, cancellationToken))
+                if (!await metadataRepository.TryAddAsync(
+                    metadata, cancellationToken))
+                {
+                    var readResult = await metadataRepository
+                        .ReadMetadataAsync(id, cancellationToken);
+
+                    if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                        return Results.Problem(
+                            statusCode: StatusCodes.Status500InternalServerError,
+                            title: "Laboratory metadata could not be read.");
+
                     return Results.Conflict(new
                     {
                         error = "Laboratory metadata already exists."
                     });
+                }
 
                 // Uspesan odgovor
                 var response = new LaboratoryMetadataResponse(
@@ -132,14 +157,26 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
-                var existing = await metadataRepository
-                    .GetByLaboratoryIdAsync(id, cancellationToken);
+                if (laboratory.Status == LabStatus.Archived)
+                    return Results.Conflict(new { error = "laboratory_archived" });
 
-                if (existing is null)
+                var readResult = await metadataRepository
+                    .ReadMetadataAsync(id, cancellationToken);
+
+                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Laboratory metadata could not be read.");
+
+                if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound(new
                     {
                         error = "Laboratory metadata was not found."
                     });
+
+                if (readResult.Metadata is null)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
                 var (request, error) = await ReadRequestAsync(
                     httpContext, cancellationToken);

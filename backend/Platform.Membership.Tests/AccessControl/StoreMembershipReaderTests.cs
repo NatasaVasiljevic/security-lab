@@ -1,3 +1,4 @@
+﻿using Microsoft.Extensions.Logging;
 using Platform.Access.Application.Options;
 using Platform.Access.Application.Services;
 using Platform.Access.Contracts;
@@ -35,8 +36,12 @@ public sealed class StoreMembershipReaderTests
         store.Seed(Course, Student, MemberRole.Student);
         store.Seed(Course, Teacher, MemberRole.Teacher);
         reader = new StoreMembershipReader(store);
+        access = AccessWith(reader);
+    }
 
-        // Pravi delovi Tima 3: katalog akcija, politika po ulozi u kursu i podrazumevano odbijanje.
+    // Pravi delovi Tima 3: katalog akcija, politika po ulozi u kursu i podrazumevano odbijanje.
+    private static IAccessDecision AccessWith(IMembershipReader memberships)
+    {
         var resources = new InMemoryResourceDescriptorResolver();
         Assert.That(resources.SetCourse(Lab, Course).Error, Is.Null);
         var registry = new InMemoryAccessPolicyRegistry();
@@ -44,10 +49,10 @@ public sealed class StoreMembershipReaderTests
         {
             registry.Register(
                 definition.Action.Id,
-                new CourseRoleAccessPolicy(definition, reader, resources));
+                new CourseRoleAccessPolicy(definition, memberships, resources));
         }
 
-        access = new DefaultDenyAccessDecision(
+        return new DefaultDenyAccessDecision(
             new InMemoryActionCatalog(),
             registry,
             new NoAudit(),
@@ -91,36 +96,68 @@ public sealed class StoreMembershipReaderTests
     public async Task Student_who_left_loses_access_on_the_next_request()
     {
         var before = await LabRead(Student);
-        store.All.Single(m => m.AccountId == Student).Leave(Teacher, DateTimeOffset.UtcNow);
+        var left = store.All.Single(m => m.AccountId == Student).Leave(Teacher, DateTimeOffset.UtcNow);
 
         var after = await LabRead(Student);
 
+        Assert.That(left.IsSuccess, Is.True);
         Assert.That(before.Outcome, Is.EqualTo(AccessOutcome.Allow));
         Assert.That(after.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
 
     [Test]
-    public void Unavailable_database_is_an_error_not_a_missing_membership()
+    public async Task Unavailable_database_denies_without_an_exception_and_is_logged()
     {
-        // Nedostupna baza ne sme da izgleda kao "nije upisan" (null): greska ide dalje,
-        // a Access (Tim 3) i SharedMembershipAdapter (ACC-08) je pretvaraju u odbijanje.
-        store.SimulateUnavailable = true;
+        // Ugovor IMembershipReader (Tim 3) nema "nedostupno": citac vraca null (odbijanje, fail-closed),
+        // a upozorenje u log-u razlikuje pad baze od "nije upisan". Nista se ne baca (#323).
+        var log = new RecordingLogger<StoreMembershipReader>();
+        var unavailable = new StoreMembershipReader(UnreachableMembershipDatabase.Store(), log);
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await reader.GetAsync(Student, Course));
+        var membership = await unavailable.GetAsync(Student, Course);
+
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries, Has.Count.EqualTo(1));
+        Assert.That(log.Entries[0].Level, Is.EqualTo(LogLevel.Warning));
+        Assert.That(log.Entries[0].Message, Does.Not.Contain(Student.ToString()));
+    }
+
+    [Test]
+    public async Task Database_defect_denies_without_an_exception_and_is_logged_as_error()
+    {
+        var log = new RecordingLogger<StoreMembershipReader>();
+        store.SimulateFailure = true;
+        var failing = new StoreMembershipReader(store, log);
+
+        var membership = await failing.GetAsync(Student, Course);
+
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Error));
+    }
+
+    [Test]
+    public async Task Not_enrolled_is_not_logged_as_a_database_failure()
+    {
+        var log = new RecordingLogger<StoreMembershipReader>();
+        var logged = new StoreMembershipReader(store, log);
+
+        var membership = await logged.GetAsync(Outsider, Course);
+
+        Assert.That(membership, Is.Null);
+        Assert.That(log.Entries, Is.Empty);
     }
 
     [Test]
     public async Task Enrolled_student_is_denied_while_the_database_is_unavailable()
     {
-        store.SimulateUnavailable = true;
-
-        var decision = await LabRead(Student);
+        var decision = await LabRead(Student, AccessWith(new StoreMembershipReader(UnreachableMembershipDatabase.Store())));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
     }
 
-    private ValueTask<AccessDecision> LabRead(Guid accountId) =>
-        access.DecideAsync(new AccessRequest(
+    private ValueTask<AccessDecision> LabRead(Guid accountId) => LabRead(accountId, access);
+
+    private static ValueTask<AccessDecision> LabRead(Guid accountId, IAccessDecision decision) =>
+        decision.DecideAsync(new AccessRequest(
             new SubjectRef(accountId.ToString("D"), AccountState.Active),
             AccessActions.LabRead.Id,
             Lab,

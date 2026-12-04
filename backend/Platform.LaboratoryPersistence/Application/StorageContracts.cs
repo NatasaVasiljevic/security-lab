@@ -20,8 +20,24 @@ public interface ILaboratoryStore
 
 public interface ILaboratoryMetadataStore
 {
-    Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default);
-    Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default);
+    Task<LaboratoryMetadata?> GetAsync(
+        Guid laboratoryId,
+        CancellationToken ct = default);
+
+    async Task<MetadataReadResult> ReadMetadataAsync(
+        Guid laboratoryId,
+        CancellationToken ct = default)
+    {
+        var metadata = await GetAsync(laboratoryId, ct);
+
+        return metadata is null
+            ? new MetadataReadResult(MetadataReadStatus.NotFound)
+            : new MetadataReadResult(MetadataReadStatus.Found, metadata);
+    }
+
+    Task SaveAsync(
+        LaboratoryMetadata metadata,
+        CancellationToken ct = default);
 }
 
 public interface ILabPrerequisiteStore

@@ -1,14 +1,13 @@
-using System.Data.Common;
 using System.Text.RegularExpressions;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Npgsql;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Accounts;
 using Platform.Identity.Helpers.Accounts;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Interfaces.Failures;
 using Platform.Identity.Models.Accounts;
 
 namespace Platform.Identity.Services.Accounts;
@@ -29,11 +28,9 @@ public sealed partial class AccountRegistrationService(
     IAccountRegistrationStore store,
     ITransactionalAuditWriter audit,
     ICorrelationContext correlation,
+    IDatabaseFailureDetector failures,
     ILogger<AccountRegistrationService> logger) : IAccountRegistration
 {
-    private const string EmailUniqueConstraint =
-        "ux_accounts_email";
-
     public async ValueTask<RegisterAccountResult> RegisterAsync(
         RegisterAccountCommand command,
         CancellationToken cancellationToken = default)
@@ -94,14 +91,19 @@ public sealed partial class AccountRegistrationService(
             await using var work =
                 await store.BeginAsync(cancellationToken);
 
+            var inserted = AccountInsertOutcome.EmailTaken;
+
             if (!await work.EmailExistsAsync(
                     email,
                     cancellationToken))
             {
-                await work.AddAsync(
+                inserted = await work.AddAsync(
                     account,
                     cancellationToken);
+            }
 
+            if (inserted == AccountInsertOutcome.Added)
+            {
                 var recorded = await audit.WriteAsync(
                     CreatedDraft(account.Id),
                     actor,
@@ -126,15 +128,14 @@ public sealed partial class AccountRegistrationService(
 
                 return RegisterAccountResult.Created(account.Id);
             }
-        }
-        catch (DbUpdateException ex)
-            when (IsEmailUniqueViolation(ex))
-        {
-            // A concurrent registration inserted the same email.
-            // The email unique index is the final authority.
+
+            // The e-mail already exists, or a concurrent registration
+            // inserted it first (the unique index is the final
+            // authority). Leaving this block rolls the transaction back
+            // before the refusal is recorded in a new one.
         }
         catch (Exception ex)
-            when (IsDatabaseFailure(ex))
+            when (failures.IsDatabaseFailure(ex))
         {
             // A connection failure during commit can leave the
             // transaction outcome unknown. Do not claim rollback.
@@ -191,7 +192,7 @@ public sealed partial class AccountRegistrationService(
             }
         }
         catch (Exception ex)
-            when (IsDatabaseFailure(ex))
+            when (failures.IsDatabaseFailure(ex))
         {
             logger.LogError(
                 "A refused account creation ({ReasonCode}) "
@@ -225,31 +226,6 @@ public sealed partial class AccountRegistrationService(
             {
                 ["reasonCode"] = reasonCode
             });
-
-    /// <summary>
-    /// Only a violation of the account email unique index
-    /// represents an identifier conflict.
-    /// </summary>
-    private static bool IsEmailUniqueViolation(
-        DbUpdateException exception) =>
-        exception.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: EmailUniqueConstraint
-        };
-
-    /// <summary>
-    /// Recognizes direct and wrapped database failures.
-    /// Unrelated programming errors and cancellation
-    /// are not converted into ordinary business results.
-    /// </summary>
-    private static bool IsDatabaseFailure(Exception exception) =>
-        exception is DbException
-            or DbUpdateException
-            or InvalidOperationException
-            {
-                InnerException: DbException or DbUpdateException
-            };
 
     /// <summary>
     /// Logs infrastructure failures without exception messages,

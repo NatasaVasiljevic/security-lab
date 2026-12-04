@@ -1,6 +1,6 @@
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;	
 using Platform.Identity.Interfaces.Sessions;
 
 namespace Platform.Api.Security.AuthoringAccess;
