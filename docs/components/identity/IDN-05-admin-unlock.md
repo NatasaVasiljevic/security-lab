@@ -76,6 +76,7 @@ Trust boundary: the client is untrusted. The caller's identity comes only from t
 | Admin unlocks a currently locked account, whatever its status (see the first rule) | 200 `{ id, unlocked: true }` | – | Success, actor = admin, `lockoutEnd` = the exact cleared value (UTC, ISO 8601 ending with `Z`, with up to 7 fractional digits when the value has a fraction) |
 | Valid session, but no valid CSRF token | 403 | `csrf_invalid` | none: refused before the session check and Access, so there is no `access.denied` row either, also for a non-administrator |
 | No or invalid session | 401 | `session_invalid` | none (stopped before Access) |
+| Valid administrator session with `AuthLevel.MfaPending` | 401 | Access ProblemDetails: `application/problem+json`, title `Unauthorized`, `correlationId`, `Cache-Control: no-store`; no `code` field | no `account.unlocked` row; this regression does not assert a persisted `access.denied` row |
 | Caller is not an admin (with a valid CSRF token) | 403 | Access default | `access.denied` (central ACC-05 writer), no `account.unlocked` row |
 | Unknown account id | 404 | `account_not_found` | Failure, `reasonCode=account_not_found` |
 | Account is not locked (`lockout_end` null or ≤ now) | 409 | `account_not_locked` | Failure, `reasonCode=not_locked` |
