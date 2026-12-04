@@ -9,9 +9,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
 using Moq;
 using Platform.Api.Contracts.Identity;
+using Platform.Api.Services.Identity;
 using Platform.Api.Modules.SessionSecurity.Rotation;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Models.Sessions;
@@ -341,6 +343,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         {
             Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(newToken, Is.Not.Null.And.Not.EqualTo(oldToken));
+            Assert.That(CookieValue(confirm, CsrfToken.ReadableCookieName), Is.Not.Null.And.Not.Empty,
+                "the hook issues a CSRF token for the new session");
             Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(newAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });
@@ -410,6 +414,7 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
             _failingAuditHttp, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
         var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
         var sessions = await SessionTestData.GetForUserAsync(Factory, user.Id);
+        var credentials = await GetAsync<MfaCredentials>(user.Id);
 
         // Assert
         Assert.Multiple(() =>
@@ -417,6 +422,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
             Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(sessions.Where(candidate => candidate.RevokedAt is null), Is.Empty);
+            // Known limitation (#485): MFA was committed before the rotation, so it stays on.
+            Assert.That(credentials!.MfaEnabled, Is.True);
         });
     }
 
@@ -504,9 +511,12 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     }
 
     private static string? SessionCookieValue(HttpResponseMessage response) =>
+        CookieValue(response, SessionCookie.Name);
+
+    private static string? CookieValue(HttpResponseMessage response, string name) =>
         response.Headers.TryGetValues("Set-Cookie", out var values)
             ? values
                 .Select(value => SetCookieHeaderValue.Parse(value))
-                .SingleOrDefault(cookie => cookie.Name == SessionCookie.Name)?.Value.ToString()
+                .SingleOrDefault(cookie => cookie.Name == name)?.Value.ToString()
             : null;
 }
