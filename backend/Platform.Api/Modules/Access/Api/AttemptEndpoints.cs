@@ -7,7 +7,6 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.Administration.Api;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Access.Api;

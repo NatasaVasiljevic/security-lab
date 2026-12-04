@@ -7,7 +7,6 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;

@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Options;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;

@@ -1,6 +1,7 @@
-using Platform.Api.Interfaces.Identity;
+using Microsoft.Extensions.Configuration;
+using Platform.Identity.Interfaces.Accounts;
 
-namespace Platform.Api.Services.Identity;
+namespace Platform.Identity.Services.Accounts;
 
 /// DEV STUB: id-jevi administratora iz konfiguracije (Stub:AdminIds, odvojeni zarezom).
 public sealed class ConfigAdminDirectory(IConfiguration config) : IAdminDirectory

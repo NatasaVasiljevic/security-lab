@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +31,7 @@ using Platform.Identity.Services.Access;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Accounts;
 using Platform.Identity.Services.Credentials;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Login;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Services.Sessions;
@@ -135,6 +137,13 @@ public static class IdentityModule
         services.AddScoped<ChangeAccountStatus>();
         // IDN-05: administrator unlock (account.unlock, registered by REV-05), same store and transaction as IDN-03.
         services.AddScoped<UnlockAccount>();
+        // IDN-03 / IDN-05: only an administrator (Stub:AdminIds) may change the status of an account or unlock it.
+        services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
+        services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
+
+        // US-15 / SEC-03: the CSRF request token is bound to the session cookie. AddAntiforgery in Program.cs only
+        // adds its default provider when none is registered, so this one is used.
+        services.AddSingleton<IAntiforgeryAdditionalDataProvider, CsrfSessionBinding>();
 
         // IDN-07: session issuing, review and revocation; the caller identity is resolved from the session.
         services.AddScoped<ISessionManager, SessionManager>();

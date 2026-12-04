@@ -1,4 +1,4 @@
-namespace Platform.Api.Models.Identity;
+namespace Platform.Api.Contracts.Identity;
 
 public sealed record CreateAccountRequest(string? Email, string? Password)
 {

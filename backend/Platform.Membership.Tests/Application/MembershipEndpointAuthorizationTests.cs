@@ -8,9 +8,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
@@ -20,6 +17,7 @@ using Platform.Membership.Domain;
 using Platform.Membership.Tests.Testing;
 using Platform.Membership.Infrastructure.Courses;
 using Platform.Access.Domain.Enums;
+using Platform.Identity.Services.Csrf;
 using Platform.Membership.Contracts;
 
 namespace Platform.Membership.Tests.Application;

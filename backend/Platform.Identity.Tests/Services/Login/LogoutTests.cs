@@ -8,7 +8,7 @@ using Platform.Identity.Interfaces.Sessions;
 
 using Platform.Identity.Services.Audit;
 
-namespace Platform.Identity.Tests.Services;
+namespace Platform.Identity.Tests.Services.Login;
 
 [TestFixture]
 public class LogoutTests

@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Services;
@@ -34,10 +33,8 @@ using Platform.Api.Authorization;
 using Platform.Api.Development;
 using Platform.Api.Endpoints;
 using Platform.Api.Endpoints.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
-using Platform.Api.Services.Identity;
 using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
 using Platform.Api.Modules.Audit;
@@ -65,6 +62,8 @@ using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
 
 using Platform.Api.Security.AuthoringAccess;
+using Platform.Identity.Development;
+using Platform.Identity.Services.Csrf;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
@@ -152,7 +151,6 @@ builder.Services.AddAntiforgery(options =>
     // module limit, so antiforgery must never read (buffer) a form body to look for the token there.
     options.SuppressReadingTokenFromFormBody = true;
 });
-builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, CsrfSessionBinding>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton(TimeProvider.System);
 
@@ -218,8 +216,6 @@ builder.Services
 // AUT-04 / AUT-07 / #185: LabVisibility radnje i politike, pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddLabVisibilityAccess();
 
-builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
-builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
 // IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
