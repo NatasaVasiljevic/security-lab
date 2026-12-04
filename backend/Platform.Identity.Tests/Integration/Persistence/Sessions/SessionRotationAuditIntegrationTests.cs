@@ -170,7 +170,7 @@ public sealed class SessionRotationAuditIntegrationTests : IntegrationTestBase
     }
 
     [Test]
-    public async Task Rotate_AuditWriterThrows_ShouldReturnAuditFailed_AndRevokeRotatedSession()
+    public async Task Rotate_AuditRejectsRecord_ShouldReturnAuditFailed_AndRevokeRotatedSession()
     {
         // Arrange
         var seeded = await SeedSessionAsync();
@@ -178,7 +178,7 @@ public sealed class SessionRotationAuditIntegrationTests : IntegrationTestBase
         writer
             .Setup(w => w.WriteAsync(
                 It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("audit store offline"));
+            .ReturnsAsync(AuditWriteResult.Rejected(AuditRejectionCode.InvalidDetailValue));
         using var host = HostWithAuditWriter(writer.Object);
 
         // Act

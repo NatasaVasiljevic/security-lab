@@ -58,12 +58,15 @@ public sealed class PreviewStudentView(
             return new PreviewResult(PreviewOutcome.NotFound, null);
         }
 
-        var view = StudentViewProjector.Project(content);
-        await WriteAuditAsync(labId, caller, "allowed", correlationId, cancellationToken);
+        var result = StudentViewProjector.Project(content).Match(
+            view => new PreviewResult(
+                PreviewOutcome.Ok,
+                new LabPreview(true, content.State.ToString(), view)),
+            _ => new PreviewResult(PreviewOutcome.NotFound, null));
 
-        return new PreviewResult(
-            PreviewOutcome.Ok,
-            new LabPreview(true, content.State.ToString(), view));
+        var auditOutcome = result.Outcome == PreviewOutcome.Ok ? "allowed" : "not_found";
+        await WriteAuditAsync(labId, caller, auditOutcome, correlationId, cancellationToken);
+        return result;
     }
 
     private ValueTask WriteAuditAsync(

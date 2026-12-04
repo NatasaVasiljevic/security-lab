@@ -7,6 +7,7 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Publication;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -29,7 +30,7 @@ public sealed class LabPublicationFlowHttpTests
         factory = new LabPreviewHostFactory();
         client = factory.CreateClient();
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             FlowLab,
             DemoCourse,
             Guid.Parse(LabPreviewHostFactory.Teacher),
@@ -37,13 +38,13 @@ public sealed class LabPublicationFlowHttpTests
             "Tok objave: SQL injection",
             "Prepoznati ranjiv upit",
             [
-                new PublicTask("t1", 1, "Koji upit je ranjiv?", ["A", "B", "C"]),
-                new PublicTask("t2", 2, "Koja zaštita pomaže?", ["Parametri", "Escape"])
+                TestLabs.NewTask("t1", 1, "Koji upit je ranjiv?", ["A", "B", "C"]),
+                TestLabs.NewTask("t2", 2, "Koja zaštita pomaže?", ["Parametri", "Escape"])
             ]);
 
         factory.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         await factory.Services.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", Secret), new TaskAnswerKey("t2", Secret)]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", Secret), TestLabs.NewAnswer("t2", Secret)]));
     }
 
     [OneTimeTearDown]

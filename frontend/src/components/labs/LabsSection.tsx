@@ -5,7 +5,11 @@ import RenameLabForm from './RenameLabForm'
 import LabView from './LabView'
 import TranslationForm from './TranslationForm'
 import LabSearch from './LabSearch'
+import { USE_FAKE_LAB_CONTENT } from '../../api/labs'
 import './labs.css'
+
+// FAKE delovi (test korisnik, lažni sadržaj) postoje samo u razvoju ili kad je fake izričito uključen.
+const SHOWS_FAKE_PARTS = import.meta.env.DEV || USE_FAKE_LAB_CONTENT
 
 // LAB-01 + LAB-07 (tim 14): sekcija samo slaže panele; svaki panel radi jednu stvar
 // i zove server preko svog API modula. Sva prava i validaciju proverava server.
@@ -23,8 +27,10 @@ export default function LabsSection() {
         <span className="labs-badge">KT2</span>
       </div>
       <p className="labs-notice">
-        Frontend samo pomaže korisniku: sva prava i validaciju proverava server. Delovi označeni
-        oznakom <span className="badge-fake">FAKE</span> su privremeni i zameniće se pravim modulima.
+        Frontend samo pomaže korisniku: sva prava i validaciju proverava server.
+        {SHOWS_FAKE_PARTS && (
+          <> Delovi označeni oznakom <span className="badge-fake">FAKE</span> služe samo za razvoj i probu bez servera.</>
+        )}
       </p>
       {import.meta.env.DEV && <TestUserPicker value={userKey} onChange={setUserKey} />}
       <div className="labs-grid">

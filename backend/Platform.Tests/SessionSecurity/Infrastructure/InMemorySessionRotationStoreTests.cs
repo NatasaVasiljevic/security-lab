@@ -21,7 +21,7 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RotateAsync_WhenManyCallsUseSameOldHash_ExactlyOneRotates()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
 
         var statuses = await Task.WhenAll(Enumerable.Range(0, ConcurrentCalls).Select(index =>
             Task.Run(async () => await store.RotateAsync(OldHash, Replacement(ChainA, $"NEW-{index}"), Now))));
@@ -39,12 +39,12 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RotateAsync_WhenRotated_RevokesOldAndStoresReplacementAsPending()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
 
         var status = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
 
-        var old = await store.FindAsync(OldHash);
-        var replacement = await store.FindAsync(NewHash);
+        var old = await FindAsync(store, OldHash);
+        var replacement = await FindAsync(store, NewHash);
         Assert.Multiple(() =>
         {
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.Rotated));
@@ -64,7 +64,7 @@ public sealed class InMemorySessionRotationStoreTests
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.NotFound));
-            Assert.That(await store.FindAsync(NewHash), Is.Null);
+            Assert.That(await FindAsync(store, NewHash), Is.Null);
         });
     }
 
@@ -72,15 +72,15 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RotateAsync_WhenOldSessionIsPendingActivation_ReturnsNotFoundAndChangesNothing()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Replacement(ChainA, OldHash));
+        Assert.That(store.Add(Replacement(ChainA, OldHash)).IsSuccess, Is.True);
 
         var status = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
 
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.NotFound));
-            Assert.That(await store.FindAsync(NewHash), Is.Null);
-            Assert.That((await store.FindAsync(OldHash))?.IsRevoked, Is.False);
+            Assert.That(await FindAsync(store, NewHash), Is.Null);
+            Assert.That((await FindAsync(store, OldHash))?.IsRevoked, Is.False);
         });
     }
 
@@ -88,14 +88,14 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RotateAsync_WhenOldSessionIsRevoked_ReturnsAlreadyRevokedAndStoresNothing()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash) with { RevokedAt = Now.AddMinutes(-1) });
+        Assert.That(store.Add(Session(ChainA, OldHash) with { RevokedAt = Now.AddMinutes(-1) }).IsSuccess, Is.True);
 
         var status = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
 
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.AlreadyRevoked));
-            Assert.That(await store.FindAsync(NewHash), Is.Null);
+            Assert.That(await FindAsync(store, NewHash), Is.Null);
         });
     }
 
@@ -104,44 +104,47 @@ public sealed class InMemorySessionRotationStoreTests
     {
         var store = new InMemorySessionRotationStore();
         var old = Session(ChainA, OldHash);
-        store.Add(old);
+        Assert.That(store.Add(old).IsSuccess, Is.True);
 
         var status = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), old.AbsoluteExpiresAt);
 
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.Expired));
-            Assert.That(await store.FindAsync(NewHash), Is.Null);
-            Assert.That((await store.FindAsync(OldHash))?.IsRevoked, Is.False);
+            Assert.That(await FindAsync(store, NewHash), Is.Null);
+            Assert.That((await FindAsync(store, OldHash))?.IsRevoked, Is.False);
         });
     }
 
     [TestCase(true, false)]
     [TestCase(false, true)]
-    public async Task RotateAsync_WhenReplacementChangesChainOrAbsoluteExpiry_ThrowsAndChangesNothing(
+    public async Task RotateAsync_WhenReplacementChangesChainOrAbsoluteExpiry_ReturnsInvalidReplacementAndChangesNothing(
         bool changeChain, bool extendExpiry)
     {
         var store = new InMemorySessionRotationStore();
         var old = Session(ChainA, OldHash);
-        store.Add(old);
+        Assert.That(store.Add(old).IsSuccess, Is.True);
         var replacement = Replacement(changeChain ? ChainB : ChainA, NewHash) with
         {
             AbsoluteExpiresAt = extendExpiry ? old.AbsoluteExpiresAt.AddHours(1) : old.AbsoluteExpiresAt,
         };
 
-        Assert.ThrowsAsync<ArgumentException>(async () => await store.RotateAsync(OldHash, replacement, Now));
+        var status = await store.RotateAsync(OldHash, replacement, Now);
+
+        Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
 
         await AssertUnchangedAsync(store);
     }
 
     [Test]
-    public async Task RotateAsync_WhenReplacementIsNotPendingActivation_ThrowsAndChangesNothing()
+    public async Task RotateAsync_WhenReplacementIsNotPendingActivation_ReturnsInvalidReplacementAndChangesNothing()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
 
-        Assert.ThrowsAsync<ArgumentException>(
-            async () => await store.RotateAsync(OldHash, Session(ChainA, NewHash), Now));
+        var status = await store.RotateAsync(OldHash, Session(ChainA, NewHash), Now);
+
+        Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
 
         await AssertUnchangedAsync(store);
     }
@@ -150,15 +153,15 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task ActivateAsync_WhenReplacementIsPending_MakesItActive()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
         await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
 
         var activated = await store.ActivateAsync(NewHash, Now);
 
-        var replacement = await store.FindAsync(NewHash);
+        var replacement = await FindAsync(store, NewHash);
         Assert.Multiple(() =>
         {
-            Assert.That(activated, Is.True);
+            Assert.That(activated.IsSuccess, Is.True);
             Assert.That(replacement?.IsActiveAt(Now), Is.True);
         });
     }
@@ -167,7 +170,7 @@ public sealed class InMemorySessionRotationStoreTests
     [TestCase("revoked")]
     [TestCase("expired")]
     [TestCase("unknown")]
-    public async Task ActivateAsync_WhenSessionCannotBeActivated_ReturnsFalseAndChangesNothing(string state)
+    public async Task ActivateAsync_WhenSessionCannotBeActivated_ReturnsRotationConflictAndChangesNothing(string state)
     {
         var store = new InMemorySessionRotationStore();
         var session = state switch
@@ -178,7 +181,7 @@ public sealed class InMemorySessionRotationStoreTests
         };
         if (state != "unknown")
         {
-            store.Add(session);
+            Assert.That(store.Add(session).IsSuccess, Is.True);
         }
 
         var activateAt = state == "expired" ? session.AbsoluteExpiresAt : Now;
@@ -187,16 +190,17 @@ public sealed class InMemorySessionRotationStoreTests
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(activated, Is.False);
-            Assert.That(await store.FindAsync(NewHash), Is.EqualTo(state == "unknown" ? null : session));
+            Assert.That(activated.IsSuccess, Is.False);
+            Assert.That(activated.Error, Is.EqualTo(SessionRotationCodes.RotationConflict));
+            Assert.That(await FindAsync(store, NewHash), Is.EqualTo(state == "unknown" ? null : session));
         });
     }
 
     [Test]
-    public async Task ActivateAsync_WhenChainWasRevokedAfterRotation_ReturnsFalse()
+    public async Task ActivateAsync_WhenChainWasRevokedAfterRotation_ReturnsRotationConflict()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
         await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
         await store.RevokeChainAsync(ChainA, Now);
 
@@ -204,8 +208,9 @@ public sealed class InMemorySessionRotationStoreTests
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(activated, Is.False);
-            Assert.That((await store.FindAsync(NewHash))?.IsActiveAt(Now), Is.False);
+            Assert.That(activated.IsSuccess, Is.False);
+            Assert.That(activated.Error, Is.EqualTo(SessionRotationCodes.RotationConflict));
+            Assert.That((await FindAsync(store, NewHash))?.IsActiveAt(Now), Is.False);
         });
     }
 
@@ -213,15 +218,15 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RevokeChainAsync_WhenCalledAgain_RevokesNothingAndKeepsFirstRevocationTime()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
         await store.RevokeChainAsync(ChainA, Now);
 
         var revokedAgain = await store.RevokeChainAsync(ChainA, Now.AddMinutes(5));
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revokedAgain, Is.Zero);
-            Assert.That((await store.FindAsync(OldHash))?.RevokedAt, Is.EqualTo(Now));
+            Assert.That(revokedAgain.Value, Is.Zero);
+            Assert.That((await FindAsync(store, OldHash))?.RevokedAt, Is.EqualTo(Now));
         });
     }
 
@@ -229,18 +234,18 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RevokeChainAsync_RevokesOnlySessionsOfThatChain()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, "A-1"));
-        store.Add(Session(ChainA, "A-2"));
-        store.Add(Session(ChainB, "B-1"));
+        Assert.That(store.Add(Session(ChainA, "A-1")).IsSuccess, Is.True);
+        Assert.That(store.Add(Session(ChainA, "A-2")).IsSuccess, Is.True);
+        Assert.That(store.Add(Session(ChainB, "B-1")).IsSuccess, Is.True);
 
         var revoked = await store.RevokeChainAsync(ChainA, Now);
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.EqualTo(2));
-            Assert.That((await store.FindAsync("A-1"))?.IsRevoked, Is.True);
-            Assert.That((await store.FindAsync("A-2"))?.IsRevoked, Is.True);
-            Assert.That((await store.FindAsync("B-1"))?.IsRevoked, Is.False);
+            Assert.That(revoked.Value, Is.EqualTo(2));
+            Assert.That((await FindAsync(store, "A-1"))?.IsRevoked, Is.True);
+            Assert.That((await FindAsync(store, "A-2"))?.IsRevoked, Is.True);
+            Assert.That((await FindAsync(store, "B-1"))?.IsRevoked, Is.False);
         });
     }
 
@@ -248,16 +253,16 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RevokeChainAsync_RevokesPendingReplacementSoItCanNeverBeActivated()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
         await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
 
         var revoked = await store.RevokeChainAsync(ChainA, Now);
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.EqualTo(1));
-            Assert.That((await store.FindAsync(NewHash))?.IsRevoked, Is.True);
-            Assert.That(await store.ActivateAsync(NewHash, Now), Is.False);
+            Assert.That(revoked.Value, Is.EqualTo(1));
+            Assert.That((await FindAsync(store, NewHash))?.IsRevoked, Is.True);
+            Assert.That((await store.ActivateAsync(NewHash, Now)).IsSuccess, Is.False);
         });
     }
 
@@ -265,8 +270,8 @@ public sealed class InMemorySessionRotationStoreTests
     public async Task RevokeAllForSubjectAsync_RevokesSessionsCreatedByRotation()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
-        store.Add(Session(ChainB, "OTHER-USER") with { SubjectId = "user-b" });
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
+        Assert.That(store.Add(Session(ChainB, "OTHER-USER") with { SubjectId = "user-b" }).IsSuccess, Is.True);
         await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
         await store.ActivateAsync(NewHash, Now);
 
@@ -274,27 +279,103 @@ public sealed class InMemorySessionRotationStoreTests
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(revoked, Is.EqualTo(1));
-            Assert.That((await store.FindAsync(NewHash))?.IsRevoked, Is.True);
-            Assert.That((await store.FindAsync("OTHER-USER"))?.IsRevoked, Is.False);
+            Assert.That(revoked.Value, Is.EqualTo(1));
+            Assert.That((await FindAsync(store, NewHash))?.IsRevoked, Is.True);
+            Assert.That((await FindAsync(store, "OTHER-USER"))?.IsRevoked, Is.False);
         });
     }
 
     [Test]
-    public void Add_WhenTokenHashAlreadyExists_Throws()
+    public async Task RotateAsync_WhenReplacementHashIsAlreadyStored_ReturnsInvalidReplacementAndChangesNothing()
     {
         var store = new InMemorySessionRotationStore();
-        store.Add(Session(ChainA, OldHash));
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
+        Assert.That(store.Add(Session(ChainB, NewHash)).IsSuccess, Is.True);
 
-        Assert.Throws<InvalidOperationException>(() => store.Add(Session(ChainB, OldHash)));
+        var status = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now);
+
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
+            Assert.That((await FindAsync(store, OldHash))?.IsRevoked, Is.False);
+            Assert.That((await FindAsync(store, NewHash))?.ChainId, Is.EqualTo(ChainB));
+        });
     }
+
+    [Test]
+    public void Add_WhenTokenHashAlreadyExists_ReturnsRotationConflict()
+    {
+        var store = new InMemorySessionRotationStore();
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
+
+        var added = store.Add(Session(ChainB, OldHash));
+
+        Assert.That(added.Error, Is.EqualTo(SessionRotationCodes.RotationConflict));
+    }
+
+    [Test]
+    public void Add_WhenSessionIsNull_ReturnsInvalidRequest()
+    {
+        var store = new InMemorySessionRotationStore();
+
+        Assert.That(store.Add(null).Error, Is.EqualTo(SessionRotationCodes.InvalidRequest));
+    }
+
+    [Test]
+    public async Task RotateAsync_WhenReplacementIsNull_ReturnsInvalidReplacementAndChangesNothing()
+    {
+        var store = new InMemorySessionRotationStore();
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
+
+        var status = await store.RotateAsync(OldHash, null!, Now);
+
+        Assert.That(status, Is.EqualTo(SessionRotationStoreStatus.InvalidReplacement));
+        await AssertUnchangedAsync(store);
+    }
+
+    [Test]
+    public async Task Operations_WhenCancellationIsRequested_ReturnCancelledAndChangeNothing()
+    {
+        var store = new InMemorySessionRotationStore();
+        Assert.That(store.Add(Session(ChainA, OldHash)).IsSuccess, Is.True);
+        var cancelled = new CancellationToken(canceled: true);
+
+        var found = await store.FindAsync(OldHash, cancelled);
+        var rotated = await store.RotateAsync(OldHash, Replacement(ChainA, NewHash), Now, cancelled);
+        var activated = await store.ActivateAsync(OldHash, Now, cancelled);
+        var revokedChain = await store.RevokeChainAsync(ChainA, Now, cancelled);
+        var revokedAll = await store.RevokeAllForSubjectAsync(UserA, Now, cancelled);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(found.Error, Is.EqualTo(SessionRotationCodes.Cancelled));
+            Assert.That(rotated, Is.EqualTo(SessionRotationStoreStatus.Cancelled));
+            Assert.That(activated.Error, Is.EqualTo(SessionRotationCodes.Cancelled));
+            Assert.That(revokedChain.Error, Is.EqualTo(SessionRotationCodes.Cancelled));
+            Assert.That(revokedAll.Error, Is.EqualTo(SessionRotationCodes.Cancelled));
+        });
+        await AssertUnchangedAsync(store);
+    }
+
+    [Test]
+    public async Task FindAsync_WhenHashIsUnknown_ReturnsSessionNotFound()
+    {
+        var store = new InMemorySessionRotationStore();
+
+        var found = await store.FindAsync(OldHash);
+
+        Assert.That(found.Error, Is.EqualTo(SessionRotationCodes.SessionNotFound));
+    }
+
+    private static async Task<RotatableSession?> FindAsync(InMemorySessionRotationStore store, string tokenHash) =>
+        await store.FindAsync(tokenHash) is { IsSuccess: true } found ? found.Value : null;
 
     private static async Task AssertUnchangedAsync(InMemorySessionRotationStore store)
     {
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(await store.FindAsync(NewHash), Is.Null);
-            Assert.That((await store.FindAsync(OldHash))?.IsRevoked, Is.False);
+            Assert.That(await FindAsync(store, NewHash), Is.Null);
+            Assert.That((await FindAsync(store, OldHash))?.IsRevoked, Is.False);
         });
     }
 

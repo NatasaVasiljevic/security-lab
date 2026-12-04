@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLab, getLabContent, LABS_BASE_PATH, parseLanguage, renameLab, TEST_USER_HEADER, USE_FAKE_LAB_CONTENT } from '../../api/labs'
+import { DEMO_LAB_ID, FAKE_DEMO_SESSION, fakeLabContentResponse, fakeSessionFor } from '../../api/fakeLabContent'
 
 const teacher = { id: 'marko', role: 'Teacher' } as const
 const student = { id: 'ana', role: 'Student' } as const
@@ -198,5 +199,23 @@ describe('LAB-07 getLabContent (pravi endpoint)', () => {
     expect(parseLanguage('en')).toBe('en')
     expect(parseLanguage(2)).toBeNull()
     expect(parseLanguage('xx')).toBeNull()
+  })
+})
+
+describe('LAB-07 FAKE režim bez servera', () => {
+  it('bez izabranog test korisnika koristi demo sesiju, a izabran korisnik ima prednost', () => {
+    expect(fakeSessionFor(null)).toEqual(FAKE_DEMO_SESSION)
+    expect(fakeSessionFor(teacher)).toEqual(teacher)
+  })
+
+  it('demo sesija dobija sadržaj umesto 401', async () => {
+    const res = await fakeLabContentResponse(DEMO_LAB_ID, 'en', fakeSessionFor(null))
+    expect(res.status).toBe(200)
+    expect((await res.json()).language).toBe('en')
+  })
+
+  it('sam fake server bez korisnika i dalje vraća 401', async () => {
+    const res = await fakeLabContentResponse(DEMO_LAB_ID, 'sr', null)
+    expect(res.status).toBe(401)
   })
 })

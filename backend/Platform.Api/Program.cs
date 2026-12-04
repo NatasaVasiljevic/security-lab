@@ -40,6 +40,7 @@ using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Services.Identity;
 using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
+using Platform.Api.Modules.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
@@ -117,6 +118,10 @@ if (kt1Enabled)
 builder.Services.AddIdentityModule(builder.Configuration);
 
 builder.Services.AddAudit(builder.Configuration);
+// AUD-06 S-15 (#450): zaštićeno čitanje kursnog audita; HTTP ruta je MapCourseAuditEvents() ispod (#441).
+builder.Services.AddCourseAuditViewQueries();
+// AUD-06 S-14 / SEC-04: limit po nalogu za istu rutu (429 posle Access odluke, pre S-15).
+builder.Services.AddCourseAuditRateLimit();
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
 
 // PRG-04 uses its own schema, but can share the already configured PostgreSQL server.
@@ -401,6 +406,8 @@ app.MapAccountEndpoints();
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
+// AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
+app.MapCourseAuditEvents();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
 app.MapAuthoringEndpoints();
 

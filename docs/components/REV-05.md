@@ -74,11 +74,14 @@ Nova revizija počinje u stanju `Draft`, sa `RowVersion = 1`. Status nema javni 
 2. Učitava politiku njenog kursa i zaključava taj red za čitanje do kraja transakcije.
 3. Proverava verziju, hash, dozvoljeni prelaz i samoodobravanje.
 4. Priprema novi status, uvećava verziju i kreira zapis istorije sa serverskim vremenom.
-5. Zajedno čuva promenu i istoriju, pa potvrđuje transakciju.
+5. Uslovno menja status i verziju samo ako sačuvani `RowVersion` odgovara očekivanoj verziji. Nula izmenjenih redova vraća `ConcurrencyConflict`.
+6. U istoj transakciji čuva istoriju i potvrđuje obe izmene.
 
 `RowVersion` je aplikacioni `long`, mapiran kao EF concurrency token. Ako dva zahteva koriste istu verziju, samo jedan može da sačuva izmenu. Drugi dobija `ConcurrencyConflict`. Ako upis istorije ne uspe, poništava se i promena statusa.
 
-Očekivani domenski neuspeh vraća definisan rezultat, bez `return null` i bacanja domenskih izuzetaka. Konflikt koji EF prijavi pri upisu prevodi se u rezultat odbijanja.
+Očekivani domenski neuspeh vraća definisan rezultat, bez `return null` i bacanja domenskih izuzetaka. Uslovni `ExecuteUpdateAsync` proverava konkurentne izmene preko broja izmenjenih redova, bez bacanja greške zbog zastarele verzije. Učitana revizija se ne prati, pa je `SaveChangesAsync` ne upisuje ponovo.
+
+`PersistenceOperation.RunAsync` prevodi završetak operacije baze u `PersistenceResult<T>` (`Success`, `Failure` ili `Canceled`). Koristi `ConfigureAwaitOptions.SuppressThrowing` nad negeneričkim `Task` i čita vrednost samo kada je operacija uspešna. Time obuhvata i otvaranje konteksta, početak transakcije, čitanje, upis, potvrdu i oslobađanje resursa. `RevisionDecisionStore` vraća `StorageFailure` za tehnički neuspeh, a `OperationCanceled` za otkazivanje. Otkazan zahtev ne otvara kontekst. Domenski i infrastrukturni kod, kao i oba pripadajuća test projekta, nemaju eksplicitno bacanje ili hvatanje izuzetaka.
 
 ## Baza i migracije
 
@@ -185,6 +188,12 @@ Release provera 26.11.2026. na osnovi `main` (`1ea6a41`), sa .NET SDK 10.0.404 i
 | **Ukupno** | **146** | **0** | **0** |
 
 Četiri integracione grupe čine svih 84 testa iz `Platform.Laboratories.IntegrationTests`. API je izgrađen tokom provere sa tri postojeća `CS0105` upozorenja o duplim `using` direktivama u `Program.cs`. `dotnet ef migrations has-pending-model-changes` potvrdio je da `LaboratoriesDbContext` odgovara poslednjoj migraciji.
+
+### Provera Result refaktora — 30.11.2026.
+
+Sa .NET SDK 10.0.404 prošlo je svih 70 testova iz `Platform.Laboratories.Tests` i svih 84 dotadašnjih testova iz `Platform.Laboratories.IntegrationTests`. Zatim je dodat i zasebno uspešno pokrenut `CancellationDuringHistoryWrite_RollsBackRevisionChange`, ukupno 155 različitih uspešnih testova. PostgreSQL provere uključuju konkurentne odluke, rollback pri neuspešnom upisu istorije i otkazivanju, ograničenja baze, migracije i HTTP tok.
+
+Početna provera našla je devet referenci na tipove i svojstva izuzetaka: dve u `RevisionDecisionStore` i sedam u testovima baze. Posle refaktora pretraga sva četiri REV-05 projekta ne nalazi te reference, eksplicitno bacanje ili hvatanje, ni testove koji očekuju bacanje izuzetka. Migracije i šema baze nisu menjane.
 
 ## Lokalna razvojna baza
 

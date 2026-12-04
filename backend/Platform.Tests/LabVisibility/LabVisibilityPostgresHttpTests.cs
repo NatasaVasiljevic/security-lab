@@ -15,6 +15,7 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -142,10 +143,10 @@ public class LabVisibilityPostgresHttpTests
     private async Task<Guid> CreateLabWithSecretKeyAsync(LabVisibilityState state)
     {
         // Ključ se upisuje dok je laboratorija Draft (T27), a objavljena se objavi tek posle upisa.
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             Guid.NewGuid(), CourseId, Guid.Parse(Teacher), LabVisibilityState.Draft,
             "Zadatak iz baze", "Provera prikaza nad PostgreSQL-om",
-            [new PublicTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
+            [TestLabs.NewTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
 
         await using (var db = await DbFactory.CreateDbContextAsync())
         {
@@ -174,7 +175,7 @@ public class LabVisibilityPostgresHttpTests
 
         var store = factory.Services.GetRequiredService<IEvaluatorKeyStore>();
         Assert.That(store, Is.InstanceOf<EfEvaluatorKeyStore>(), "API mora da koristi EF store nad test bazom.");
-        var saved = await store.SaveAsync(EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+        var saved = await store.SaveAsync(TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
         Assert.That(saved, Is.EqualTo(LabVisibilityResult.Ok));
 
         if (state != LabVisibilityState.Draft)

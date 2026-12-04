@@ -55,6 +55,16 @@ const LABS: Record<string, FakeLab> = {
   },
 }
 
+/**
+ * U FAKE režimu nema prave prijave, pa se bez izabranog test korisnika koristi demo sesija studenta
+ * (isti demo student kao u TestUserPicker-u). Izabran test korisnik ima prednost.
+ */
+export const FAKE_DEMO_SESSION: TestUser = { id: '22222222-2222-2222-2222-222222222222', role: 'Student' }
+
+export function fakeSessionFor(user: TestUser): TestUser {
+  return user ?? FAKE_DEMO_SESSION
+}
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
