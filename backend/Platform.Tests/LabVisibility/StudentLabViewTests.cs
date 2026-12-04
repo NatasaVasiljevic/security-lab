@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -194,9 +194,9 @@ public sealed class StudentLabViewTests
 
     private static void SaveLab(InMemoryLabPublicContentReader reader, Guid labId, LabVisibilityState state)
     {
-        var task = new PublicTask("task-1", 1, "Izaberi opciju.", new[] { "A", "B" });
+        var task = PublicTask.Create("task-1", 1, "Izaberi opciju.", new[] { "A", "B" }).RequireSuccess();
 
-        reader.Save(LabPublicContent.Create(labId, CourseId, TeacherId, state, "Test laboratorija", "Provera studentskog prikaza", new[] { task }));
+        reader.Save(LabPublicContent.Create(labId, CourseId, TeacherId, state, "Test laboratorija", "Provera studentskog prikaza", new[] { task }).RequireSuccess());
     }
 
     private sealed class TestAccountStatusReader : IAccountStatusReader

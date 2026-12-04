@@ -21,6 +21,7 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Domain;
 using Platform.Prerequisites.Infrastructure;
+using Platform.TestSupport;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -145,7 +146,7 @@ public class LabAccessHttpTests
             var membership = scope.ServiceProvider
                 .GetRequiredService<InMemoryCourseMembership>();
 
-            contentReader.Save(LabPublicContent.Create(
+            contentReader.Save(TestLabs.NewLab(
                 laboratoryId,
                 courseId,
                 Guid.NewGuid(),
@@ -224,7 +225,7 @@ public class LabAccessHttpTests
         var contentReader = scope.ServiceProvider
             .GetRequiredService<InMemoryLabPublicContentReader>();
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             laboratoryId,
             courseId,
             authorId,

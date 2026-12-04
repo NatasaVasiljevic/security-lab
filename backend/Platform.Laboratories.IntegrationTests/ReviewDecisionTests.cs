@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Platform.Laboratories.Domain.Contracts;
 using Platform.Laboratories.Domain.Enums;
@@ -122,7 +123,7 @@ public partial class PublicationDatabaseTests
     public async Task ConcurrentDecisions_OnlyOneCommitsStateAndHistory()
     {
         var review = await SeedReview();
-        var store = CreateStore(new ConcurrentSaveGate());
+        var store = CreateStore(new ConcurrentUpdateGate());
         var first = store.SaveDecisionAsync(new RevisionDecisionRequest(
             review.RevisionId, Guid.NewGuid(), 2, ValidHash, RevisionReviewDecision.Approved));
         var second = store.SaveDecisionAsync(new RevisionDecisionRequest(
@@ -163,26 +164,62 @@ public partial class PublicationDatabaseTests
         Assert.That(await reader.RevisionDecisions.AnyAsync(value => value.RevisionId == review.RevisionId), Is.False);
     }
 
+    [Test]
+    public async Task CancellationDuringHistoryWrite_RollsBackRevisionChange()
+    {
+        var review = await SeedReview();
+        using var cancellation = new CancellationTokenSource();
+        var store = CreateStore(new CancelHistoryWrite(cancellation));
+
+        var result = await store.SaveDecisionAsync(new RevisionDecisionRequest(
+            review.RevisionId, Guid.NewGuid(), 2, ValidHash, RevisionReviewDecision.Approved), cancellation.Token);
+
+        Assert.That(result, Is.EqualTo(new DecisionSaveResult.Failure(RevisionChangeOutcome.OperationCanceled)));
+        await using var reader = CreateContext();
+        var saved = await reader.LabRevisions.SingleAsync(value => value.Id == review.RevisionId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(saved.Status, Is.EqualTo(LabRevisionStatus.InReview));
+            Assert.That(saved.RowVersion, Is.EqualTo(2));
+        });
+        Assert.That(await reader.RevisionDecisions.AnyAsync(value => value.RevisionId == review.RevisionId), Is.False);
+    }
+
     private sealed class ReviewContextFactory(DbContextOptions<LaboratoriesDbContext> options)
         : IDbContextFactory<LaboratoriesDbContext>
     {
         public LaboratoriesDbContext CreateDbContext() => new(options);
     }
 
-    private sealed class ConcurrentSaveGate : SaveChangesInterceptor
+    private sealed class ConcurrentUpdateGate : DbCommandInterceptor
     {
         private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int arrivals;
 
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
+            if (!command.CommandText.StartsWith("UPDATE laboratories.\"LabRevisions\"", StringComparison.Ordinal))
+                return result;
+
             if (Interlocked.Increment(ref arrivals) == 2)
                 ready.TrySetResult();
             await ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
             return result;
+        }
+    }
+
+    private sealed class CancelHistoryWrite(CancellationTokenSource cancellation) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            return ValueTask.FromCanceled<InterceptionResult<int>>(cancellationToken);
         }
     }
 

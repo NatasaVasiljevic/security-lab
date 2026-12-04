@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -680,7 +681,7 @@ public sealed class LaboratoriesHttpTests
     private static void Publish(WebApplicationFactory<Program> factory, LaboratoryResponse lab, Guid courseId,
         LabVisibilityState state = LabVisibilityState.Published) =>
         factory.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(LabPublicContent.Create(
-            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []).RequireSuccess());
 
     // ---------- PATCH /{id}/title: preimenovanje ----------
 
