@@ -299,39 +299,39 @@ studentske provere zato nisu dokaz PostgreSQL čuvanja evaluator ključa.
 
 ## Zavisnosti i preostala integracija
 
-Backend zavisnosti #318 (ACC članstvo), #346 (HTTP upis ključa)
-i #371 (premeštanje `LabCaller`) spojene su u `main` i uključene
-u frontend granu. Endpoint više nije čekajuća draft zavisnost.
+U granu je merge commitom `c223a223` uključen `main` na commitu
+`3eafb467`. Obuhvaćene su backend zavisnosti #318 (ACC članstvo),
+#346 (HTTP upis ključa), #371 (premeštanje `LabCaller`), #417
+(zajednički Result tip), #428 (demo nastavnik), #443 (rezultat
+skladišta i zaključavanje reda pri upisu ključa) i #457 (domenski Result).
 
-Za završnu KT2 integracionu probu još treba potvrditi:
+Pozitivni nastavnički tok kroz stvarnu sesiju potvrđen je 4.12.2026.
+Nastavnička prijava i unos ključa više nisu otvorena blokada ovog
+frontenda. Rezultati ove probe opisani su ispod. Review i CI za nove
+commitove prate se zasebno na PR-u #358.
 
-- nastavnički preview i upis nacrta kroz stvarnu nastavničku sesiju,
-  uključujući CSRF zaštitu i pražnjenje polja nakon uspešnog PUT-a;
-- stvarni upis ključa u PostgreSQL i audit bez tajnih odgovora;
-- odbijanje direktnog upisa od studenta i korisnika van kursa;
-- odbijanje upisa nakon objave ili arhiviranja;
-- zajednički scenario stvarne objave i arhiviranja kroz backend.
+Za zajedničku završnu probu ostaje da tim potvrdi:
+
+- čuvanje ključa unetog kroz frontend u PostgreSQL-u i odgovarajući
+  audit zapis bez tajnih odgovora;
+- paralelnu objavu i upis ključa nad PostgreSQL-om;
+- integraciju preostalih backend refaktora uz očuvan HTTP ugovor;
+- scenario objave/arhiviranja i dogovorenu granicu AUT-01/REV i EVAL
+  integracija;
+- ponovljiv demo iz čistog klona konačnog `main`-a.
 
 Mock tok sa `setMockLabState` potvrđuje ponašanje frontenda pri
-simuliranoj promeni stanja. Izvor stvarne objave ostaje zavisnost
-AUT-01/REV; mock helper nije backend poziv za objavu.
+simuliranoj promeni stanja. Helper nije backend poziv za objavu.
+Stvarni izvor objave i EVAL potrošač prate se u zajedničkoj
+dokumentaciji i dogovoru sa susednim timovima.
 
-Preostala backend ograničenja T27 (konkurentna objava i upis ključa)
-i ponašanje pri neuspehu obaveznog audita prate se u
-[modelu pretnji](threat-model.md). Ovaj frontend PR ih ne rešava.
+Popravka upisa pri konkurentnoj objavi iz #443 uključena je u ovu
+granu. Ova ručna proba u memoriji nije dokaz PostgreSQL zaključavanja
+niti paralelnog scenarija T27. Odluke i preostale provere za T27 i pad
+audita prate se u [modelu pretnji](threat-model.md).
 
-U lokalnom pokretanju zabeleženi su i nedostajuća Membership
-konekcija i neuspešan Team21 demo seed zbog nepodešene konekcije
-za kurseve. Greške drugih ekrana, poput revizija i pretrage, zahtevaju
-zasebnu proveru; nisu dokaz neuspeha ovog studentskog prikaza.
-
-PR #358 ostaje draft dok pozitivna nastavnička integraciona provera
-ne bude izvršena i dokumentovana.
-
-Ranija KT1 integraciona provera od 8.11.2026. potvrdila je
-studentski prikaz kroz stvarnu prijavu, uz blokiran nastavnički
-preview zbog demo identiteta i članstva. Ni taj istorijski rezultat
-ni aktuelne studentske provere nisu potvrda KT2 upisa ključa.
+Ranije provere od 8.11. i 2.12.2026. predstavljaju istorijske rezultate.
+Za aktuelni nastavnički tok merodavna je provera od 4.12.2026.
 
 ## Dopuna — provera oblika API odgovora, 3.12.2026.
 
@@ -369,7 +369,54 @@ Na lokalnom Windows okruženju potvrđeno je:
 - `npm --prefix frontend run build`: uspešna TypeScript provera
   i produkcijski build.
 
-Rezultati se odnose na frontend granu sa ovom izmenom. Ne predstavljaju
-potvrdu integracije sa naknadnim izmenama na main-u, stvarne nastavničke
-prijave niti čuvanja ključa u PostgreSQL-u. Završna integraciona proba
-ostaje potrebna prema dogovorenom planu tima.
+Rezultati ove dopune odnose se na granu pre naknadnog merge-a.
+Novije provere zabeležene su u sledećem odeljku.
+
+## Provera nakon spajanja main-a — 4.12.2026.
+
+Provere su izvršene na Windows okruženju, na merge commitu
+`c223a223`, koji uključuje `origin/main` na commitu `3eafb467`.
+Frontend zavisnosti usklađene su pomoću
+`npm --prefix frontend ci --no-audit --no-fund`.
+
+### Automatski rezultati
+
+- `npm --prefix frontend test`: 787 uspešnih testova u 60 fajlova,
+  uključujući 81 test iz `src/labs`.
+- `npm --prefix frontend run build`: uspešna TypeScript provera
+  i produkcijski build.
+- Backend testovi pokrenuti komandom `dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~LabVisibility|FullyQualifiedName~LabPreview"`:
+  255 uspešnih testova, 0 neuspešnih, 19 preskočenih; ukupno 274.
+- Backend build je uspeo sa 9 upozorenja o zastarelim tipovima
+  metapodataka u testovima.
+
+PostgreSQL testovi preskočeni su jer `LABVISIBILITY_TEST_POSTGRES`
+nije podešen. Nisu uračunati u uspešno izvršene testove.
+
+### Ručna provera kroz stvarne sesije
+
+API je pokrenut na `http://localhost:5080`, a frontend na
+`http://127.0.0.1:5173` pomoću `npm --prefix frontend run dev`,
+bez mock režima. Identity baza bila je dostupna i migracije ažurne.
+
+| Provera | Rezultat |
+| --- | --- |
+| Prijava `teacher@example.com` i obavezni MFA | MFA upisan kroz postojeći Identity ekran i authenticator aplikaciju; nastavnik uspešno prijavljen |
+| Nastavnički preview nacrta `55555555-5555-5555-5555-555555555555` | Prikazani sadržaj, status Nacrt i dugme za unos evaluator ključa |
+| Otvaranje forme za ključ | Polje prazno; postojeći ključ nije prikazan |
+| Čuvanje kroz formu | U Network panelu potvrđeni PUT i 204 No Content; prikazana poruka „Ključ je sačuvan. Polja su obrisana.“; polje ponovo prazno |
+| Nastavnički preview objavljene laboratorije `44444444-4444-4444-4444-444444444444` | Status Objavljena i javni sadržaj, bez dugmeta i forme za unos ključa |
+| Preview nacrta kroz prijavu `student@example.com` | „Laboratorija nije dostupna“, bez sadržaja nacrta i forme za ključ |
+| Studentski prikaz objavljene laboratorije | Javni naslov, cilj i zadaci bez forme za ključ; LAB-06 prikazuje da nema preduslova koje treba prvo završiti |
+
+### Granice ove probe
+
+Startup log potvrđuje da LabVisibility koristi memoriju, jer
+`ConnectionStrings:LabVisibility` nije postavljen. Uspešan PUT i
+pražnjenje forme potvrđuju frontend tok sa stvarnim API-jem i sesijom;
+ne potvrđuju trajno čuvanje ključa u PostgreSQL-u.
+
+U ovoj probi nije nezavisno proveren odgovarajući audit zapis.
+PostgreSQL, audit i paralelni T27 scenario ostaju zajedničke provere
+prema planu tima. MFA tajni ključ, jednokratni kodovi, lozinke i
+sesijski tokeni nisu deo dokumentacije.
