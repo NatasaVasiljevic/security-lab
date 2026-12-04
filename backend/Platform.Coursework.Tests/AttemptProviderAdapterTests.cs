@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using NUnit.Framework;
 using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Access.Integration;
@@ -71,27 +70,37 @@ public sealed class AttemptProviderAdapterTests
         Assert.That(stalled.Cancelled,Is.True);
     }
     [Test]
-    public void CancellationPropagatesInsteadOfBecomingAMissingResource()
+    public async Task CancellationReturnsUnavailableWithoutContactingTheProvider()
     {
-        using var client=Client((_,ct)=>Task.FromCanceled<HttpResponseMessage>(ct));
-        using var cancel=new CancellationTokenSource(); cancel.Cancel();
-        Assert.CatchAsync<OperationCanceledException>(async()=>await new HttpAttemptStore(client).FindAttemptAsync(Snapshot.Id,cancel.Token));
+        var calls = 0;
+        using var client = Client((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(Reply(Snapshot));
+        });
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        var result = await new HttpAttemptStore(client).FindAttemptAsync(Snapshot.Id, cancel.Token);
+
+        Assert.That(result.Status, Is.EqualTo(PortStatus.Unavailable));
+        Assert.That(result.Value, Is.Null);
+        Assert.That(calls, Is.Zero);
     }
     private sealed class Handler(Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> send):HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>send(request,ct); }
-    private sealed class StalledStream:Stream
+    private sealed class StalledStream : MemoryStream
     {
         public bool Cancelled { get; private set; }
-        public override bool CanRead=>true; public override bool CanWrite=>false; public override bool CanSeek=>false;
-        public override long Length=>throw new NotSupportedException();
-        public override long Position { get=>throw new NotSupportedException();set=>throw new NotSupportedException(); }
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default)
-        { try{await Task.Delay(Timeout.Infinite,ct);return 0;}catch(OperationCanceledException){Cancelled=true;throw;} }
-        public override Task<int> ReadAsync(byte[] buffer,int offset,int count,CancellationToken ct)=>ReadAsync(buffer.AsMemory(offset,count),ct).AsTask();
-        public override int Read(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
-        public override void Flush()=>throw new NotSupportedException();
-        public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
-        public override void SetLength(long value)=>throw new NotSupportedException();
-        public override void Write(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
+        public override bool CanSeek => false;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            // Wait until the adapter stops reading; observe the signal without awaiting a canceled delay.
+            await Task.WhenAny(Task.Delay(Timeout.InfiniteTimeSpan, ct));
+            Cancelled = ct.IsCancellationRequested;
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+            => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
     }
 }

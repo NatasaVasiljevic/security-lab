@@ -70,6 +70,13 @@ isti obrazac je lokalni `Helpers/Accounts/AccountOperation` sa rezultatom u
 otkazivanje od kvara. Kompatibilni javni metodi vracaju otkazan task preko
 `Task.FromCanceled` kada to zahtijeva postojeci ugovor; ne prijavljuju lazni uspjeh.
 
+U `UnlockAccount` se otkazivanje propagira samo ako je otkazan token zahtjeva.
+Ako samo zavisnost vrati otkazan task dok je zahtjev aktivan, nezavrseno
+otkljucavanje vraca `Unavailable` (HTTP 503), a Audit nakon vec donesenog
+odbijanja cuva prvobitni ishod, npr. `Forbidden` (HTTP 403), uz alarm.
+U oba slucaja nema commit-a. Regresioni testovi pokrivaju oba HTTP odgovora,
+ishode servisa i stvarno otkazivanje zahtjeva tokom Audit operacije.
+
 Forwarder posmatra zavrsetak originalnog writera prije dodatnog REV upisa,
 a zatim zadrzava originalni ishod. To cuva raniju garanciju da se REV audit
 pokusava i kada originalni writer ne uspije. Forwarder nije ukljucen u Program.

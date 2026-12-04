@@ -1,5 +1,4 @@
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
+using Platform.Api.Modules.Access;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -44,18 +43,14 @@ public sealed class AdministrationSubjectProvider(IAccessSubjectProvider inner, 
     {
         if (!AdministrationRequestIdentity.AppliesTo(http)) return await inner.GetSubjectAsync(http, cancellationToken);
         http.Items.Remove(AdministrationRequestIdentity.ActorKey);
-        try
-        {
-            var session = await sessions.ValidateAsync(http.Request.Cookies[SessionCookie.Name], cancellationToken);
-            if (session is null) return null;
-            http.Items[AdministrationRequestIdentity.ActorKey] = session.UserId;
-            return new(session.UserId.ToString("D"), AccountState.Active);
-        }
-        catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException)
+        var validation = await sessions.CheckAsync(http.Request.Cookies[SessionCookie.Name], cancellationToken);
+        if (validation.Status == PortStatus.Unavailable && !cancellationToken.IsCancellationRequested)
         {
             http.Items[AdministrationRequestIdentity.IdentityUnavailableKey] = true;
             logger.LogWarning("ADM-08 session provider unavailable. CorrelationId: {CorrelationId}", http.TraceIdentifier);
-            return null;
         }
+        if (validation.Value is not { } session || cancellationToken.IsCancellationRequested) return null;
+        http.Items[AdministrationRequestIdentity.ActorKey] = session.UserId;
+        return new(session.UserId.ToString("D"), AccountState.Active);
     }
 }

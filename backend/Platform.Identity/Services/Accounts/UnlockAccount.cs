@@ -30,8 +30,8 @@ public sealed partial class UnlockAccount(
         var result = await AccountOperation.RunAsync(() => ExecuteCoreAsync(targetId, ct), ct);
         if (result is AccountOperationResult<UnlockAccountOutcome>.Success done)
             return done.Value;
-        if (result is AccountOperationResult<UnlockAccountOutcome>.Canceled)
-            return await Task.FromCanceled<UnlockAccountOutcome>(ct.IsCancellationRequested ? ct : new CancellationToken(true));
+        if (result is AccountOperationResult<UnlockAccountOutcome>.Canceled && ct.IsCancellationRequested)
+            return await Task.FromCanceled<UnlockAccountOutcome>(ct);
 
         logger.LogError("Account unlock could not be completed: a dependency failed.");
         return UnlockAccountOutcome.Unavailable;
@@ -126,9 +126,9 @@ public sealed partial class UnlockAccount(
                 logger.LogError("A refused account unlock ({Outcome}) was not recorded: {Status}.", outcome, recorded.Status);
             return true;
         }, ct);
-        if (result is AccountOperationResult<bool>.Canceled)
-            return await Task.FromCanceled<UnlockAccountOutcome>(ct.IsCancellationRequested ? ct : new CancellationToken(true));
-        if (result is AccountOperationResult<bool>.Failure)
+        if (result is AccountOperationResult<bool>.Canceled && ct.IsCancellationRequested)
+            return await Task.FromCanceled<UnlockAccountOutcome>(ct);
+        if (result is not AccountOperationResult<bool>.Success)
             logger.LogError("A refused account unlock ({Outcome}) was not recorded: a dependency failed.", outcome);
 
         return outcome;
