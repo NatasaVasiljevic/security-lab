@@ -238,7 +238,7 @@ All scenarios passed on 2026-12-04 (see below).
 - **Concurrent rotations:** exactly one succeeds; the others get `RotationConflict` or `SessionNotFound`, and the client a generic `401`.
 - **History limits:** at most 90 days per query (30 by default), at most 50 per page (20 by default) in `LoginHistoryLimits`; at most 100 per read in `IAccountLoginEventReader.MaxTake` (#326); 30 requests per minute per client address.
 - **Source address:** the full address is stored in the `auth.login` record as the `sourceAddress` detail (#255) and masked only on read, so the audit stays complete and the user never sees it.
-- **#323, no exceptions:** our code and tests use no `throw`, `try/catch` or `Exception`. Failures are values (`Result`, `Result<T>`, typed results with stable codes), cancellation is the `Cancelled` code, and invalid input is `InvalidRequest`. An error raised by code of another team (EF Core, Npgsql, the Audit module) is not intercepted: it reaches the host, which answers `500` without content. This stays fail-closed, because the database transaction is rolled back and a new token is returned only after its audit record was written. For the same reason the reader has no `Unavailable` status (#326).
+- **#323, no exceptions:** our code and tests use no `throw`, `try/catch` or `Exception`. Failures are values (`Result`, `Result<T>`, typed results with stable codes), cancellation is the `Cancelled` code, and invalid input is `InvalidRequest`. An error raised by code of another team (EF Core, Npgsql, the Audit module) is not intercepted: it reaches the host, which answers `500` without content. This stays fail-closed, because the database transaction is rolled back and a new token is returned only after its audit record was written. `RESULT-PATTERN.md` does allow catching technical errors of a dependency; the reader still has no `Unavailable` status, because `AuditLoginHistorySource` turns every status other than `Ok` into an empty list, so a database error would look like an empty history. `Unavailable` comes together with an error result in `ILoginHistorySource` and a `503` answer (#326, next step of Team 09).
 
 ## Evidence of work
 
@@ -308,10 +308,11 @@ Run on 2026-12-04 (Release, .NET 10 SDK), `main` `41ba45a` with #479 applied:
 - Identity has no level above `Active`, so `SessionPrivilegeLevel.Elevated` is stored as `Active`.
 - The rate limit of the history is per client address, because it runs before the session is read: users behind one NAT share 30 requests per minute.
 - The history response has no total count; "Sledeća" stays enabled on a full last page and then shows an empty page.
-- A database error of the store or the reader gives `500` without content instead of a typed `Unavailable` result (#323, see [Decisions](#decisions)).
+- A database error of the store or the reader gives `500` without content instead of a typed `Unavailable` result (see [Decisions](#decisions)).
+- Turning MFA on (`MfaService.ConfirmEnrollAsync`, Team 1) commits before the rotation runs. If the database fails exactly between the two steps, the request ends with `500`, MFA is on and the old session stays valid; a repeated confirm returns `AlreadyEnabled`. The user can revoke the session from the session list (IDN-17). Closing this window needs both steps in one transaction in Team 1's module.
 - `AuthController.Login` resolves `IPreviousSessionRetirement` through `HttpContext.RequestServices`; in the real host it is always registered (checked by `SessionSecurityModuleTests` with `ValidateOnBuild`).
 
 ## Next steps and external dependencies
 
 - A future password change or role change endpoint (Team 1, ACC-03) calls `ISessionPrivilegeChangeRotation` with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
-- Team 12: the partial index for `auth.login` reads and the reader fixture in `scripts/audit/test-postgres.ps1` (#326).
+- Team 12 has added the partial index for `auth.login` reads (`IndexAccountLoginEvents`, #374) and the reader fixture in `scripts/audit/test-postgres.ps1`, the read limit is in place (`MaxTake = 100`). Still open in #326: an `Unavailable` result of the reader together with an error result in `ILoginHistorySource` and a `503` answer (Team 09).
