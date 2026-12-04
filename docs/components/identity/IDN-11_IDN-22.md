@@ -8,7 +8,7 @@
 
 | ID | Level | Requirement | Acceptance criterion | State |
 |-|-|-|-|-|
-| IDN-11 | core | Session identifier rotation | After a login or a change of the privilege level the session identifier changes; the previous identifier is rejected. | implemented and integrated |
+| IDN-11 | core | Session identifier rotation | After a login or a change of the privilege level the session identifier changes; the previous identifier is rejected. | implemented and integrated (password login and MFA; OIDC login see [Known limitations](#known-limitations)) |
 | IDN-22 | extended | Search of the personal login history | Only the caller's own events are filtered, with sensitive data masked. | implemented and integrated |
 
 ## Responsibilities and boundaries
@@ -166,12 +166,12 @@ Trust boundaries:
 5. New token from the CSPRNG, then the atomic rotation in the store. The Identity adapter locks the account (`FOR SHARE`) before the session (`FOR UPDATE`), checks the session again (another rotation, revocation, absolute or inactivity expiry) and replaces the token hash in the same row. The handle, `CreatedAt` and `ExpiresAt` stay, so a rotation never extends the lifetime and a handle listed in IDN-07 still revokes the session.
 6. The rotation is audited; only then is the new token returned. If the audit fails, the session is revoked and the result is `AuditFailed`; the new token never leaves the server.
 
-Every rejection after step 1 is audited with its code as the outcome. The client gets the same generic answer for every rejection.
+Every rejection after step 1 except `Cancelled` is audited with its code as the outcome. The client gets the same generic answer for every rejection.
 
 ### Order of checks: login history (IDN-22)
 
-1. Rate limit: more than 30 requests per minute from one client address: `429` (SEC-04).
-2. Access (`identity.loginhistory.read`, `LoginHistoryReadPolicy`): missing, unknown, revoked, expired or `MfaPending` session, or a blocked or archived account: `401`.
+1. Access (`identity.loginhistory.read`, `LoginHistoryReadPolicy`): missing, unknown, revoked, expired or `MfaPending` session, or a blocked or archived account: `401`.
+2. Rate limit: more than 30 requests per minute from one client address: `429` (SEC-04). `UseIdentityRateLimiting()` runs after `UseAccessControl()`, so only requests with a valid session count.
 3. Request parser: a value that is not ISO 8601 or a small number, or an unknown outcome: `400 invalid_request`.
 4. Missing bounds are filled in on the server: `to = now`, `from = to - 30 days` (OPS-09).
 5. `from > to`: `400 invalid_time_range`. Range over 90 days: `400 range_too_large`. `page < 1`: `400 invalid_page`. `pageSize` outside 1 to 50: `400 invalid_page_size`.
@@ -208,7 +208,7 @@ Evidence: run on 2026-12-04 against `main` `41ba45a` with #479 applied; results 
 
 | Requirement ID | Precondition | Action | Expected | Evidence (test) |
 |-|-|-|-|-|
-| IDN-11 #1 | Account A, no cookie | Login | `200`, new session cookie | `Login_WithCookieOfAnEarlierLogin_ShouldRejectThePreviousCookie_AndAcceptTheNewOne` |
+| IDN-11 #1 | Account A has a session cookie from an earlier login | Login again; send the earlier cookie | `200` with a new, different session cookie; earlier cookie `401` | `Login_WithCookieOfAnEarlierLogin_ShouldRejectThePreviousCookie_AndAcceptTheNewOne` |
 | IDN-11 #2 | Attacker's valid cookie planted in A's browser | A logs in; the planted cookie is sent again | Planted cookie `401`, new cookie `200` | `Login_WithPlantedCookieOfAnotherAccount_ShouldRejectThePlantedCookie_AndAcceptTheNewOne` |
 | IDN-11 #3 | A signed in, MFA enrollment started with the password | Confirm with a valid TOTP code; send the old cookie | `200` with a new cookie; old cookie `401` | `MfaEnrollConfirm_AfterPasswordStepUp_ShouldRejectTheOldCookie_AndAcceptTheNewOne` |
 | IDN-11 #4 | Rotated session | Request with the new cookie | `200` | `RotateCurrentSession_AfterPrivilegeChange_ShouldRejectTheOldCookie_AndAcceptTheNewOne` |
@@ -231,10 +231,10 @@ All scenarios passed on 2026-12-04 (see below).
 
 - **What a privilege change is** (the specification does not define it): login, completed second factor (IDN-06), re-authentication for a sensitive change (IDN-18) and a role change that affects the session (`RotationTrigger`). On the platform today: login (`PreviousSessionRetirement`), second factor at login (Team 1's `MfaService`), and turning MFA on after the password step-up (our hook from `mfa/enroll/confirm`). There is no endpoint for a password change or a role change yet; when one is added, it calls the same hook with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
 - **MFA at login is rotated by Team 1:** `MfaService.VerifyAsync` revokes the `MfaPending` session and issues a new `Active` session in the same transaction as its audit record. Calling our hook as well would rotate twice; the hook therefore refuses `MfaPending` sessions and the `MfaCompleted` and `Login` triggers.
-- **Login retires the old session instead of rotating it:** Team 1 already creates a new session on every login, so only the session of the incoming cookie has to be revoked (D7). It is audited on the account that logged in, whoever owned the old session.
-- **Rotation in the same row (D4/D5):** `identity.sessions` has no chain column, so the chain is the session handle and a rotation replaces the token hash in place. "Pending activation" is logical: the new hash is stored, but the new token leaves the server only after the audit record is written; on any failure the session is revoked. `RevokeChainAsync` revokes only that session (IDN-07), `RevokeAllForSubjectAsync` all sessions of the subject (IDN-03).
-- **Lock order (D13):** account `FOR SHARE`, then session `FOR UPDATE`, as in Team 1's status change, so a rotation and a block cannot deadlock and no session outlives a block.
-- **Absolute expiry (D6):** never extended by a rotation; the new cookie gets the old absolute expiry. A session past its inactivity timeout (US-14) is treated as expired.
+- **Login retires the old session instead of rotating it:** Team 1 already creates a new session on every login, so only the session of the incoming cookie has to be revoked. It is audited on the account that logged in, whoever owned the old session.
+- **Rotation in the same row:** `identity.sessions` has no chain column, so the chain is the session handle and a rotation replaces the token hash in place. "Pending activation" is logical: the new hash is stored, but the new token leaves the server only after the audit record is written; on any failure the session is revoked. `RevokeChainAsync` revokes only that session (IDN-07), `RevokeAllForSubjectAsync` all sessions of the subject (IDN-03).
+- **Lock order:** account `FOR SHARE`, then session `FOR UPDATE`, as in Team 1's status change, so a rotation and a block cannot deadlock and no session outlives a block.
+- **Absolute expiry:** never extended by a rotation; the new cookie gets the old absolute expiry. A session past its inactivity timeout (US-14) is treated as expired.
 - **Concurrent rotations:** exactly one succeeds; the others get `RotationConflict` or `SessionNotFound`, and the client a generic `401`.
 - **History limits:** at most 90 days per query (30 by default), at most 50 per page (20 by default) in `LoginHistoryLimits`; at most 100 per read in `IAccountLoginEventReader.MaxTake` (#326); 30 requests per minute per client address.
 - **Source address:** the full address is stored in the `auth.login` record as the `sourceAddress` detail (#255) and masked only on read, so the audit stays complete and the user never sees it.
@@ -306,13 +306,15 @@ Run on 2026-12-04 (Release, .NET 10 SDK), `main` `41ba45a` with #479 applied:
 
 - The privilege change hook has one HTTP caller (turning MFA on). The platform has no endpoint for a password change or a role change yet; such an endpoint must call `ISessionPrivilegeChangeRotation`.
 - Identity has no level above `Active`, so `SessionPrivilegeLevel.Elevated` is stored as `Active`.
-- The rate limit of the history is per client address, because it runs before the session is read: users behind one NAT share 30 requests per minute.
+- The rate limit of the history uses the client address as its key (the same partition as IDN-05), although it runs after the Access check and counts only requests with a valid session: users behind one NAT share 30 requests per minute.
+- Only the password login (`POST /api/auth/login`) revokes the session of the incoming cookie. The OIDC login (IDN-08, `OidcLoginEvents`) writes a new session cookie without calling `IPreviousSessionRetirement`, so a cookie that was in the browser before an OIDC login stays valid.
 - The history response has no total count; "Sledeća" stays enabled on a full last page and then shows an empty page.
 - A database error of the store or the reader gives `500` without content instead of a typed `Unavailable` result (see [Decisions](#decisions)).
-- Turning MFA on (`MfaService.ConfirmEnrollAsync`, Team 1) commits before the rotation runs. If the database fails exactly between the two steps, the request ends with `500`, MFA is on and the old session stays valid; a repeated confirm returns `AlreadyEnabled`. The user can revoke the session from the session list (IDN-17). Closing this window needs both steps in one transaction in Team 1's module.
-- `AuthController.Login` resolves `IPreviousSessionRetirement` through `HttpContext.RequestServices`; in the real host it is always registered (checked by `SessionSecurityModuleTests` with `ValidateOnBuild`).
+- Turning MFA on (`MfaService.ConfirmEnrollAsync`, Team 1) commits before the rotation runs, so a database error during the rotation ends with `500` while MFA stays on. If the error comes before `RotateAsync`, the old session stays valid; the user can revoke it from the session list (IDN-17). If it comes after `RotateAsync`, the old session is already revoked and the replacement is not active, so the user is signed out. Both cases are safe. A repeated confirm then gets `401 invalid_mfa`. Team 1 tracks one transaction for both steps and a better answer to the repeated confirm in #485. `MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie` checks that MFA is on after a refused rotation.
+- `AuthController.Login` resolves `IPreviousSessionRetirement` through `HttpContext.RequestServices`; in the real host it is always registered, which the HTTP login tests (`Login_WithCookieOfAnEarlierLogin_...`, `Login_WithPlantedCookieOfAnotherAccount_...`) prove by running it.
 
 ## Next steps and external dependencies
 
 - A future password change or role change endpoint (Team 1, ACC-03) calls `ISessionPrivilegeChangeRotation` with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
+- The OIDC login (team for IDN-08) calls `IPreviousSessionRetirement` before it writes the session cookie, as `AuthController.Login` does.
 - Team 12 has added the partial index for `auth.login` reads (`IndexAccountLoginEvents`, #374) and the reader fixture in `scripts/audit/test-postgres.ps1`, the read limit is in place (`MaxTake = 100`). Still open in #326: an `Unavailable` result of the reader together with an error result in `ILoginHistorySource` and a `503` answer (Team 09).
