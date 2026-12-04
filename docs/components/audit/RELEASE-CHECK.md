@@ -1,8 +1,10 @@
 # Release check from a clean clone
 
-This document records one run of the documented start-up and test steps on a fresh clone of the
-repository, and a scan of the Git history for secrets. It supports OPS-01 (documented build and
-migrations pass in a clean environment) and SEC-02 / ADM-04 (no secrets in the repository or logs).
+This document is the evidence for story S-21 (release evidence and clean-clone trial). It records one
+run of the documented start-up and test steps on a fresh clone of the repository, and a scan of the Git
+history for secrets. The run was done by Bogdan Pećanac (`Bogdan00004`). It supports OPS-01 (documented
+build and migrations pass in a clean environment) and SEC-02 / ADM-04 (no secrets in the repository or
+logs).
 The Audit module (AUD-01, AUD-06) is hosted in the shared solution, so the run covers the whole
 solution, not only `Platform.Audit`.
 
@@ -11,11 +13,11 @@ solution, not only `Platform.Audit`.
 | Check | Result |
 |-|-|
 | Clone, build (`SecurityLab.slnx`, Release) | 0 errors, 19 warnings |
-| Backend tests with PostgreSQL (`scripts/audit/test-postgres.ps1`) | exit code 0; 5211 passed, 0 failed, 237 skipped |
+| Backend tests with PostgreSQL (`scripts/audit/test-postgres.ps1`) | exit code 0; 5296 passed, 0 failed, 246 skipped |
 | `Platform.Audit.Tests` | 705 passed, 0 failed, 0 skipped |
 | Frontend install, build and tests | build passed; install and tests passed on the second attempt (see "Frontend" for the first) |
 | Start-up from `README.md` | database, migrations, development accounts, health check, Audit role and Audit write worked |
-| Git history scan | no private keys, tokens, `.env` files or e-mail addresses of public providers found |
+| Git history scan | no private keys, tokens, `.env` files or e-mail addresses of public providers found in file contents (commit author metadata not scanned) |
 
 Not done in this run, and open: see "Limits" and "Open items".
 
@@ -58,6 +60,9 @@ restricted runtime role and ran all test projects. It finished with exit code 0 
 `Audit PostgreSQL fixtures passed`. It also checks that nine required PostgreSQL test classes ran and
 passed without skipped tests.
 
+The counts are read from the 18 TRX files that the run wrote, one per test project. Skipped is the total
+minus passed minus failed.
+
 | Test project | Passed | Failed | Skipped |
 |-|-|-|-|
 | `Platform.Audit.Tests` | 705 | 0 | 0 |
@@ -74,14 +79,20 @@ passed without skipped tests.
 | `Platform.Competencies.Tests` | 76 | 0 | 8 |
 | `Platform.Laboratories.Tests` | 70 | 0 | 0 |
 | `Platform.RateLimiting.Tests` | 59 | 0 | 0 |
+| `Platform.LabLocalization.Tests` | 58 | 0 | 0 |
+| `Platform.LabMetadata.Tests` | 27 | 0 | 0 |
 | `Platform.Coursework.Tests` | 20 | 0 | 90 |
-| Total (15 projects) | 5211 | 0 | 237 |
+| `Platform.LaboratoryPersistence.Tests` | 0 | 0 | 9 |
+| Total (18 projects) | 5296 | 0 | 246 |
 
-The 237 skipped tests are in seven test projects (`Platform.Coursework.Tests`, `Team21.Acc.Tests`,
-`Platform.Tests`, `Platform.Authoring.Tests`, `Platform.Competencies.Tests`, `Platform.Prerequisites.Tests`
-and `Laboratories.Tests`). CI has separate database scripts for several of these modules
-(`.github/workflows/ci.yml`); this run did not execute them and did not examine why each test was
-skipped. `Platform.Audit.Tests` has no skipped tests.
+The 246 skipped tests are in eight test projects (`Platform.Coursework.Tests`, `Team21.Acc.Tests`,
+`Platform.Tests`, `Platform.Authoring.Tests`, `Platform.LaboratoryPersistence.Tests`,
+`Platform.Competencies.Tests`, `Platform.Prerequisites.Tests` and `Laboratories.Tests`). CI has separate
+database scripts for several of these modules (`.github/workflows/ci.yml`); this run did not execute them
+and did not examine why most of the tests were skipped. The nine tests of
+`Platform.LaboratoryPersistence.Tests` are skipped by the test code when `ConnectionStrings__Authoring` is
+not set; this run did not set it, and `ci.yml` has no step that does. `Platform.Audit.Tests` has no
+skipped tests.
 
 ### Frontend
 
@@ -129,12 +140,13 @@ The scan went through all 1181 non-merge commits reachable from `01e6df69` and l
 Patterns: private key blocks, AWS access keys, GitHub and Slack tokens, JWT-like strings,
 `Authorization: Bearer` values, password and secret assignments, e-mail addresses of public mail providers
 and of `uns.ac.rs`. All 2267 file names ever added were checked for key, certificate, dump and `.env` types.
+The author and committer e-mail addresses in the commit metadata were not scanned.
 
 | Finding | Result |
 |-|-|
 | Private keys, AWS keys, GitHub or Slack tokens, JWT strings, Bearer headers | none |
-| E-mail addresses of public providers or `uns.ac.rs` | none |
-| Committed `.env` or key files | none; only 23 `.env.example` files with placeholders. `.gitignore` covers `.env` and `.env.*` |
+| E-mail addresses of public providers or `uns.ac.rs` in file contents | none |
+| Committed `.env` or key files | none; only `.env.example` files with placeholders (23 paths over the whole history, 2 at `01e6df69`: `.env.example` and `frontend/.env.example`). `.gitignore` covers `.env` and `.env.*` |
 | Password and secret assignments in test code | about 260 lines; synthetic values, random values created at run time, or marker strings used to test that secrets do not leak |
 | The same pattern outside test code | 10 lines; reading a value from configuration, random generation in `bootstrap-runtime.ps1`, and local placeholders in documents (for example a throwaway local container password) |
 
@@ -151,6 +163,8 @@ and of `uns.ac.rs`. All 2267 file names ever added were checked for key, certifi
 
 - The scan is a pattern search over added lines, not a dedicated secret scanner. It covers `main` only,
   not other branches, and not the logs of other runs.
+- Author and committer e-mail addresses in the commit metadata were not scanned. The history contains
+  such addresses, among them addresses of public mail providers.
 - The other CI jobs (coursework, competencies, prerequisites, metadata, LabVisibility and Team21 database
   scripts, the live demonstrations) were not run here. The result of GitHub Actions for this commit is
   not part of this document.
@@ -159,26 +173,30 @@ and of `uns.ac.rs`. All 2267 file names ever added were checked for key, certifi
 
 ## Open items
 
-- The regression tests and evidence for T01 to T13 are in PR #221, which is not merged into `main` (its
-  last commit is from 2026-11-24).
+- The regression tests and evidence for T01 to T13 are in PR #221, which is not merged into `main` at
+  `01e6df69`.
 - There is no script in `scripts/audit/` that demonstrates reading Audit events. The README describes the
   start-up, and the API creates the development accounts and a demo laboratory on start.
-- The release check is repeated on the final `main` before the last commit, and the result is added here.
+- The release check is repeated on the final `main` before the last commit, by Bogdan Pećanac, and the
+  result is added here.
+- `AUD-01-AUD-06.md` and `DECISIONS.md` still list this check as planned or not started. They are updated
+  after this document is merged.
 
 ## Schedule
 
-From the course notice: the project defense is on 2026-12-07, starting at 10:15, in NTP222; the team
-slot in the published schedule is 14:15. The last commit is allowed until 2026-12-06 12:00, after which the
-repository is read-only.
+From the course notice for the early exam term (read on 2026-12-04): the project defense is on 2026-12-07,
+starting at 10:15, in NTP222; the team slot in the published schedule is 14:15. The last commit is allowed
+until 2026-12-06 12:00, after which the repository is read-only.
 
 ## Individual contribution
 
 Per-member tables (stories, pull requests, files, tests and what each part demonstrates) are in
 [AUD-01-AUD-06.md](../AUD-01-AUD-06.md), section "Individual contribution". Pull requests merged into
 `main` after `698f6440` (the commit that table was checked against) that change Audit code, tests or
-documents, with the Audit team member as author, checked in Git on 2026-12-04:
+documents, with the Audit team member as author, checked in Git on 2026-12-04. #450 reached `main`
+through another branch, not as a merge of its own:
 
-| Pull request | GitHub user | Topic (from the branch name) |
+| Pull request | GitHub user | Topic |
 |-|-|-|
 | #354 | `Bogdan00004` | composition without exceptions |
 | #361 | `mladenkovacevic901` | writer validation with results |
@@ -188,3 +206,4 @@ documents, with the Audit team member as author, checked in Git on 2026-12-04:
 | #182 | `VelikiVojvoda` | course audit endpoint |
 | #492 | `cvetko1e` (commits as `kiksaros`) | course query with results |
 | #493 | `cvetko1e` (commits as `kiksaros`) | agreement with Team 21 |
+| #450 | `Bojan763` | authorization in the course query path and `audit.events.viewed` (S-15, commit `61c6b9a6`); merged into the ACC-07 branch, on `main` with #441 |
