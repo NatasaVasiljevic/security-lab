@@ -324,6 +324,32 @@ public sealed class LaboratoryFilterServiceTests
         Assert.That(_metadata.Reads, Is.Empty);
     }
 
+    [TestCase(LabStatus.Archived, true)]
+    [TestCase(LabStatus.Draft, false)]
+    public async Task SearchAndOptions_ExcludeUnusablePublication(LabStatus status, bool matchingCourse)
+    {
+        var course = LabSearchTestContext.CourseId;
+        var lab = Laboratory.Rehydrate(Guid.NewGuid(), course, "Working title", status,
+            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow).Laboratory!;
+        await _repository.AddAsync(lab);
+        _metadata.Items[lab.Id] = new(lab.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, ["private"]);
+        _publicContent.Save(LabPublicContent.Create(lab.Id, matchingCourse ? course : Guid.NewGuid(), lab.CreatedBy,
+            LabVisibilityState.Published, "Published title", "Objective", []).RequireSuccess());
+        var student = new Caller("ana", PlatformRole.Student);
+
+        var results = await _service.SearchAsync("Published", student, CancellationToken.None);
+        var options = await _service.GetFilterOptionsAsync(student, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(results.Items, Is.Empty);
+            Assert.That(options.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(options.Tags, Is.Empty);
+            Assert.That(_metadata.Reads, Is.Empty);
+        });
+    }
+
     private sealed class UnavailableMembership : ICourseMembership
     {
         public ValueTask<CourseRole> GetRoleAsync(Guid courseId, Guid userId, CancellationToken cancellationToken = default) =>

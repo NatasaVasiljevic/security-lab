@@ -72,6 +72,10 @@ button.secondary { background: white; color: #315d8a; border: 1px solid #315d8a;
 .alert { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: .95rem; }
 .alert-error { background: #fdecec; color: #8a1f1f; border: 1px solid #f3c2c2; }
 .alert-warn { background: #fff6e0; color: #7a5300; border: 1px solid #f0d69a; }
+.alert.feedback-notice { padding: 12px 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.alert.feedback-notice .feedback-title { margin: 0 0 4px; font-size: 1rem; }
+.alert.feedback-notice p { margin: 0; }
+.login-page .login-session-notice { max-width: 420px; margin-bottom: 16px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .card-head h2 { margin: 8px 0; }
 .muted { color: #5c6b80; }
