@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
+using Team21.Acc.Core.Courses;
+using Team21.Acc.Infrastructure.Courses.Services;
 using Platform.Api.Security.RevisionAuthorization;
 using Team21.Acc.Core.Interfaces;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -8,6 +10,7 @@ using Platform.Api.Security.AccessAudit;
 using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
+using Platform.Api.Modules.Assignments;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
@@ -37,16 +40,18 @@ using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Services.Identity;
 using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
+using Platform.Api.Modules.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
 using Platform.Competencies.Composition;
 using Platform.Authoring.Application;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Services.Access;
 using Platform.LabVisibility.Composition;
 using Platform.LabVisibility.Contracts;
@@ -62,7 +67,10 @@ using Platform.Identity.Interfaces.Accounts;
 using Platform.Api.Security.AuthoringAccess;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
+using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
+using Team21AccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
+using Team21MembershipReader = Team21.Acc.Core.Groups.Visibility.Interfaces.ICourseMembershipReader;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddTeam21Acc();
@@ -81,6 +89,14 @@ if (builder.Environment.IsDevelopment())
 // Access module
 // ACC-02: clanstvo u kursu (Platform.Membership); radnja i politika se prijavljuju pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddMembership(builder.Environment);
+builder.Services.AddSingleton<Platform.Membership.Contracts.ICourseEnrollmentLock, Team21CourseEnrollmentLock>();
+builder.Services.Replace(ServiceDescriptor.Scoped<MembershipCourseReader, Team21CourseReader>());
+
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Team21:SeedTeacherDemo"))
+{
+    // Run after the Team 21 demo course seed registered by AddTeam21Acc().
+    builder.Services.AddHostedService<Team21DevelopmentTeacherSeed>();
+}
 
 var attempts = builder.Services.AddRuntimeAttempts(builder.Configuration);
 if (attempts.Error is { } attemptError) return RejectCourseworkStartup(attemptError);
@@ -89,32 +105,21 @@ var accessAuditRegistration = builder.Services.AddCentralAccessAudit();
 builder.Services.AddRevisionAuthorization();
 builder.Services.AddRevisionAccessPolicies();
 builder.Services.AddAccessAspNet();
-builder.Services.AddScoped<IAccessSubjectProvider, ResolverAccessSubjectProvider>();
 
-var kt1Enabled = Kt1Endpoints.Enabled(
-    builder.Environment,
-    builder.Configuration);
+var kt1 = Kt1Endpoints.ReadConfiguration(builder.Environment, builder.Configuration);
+if (kt1.Error is { } kt1Error) return RejectCourseworkStartup(kt1Error);
+var kt1Enabled = kt1.Enabled;
 
 if (kt1Enabled)
     builder.Services.AddCourseworkKt1();
 
 // Continue with the rest of your existing registrations...
-// IDN-01: registracija naloga
-builder.Services.AddIdentityModule();
-
-// IDN-02: prijava, odjava i sesije
+// Identity (#261): one entry point for IDN-01..IDN-08, the ACC-05 request subject and the IDN-04 ASP.NET Identity store.
 builder.Services.AddIdentityModule(builder.Configuration);
 
-if (builder.Environment.IsDevelopment())
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, DevelopmentSubjectResolver>();
-}
-else
-{
-    builder.Services.AddSingleton<IRequestSubjectResolver, UnauthenticatedSubjectResolver>();
-}
-
 builder.Services.AddAudit(builder.Configuration);
+// AUD-06 S-15 (#450): zaštićeno čitanje kursnog audita; HTTP ruta je MapCourseAuditEvents() ispod (#441).
+builder.Services.AddCourseAuditViewQueries();
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
 
 // PRG-04 uses its own schema, but can share the already configured PostgreSQL server.
@@ -127,6 +132,10 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+// AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
+var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
+if (!string.IsNullOrWhiteSpace(authoringConnectionString))
+    builder.Services.AddAuthoringPersistence(authoringConnectionString);
 builder.Services.AddLabVisibility();
 builder.Services.AddIdentityRateLimiting(builder.Configuration);
 builder.Services.AddControllers();
@@ -148,6 +157,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddLaboratoriesPersistence(
 builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
+// ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
+builder.Services.AddAssignments(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -155,6 +166,37 @@ builder.Services
     .AddAccessAction<CreateAccountPolicy>(
         new ActionDefinition(
             CreateAccountPolicy.ActionId,
+            ActionScope.Authenticated,
+            null,
+            false))
+    //AUT-01: only an authenticated author can create a draft
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftEdit,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftList,
+            ActionScope.Authenticated,
+            null,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftRead,
+            ActionScope.Course,
+            AuthoringActions.DraftResourceType,
+            false
+        )
+    )
+    .AddAccessAction<AuthoringAuthorPolicy>(
+        new ActionDefinition(
+            AuthoringActions.DraftCreate,
             ActionScope.Authenticated,
             null,
             false))
@@ -176,8 +218,7 @@ builder.Services.AddLabVisibilityAccess();
 
 builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
 builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
-// IDN-08: login via an external OIDC identity
-builder.Services.AddScoped<IFederatedLoginService, FederatedLoginService>();
+// IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
 // IDN-03: politika i subjekat iz sesije za centralni ACC-05 middleware (pre AddAccessControl).
@@ -188,7 +229,25 @@ builder.Services.AddSessionSecurity();
 // Team 21: the current actor comes from the validated session (IIdentityContext is registered by IdentityModule).
 builder.Services.Replace(
     ServiceDescriptor.Scoped<ICurrentActor, SessionCurrentActor>());
+builder.Services.Replace(
+    ServiceDescriptor.Scoped<Team21AccountStatusReader, SessionAccountStatusReader>());
+builder.Services.Replace(ServiceDescriptor.Scoped<ICourseAuthorization, Team21CourseAuthorization>());
+builder.Services.AddScoped<ICourseAudit, TransactionalCourseAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Interfaces.IGroupMutationAudit, TransactionalGroupAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Interfaces.IGroupDenialAudit, Acc06DenialAudit>();
+builder.Services.AddScoped<Team21.Acc.Core.Groups.Visibility.Interfaces.IMaterialReadDenialAudit, Acc06DenialAudit>();
 
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.Replace(ServiceDescriptor.Scoped<Team21MembershipReader>(services =>
+        Team21CourseMembershipReader.ForDevelopment(
+            services.GetRequiredService<Platform.Membership.Application.IMembershipStore>(),
+            services.GetRequiredService<ILogger<Team21CourseMembershipReader>>())));
+}
+else
+{
+    builder.Services.Replace(ServiceDescriptor.Scoped<Team21MembershipReader, Team21CourseMembershipReader>());
+}
 
 builder.Services.AddScoped<LabCaller>();
 
@@ -268,7 +327,12 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
 
 builder.Services.AddAccessControl();
 builder.Services.AddRevisionRequestIdentity();
-builder.Services.AddTeam21SessionAccess();
+if (builder.Services.AddTeam21SessionAccess().Error is { } team21AccessError)
+{
+    Console.Error.WriteLine(team21AccessError.Message);
+    return 1;
+}
+
 if (kt1Enabled && !builder.Services.AddKt1RequestIdentity())
     return RejectCourseworkStartup("Register the shared subject provider before KT1.");
 if (attemptsEnabled && !builder.Services.AddAttemptResourceResolution())
@@ -285,6 +349,13 @@ var app = builder.Build();
 if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
 {
     return await RejectAccessStartupAsync(app, configurationError);
+}
+
+if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team21IdentityError)
+{
+    Console.Error.WriteLine(team21IdentityError.Message);
+    await app.DisposeAsync();
+    return 1;
 }
 
 app.UseRouting();
@@ -333,6 +404,8 @@ app.MapAccountEndpoints();
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
+// AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
+app.MapCourseAuditEvents();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
 app.MapAuthoringEndpoints();
 
@@ -341,32 +414,56 @@ app.MapAuthoringEndpoints();
 // Probni nalozi samo za lokalni razvoj
 if (app.Environment.IsDevelopment())
 {
-    // AUT-04/AUT-07 demo kurs: 1111 je nastavnik, 2222 student, 3333 nije na kursu.
+    // AUT-04/AUT-07 demo kurs: nastavnici su 1111 (X-Test-User i testovi) i 4444 (teacher@example.com,
+    // pravi nalog iz DevelopmentAccountSeeder za prijavu kroz frontend), 2222 je student, 3333 nije na kursu.
     var demoCourse = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     var membership = app.Services.GetRequiredService<InMemoryCourseMembership>();
     membership.Set(demoCourse, Guid.Parse("11111111-1111-1111-1111-111111111111"), LabVisibilityCourseRole.Teacher);
+    membership.Set(demoCourse, Guid.Parse("44444444-4444-4444-4444-444444444444"), LabVisibilityCourseRole.Teacher);
     membership.Set(demoCourse, Guid.Parse("22222222-2222-2222-2222-222222222222"), LabVisibilityCourseRole.Student);
 
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.
     await app.Services.SeedLabVisibilityDemoAsync();
     await app.Services.SeedLaboratorySearchDemoAsync();
 
-    // US-02 and US-09: migrate and seed the identity database (skipped without a connection string).
-    if (await app.ApplyIdentityMigrationsAsync())
+    // US-02 and US-09: keep local automatic setup by default and allow externally applied migrations.
+    var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
+    var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
+    var startupCancellation = app.Lifetime.ApplicationStopping;
+    if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,
         // so the audit schema must exist in the same database.
         try
         {
             await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(
-                builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!);
+                builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!, startupCancellation);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!startupCancellation.IsCancellationRequested)
         {
             app.Logger.LogWarning("The audit schema was not migrated: {Message}", ex.Message);
         }
 
-        await app.SeedDevelopmentAccountsAsync();
+        if (seedIdentity)
+            await app.SeedDevelopmentAccountsAsync(startupCancellation);
+    }
+    else if (!migrateIdentity && seedIdentity && await app.IdentitySeedDatabaseReadyAsync(startupCancellation))
+    {
+        await app.SeedDevelopmentAccountsAsync(startupCancellation);
+    }
+    // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
+    // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
+    // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.
+    if (!string.IsNullOrWhiteSpace(authoringConnectionString) && builder.Configuration.GetValue<bool>("Authoring:MigrateOnStartup"))
+    {
+        try
+        {
+            await AuthoringPersistenceExtensions.MigrateAuthoringDatabaseAsync(authoringConnectionString);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("The authoring schema was not migrated: {Message}", ex.Message);
+        }
     }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
@@ -400,6 +497,7 @@ app.MapCompetencyEndpoints();
 app.MapCatalog(app.Configuration);
 app.MapTeam21Acc();
 app.MapRevisionReviews();
+app.MapAssignments();
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/api/access/demo-deny", async (

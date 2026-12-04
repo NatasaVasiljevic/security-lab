@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NUnit.Framework;
 using Platform.Access.Composition;
@@ -57,6 +58,7 @@ public sealed class AdministrationPostgresTests
             ("root", DemoStore.RootGrant), ("actor", DemoStore.Admin),
             ("otherRoot", DemoStore.OtherRootGrant), ("otherActor", DemoStore.OtherAdmin));
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddSingleton<IAccountReader>(accounts);
         services.AddSingleton(new AdministrationDatabase(connectionString));
         foreach (var action in new[] { AdministrationPolicy.Read, AdministrationPolicy.Rename, AdministrationPolicy.Delegate, AdministrationPolicy.Revoke })
@@ -98,6 +100,37 @@ public sealed class AdministrationPostgresTests
     private Task<OperationResult> Run(Guid? actor, string action = AdministrationPolicy.Read, Guid? course = null,
         RenameCourseRequest? rename = null, DelegateRequest? delegation = null, Guid? grantId = null, RevokeRequest? revoke = null)
         => service.Execute(actor, course ?? DemoStore.Course, action, "cw-" + Guid.NewGuid().ToString("N"), rename, delegation, grantId, revoke);
+
+    [Test]
+    public async Task StorageQueryFailureIsDistinguishableFromNormalPolicyDecisions()
+    {
+        var diagnostic = new PolicyWarnings();
+        var policy = new PersistentAdministrationPolicy(new(connectionString), accounts, diagnostic);
+        AccessRequest Request(Guid actor, string correlation) => new(new(actor.ToString("D"), AccountState.Active),
+            AdministrationPolicy.Read, new("course", DemoStore.Course.ToString("D")), correlation);
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "allowed")), Is.True);
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.DelegateUser, "no-grant")), Is.False);
+        Assert.That(diagnostic.Correlations, Is.Empty);
+
+        // This database is private to this test; open succeeds but the authority query fails.
+        await Sql("ALTER TABLE coursework_admin.grants RENAME TO unavailable_grants");
+        Assert.That(await policy.EvaluateAsync(Request(DemoStore.Admin, "sql-down")), Is.False);
+        Assert.That(diagnostic.Correlations, Is.EqualTo(new[] { "sql-down" }));
+    }
+
+    private sealed class PolicyWarnings : ILogger<PersistentAdministrationPolicy>
+    {
+        public List<string> Correlations { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => level == LogLevel.Warning;
+        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(level) && state is IEnumerable<KeyValuePair<string, object?>> fields &&
+                fields.FirstOrDefault(field => field.Key == "CorrelationId").Value is string id)
+                Correlations.Add(id);
+        }
+    }
 
     private async Task<GrantView> Delegate(string[]? caps = null)
     {

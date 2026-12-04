@@ -49,6 +49,7 @@ form { display: grid; gap: 8px; max-width: 420px; }
 label { font-weight: 600; margin-top: 8px; }
 input { padding: 10px 12px; border: 1px solid #c5cfdb; border-radius: 8px; font: inherit; }
 input:focus-visible, button:focus-visible { outline: 2px solid #315d8a; outline-offset: 2px; }
+.login-page h3[tabindex="-1"]:focus, .mfa-page h2[tabindex="-1"]:focus, .mfa-page [role="status"][tabindex="-1"]:focus { outline: 2px solid #315d8a; outline-offset: 4px; }
 button { margin-top: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #315d8a; color: white; font: inherit; font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .6; cursor: not-allowed; }
 .hint { margin: 0; font-size: .875rem; color: #5b6b7f; }
@@ -103,6 +104,11 @@ button.link { background: none; border: none; color: #315d8a; padding: 0; text-d
 .timeline-item { border-left: 3px solid #c6cfdb; padding: 4px 0 14px 14px; }
 .timeline-approved { border-left-color: #3a9a5b; } .timeline-returned { border-left-color: #c98a00; }
 .timeline-head { display: flex; gap: 8px; align-items: center; }
+.decision-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
+.decision-meta dt { color: #5c6b80; } .decision-meta dd { margin: 0; }
+.decision-reason { margin-top: 6px; }
+.decision-form h3 { margin: 0 0 8px; }
+.decision-form .alert { margin-top: 12px; }
 .comment { white-space: pre-wrap; background: #f7f9fc; border: 1px solid #e1e6ed; border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }
 
 /* ACC-04 / ADM-08 simulator styles are scoped to avoid changing other teams' forms. */

@@ -13,7 +13,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Moq;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Options.Mfa;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Composition;
 
@@ -378,6 +380,7 @@ public sealed class MfaKeyRingTests
         // nothing is set.
         using var factory = _host.WithWebHostBuilder(builder => builder
             .UseEnvironment(Environments.Production)
+            .UseSetting($"{MfaPolicyOptions.Section}:RequiredForRoles", "")
             .UseSetting("Identity:DataProtection:KeysPath", "")
             .UseSetting("Identity:DataProtection:CertificatePath", "")
             .UseSetting("Identity:DataProtection:CertificatePassword", ""));
@@ -397,6 +400,7 @@ public sealed class MfaKeyRingTests
         using var factory = _host.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(Environments.Production);
+            builder.UseSetting($"{MfaPolicyOptions.Section}:RequiredForRoles", "");
             foreach (var (key, value) in settings)
                 builder.UseSetting(key, value);
         });

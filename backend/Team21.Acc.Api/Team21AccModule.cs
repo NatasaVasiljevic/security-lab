@@ -24,23 +24,15 @@ public static class Team21AccModule
     {
         var services = builder.Services;
 
-        // Platform.Api has no user secrets, ours are read in Development
-        if (builder.Environment.IsDevelopment())
-            builder.Configuration.AddUserSecrets(typeof(TeamDbContextBase).Assembly, optional: true);
-
         services.AddHttpContextAccessor();
 
-        // Header fake only in Development
-        if (builder.Environment.IsDevelopment())
-            services.AddScoped<ICurrentActor, HeaderCurrentActor>();
-        else
-            services.AddScoped<ICurrentActor, AnonymousCurrentActor>();
-
+        services.AddScoped<ICurrentActor, AnonymousCurrentActor>();
         services.AddScoped<ICorrelationContext, HttpCorrelationContext>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IAuditTrail, LoggingAuditTrail>();
 
-        var connectionString = builder.Configuration.GetConnectionString(TeamDbContextRegistration.ConnectionStringName);
+        var connectionString = TeamDbContextRegistration.ResolveConnectionString(builder.Environment.IsDevelopment())
+            ?? builder.Configuration.GetConnectionString(TeamDbContextRegistration.ConnectionStringName);
 
         services.AddTeamDbContext<CoursesDbContext>(connectionString, CoursesDbContext.SchemaName);
         services.AddScoped<ICoursesDbContext>(provider => provider.GetRequiredService<CoursesDbContext>());

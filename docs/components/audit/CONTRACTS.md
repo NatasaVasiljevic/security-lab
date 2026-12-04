@@ -97,7 +97,8 @@ A technical failure is never recorded as `Success`.
 
 ### `AuditResourceRef`
 
-`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`.
+`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`, `Group`.
+Only schemas that explicitly name `Group` accept that resource type.
 `Id` has at most 64 characters: ASCII letters, digits, `-` and `_`.
 
 ### `AuditContext` and `AuditActor`
@@ -189,11 +190,15 @@ with `EventIdConflict` and never replaces the stored record.
 | `MfaVerifyFailedAsync` | `auth.mfa.verified` | Failure | required: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive` |
 | `MfaVerifyDeniedByAttemptLimitAsync` | `auth.mfa.verified` | Denied | required: `attempt_limit` |
 | `SessionRevokedAsync` | `auth.session.revoked` | Success | none; uses `revocationCause=user_request` and `revokedHandle` |
+| `SessionRevokedByMfaPolicyAsync` | `auth.session.revoked` | Success | `revocationCause=mfa_policy`; service actor; no session identifier |
 | `SessionRevokeFailedAsync` | `auth.session.revoked` | Failure | `not_found` and other stable codes |
 
 The Identity producer never accepts an MFA code, secret, TOTP secret, `otpauth://` URI, password,
 cookie, token or other credential. `correlationId` comes from `ICorrelationContext` in HTTP flows,
 as used by `SessionController` and `LogoutService`; it must not come from a caller-controlled header.
+Each session revoked by the MFA policy produces its own event. Because the event intentionally omits
+the session identifier, revocations for the same account can otherwise look identical; their request
+correlation IDs distinguish them, so they are not duplicate events.
 
 ### MFA outcome semantics
 
@@ -213,11 +218,16 @@ rejected backup code or an attempt-limit denial.
 | `auth.mfa.enrollment.started` | Identity (IDN-06) | Success, Failure | `User` | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_password`, `account_locked` |
 | `auth.mfa.enabled` | Identity (IDN-06) | Success, Failure | `User` | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive` |
 | `auth.mfa.verified` | Identity (IDN-06) | Success, Failure, Denied | `User` (recognized after password verification, MFA-pending session) | forbidden | `Account` (required) | `reasonCode` required on Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; on Denied: `attempt_limit` |
-| `auth.session.revoked` | Identity (IDN-07) | Success, Failure | `User` | forbidden | `Account` (required) | `revocationCause` (`user_request`, `mfa_attempts_exceeded`), `revokedHandle` (optional), `reasonCode` (Failure only, free Code) |
+| `auth.session.revoked` | Identity (IDN-07, US-32) | Success, Failure | Success: `User` or `Service`; Failure: `User` | forbidden | `Account` (required) | `revocationCause` (`user_request`, `mfa_attempts_exceeded`, `mfa_policy`), optional `revokedHandle` (omitted for `mfa_policy`), `reasonCode` (Failure only, free Code) |
 | `account.status.changed` | Identity (IDN-03), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `oldStatus`, `newStatus`, `reasonCode` |
 | `account.unlocked` | Identity (IDN-05, administrator unlock) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (required) | `lockoutEnd`, optional `lockoutKind` = `password`, `mfa`, `both` (both fields Success only), `reasonCode` |
 | `account.created` | Identity (IDN-01, administrator creates an account), Admin (ADM-01) | Success, Denied, Failure | `User` or `Anonymous` (Denied, not logged in) | forbidden | `Account` (optional: Success names the new account, a refusal has none) | `reasonCode` required on Failure: `invalid_email`, `weak_password`, `identifier_taken`. The e-mail is never recorded |
 | `session.rotated` | Session security, Team 09 (IDN-11) | Success, Denied, Failure | `User` | forbidden | `Account` (required) | `trigger`, `reasonCode` |
+| `course.created` | Team 21 (ACC-01) | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Course`, required on Success | `reasonCode` |
+| `course.archived` | Team 21 (ACC-01) | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Course` (required) | `reasonCode` |
+| `course.group.created` | Team 21 (ACC-06) | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Group`, required on Success | `reasonCode` |
+| `course.group.member.added` | Team 21 (ACC-06) | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Account` of the member (required) | `groupId` (required), `reasonCode` |
+| `course.group.member.removed` | Team 21 (ACC-06) | Success, Denied, Failure | `User`, also `Anonymous` on Denied | required | `Account` of the member (required) | `groupId` (required), `reasonCode` |
 | `course.member.role.changed` | Memberships, Team 10 (ACC-02 enrollment), Memberships (ACC-03) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `oldRole`, `newRole`, `reasonCode` |
 | `course.delegation.granted` | Memberships (ACC-07) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `action`, `delegationId`, `reasonCode` |
 | `course.delegation.revoked` | Memberships (ACC-07) | Success, Denied, Failure | `User` or `Anonymous` (Denied) | required | `Account` (required) | `action`, `delegationId`, `reasonCode` |
@@ -246,7 +256,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | Key | Format |
 |-|-|
 | `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. Other events (including `auth.session.revoked`) retain free Code values. |
-| `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded` (Code format). |
+| `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded`, `mfa_policy` (Code format; `mfa_policy` is a successful service-actor event and must omit `revokedHandle`). |
 | `revokedHandle` | UUID |
 | `oldStatus`, `newStatus` | one of `active`, `blocked`, `archived` |
 | `oldRole`, `newRole` | one of `none`, `student`, `teacher`, `assistant` |
@@ -255,6 +265,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | `policyId` | `^[a-z][a-z0-9_.-]{0,63}$` |
 | `policyVersion` | `^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}$` |
 | `delegationId` | UUID |
+| `groupId` | Non-empty UUID in hyphenated form |
 | `laboratoryId` | UUID |
 | `filterOutcome` | one of `success`, `denied`, `failure` |
 | `filterFrom`, `filterTo`, `lockoutEnd` | UTC timestamp, ISO 8601, ending with `Z` |
@@ -297,10 +308,43 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 |-|-|-|
 | Identity, Teams 1 and 2 (IDN-01, IDN-02, IDN-03, IDN-05, IDN-06) | `auth.*`, `account.created`, `account.status.changed`, `account.unlocked` | Uses this contract. `IdentityAuditProducer` maps login, logout and MFA outcomes (`ITrustedAuditWriter`; MFA enabled and MFA verified through `ITransactionalAuditWriter` in the identity transaction). Account creation, status change and unlock write through `ITransactionalAuditWriter`. The old `LoggerAuditWriter` is removed. |
 | Access, Team 3 (ACC-05, ACC-08) | `access.denied` | Calls `IAccessAuditWriter`; today `NullAccessAuditWriter`. Connected by the host adapter (S-13). |
+| Courses and groups, Team 21 (ACC-01, ACC-06) | `course.created`, `course.archived`, `course.group.created`, `course.group.member.added`, `course.group.member.removed`, service-level `access.denied` for ACC-01 | Team 12 approved all five event schemas. ACC-01 course mutations are wired in M1-09. ACC-06 producers are not wired to transactional Audit. Production database configuration is unverified. |
 | Memberships and delegation (ACC-03, ACC-07) | `course.*` | Not on `main` yet. |
 | Revision publishing (AUD-02) | not in this version | Can add its event type through a catalog change. |
 | Audit query (AUD-06) | `audit.events.viewed` | Our own story S-14/S-15. |
 | Lab visibility, Team 6 (AUT-04, AUT-07) | `lab.visibility.accessed` | `AuditWriterLabVisibilityAudit` calls `ITrustedAuditWriter` with its own 1 s timeout (PR #226). |
+
+### Team 21 event schemas and integration status
+
+Team 12 approved all five mutation event schemas and kept schema version 1.
+All five require a non-empty `CourseId` from trusted business data, and a successful
+mutation requires the corresponding resource. Only schemas that explicitly list
+`Group` accept that resource type.
+Supplied resource IDs and the required `groupId` detail are non-empty UUIDs in
+hyphenated form. A denied or failed creation with a known course can omit
+its resource when the target does not exist. `reasonCode` is optional and allowed
+only on Denied or Failure. Names, material content and free text are excluded.
+Use the validated server session for the actor and platform `ICorrelationContext`
+for the correlation ID. Audit supplies the timestamp.
+
+For service-level ACC-01 denials after central Access allows the request, M1-09
+uses `access.denied`. For `course.archive`, record one event with outcome
+`Denied` and `action=course.archive`, and preserve HTTP 404 even if the Audit
+write fails. Omit `CourseId` and `Resource` when the route is their only
+source. Omit `policyId` and `denialReason` when the service cannot establish
+them. The `access.denied` schema is unchanged. Reuse for `material.read` still
+needs confirmation of the policy ID, reason mapping and trusted course
+resolution.
+
+For ACC-01 success events, the business transaction must use the database
+with the Audit migration applied. Commit follows `IsRecorded`. The business
+runtime role needs `CONNECT` on that database, `USAGE` on the `audit` schema
+and `SELECT`, `INSERT` on `audit.audit_events`. Audit readers must target the
+same physical database. Local restricted-role verification covers the test
+configuration. The production database used by Team 21, Membership and Audit
+and the actual runtime role names still need confirmation from the environment
+owners. ACC-06 transactional producer integration is incomplete.
+[Team 12 confirmation in #321](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7322110899)
 
 
 ## Test double
@@ -315,6 +359,7 @@ Those are proven by the Audit module's own tests.
 
 Planned tests in `backend/Platform.Audit.Tests`, each with its negative case:
 
+- null draft or context: `Rejected`, `InvalidContext`, no clock or storage calls;
 - unknown event type: `Rejected`, `UnknownEventType`, nothing stored;
 - outcome not allowed for the type: `OutcomeNotAllowed`;
 - missing or forbidden `CourseId`: `CourseRequired` / `CourseNotAllowed`;
@@ -356,6 +401,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-11-29 | `auth.mfa.enrollment.started`: `Failure` with a required `reasonCode` (`invalid_password`, `account_locked`) for the IDN-06 step-up (#252). Additive change; schema version stays 1. Confirmed by Team 12 on PR #276 |
 | 0.1 | 2026-11-29 | Team 12 accepts the #278 contract (PR #301): `auth.mfa.throttled` and `account.unlocked.lockoutKind`. For `both`, `lockoutEnd` is the latest cleared end; no separate MFA expiry field. No schema change; agreement in [INTEGRATION.md](INTEGRATION.md) S11-07 and status row S11-12. `auth.login` actor wording aligned with `LoginService` |
 | 0.1 | 2026-12-01 | `account.created` event type added (IDN-01, administrator creates an account, ADM-01/AUD-01). The account and its record are one transaction; a refusal is a Failure with a closed `reasonCode` list and no resource. Additive change: existing event types and producers are not affected, the schema version stays 1. Needs Team 12 confirmation on the PR |
+| 0.1 | 2026-12-01 | Team 12 approved the five ACC-01/ACC-06 mutation event schemas and the schema-specific `Group` resource type in #321. Schema version stays 1. Production database configuration remains unverified, and ACC-06 producer integration is incomplete. |
 
 ## REV-05 integration (2026-11-06)
 

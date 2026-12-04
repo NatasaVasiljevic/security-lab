@@ -7,13 +7,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
 using Platform.Identity.Enums.Login;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Models.Login;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Audit.Contracts;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Persistence.Failures;
 
 namespace Platform.Identity.Tests.Services.Federation;
 
@@ -77,6 +78,7 @@ public sealed class OidcLoginEventsTests
             options,
             _login.Object,
             producer,
+            new EfDatabaseFailureDetector(),
             NullLogger<OidcLoginEvents>.Instance);
     }
 

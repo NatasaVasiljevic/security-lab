@@ -12,10 +12,11 @@ public static class SessionSecurityRotationRegistration
 {
     public static IServiceCollection AddSessionSecurityRotation(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<ISessionTokenGenerator, CryptoSessionTokenGenerator>();
         services.AddScoped<IRotateSessionUseCase, SessionRotationService>();
         services.AddScoped<ISearchLoginHistoryUseCase, LoginHistoryService>();
+        services.AddScoped<IPreviousSessionRetirement, PreviousSessionRetirement>();
+        services.AddScoped<ISessionPrivilegeChangeRotation, SessionPrivilegeChangeRotation>();
         return services;
     }
 }

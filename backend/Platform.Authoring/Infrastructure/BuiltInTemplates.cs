@@ -15,33 +15,39 @@ public static class BuiltInTemplates
 
     public static IReadOnlyList<LabTemplate> All { get; } =
     [
-        LabTemplate.Create(
-            AccessControlId,
-            "Access control and ownership",
-            LabContent.Create(
+        .. new[]
+        {
+            Define(
+                AccessControlId,
                 "Access control and ownership",
                 "Given a user, a resource, a requested action and a set of permissions, decide whether access " +
                 "should be allowed and justify the decision. Watch for reliance on login or role alone, access to " +
                 "another user's resource, swapped IDs and non-existent membership.",
-                LabType.AccessControl)),
-        LabTemplate.Create(
-            LogAnalysisId,
-            "Security log analysis",
-            LabContent.Create(
+                LabType.AccessControl),
+            Define(
+                LogAnalysisId,
                 "Security log analysis",
                 "Given a fixed set of timestamped security events, select the related records and explain why " +
                 "they matter. Watch for false alarms, duplicates and misread time zones.",
-                LabType.LogAnalysis)),
-        LabTemplate.Create(
-            SecureConfigurationId,
-            "Secure configuration review",
-            LabContent.Create(
+                LabType.LogAnalysis),
+            Define(
+                SecureConfigurationId,
                 "Secure configuration review",
                 "Given the configuration of a simulated service and the rules for permitted values, find the " +
                 "insecure settings and propose changes. Watch for allowed exceptions, missing settings and " +
                 "contradictory policies.",
-                LabType.SecureConfiguration)),
+                LabType.SecureConfiguration),
+        }.OfType<LabTemplate>(),
     ];
+
+    // The name doubles as the title. A definition that fails validation would drop out of the list, and
+    // LabTemplateTests checks that all three are present.
+    private static LabTemplate? Define(Guid id, string name, string goal, LabType type) =>
+        LabContent.Create(name, goal, type)
+            .Bind(content => LabTemplate.Create(id, name, content))
+            is AuthoringResult<LabTemplate>.Success { value: var template }
+            ? template
+            : null;
 }
 
 /// <summary>Read-only repository over <see cref="BuiltInTemplates"/>. Immutable data, so it is safe to share.</summary>

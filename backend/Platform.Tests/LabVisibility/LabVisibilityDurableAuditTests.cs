@@ -13,6 +13,7 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
@@ -68,17 +69,17 @@ public class LabVisibilityDurableAuditTests
             ValidateOnBuild = true
         });
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             LabId,
             CourseId,
             TeacherId,
             LabVisibilityState.Published,
             "Analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
         built.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         await built.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
 
         var membership = built.GetRequiredService<InMemoryCourseMembership>();
         membership.Set(CourseId, TeacherId, LabVisibilityCourseRole.Teacher);

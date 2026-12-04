@@ -53,6 +53,7 @@ public static class ResultHttpExtensions
             ErrorType.BadRequest => StatusCodes.Status400BadRequest,
             ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,
             ErrorType.Conflict => StatusCodes.Status409Conflict,
+            ErrorType.Unavailable => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status500InternalServerError
         };
 
