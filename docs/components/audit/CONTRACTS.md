@@ -317,7 +317,7 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 | Revision publishing (AUD-02) | not in this version | Can add its event type through a catalog change. |
 | Audit query (AUD-06) | `audit.events.viewed` | Our own story S-14/S-15. |
 | Lab visibility, Team 6 (AUT-04, AUT-07) | `lab.visibility.accessed` | `AuditWriterLabVisibilityAudit` calls `ITrustedAuditWriter` with its own 1 s timeout (PR #226). |
-| Laboratories, Team 14 (LAB-01 and LAB-03) | `laboratory.created`, `laboratory.renamed`; service-level `access.denied` | Uses `IAuditWriter` through `AuditLaboratoryMutationAudit` and `AuditLabAccessAudit`. Mutation writes are best effort and not transactional with the laboratory. LAB identity and Audit identity are not yet integrated; attribution and duplicate-denial limitations are described below. Follow-up to PR #440; Team 12 confirmation is pending. |
+| Laboratories, Team 14 (LAB-01 and LAB-03) | `laboratory.created`, `laboratory.renamed`; service-level `access.denied` | Uses `IAuditWriter` through `AuditLaboratoryMutationAudit` and `AuditLabAccessAudit`. Mutation writes are best effort and not transactional with the laboratory. LAB identity and Audit identity are not yet integrated; attribution and duplicate-denial limitations are described below. Follow-up to PR #440; Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
 
 ### Team 21 event schemas and integration status
 
@@ -414,8 +414,10 @@ mutation event. Events can share a correlation ID, but correlation is not a
 deduplication key and must not be used to discard one of the distinct event types.
 
 This follow-up documents the types introduced by PR #440 and their current
-producer behavior. It does not claim completed Identity integration, transactional
-Audit guarantees, or Team 12 approval of the addition.
+producer behavior. It does not claim completed Identity integration or transactional
+Audit guarantees. Team 12 confirmed the
+`laboratory.created` and `laboratory.renamed` contract in
+[the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878).
 
 
 ## Test double
@@ -473,7 +475,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-11-29 | Team 12 accepts the #278 contract (PR #301): `auth.mfa.throttled` and `account.unlocked.lockoutKind`. For `both`, `lockoutEnd` is the latest cleared end; no separate MFA expiry field. No schema change; agreement in [INTEGRATION.md](INTEGRATION.md) S11-07 and status row S11-12. `auth.login` actor wording aligned with `LoginService` |
 | 0.1 | 2026-12-01 | `account.created` event type added (IDN-01, administrator creates an account, ADM-01/AUD-01). The account and its record are one transaction; a refusal is a Failure with a closed `reasonCode` list and no resource. Additive change: existing event types and producers are not affected, the schema version stays 1. Needs Team 12 confirmation on the PR |
 | 0.1 | 2026-12-01 | Team 12 approved the five ACC-01/ACC-06 mutation event schemas and the schema-specific `Group` resource type in #321. Schema version stays 1. Production database configuration remains unverified, and ACC-06 producer integration is incomplete. |
-| 0.1 | 2026-12-04 | Follow-up to PR #440: document `laboratory.created` and `laboratory.renamed`, their outcome/actor rules, optional course, detail allowlist and closed reason lists; best-effort mutation writes, unpersisted creation ID omission, LAB/IDN attribution limitation (LAB-03 D10), and the intentional pair of denial events. Existing schemas and schema version 1 are unchanged. Team 12 confirmation is pending. |
+| 0.1 | 2026-12-04 | Follow-up to PR #440: document `laboratory.created` and `laboratory.renamed`, their outcome/actor rules, optional course, detail allowlist and closed reason lists; best-effort mutation writes, unpersisted creation ID omission, LAB/IDN attribution limitation (LAB-03 D10), and the intentional pair of denial events. Existing schemas and schema version 1 are unchanged. Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
 
 ## REV-05 integration (2026-11-06)
 
