@@ -1,16 +1,28 @@
 using System.Security.Cryptography;
 using System.Text;
 using Npgsql;
+using Platform.Api.Modules.Access;
 using Platform.Audit.Contracts;
 
 namespace Platform.Api.Modules.Administration.Integration;
 
-public sealed record AuditRelayResult(int Acknowledged, int Failed, long RetainedWithoutCatalogMapping);
+public enum AuditRelayStatus { Completed, Unavailable }
+
+public sealed record AuditRelayResult(int Acknowledged, int Failed, long RetainedWithoutCatalogMapping,
+    AuditRelayStatus Status = AuditRelayStatus.Completed);
 
 /// <summary>Explicit operator batch over durable server-authored producer events. No HTTP input.</summary>
 public sealed class AdministrationAuditRelay(string connection, ITrustedAuditWriter writer)
 {
     public async Task<AuditRelayResult> RunOnceAsync(CancellationToken ct = default)
+    {
+        if (ct.IsCancellationRequested) return Unavailable();
+        return await CourseworkDependency.OrAsync(() => RunBatchAsync(ct), Unavailable);
+    }
+
+    private static AuditRelayResult Unavailable() => new(0, 0, 0, AuditRelayStatus.Unavailable);
+
+    private async ValueTask<AuditRelayResult> RunBatchAsync(CancellationToken ct)
     {
         await using var db = new NpgsqlConnection(connection);
         await db.OpenAsync(ct);
@@ -56,7 +68,8 @@ public sealed class AdministrationAuditRelay(string connection, ITrustedAuditWri
             SELECT count(*) FROM coursework_admin.outbox e LEFT JOIN coursework_admin.outbox_deliveries d USING(event_id)
             WHERE d.event_id IS NULL AND NOT {supported}
             """, db, tx);
-        var retained = (long)(await retainedQuery.ExecuteScalarAsync(ct))!;
+        // An unreadable count cannot be presented as a completed batch. Disposing rolls back receipts.
+        if (await retainedQuery.ExecuteScalarAsync(ct) is not long retained) return Unavailable();
         await tx.CommitAsync(ct);
         return new(acknowledged, failed, retained);
     }

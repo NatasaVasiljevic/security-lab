@@ -20,12 +20,14 @@ type ServerOptions = {
   failMeAfterVerification?: boolean
   sessionRefreshResponse?: () => Promise<Response>
   meResponse?: (call: number) => Response | Promise<Response>
+  expireOnFirstCompetencyRequest?: boolean
 }
 
 function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
   let authenticated = initiallyAuthenticated
   let mfaVerified = false
   let meCalls = 0
+  let expireCompetencySession = options.expireOnFirstCompetencyRequest
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
@@ -62,9 +64,16 @@ function server(initiallyAuthenticated: boolean, options: ServerOptions = {}) {
       authenticated = false
       return json(200, {})
     }
-    if (url === `/api/laboratories/${laboratoryId}/competencies`) return json(200, {
-      laboratoryId, laboratoryTitle: 'Laboratorija za proveru rutiranja', canManage: false, competencies: [],
-    })
+    if (url === `/api${path}`) {
+      if (expireCompetencySession) {
+        expireCompetencySession = false
+        authenticated = false
+        return json(401, { code: 'session_invalid' })
+      }
+      return json(200, {
+        laboratoryId, laboratoryTitle: 'Laboratorija za proveru rutiranja', canManage: false, competencies: [],
+      })
+    }
     expect.fail(`Unexpected request: ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -94,6 +103,7 @@ it('requires a real session and returns to the requested competency page after l
   const fetchMock = server(false)
   openPage()
   await screen.findByRole('heading', { name: 'Log in' })
+  expect(screen.queryByText('Sesija je istekla.')).toBeNull()
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/competencies'))).toBe(false)
   fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
   fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
@@ -158,8 +168,25 @@ it('removes the protected competency page after logout', async () => {
   await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
   await screen.findByRole('heading', { name: 'Log in' })
+  expect(screen.queryByText('Sesija je istekla.')).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Laboratorija za proveru rutiranja' })).toBeNull()
   expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/login')
+})
+
+it('explains an expired PRG-04 session on the login page and returns after sign-in', async () => {
+  server(true, { expireOnFirstCompetencyRequest: true })
+  openPage()
+  await screen.findByRole('heading', { name: 'Log in' })
+
+  expect(screen.getByRole('alert').textContent).toBe('Sesija je istekla. Prijavite se ponovo.')
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe('/login')
+  fireEvent.change(screen.getByLabelText('E-mail:'), { target: { value: 'instructor@example.test' } })
+  fireEvent.change(screen.getByLabelText('Password:'), { target: { value: 'test-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+  await screen.findByRole('heading', { name: 'Laboratorija za proveru rutiranja' })
+  expect(screen.getByLabelText('Trenutna putanja').textContent).toBe(path)
+  expect(screen.queryByText('Sesija je istekla.')).toBeNull()
 })
 
 it('keeps MFA pending and blocks protected routes after direct navigation', async () => {

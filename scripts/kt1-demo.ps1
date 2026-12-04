@@ -25,20 +25,31 @@ function Send([string]$Method, [string]$Path, $Body = $null, [bool]$Header = $tr
         $request.Content = [System.Net.Http.StringContent]::new($json, [Text.Encoding]::UTF8, "application/json")
     }
     try {
-        $response = $Session.SendAsync($request).GetAwaiter().GetResult()
-        try { return [pscustomobject]@{ Status = [int]$response.StatusCode; Text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() } }
-        finally { $response.Dispose() }
+        $pending = $Session.SendAsync($request)
+        [void][System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($pending))
+        if ($pending.Status -ne [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+            return [pscustomobject]@{ Status = 0; Text = 'KT1 API unavailable.' }
+        }
+        $response = $pending.Result
+        try {
+            $bodyRead = $response.Content.ReadAsStringAsync()
+            [void][System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($bodyRead))
+            if ($bodyRead.Status -ne [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+                return [pscustomobject]@{ Status = 0; Text = 'KT1 response unavailable.' }
+            }
+            return [pscustomobject]@{ Status = [int]$response.StatusCode; Text = $bodyRead.Result }
+        } finally { $response.Dispose() }
     } finally { $request.Dispose() }
 }
 function Login([string]$Persona, [System.Net.Http.HttpClient]$Session = $client) {
     $response = Send "POST" "/session/$Persona" -Session $Session
-    if ($response.Status -ne 200) { throw "Session failed (HTTP $($response.Status)). Start the AccessKt1 profile." }
+    if ($response.Status -ne 200) { [Console]::Error.WriteLine("Session failed (HTTP $($response.Status)). Start the AccessKt1 profile."); exit 1 }
     if ([object]::ReferenceEquals($Session, $delegateClient)) { $script:delegateSignIns++ }
 }
 function Check([string]$Name, [int]$Expected, [string]$Method, [string]$Path, $Body = $null, [bool]$Header = $true, [System.Net.Http.HttpClient]$Session = $client) {
     $response = Send $Method $Path $Body $Header -Session $Session
-    if ($response.Status -ne $Expected) { throw "$Name : expected $Expected, got $($response.Status). $($response.Text)" }
-    if ($Expected -eq 404 -and $response.Text -ne '{"code":"RESOURCE_UNAVAILABLE"}') { throw "$Name : inconsistent public denial." }
+    if ($response.Status -ne $Expected) { [Console]::Error.WriteLine("$Name : expected $Expected, got $($response.Status). $($response.Text)"); exit 1 }
+    if ($Expected -eq 404 -and $response.Text -ne '{"code":"RESOURCE_UNAVAILABLE"}') { [Console]::Error.WriteLine("$Name : inconsistent public denial."); exit 1 }
     $results.Add([pscustomobject]@{ scenario = $Name; status = $response.Status; passed = $true })
     Write-Host "PASS $Name : HTTP $($response.Status)"
     if ($response.Text) { return $response.Text | ConvertFrom-Json }
@@ -60,9 +71,9 @@ try {
     $null = Check "Missing attempt hidden" 404 "GET" $missing
     $before = Check "Read own draft" 200 "GET" $draft
     $saved = Check "Update own draft" 200 "PUT" "$draft/answer" @{answer="KT1 stored draft";expectedVersion=$before.version}
-    if ($saved.version -ne $before.version + 1) { throw "Draft version did not advance." }
+    if ($saved.version -ne $before.version + 1) { [Console]::Error.WriteLine("Draft version did not advance."); exit 1 }
     $readback = Check "Read persisted draft" 200 "GET" $draft
-    if ($readback.answer -ne "KT1 stored draft") { throw "Draft was not persisted." }
+    if ($readback.answer -ne "KT1 stored draft") { [Console]::Error.WriteLine("Draft was not persisted."); exit 1 }
     $null = Check "Stale draft rejected" 409 "PUT" "$draft/answer" @{answer="stale";expectedVersion=$before.version}
     $null = Check "Submitted history immutable" 404 "PUT" "$ana/answer" @{answer="x";expectedVersion=1}
     $null = Check "Completed history immutable" 404 "PUT" "$completed/answer" @{answer="x";expectedVersion=1}
@@ -92,11 +103,11 @@ try {
     $null = Check "Duplicate active grant rejected" 409 "POST" "$courseA/delegations" @{granteeId=$delegateId;capabilities=@("ViewAdministration")}
     Login "delegate" -Session $delegateClient
     $issuedCookie = $delegateHandler.CookieContainer.GetCookies([Uri]$BaseUrl)["SecurityLab.CourseworkKt1"]
-    if ($null -eq $issuedCookie) { throw "Delegate session cookie was not issued." }
+    if ($null -eq $issuedCookie) { [Console]::Error.WriteLine("Delegate session cookie was not issued."); exit 1 }
     $issuedCookieValue = $issuedCookie.Value
     $view = Check "Delegate reads course A" 200 "GET" "$courseA/administration" -Session $delegateClient
     $updated = Check "Delegate updates course settings" 200 "PUT" "$courseA/settings" @{displayName="KT1 delegated course A";expectedVersion=$view.version} -Session $delegateClient
-    if ($updated.version -ne $view.version + 1) { throw "Course version did not advance." }
+    if ($updated.version -ne $view.version + 1) { [Console]::Error.WriteLine("Course version did not advance."); exit 1 }
     $null = Check "Stale course update rejected" 409 "PUT" "$courseA/settings" @{displayName="stale";expectedVersion=$view.version} -Session $delegateClient
     $null = Check "Delegate cannot administer course B" 404 "GET" "$courseB/administration" -Session $delegateClient
     $null = Check "Delegate cannot read student answer" 404 "GET" $ana -Session $delegateClient
@@ -107,13 +118,13 @@ try {
     Login "admin"
     $null = Check "Stale revocation rejected" 409 "POST" "$courseA/delegations/$($grant.id)/revoke" @{expectedVersion=999}
     $revoked = Check "Revoke delegation" 200 "POST" "$courseA/delegations/$($grant.id)/revoke" @{expectedVersion=$grant.version}
-    if ($revoked.state -ne "Revoked") { throw "Revocation not stored." }
+    if ($revoked.state -ne "Revoked") { [Console]::Error.WriteLine("Revocation not stored."); exit 1 }
     # Reuse the delegate client authenticated BEFORE the separate administrator revoked the grant.
     $null = Check "Existing session denied immediately after revoke" 404 "GET" "$courseA/administration" -Session $delegateClient
     $null = Check "Revoked delegate cannot write settings" 404 "PUT" "$courseA/settings" @{displayName="forbidden";expectedVersion=$updated.version} -Session $delegateClient
     $afterCookie = $delegateHandler.CookieContainer.GetCookies([Uri]$BaseUrl)["SecurityLab.CourseworkKt1"]
     if ($script:delegateSignIns -ne 1 -or $null -eq $afterCookie -or $afterCookie.Value -cne $issuedCookieValue) {
-        throw "Revocation proof must reuse the same cookie with exactly one delegate sign-in."
+        [Console]::Error.WriteLine("Revocation proof must reuse the same cookie with exactly one delegate sign-in."); exit 1
     }
     $record = [ordered]@{ requirements=@("ACC-04","ADM-08"); completed=$true; executedAt=[DateTimeOffset]::UtcNow.ToString("o"); total=$results.Count; passed=$results.Count; revocationProof=@{separateClients=$true;delegateSignIns=$script:delegateSignIns;samePreRevocationCookie=$true}; scenarios=$results.ToArray() }
     $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $outPath -Encoding UTF8

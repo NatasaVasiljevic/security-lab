@@ -10,7 +10,6 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Security.IdentityAccess;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application.Authorization;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;

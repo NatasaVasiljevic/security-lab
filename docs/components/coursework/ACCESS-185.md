@@ -60,7 +60,7 @@ Linux, .NET SDK 10.0.403, Release configuration:
 | Existing PowerShell/Kestrel live demo | **41 passed / 41**, including the exact pre-revocation cookie |
 
 The seven additional KT1 cases verify route metadata/policy coverage, denial and
-exception behavior of the actual global decider (HTTP and direct service writes),
+failure results from the global decider (HTTP and direct service writes),
 forged headers/invalid cookies for read/write, logout/unknown actions, and registration
 before catalog freeze. Existing negative and composition cases remain enabled.
 

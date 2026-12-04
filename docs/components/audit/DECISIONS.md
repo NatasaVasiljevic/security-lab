@@ -143,7 +143,7 @@ demonstration and a plan for the remaining work. Documentation alone is not enou
 | Domain record, decisions and KT1 scope | S-03 | Done (PR #51) |
 | Threat model, security matrix and DFD of the Audit component | S-04, S-18 | Done for S-04 (PR #76); the DFD predates later merges and is updated in S-18 |
 | A verifiable write of an event, at least in memory and clearly marked as such | S-06, S-12 | Writer done (PR #72), PostgreSQL storage (PR #73); IDN-03 status change writes through `ITransactionalAuditWriter` (PR #148); S-12 PR #113 open |
-| Individual evidence for each of the 10 members | S-20, S-21 | S-20 in [AUD-01-AUD-06.md](../AUD-01-AUD-06.md); S-21 not started |
+| Individual evidence for each of the 10 members | S-20, S-21 | S-20 in [AUD-01-AUD-06.md](../AUD-01-AUD-06.md); S-21 done on 2026-12-04 in [RELEASE-CHECK.md](RELEASE-CHECK.md) |
 
 If the AUD-06 endpoint is shown as working, server-side authorization and course isolation are
 mandatory. An unfinished endpoint stays unreachable, and every stub is labelled as a stub.
@@ -160,8 +160,11 @@ condition. Unfinished items move to the KT2 backlog with a new date.
 The plan's 113 story points are the historical estimate from v2.1. Every member re-estimates
 their own stories at the team sync; the new value is entered in Tapiz and here.
 
-Members 1 and 7 swapped two stories: S-18 moved from member 7 to member 1 (done in PR #247) and S-21
-from member 1 to member 7. The plan estimates did not change.
+S-18 moved from member 7 to member 1 (done in PR #247). S-21 was to move from member 1 to member 7,
+but stayed with member 1 (done in PR #497). S-14 moved from member 4 to member 9, who built it
+(PR #433, PR #182), with the agreement of member 4 in the
+[review of PR #182](https://github.com/owlCoder/security-lab/pull/182#pullrequestreview-6193907399).
+The plan estimates did not change.
 
 | Story | Owner | Plan SP | New SP | Card in Tapiz |
 |-|-|-|-|-|
@@ -185,7 +188,7 @@ from member 1 to member 7. The plan estimates did not change.
 | S-18 | 1 | 8 | | |
 | S-19 | 10 | 5 | | |
 | S-20 | 8 | 5 | | |
-| S-21 | 7 | 5 | | |
+| S-21 | 1 | 5 | | |
 
 ## Change history
 
@@ -199,3 +202,4 @@ from member 1 to member 7. The plan estimates did not change.
 | 2026-11-17 | D2 updated to PR #197 (`8d73858`): what replaces the removed Access audit chain, with tests; D13 and D15 done in #197; open point on the audit write timeout (AUD-01) |
 | 2026-12-03 | D2 accepted with the confirmation of member 1 (comment on PR #383); D9 resolved in code by PR #372; A8 updated for PR #354, #361 and #427 (S-20) |
 | 2026-12-01 | KT2 update (S-20): #197 is merged and the timeout point is resolved in code, but D2 and D6 stay open without linked confirmations; D3 and D8 updated; D10 to D12 resolved in code; new A8 (Result pattern) and A9 (reading older records); S-18 moved to member 1 and S-21 to member 7 |
+| 2026-12-04 | S-21 stayed with member 1 and is done (PR #497); S-14 moved from member 4 to member 9 (review of PR #182); KT1 minimum and story estimates updated (S-20) |

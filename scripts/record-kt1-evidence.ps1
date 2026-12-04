@@ -18,7 +18,7 @@ function Set-Field($Object, [string]$Name, $Value) {
 function Check-Https([string]$Value) {
     $uri = $null
     if (-not [Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne "https" -or $uri.UserInfo) {
-        throw "Upisi stvarni HTTPS link bez kredencijala u adresi."
+        [Console]::Error.WriteLine("Upisi stvarni HTTPS link bez kredencijala u adresi."); exit 1
     }
 }
 $hasTask = $TaskId -or $TapizId -or $TapizUrl
@@ -26,7 +26,7 @@ $hasReview = $Reviewer -or $ContractReviewUrl -or $PSBoundParameters.ContainsKey
 $hasContributor = $ContributorName -or $ContributionUrl
 $hasWrite = $hasTask -or $PrUrl -or $CiRunUrl -or $TestedCommit -or $hasReview -or $hasContributor
 if ($Status) {
-    if ($hasWrite) { throw "Koristi -Status odvojeno od parametara za upis." }
+    if ($hasWrite) { [Console]::Error.WriteLine("Koristi -Status odvojeno od parametara za upis."); exit 1 }
     $rows = @(
         [pscustomobject]@{ Evidence="Tapiz kartice"; Recorded="$(@($backlog.tasks | Where-Object { $_.tapizId -and $_.tapizUrl }).Count)/$($backlog.tasks.Count)" },
         [pscustomobject]@{ Evidence="Novi PR"; Recorded=[bool]$external.newPrUrl },
@@ -38,25 +38,25 @@ if ($Status) {
     Write-Host "Ovo je evidencija unetih referenci. Sadrzaj linkova, stvaran review, autori i remote CI nisu automatski potvrdeni."
     return
 }
-if (-not $hasWrite) { throw "Koristi -Status ili parametre za stvarne linkove. Pogledaj CLOSURE.md." }
+if (-not $hasWrite) { [Console]::Error.WriteLine("Koristi -Status ili parametre za stvarne linkove. Pogledaj CLOSURE.md."); exit 1 }
 # Validate every supplied group before changing either file.
 if ($hasTask) {
-    if ([string]::IsNullOrWhiteSpace($TaskId) -or [string]::IsNullOrWhiteSpace($TapizId) -or [string]::IsNullOrWhiteSpace($TapizUrl)) { throw "Za karticu navedi -TaskId, -TapizId i -TapizUrl zajedno." }
+    if ([string]::IsNullOrWhiteSpace($TaskId) -or [string]::IsNullOrWhiteSpace($TapizId) -or [string]::IsNullOrWhiteSpace($TapizUrl)) { [Console]::Error.WriteLine("Za karticu navedi -TaskId, -TapizId i -TapizUrl zajedno."); exit 1 }
     Check-Https $TapizUrl
     $task = @($backlog.tasks | Where-Object { $_.id -eq $TaskId })
-    if ($task.Count -ne 1) { throw "Nepoznat TaskId. Pokreni prepare-access-task.ps1 -List." }
+    if ($task.Count -ne 1) { [Console]::Error.WriteLine("Nepoznat TaskId. Pokreni prepare-access-task.ps1 -List."); exit 1 }
     $task = $task[0]
 }
-if ($PrUrl -and $PrUrl -notmatch '^https://github\.com/owlCoder/security-lab/pull/[1-9][0-9]*$') { throw "PrUrl mora biti stvarni novi security-lab PR." }
-if ($CiRunUrl -and $CiRunUrl -notmatch '^https://github\.com/owlCoder/security-lab/actions/runs/[1-9][0-9]*(/attempts/[1-9][0-9]*)?$') { throw "CiRunUrl mora biti direktan link na Actions run." }
-if ($TestedCommit -and $TestedCommit -notmatch '^[0-9a-fA-F]{40}$') { throw "TestedCommit mora biti puni SHA od 40 znakova." }
-if ($CiRunUrl -and -not ($TestedCommit -or $external.testedCommit)) { throw "Uz CI link navedi -TestedCommit sa stvarnog run-a." }
+if ($PrUrl -and $PrUrl -notmatch '^https://github\.com/owlCoder/security-lab/pull/[1-9][0-9]*$') { [Console]::Error.WriteLine("PrUrl mora biti stvarni novi security-lab PR."); exit 1 }
+if ($CiRunUrl -and $CiRunUrl -notmatch '^https://github\.com/owlCoder/security-lab/actions/runs/[1-9][0-9]*(/attempts/[1-9][0-9]*)?$') { [Console]::Error.WriteLine("CiRunUrl mora biti direktan link na Actions run."); exit 1 }
+if ($TestedCommit -and $TestedCommit -notmatch '^[0-9a-fA-F]{40}$') { [Console]::Error.WriteLine("TestedCommit mora biti puni SHA od 40 znakova."); exit 1 }
+if ($CiRunUrl -and -not ($TestedCommit -or $external.testedCommit)) { [Console]::Error.WriteLine("Uz CI link navedi -TestedCommit sa stvarnog run-a."); exit 1 }
 if ($hasReview) {
-    if ([string]::IsNullOrWhiteSpace($Reviewer) -or [string]::IsNullOrWhiteSpace($ContractReviewUrl) -or -not $PSBoundParameters.ContainsKey("ReviewDate")) { throw "Za review navedi -Reviewer, -ContractReviewUrl i -ReviewDate zajedno." }
+    if ([string]::IsNullOrWhiteSpace($Reviewer) -or [string]::IsNullOrWhiteSpace($ContractReviewUrl) -or -not $PSBoundParameters.ContainsKey("ReviewDate")) { [Console]::Error.WriteLine("Za review navedi -Reviewer, -ContractReviewUrl i -ReviewDate zajedno."); exit 1 }
     Check-Https $ContractReviewUrl
 }
 if ($hasContributor) {
-    if ([string]::IsNullOrWhiteSpace($ContributorName) -or [string]::IsNullOrWhiteSpace($ContributionUrl)) { throw "Navedi -ContributorName i -ContributionUrl zajedno." }
+    if ([string]::IsNullOrWhiteSpace($ContributorName) -or [string]::IsNullOrWhiteSpace($ContributionUrl)) { [Console]::Error.WriteLine("Navedi -ContributorName i -ContributionUrl zajedno."); exit 1 }
     Check-Https $ContributionUrl
 }
 $recordedAt = [DateTimeOffset]::UtcNow.ToString("o")

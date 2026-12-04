@@ -8,7 +8,8 @@ public sealed class SharedMembershipAdapter(IServiceScopeFactory scopes) : IMemb
 {
     public async ValueTask<PortResult<MembershipSnapshot>> FindMembershipAsync(Guid actorId, Guid courseId, CancellationToken ct = default)
     {
-        try
+        if (ct.IsCancellationRequested) return PortResult<MembershipSnapshot>.Offline();
+        return await CourseworkDependency.OrAsync<PortResult<MembershipSnapshot>>(async () =>
         {
             await using var scope = scopes.CreateAsyncScope();
             var m = await scope.ServiceProvider.GetRequiredService<SharedReader>().GetAsync(actorId, courseId, ct);
@@ -23,8 +24,6 @@ public sealed class SharedMembershipAdapter(IServiceScopeFactory scopes) : IMemb
             };
             return role is null ? PortResult<MembershipSnapshot>.Missing() :
                 PortResult<MembershipSnapshot>.Found(new(actorId, courseId, role.Value, m.Status == MembershipStatus.Active));
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        { return PortResult<MembershipSnapshot>.Offline(); }
+        }, PortResult<MembershipSnapshot>.Offline);
     }
 }

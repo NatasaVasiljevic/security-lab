@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Platform.Audit.Contracts;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 
 namespace Platform.LabVisibility.Infrastructure.Auditing;
 
@@ -60,14 +61,12 @@ public static partial class LabVisibilityAuditMapping
 
     // courseId dolazi samo iz pouzdanog izvora (LabPublicContent.CourseId), nikad iz zahteva;
     // null kad laboratorija nije poznata.
-    public static AuditEventDraft ToDraft(LabVisibilityAuditEvent auditEvent, Guid? courseId = null)
+    // #323: nepoznata radnja je očekivan neuspeh (Failure), ne izuzetak. Kod ne sadrži vrednost radnje.
+    public static LabVisibilityResult<AuditEventDraft> ToDraft(LabVisibilityAuditEvent auditEvent, Guid? courseId = null)
     {
-        ArgumentNullException.ThrowIfNull(auditEvent);
-
         if (!IsKnownAction(auditEvent.Action))
         {
-            // Poruka namerno ne sadrži vrednost radnje.
-            throw new ArgumentException("Unknown LabVisibility action.", nameof(auditEvent));
+            return new LabVisibilityResult<AuditEventDraft>.Failure(LabVisibilityErrorCodes.UnknownAuditAction);
         }
 
         var (outcome, reasonCode) = MapOutcome(auditEvent.Outcome);
@@ -83,18 +82,16 @@ public static partial class LabVisibilityAuditMapping
             details["reasonCode"] = reasonCode;
         }
 
-        return new AuditEventDraft(
+        return new LabVisibilityResult<AuditEventDraft>.Success(new AuditEventDraft(
             AuditEventTypes.LabVisibilityAccessed,
             outcome,
             CourseId: courseId,
-            Details: details);
+            Details: details));
     }
 
     // Akter je subjekat koji je naš kod već dobio iz sesije ili od odluke o pristupu, nikad iz zahteva.
     public static AuditContext ToContext(LabVisibilityAuditEvent auditEvent)
     {
-        ArgumentNullException.ThrowIfNull(auditEvent);
-
         var actor = auditEvent.ActorId switch
         {
             null => AuditActor.Anonymous,
