@@ -19,11 +19,21 @@ notepad .env
 
 U Notepad-u promeni dve vrednosti, pa sačuvaj (Ctrl+S) i zatvori:
 
-- `POSTGRES_PASSWORD=` — umesto `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` upiši lozinku za bazu, na primer `Baza123!`;
-- `Seed__DevelopmentPassword=` — umesto `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` upiši lozinku probnih naloga, na primer `Nalog123!`.
+- `POSTGRES_PASSWORD=` — umesto `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` upiši lozinku za lokalnu bazu (smisli je sam);
+- `Seed__DevelopmentPassword=` — umesto `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` upiši lozinku probnih naloga (zapamti je, treba za prijavu).
 
-Ostalo ne diraj. Ako `.env` već postoji, samo proveri te dve vrednosti i da postoji red
-`ConnectionStrings__Membership=...` (ako ga nema, prepiši ga iz `.env.example`).
+Ostalo ne diraj. `.env` je samo na tvom računaru; Git ga ne šalje.
+
+**Ako `.env` već postoji od ranije**, ne pravi novi (baza pamti staru lozinku), nego proveri da li mu nešto
+fali. Ova komanda ispisuje samo imena stavki iz `.env.example` kojih nema u `.env`:
+
+```
+$have = Get-Content .env | Where-Object { $_ -match '^\s*([A-Za-z_0-9]+)=' } | ForEach-Object { $matches[1] }
+Get-Content .env.example | Where-Object { $_ -match '^\s*([A-Za-z_0-9]+)=' } | ForEach-Object { $matches[1] } | Where-Object { $have -notcontains $_ }
+```
+
+Svaki ispisani red prepiši iz `.env.example` u `.env` (u Notepad-u). `KEYCLOAK_ADMIN_PASSWORD` i
+`OIDC_TEST_USER_PASSWORD` ovde ne trebaju.
 
 ## Korak 3: pokreni bazu
 
@@ -36,16 +46,18 @@ docker compose ps
 
 ## Korak 4: napravi tabele za kurseve (Tim 21)
 
-U prvoj komandi umesto `LOZINKA` upiši `POSTGRES_PASSWORD` iz `.env`:
+Prve dve komande same pročitaju bazu, korisnika i lozinku iz `.env`, pa ništa ne prepisuješ:
 
 ```
-$env:ConnectionStrings__Team21 = "Host=127.0.0.1;Port=5432;Database=securitylab;Username=securitylab_bootstrap;Password=LOZINKA"
+$e = @{}; Get-Content .env | Where-Object { $_ -match '^\s*([^#=]+)=(.*)$' } | ForEach-Object { $e[$matches[1].Trim()] = $matches[2].Trim() }
+$env:ConnectionStrings__Team21 = "Host=127.0.0.1;Port=5432;Database=$($e['POSTGRES_DB']);Username=$($e['POSTGRES_USER']);Password=$($e['POSTGRES_PASSWORD'])"
 dotnet tool restore
 dotnet ef database update --context CoursesDbContext --project backend/Team21.Acc.Infrastructure --startup-project backend/Team21.Acc.Infrastructure
 dotnet ef database update --context GroupsDbContext --project backend/Team21.Acc.Infrastructure --startup-project backend/Team21.Acc.Infrastructure
 ```
 
-Prvi put traje nekoliko minuta. **Treba da vidiš:** na kraju obe `dotnet ef` komande piše `Done.`
+Prvi put traje nekoliko minuta. **Treba da vidiš:** na kraju obe `dotnet ef` komande piše `Done.` Crveni
+tekst `Failed executing DbCommand ... __EFMigrationsHistory` na početku nije greška: tako izgleda prvo pokretanje.
 
 ## Korak 5: pokreni API jednom
 
@@ -54,7 +66,8 @@ cd backend\Platform.Api
 dotnet run --urls http://localhost:5080
 ```
 
-**Treba da vidiš:** `Now listening on: http://localhost:5080`. Tada pritisni **Ctrl+C** da ga ugasiš i vrati se u koren:
+**Treba da vidiš:** `Now listening on: http://localhost:5080` (crveni `fail` za `__EFMigrationsHistory` pre
+toga je, kao u koraku 4, normalan). Tada pritisni **Ctrl+C** da ga ugasiš i vrati se u koren:
 
 ```
 cd ..\..
@@ -131,8 +144,9 @@ samo dok delegacija važi.
 | Problem | Rešenje |
 | --- | --- |
 | `docker` nije pronađen ili baza neće da se pokrene | Docker Desktop nije upaljen (korak 1). |
-| Seed kaže da fali nalog, šema ili tabela | Uradi korak koji navede (4 ili 5), pa pokreni seed ponovo. |
+| Seed kaže da fali nalog, šema ili tabela | Uradi korak koji navede (4 ili 5), pa pokreni seed ponovo. Ako i dalje fale nalozi, `.env` je verovatno star: uradi proveru iz koraka 2, pa ponovo korak 5. |
 | Prijava vraća `503 login_unavailable` | Uradi korak 6. |
 | Port 5080 ili 5092 je zauzet | Ugasi API koji već radi, ili demo pokreni sa `-Port 5093`. |
 | Demo traži MFA kod | MFA nastavnika je ranije upisan van demo-a: unesi kod iz aplikacije za kodove. |
+| Upis vraća `409 course_archived` | Neki drugi demo (npr. Tima 21) je arhivirao OIB-2026. Pokreni naš demo na svežoj bazi (`docker compose down -v` briše lokalne podatke; zatim ponovo koraci 3–8) ili pre njihovog. |
 | PowerShell ne dozvoljava skripte | Pokreći ih tačno kao gore, sa `powershell -ExecutionPolicy Bypass -File ...`. |
