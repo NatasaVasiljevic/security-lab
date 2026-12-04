@@ -113,5 +113,7 @@ public static class IdentityAccessActions
             DelegationActions.Grant,
             DelegationActions.Revoke,
             DelegationActions.Read,
+            // AUD-06 (S-14): S-15 i SEC-04 limit čitaju pozivaoca iz iste sesije koju je Access potvrdio.
+            Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
         };
 }

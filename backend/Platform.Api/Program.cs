@@ -120,6 +120,8 @@ builder.Services.AddIdentityModule(builder.Configuration);
 builder.Services.AddAudit(builder.Configuration);
 // AUD-06 S-15 (#450): zaštićeno čitanje kursnog audita; HTTP ruta je MapCourseAuditEvents() ispod (#441).
 builder.Services.AddCourseAuditViewQueries();
+// AUD-06 S-14 / SEC-04: limit po nalogu za istu rutu (429 posle Access odluke, pre S-15).
+builder.Services.AddCourseAuditRateLimit();
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
 
 // PRG-04 uses its own schema, but can share the already configured PostgreSQL server.
