@@ -112,10 +112,10 @@ the middleware pipeline.
 
 ## 5. Transition: files are being moved (#261)
 
-The project is in the middle of a reorganisation. Many files are still flat (`Services/PasswordChangeService.cs`,
-`Interfaces/IPasswordChangeService.cs`, `Models/PasswordChangeResult.cs`) or still in `Platform.Api`
-(`Platform.Api/Services/Identity/`, `Platform.Api/Interfaces/Identity/`, `Platform.Api/Models/Identity/`,
-`Platform.Api/Enums/Identity/`). Issue #261 moves them, and each team member moves their own files.
+The project is in the middle of a reorganisation. The Identity services are no longer in `Platform.Api`
+(`Platform.Api/{Services,Interfaces,Models,Enums}/Identity` are gone), but a few files are still flat
+(`Services/BackupCodeGenerator.cs`, `Interfaces/IBackupCodeGenerator.cs`, `Models/BackupCodeRecord.cs`).
+Issue #261 moves them, and each team member moves their own files.
 
 - **A new file goes straight to its target folder**, even if its neighbours are still flat or in Api.
 - Do not copy a file you are not moving into its target folder. A move is never "create the new one, delete the

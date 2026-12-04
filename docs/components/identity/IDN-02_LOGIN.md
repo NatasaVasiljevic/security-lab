@@ -38,7 +38,7 @@ curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: applicat
 
 ## How it works
 
-1. `LoginService` (`Platform.Api/Services/Identity`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces`, implemented by `CredentialVerifier` in `Platform.Identity/Services`).
+1. `LoginService` (`Platform.Identity/Services/Login`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces/Credentials`, implemented by `CredentialVerifier` in `Platform.Identity/Services/Credentials`).
 2. The verifier trims and lower-cases the e-mail, reads `identity.accounts` and checks the password with BCrypt (`IPasswordHasher`, work factor 12, SHA-384 pre-hash so long passwords are not cut at 72 bytes). The hash check also runs for unknown e-mails (dummy hash), so timing does not show which e-mails exist.
 3. Only an `Active` account gets a session. Blocked and archived accounts get the same `401` as a wrong password; the real reason is only in the audit event.
 4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time (session fixation protection). The level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active`. `StoreSessionCreator` stores it through `ISessionStore` in `identity.sessions`; its absolute lifetime comes from `Session:AbsoluteLifetimeMinutes` for `Active` sessions and `Session:MfaPendingTimeoutMinutes` for `MfaPending` sessions.
