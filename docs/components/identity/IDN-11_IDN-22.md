@@ -2,48 +2,55 @@
 
 **Team:** 09
 
-**Student:** Team 09 (all members)
+**Students:** David Blagojević, Luka Suković, Stefan Grujić, Filip Milošević, Vojin Čakan, Luka Jeremić, Filip Novaković (contributions in [Evidence of work](#evidence-of-work))
 
-**Specification requirements:** IDN-11 (core), IDN-22 (extended). Related: SEC-01, SEC-03, SEC-04, SEC-05, AUD-01, AUD-03, AUD-04, AUD-10, AUD-11, AUD-19. Depends on IDN-02 and IDN-06 (Team 1: login, session check, MFA) and AUD-01 (Team 12: audit records of logins).
+**Specification requirements:** IDN-11 (core), IDN-22 (extended). Related: SEC-01, SEC-03, SEC-04, SEC-05, AUD-01, AUD-03, AUD-04, AUD-10, AUD-11, AUD-19, OPS-07, OPS-09. Depends on IDN-02 and IDN-06 (Team 1: login, session check, MFA), IDN-03 and IDN-07 (Team 2: account status, session review) and AUD-01 (Team 12: audit records).
+
+| ID | Level | Requirement | Acceptance criterion | State |
+|-|-|-|-|-|
+| IDN-11 | core | Session identifier rotation | After a login or a change of the privilege level the session identifier changes; the previous identifier is rejected. | implemented and integrated |
+| IDN-22 | extended | Search of the personal login history | Only the caller's own events are filtered, with sensitive data masked. | implemented and integrated |
 
 ## Responsibilities and boundaries
 
 - Processes and user scenarios:
-  - **IDN-11:** after a login or a privilege change the session gets a new identifier and the previous one is rejected. `SessionRotationService` checks the current session, issues a new token from a CSPRNG, and atomically revokes the old session and stores the new one. The new session keeps the chain ID and the absolute expiry of the old one, so a rotation never extends the session lifetime. Every rotation attempt is audited without any token, token hash or chain ID.
-  - **IDN-22:** a logged-in user searches only their own login events by period and outcome, with paging. `LoginHistoryService` takes the subject only from `AuthenticatedSubject` (built by the host from a checked session), validates the filter before any data is read, asks the source for events of that subject only, and masks the source IP address before returning it.
+  - **IDN-11, login:** a successful `POST /api/auth/login` always creates a new session (Team 1). Before the new cookie is written, `PreviousSessionRetirement` revokes the session of the cookie the browser brought, whoever owned it (a planted cookie of an attacker too), and audits it as `session.rotated` with the trigger `login`. Without a written audit record the new session is revoked too and the login answers `503` (AUD-10).
+  - **IDN-11, privilege change:** after MFA is turned on with the password step-up (`POST /api/auth/mfa/enroll/confirm`, IDN-18 interpretation), `SessionPrivilegeChangeRotation` asks `SessionRotationService` to replace the token of the current session. The old cookie is rejected, the new one gets a fresh CSRF token, and the absolute expiry is kept. After the second factor at login (`mfa/verify`) Team 1's `MfaService` replaces the `MfaPending` session itself (see [Decisions](#decisions)).
+  - **IDN-22:** a signed-in user opens "Istorija prijava" (`/login-history`), filters their own logins by period and outcome and pages through them. `GET /api/auth/login-history` takes the subject only from the server session, validates the filter before any read, reads only that account's `auth.login` events from the audit store and returns the time, the outcome and a masked source address.
 - Contracts with other modules:
 
-  | Contract | Direction | State |
+  | Contract | Direction | Implementation |
   |-|-|-|
-  | `IRotateSessionUseCase` | we provide | Implemented by `SessionRotationService`. Planned callers: the login flow (Team 1) and the privilege change hook used by re-authentication (IDN-18) and role change. MFA (IDN-06) replaces the session itself (see [Decisions](#decisions-and-open-questions)). |
-  | `ISearchLoginHistoryUseCase` | we provide | Implemented by `LoginHistoryService`. Planned caller: `GET /api/auth/login-history`. |
-  | `ISessionRotationStore` | we use | `InMemorySessionRotationStore` for tests. Planned: an adapter over `identity.sessions` of Team 1, without schema changes. |
-  | `ISessionTokenGenerator` | we use | `CryptoSessionTokenGenerator`: `RandomNumberGenerator`, 32 bytes, Base64Url, SHA-256 hash (the same token format as `Platform.Identity`). |
-  | `ISessionSecurityAuditWriter` | we use | Test doubles only. Planned: an adapter to `ITrustedAuditWriter` of Team 12 with the event type `session.rotated`. |
-  | `ILoginHistorySource` | we use | `InMemoryLoginHistorySource` with synthetic events. Planned: an adapter over `auth.login` audit records of Team 12. |
+  | `IRotateSessionUseCase` | we provide | `SessionRotationService`; called by the privilege change hook |
+  | `ISearchLoginHistoryUseCase` | we provide | `LoginHistoryService`; called by `LoginHistoryController` |
+  | `IPreviousSessionRetirement` | we provide (host) | `PreviousSessionRetirement`; called by `AuthController.Login` (Team 1, agreed in #425) |
+  | `ISessionPrivilegeChangeRotation` | we provide (host) | `SessionPrivilegeChangeRotation`; called by `AuthController.MfaEnrollConfirm` (#479) |
+  | `ISessionRotationStore` | we use | `IdentitySessionRotationStore` over `identity.sessions` (Team 1), no schema change; `InMemorySessionRotationStore` for unit tests |
+  | `ISessionTokenGenerator` | we use | `CryptoSessionTokenGenerator`: `RandomNumberGenerator`, 32 bytes, Base64Url, SHA-256 hash (same token format as `Platform.Identity`) |
+  | `ISessionSecurityAuditWriter` | we use | `AuditSessionSecurityAuditWriter` -> `ITrustedAuditWriter` (Team 12), event `session.rotated` |
+  | `ILoginHistorySource` | we use | `AuditLoginHistorySource` -> `IAccountLoginEventReader` (our reader in `Platform.Audit`, agreed with Team 12 in #326) |
+  | `IIdentityContext`, `ISessionStore` | we use | Team 1: the caller from the validated session; revocation of the incoming session on login |
 
-  `Platform.SessionSecurity` references no other `Platform.*` module (checked by a test). The adapters, the DI registration and the endpoint will live in the API host, in `backend/Platform.Api/Modules/SessionSecurity/`.
-- Implementation status: the module skeleton, all contracts, both use cases, the in-memory store and source, the token generator, the query validator and the address masker are implemented, merged into `main` (#131, #180, #184) and covered by 139 NUnit tests. The integration with Team 1 and Team 12, the API endpoint and the React page are planned (see [Next steps](#next-steps-and-external-dependencies)). Nothing outside the module calls it yet.
+  `Platform.SessionSecurity` references no other `Platform.*` module (checked by a test). Adapters, DI registration, the controller, the Access policy and the rate limit live in the API host, in `backend/Platform.Api/Modules/SessionSecurity/`.
+- Implementation status: everything in the table above is implemented, registered in the API host and merged into `main`, including the React page. Remaining limitations are listed in [Known limitations](#known-limitations).
 
 ## Component architecture
 
-Solid lines are implemented on `main`. Dashed nodes and lines are planned.
-
 ```mermaid
 flowchart LR
-  subgraph FE["Frontend - React"]
-    UI["Login history page - IDN-22"]
+  subgraph FE["Frontend - React, Team 09"]
+    UI["LoginHistoryPage - /login-history"]
   end
 
   subgraph HOST["Platform.Api - host"]
-    AC["AuthController - login - Team 1"]
-    SCM["SessionCheckMiddleware - Team 1"]
-    MFA["MFA verify - IDN-06, PR 232 - replaces the session itself"]
+    AC["AuthController - login, mfa/enroll/confirm - Team 1"]
+    SCM["SessionCheckMiddleware, Access - Team 1, Team 3"]
+    MFA["MfaService.VerifyAsync - replaces MfaPending session - Team 1"]
     subgraph SSH["Modules/SessionSecurity - Team 09"]
-      REG["AddSessionSecurity - DI"]
-      RET["Previous session retirement - login"]
-      HOOK["Privilege change rotation hook"]
+      RET["PreviousSessionRetirement"]
+      HOOK["SessionPrivilegeChangeRotation"]
       HC["LoginHistoryController - GET /api/auth/login-history"]
+      POL["LoginHistoryReadPolicy, rate limit 30/min"]
       SA["IdentitySessionRotationStore"]
       AA["AuditSessionSecurityAuditWriter"]
       HA["AuditLoginHistorySource"]
@@ -51,28 +58,11 @@ flowchart LR
   end
 
   subgraph CORE["Platform.SessionSecurity - Team 09, no Platform references"]
-    subgraph APPL["Application"]
-      RS["SessionRotationService"]
-      LH["LoginHistoryService"]
-    end
-    subgraph CONTR["Contracts - ports"]
-      PU1["IRotateSessionUseCase"]
-      PU2["ISearchLoginHistoryUseCase"]
-      P1["ISessionRotationStore"]
-      P2["ISessionTokenGenerator"]
-      P3["ISessionSecurityAuditWriter"]
-      P4["ILoginHistorySource"]
-    end
-    subgraph DOM["Domain"]
-      DV["LoginHistoryQueryValidator, LoginHistoryLimits"]
-      DM["SourceAddressMasker"]
-      DC["RotationTrigger, SessionRotationCodes, LoginHistoryCodes"]
-    end
-    subgraph INFRA["Infrastructure"]
-      IM1["InMemorySessionRotationStore"]
-      IM2["InMemoryLoginHistorySource"]
-      GEN["CryptoSessionTokenGenerator"]
-    end
+    RS["SessionRotationService"]
+    LH["LoginHistoryService"]
+    PORTS["Ports: ISessionRotationStore, ISessionTokenGenerator, ISessionSecurityAuditWriter, ILoginHistorySource"]
+    DOM["Domain: Result, codes, LoginHistoryQueryValidator, SourceAddressMasker"]
+    GEN["CryptoSessionTokenGenerator"]
   end
 
   subgraph T1["Platform.Identity - Team 1"]
@@ -82,61 +72,55 @@ flowchart LR
 
   subgraph T12["Platform.Audit - Team 12"]
     TW["ITrustedAuditWriter"]
-    RD["Account login event reader"]
-    AUD[("audit events")]
+    RD["PostgresAccountLoginEventReader - Team 09"]
+    AUD[("audit.audit_events")]
   end
 
-  RS -->|implements| PU1
-  LH -->|implements| PU2
-  RS --> P1 & P2 & P3
-  LH --> P4
-  LH --> DV & DM
-  IM1 -->|implements| P1
-  IM2 -->|implements| P4
-  GEN -->|implements| P2
-
-  UI -.->|"filter, no userId"| HC
-  HC -.-> PU2
-  AC -.-> RET
-  MFA -.->|"new Active session"| SESS
-  HOOK -.-> PU1
-  SA -.->|implements| P1
-  AA -.->|implements| P3
-  HA -.->|implements| P4
-  SA -.-> SESS & ACC
-  RET -.-> SESS
-  AA -.-> TW
-  HA -.-> RD
-  TW --> AUD
-  RD -.-> AUD
+  UI -->|"filter, no userId"| SCM --> HC
+  HC --> POL
+  HC --> LH --> HA --> RD --> AUD
+  AC -->|login| RET
+  AC -->|"MFA turned on"| HOOK --> RS
+  RS --> PORTS
+  RS --> GEN
+  LH --> DOM
+  SA -->|implements| PORTS
+  AA -->|implements| PORTS
+  HA -->|implements| PORTS
+  SA --> SESS & ACC
+  RET --> SESS
+  RET --> AA
+  AA --> TW --> AUD
+  MFA --> SESS
   SCM --> SESS
-
-  classDef planned stroke-dasharray: 5 3,fill:#f5f5f5,color:#000;
-  class UI,MFA,REG,RET,HOOK,HC,SA,AA,HA,RD planned;
 ```
 
 Layers inside `backend/Platform.SessionSecurity`:
 
 - `Contracts/`: ports and public records (`IRotateSessionUseCase`, `ISearchLoginHistoryUseCase`, `ISessionRotationStore`, `ISessionTokenGenerator`, `ISessionSecurityAuditWriter`, `ILoginHistorySource`, requests and results).
-- `Domain/`: pure rules and constants (`RotationTrigger`, `SessionPrivilegeLevel`, `SessionRotationCodes`, `LoginHistoryCodes`, `LoginHistoryLimits`, `LoginHistoryQueryValidator`, `SourceAddressMasker`).
+- `Domain/`: pure rules and constants (`Result`, `Result<T>`, `ResultCodes`, `RotationTrigger`, `SessionPrivilegeLevel`, `SessionRotationCodes`, `LoginHistoryCodes`, `LoginHistoryLimits`, `LoginHistoryQueryValidator`, `SourceAddressMasker`).
 - `Application/`: `SessionRotationService`, `LoginHistoryService`. They depend only on `Contracts` and `Domain`.
-- `Infrastructure/`: `InMemorySessionRotationStore`, `CryptoSessionTokenGenerator`, `InMemoryLoginHistorySource`.
+- `Infrastructure/`: `CryptoSessionTokenGenerator`, and `InMemorySessionRotationStore` and `InMemoryLoginHistorySource` for unit tests.
+
+Host part (`backend/Platform.Api/Modules/SessionSecurity/`): `Sessions/` (store adapter, hash and level mapping), `Audit/` (audit adapter and code mapping), `LoginHistory/` (controller, request parser, Access action and policy, rate limit, source adapter), `Rotation/` (login retirement, privilege change hook), `SessionSecurityModule.AddSessionSecurity()` (one call in `Program.cs`).
+
+Frontend part (`frontend/src/`): `pages/LoginHistoryPage.tsx`, `components/loginHistory/` (filters, table, fixed Serbian messages), `api/loginHistory.ts`, `types/loginHistory.ts`; link "Istorija prijava" in `AppShell`.
 
 ## Data flow diagram
 
-Owners: login, session check and the session and account stores belong to Team 1; the audit store belongs to Team 12; rotation and history search belong to Team 09. Dashed elements are planned.
+Owners: login, session check, MFA and the session and account stores belong to Team 1; the audit store belongs to Team 12; rotation and history search belong to Team 09.
 
 ```mermaid
 flowchart LR
   E1["E1 User - browser"]
   E2["E2 Attacker - knows or planted an old session ID"]
 
-  subgraph TB1["TB1 Server zone - every check on the server; cookie and filter from the browser are untrusted"]
+  subgraph TB1["TB1 Server zone - every check on the server; cookie, CSRF token and filter from the browser are untrusted"]
     P1(("1 Login - Team 1"))
-    P2(("2 Session check - Team 1"))
+    P2(("2 Session check and Access - Team 1, Team 3"))
     P3(("3 Rotate session - Team 09"))
     P4(("4 Search login history - Team 09"))
-    P5(("5 Re-authentication or role change - IDN-18"))
+    P5(("5 MFA enrollment confirm - Team 1"))
   end
 
   subgraph TB2["TB2 Data zone - PostgreSQL"]
@@ -145,130 +129,189 @@ flowchart LR
     D3[("D3 Audit events - Team 12")]
   end
 
-  E1 -->|"F1 e-mail, password, old cookie"| P1
-  P1 -->|"F2 new ID; HttpOnly, Secure, SameSite"| E1
-  P1 <-->|"F3 read password hash and status"| D1
-  P1 -.->|"F4 hash of the old ID"| P3
-  P5 -.->|"F5 privilege changed"| P3
-  P3 <-->|"F6 revoke old, store new with the same absolute expiry"| D2
-  P3 <-->|"F7 account status - blocked account is not rotated"| D1
-  P3 -.->|"F8 session.rotated - no session ID"| D3
-  E1 -->|"F9 request with cookie"| P2
-  E2 -->|"F10 request with old or planted ID"| P2
-  P2 <-->|"F11 lookup by token hash"| D2
-  P2 -->|"F12 rejected - revoked or unknown ID, no content"| E2
-  P2 -->|"F13 identity of the confirmed user"| P4
-  E1 -->|"F14 filter: period, outcome, page - no userId"| P4
-  P4 <-->|"F15 login events of this user only"| D3
-  P4 -->|"F16 time, outcome, masked address"| E1
-  P1 -->|"F17 auth.login - no password"| D3
-
-  classDef planned stroke-dasharray: 5 3,fill:#f5f5f5,color:#000;
-  class P5 planned;
+  E1 -->|"F1 e-mail, password, old cookie, CSRF token"| P1
+  P1 -->|"F2 new ID only in the cookie: HttpOnly, Secure, SameSite=Strict"| E1
+  P1 <-->|"F3 password hash and status"| D1
+  P1 -->|"F4 revoke the session of the old cookie"| D2
+  P1 -->|"F5 auth.login with source address; session.rotated trigger login"| D3
+  E1 -->|"F6 TOTP code after password step-up"| P5
+  P5 -->|"F7 privilege changed"| P3
+  P3 <-->|"F8 replace token hash in the same row, same absolute expiry"| D2
+  P3 <-->|"F9 account FOR SHARE - a blocked account is not rotated"| D1
+  P3 -->|"F10 session.rotated - no token, hash or handle"| D3
+  P3 -->|"F11 new cookie and CSRF token, or 401 and cookie deleted"| E1
+  E1 -->|"F12 request with cookie"| P2
+  E2 -->|"F13 request with old or planted ID"| P2
+  P2 <-->|"F14 lookup by token hash"| D2
+  P2 -->|"F15 401 - revoked or unknown ID, no content"| E2
+  P2 -->|"F16 identity of the confirmed user"| P4
+  E1 -->|"F17 filter: from, to, outcome, page, pageSize - no userId"| P4
+  P4 <-->|"F18 auth.login events of this account only, at most 50 per page"| D3
+  P4 -->|"F19 time, outcome, masked address"| E1
 ```
-
-Today P3 and P4 run only with in-memory stores in the tests. The flows F4, F5, F8 and the connection of P3 and P4 to D1, D2 and D3 are planned (see [Next steps](#next-steps-and-external-dependencies)). MFA verification (IDN-06, Team 1) is not a caller of P3: it replaces the `MfaPending` session with a new `Active` session in D2 itself.
 
 Trust boundaries:
 
 | Boundary | Rule |
 |-|-|
-| TB1, browser and server | The cookie and the history filter are untrusted. The subject never comes from the request; the filter is validated on the server; the new token goes only into the session cookie (`HttpOnly`, `Secure`, `SameSite`, owned by Team 1). An old or planted session ID is rejected without content. |
-| TB2, server and stores | Only the SHA-256 hash of a token is stored. The history source is always called with the subject from the session, and the subject filter is part of the query. Audit records hold no token, hash or chain ID. |
+| TB1, browser and server | The cookie, the CSRF token and the history filter are untrusted. The subject never comes from the request (`?userId=` is ignored); the filter is parsed and validated on the server; the new token goes only into the session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, owned by Team 1). An old or planted session ID gets a generic `401` without content. Every error carries only a stable `code`. |
+| TB2, server and stores | Only the SHA-256 hash of a token is stored. The account filter of the history is part of the SQL query, before sorting and paging. Audit records hold no token, hash, handle or chain ID; the full source address stays in the audit store and is masked before it leaves the server. |
 
-### Order of checks: rotation (IDN-11)
+### Order of checks: rotation (IDN-11, `SessionRotationService`)
 
-1. Missing token, subject or correlation ID, unknown trigger, or a new level of `PreAuthentication`: `InvalidRequest`, nothing is read or audited.
+1. Missing token, subject or correlation ID, unknown trigger, or a new level of `PreAuthentication`: `InvalidRequest`, nothing is read or audited. A cancelled request: `Cancelled`.
 2. Session not found by the token hash: `SessionNotFound`.
 3. Session revoked: `SessionRevoked`. Session at or past its absolute expiry: `SessionExpired`.
-4. Subject check: a `Login` may start from a pre-authentication session (no subject) or a session of the same subject; every other trigger needs a session of the same subject. Otherwise `SubjectMismatch`.
-5. New token, then atomic rotation in the store. The store checks the old session again inside the same atomic operation, because it can change after step 2: rotated or revoked by another request gives `RotationConflict`, absolute expiry reached gives `SessionExpired`. In both cases nothing is changed. The replacement must keep the chain ID and the absolute expiry of the old session.
-6. The replacement is stored as pending activation. It is activated only after the success has been audited. If the audit fails, the whole chain is revoked (also when the request is cancelled) and the result is `AuditFailed`: the old and the new session are both revoked, the new token never reaches the client, and the user has to log in again. Revoking a chain is idempotent, so it can be retried safely.
+4. Subject check: a `Login` may start from a pre-authentication session or a session of the same subject; every other trigger needs a session of the same subject. Otherwise `SubjectMismatch`.
+5. New token from the CSPRNG, then the atomic rotation in the store. The Identity adapter locks the account (`FOR SHARE`) before the session (`FOR UPDATE`), checks the session again (another rotation, revocation, absolute or inactivity expiry) and replaces the token hash in the same row. The handle, `CreatedAt` and `ExpiresAt` stay, so a rotation never extends the lifetime and a handle listed in IDN-07 still revokes the session.
+6. The rotation is audited; only then is the new token returned. If the audit fails, the session is revoked and the result is `AuditFailed`; the new token never leaves the server.
 
 Every rejection after step 1 is audited with its code as the outcome. The client gets the same generic answer for every rejection.
 
 ### Order of checks: login history (IDN-22)
 
-1. No subject or not authenticated: `NotAuthenticated`. Empty subject ID or no query: `InvalidRequest`.
-2. Undefined outcome filter: `InvalidRequest`.
-3. Missing bounds are filled in on the server: `ToUtc = now`, `FromUtc = ToUtc - 30 days`.
-4. `FromUtc > ToUtc`: `InvalidTimeRange`. Range over 90 days: `RangeTooLarge`.
-5. `Page < 1`: `InvalidPage`. `PageSize < 1` or over 50: `InvalidPageSize`.
-6. The source is called with the subject from the session; results are newest first; addresses are masked.
+1. Rate limit: more than 30 requests per minute from one client address: `429` (SEC-04).
+2. Access (`identity.loginhistory.read`, `LoginHistoryReadPolicy`): missing, unknown, revoked, expired or `MfaPending` session, or a blocked or archived account: `401`.
+3. Request parser: a value that is not ISO 8601 or a small number, or an unknown outcome: `400 invalid_request`.
+4. Missing bounds are filled in on the server: `to = now`, `from = to - 30 days` (OPS-09).
+5. `from > to`: `400 invalid_time_range`. Range over 90 days: `400 range_too_large`. `page < 1`: `400 invalid_page`. `pageSize` outside 1 to 50: `400 invalid_page_size`.
+6. The source is called with the account from the session; results are newest first; addresses are masked. A valid filter without matches is `200` with an empty list.
 
-In steps 1 to 5 the source is never called.
+In steps 1 to 5 the audit store is never read.
 
 ## Security requirements
 
-- Server-side access checks: the subject of the history search comes only from `AuthenticatedSubject`, and `SearchLoginHistoryQuery` has no user field (checked by a test), so another user's history cannot be requested (SEC-01, IDOR). The subject filter is applied in the source, not after loading. A rotation for another trigger than login requires a session of the same subject.
-- Input validation and sensitive data: the history filter is validated against `LoginHistoryLimits` before any read (SEC-04, SEC-05). Tokens come only from `RandomNumberGenerator`; only their SHA-256 hash is stored. Records that hold a token, hash, chain ID or full IP address override `ToString()` to hide them (AUD-03). IPv4 addresses are masked to `203.0.113.*`, IPv6 to the first four groups, and an invalid or non-canonical address to `*` (AUD-19). Audit is fail-closed (AUD-10).
-- Negative scenarios: old token reused after login (session fixation); old token after MFA; revoked chain; revoked subject; two parallel rotations with the same token; expired session; audit failure; session of another subject; invalid requests; user A asking for history while user B has events in the same period; invalid ranges and paging; unauthenticated caller; invalid addresses. All are covered by tests.
+- Server-side access checks: the history subject comes only from `IIdentityContext` (the validated session); `SearchLoginHistoryQuery` has no user field and the endpoint has no user parameter (SEC-01, IDOR). The route has its own Access action and policy (default deny, ACC-05). The privilege change hook accepts only an `Active` session and only the triggers `ReauthenticatedForSensitiveChange` and `RoleChanged`, so it cannot be used to skip the second factor.
+- Input validation and sensitive data: the filter is parsed (format, length) and validated against `LoginHistoryLimits` before any read (SEC-04, SEC-05); the reader refuses more than 100 rows per call (#326). Tokens come only from `RandomNumberGenerator`; only their SHA-256 hash is stored. Records that hold a token, hash, chain ID or full address override `ToString()` (AUD-03). IPv4 addresses are masked to `203.0.113.*`, IPv6 to the first four groups, an invalid or non-canonical address to `*` (AUD-19). Audit is fail-closed (AUD-10). Responses carry `Cache-Control: no-store`.
+- Negative scenarios: see the test scenarios below. Every requirement has positive and negative tests in unit, database and HTTP form.
 
-### Threats, controls and tests
+### Threats, controls, tests and evidence
 
-| Threat | Control | Test |
-|-|-|-|
-| Session fixation | New token after login and privilege change, old one revoked | `RotateAsync_WhenPreLoginTokenIsReusedAfterLogin_ReturnsSessionRevoked`, `RotateAsync_WhenMfaCompleted_IssuesElevatedSessionAndRevokesOld` |
-| Reuse of an old token in a race | Atomic rotation, exactly one wins | `RotateAsync_WhenTwoRequestsUseSameOldToken_ExactlyOneSucceeds`, `RotateAsync_WhenManyCallsUseSameOldHash_ExactlyOneRotates` |
-| Session that escapes revocation through rotation | Shared chain ID, revoke chain and subject | `RotateAsync_AfterChainIsRevoked_RejectsEveryTokenOfChain`, `RevokeAllForSubjectAsync_RevokesSessionsCreatedByRotation` |
-| Endless session through repeated rotation | Absolute expiry copied, expired session not rotated | `RotateAsync_KeepsChainAndAbsoluteExpiryOfOriginalSession`, `RotateAsync_WhenSessionReachedAbsoluteExpiry_ReturnsSessionExpiredAndDoesNotRotate`, `RotateAsync_WhenReplacementChangesChainOrAbsoluteExpiry_ThrowsAndChangesNothing` |
-| Session expires between the check and the rotation | Expiry checked again inside the atomic store operation | `RotateAsync_WhenOldSessionReachedAbsoluteExpiry_ReturnsExpiredAndChangesNothing`, `RotateAsync_WhenSessionExpiresBeforeStoreRotation_ReturnsSessionExpired` |
-| Rotation without an audit trail | Fail-closed audit, idempotent chain revocation | `RotateAsync_WhenAuditFails_ReturnsAuditFailedAndRevokesOldAndNewSession`, `RevokeChainAsync_WhenCalledAgain_RevokesNothingAndKeepsFirstRevocationTime` |
-| Secrets in logs or audit | No token, hash or chain ID in records and results | `RotateAsync_AuditEntriesAndResults_DoNotContainTokensHashesOrChainId`, `ContractsTests` |
-| Predictable token | CSPRNG, 256 bits | `Generate_ThousandTokens_AreAllUnique`, `Generate_ReturnsBase64UrlTokenWith256Bits` |
-| IDOR on login history | Subject from the session, filter in the source | `SearchAsync_WhenUserBHasEventsInSamePeriod_NeverReturnsThemToUserA`, `SearchLoginHistoryQuery_HasNoUserField` |
-| Leak of the full IP address | Masking on the server | `SearchAsync_WhenResultIsReturned_ContainsNoFullAddressOrSubjectId`, `SourceAddressMaskerTests` |
-| Query abuse (large ranges, huge pages) | 90 days, 50 per page, validation before reading | `SearchAsync_WhenQueryIsInvalid_RejectsWithCodeAndDoesNotCallSource`, `LoginHistoryQueryValidatorTests` |
+| Threat | Control | Tests | Evidence |
+|-|-|-|-|
+| Session fixation: an attacker plants a known session ID before the login | The session of the incoming cookie is revoked on login; the login always creates a new session | `Login_WithPlantedCookieOfAnotherAccount_ShouldRejectThePlantedCookie_AndAcceptTheNewOne`, `LoginWithMfa_WithPlantedCookie_ShouldRejectThePlantedAndPendingCookies_AndAcceptTheActiveOne` | HTTP + PostgreSQL, passed |
+| Reuse of the old ID after a privilege change | New token after MFA is turned on; old one rejected | `MfaEnrollConfirm_AfterPasswordStepUp_ShouldRejectTheOldCookie_AndAcceptTheNewOne`, `RotateCurrentSession_AfterPrivilegeChange_ShouldRejectTheOldCookie_AndAcceptTheNewOne` | HTTP + PostgreSQL, passed |
+| Two requests rotate the same old ID at once | Account and session row locks; exactly one wins | `RotateAsync_TwoRequestsWithSameOldToken_ShouldRotateExactlyOnce`, `RotateAsync_WhenTwoRequestsUseSameOldToken_ExactlyOneSucceeds` | PostgreSQL and unit, passed |
+| A rotated session escapes logout or blocking | Same row and handle; block holds the account lock | `RotateCurrentSession_ThenLogoutOnTheNewCookie_ShouldRejectTheNewCookie`, `RotateCurrentSession_ThenAccountIsBlocked_ShouldRejectBothCookies`, `RotateAsync_AccountBlockedDuringRotation_ShouldLeaveNoActiveSession` | HTTP + PostgreSQL, passed |
+| Endless session through repeated rotation | Absolute expiry kept; expired or inactive session not rotated | `RotateCurrentSession_WithAnOldSession_ShouldKeepItsAbsoluteExpiry`, `RotateAsync_ActiveSession_ShouldKeepAbsoluteExpiry`, `RotateAsync_SessionPastActivityTimeout_ShouldReturnExpired_AndRejectNewToken` | HTTP + PostgreSQL, passed |
+| Rotation or retirement without an audit trail | Fail-closed: no record, no usable session | `Login_WhenTheRotationAuditFails_ShouldReturn503_AndLeaveNoUsableSession`, `MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie`, `Rotate_AuditUnavailable_ShouldReturnAuditFailed_AndIssueNoToken` | HTTP + PostgreSQL, passed |
+| Secrets in the audit trail or the response | No token, hash or handle in records; token only in the cookie | `Login_WithPlantedCookie_ShouldAuditTheRotationOfTheAccountThatLoggedIn_WithoutTokenOrHandle`, `Rotate_ActiveSession_ShouldStoreNoTokenHashOrHandleInAudit`, `RotateAsync_AuditEntriesAndResults_DoNotContainTokensHashesOrChainId` | PostgreSQL and unit, passed |
+| Predictable session ID | CSPRNG, 256 bits | `Generate_ReturnsBase64UrlTokenWith256Bits`, `Generate_ThousandTokens_AreAllUnique` | unit, passed |
+| IDOR on the login history | Subject from the session; account filter in SQL | `GetLoginHistory_QueryNamesUserB_ShouldStillReturnOnlyUserA`, `GetLoginHistory_UserAHasEvents_ShouldReturnOnlyOwnEventsNewestFirst`, `ReadAsync_AccountB_DoesNotSeeEventsOfAAtTheSameTime` | HTTP + PostgreSQL, passed |
+| Leak of the full address or of the failure reason | Masking on the server; response allowlist | `GetLoginHistory_EventHasSourceAddress_ShouldReturnMaskedAddressOnly`, `GetLoginHistory_FailedAndAddressedEvents_ShouldReturnNoUserIdTokenOrReasonCode`, `SourceAddressMaskerTests` | HTTP + PostgreSQL and unit, passed |
+| Query abuse (huge ranges or pages, flooding) | 90 days, 50 per page, 100 per read, 30 requests per minute | `GetLoginHistory_InvalidFilter_ShouldReturn400WithStableCode`, `GetLoginHistory_PageSizeAtOrAboveLimit_ShouldReturnExpectedStatus`, `GetLoginHistory_After30RequestsInAMinute_ShouldReturn429`, `ReadAsync_WithInvalidPaging_ReturnsInvalid` | HTTP + PostgreSQL, passed |
+| History read without a valid session | Access policy before the controller | `GetLoginHistory_WithoutValidSession_ShouldReturn401_AndCallNoSource`, `GetLoginHistory_MfaPendingSession_ShouldReturn401_AndCallNoSource`, `GetLoginHistory_BlockedOrArchivedAccount_ShouldReturn401_AndCallNoSource` | HTTP + PostgreSQL, passed |
 
-These tests run against the in-memory store and source. The same threats will be tested against PostgreSQL and over HTTP when the adapters are added.
+Evidence: run on 2026-12-04 against `main` `41ba45a` with #479 applied; results in [Tests and results](#tests-and-results).
 
-### Decisions and open questions
+### Test scenarios (specification 8.1)
 
-- Privilege change triggers (`RotationTrigger`): login, completed MFA (IDN-06), re-authentication for a sensitive change (IDN-18), role change. The specification does not define a privilege change; this is the team's interpretation.
-- Completed MFA is implemented by Team 1, not by our hook: MFA verification (#232) revokes the `MfaPending` session and issues a new `Active` session with a new token and handle, in the same transaction as the MFA audit record, and its integration tests are tagged `IDN-11`. Calling our hook as well would rotate twice and write two audit records. Our `MfaCompleted` trigger stays in `RotationTrigger` and is covered by unit tests, but has no caller in the host. The hook is for re-authentication (IDN-18) and role change.
-- Expiry after MFA: our service copies the absolute expiry of the old session (IDN-20). An `MfaPending` session has a short lifetime (US-14, #224), so a rotation through our service would end the `Active` session within minutes. Because Team 1 replaces the session after MFA, the new `Active` session gets the normal lifetime from Team 1; this is their decision, not a prolonged rotation chain.
-- Concurrent rotations with the same token: exactly one succeeds; the others get `RotationConflict` or `SessionRevoked`.
-- Fail-closed order: rotate first and keep the replacement pending, then audit, then activate; on audit failure the whole chain is revoked. The user has to log in again, but a session without an audit record never becomes active. If the compensation itself fails, the exception is propagated and no token is returned; the pending replacement is never active and ends at the absolute expiry at the latest. This is part of the `IRotateSessionUseCase` contract.
-- History limits: at most 90 days per query (30 by default), at most 50 items per page (20 by default), in `LoginHistoryLimits`.
-- Adapters live in the API host (`backend/Platform.Api/Modules/SessionSecurity/`), so the core module keeps no references to other modules.
-- Planned session adapter over `identity.sessions`, without schema changes: the token format is the same as in `Platform.Identity` (only the hash encoding differs, hex here and bytes there); the chain ID is the session handle; the account is read with `FOR SHARE`, so a blocked account is not rotated (IDN-03); revoking a chain revokes every session of the subject, because `identity.sessions` has no chain column; `Elevated` is stored as `Active`, because Team 1 has no higher level. A session that has expired because of inactivity (US-14, #224) is returned as expired, so the adapter never rotates a session that the session check of Team 1 already rejects.
-- Planned audit: the event type `session.rotated`, with an `Account` resource and `trigger` and `reasonCode` details in lower snake case, to be added to the catalog of Team 12. Login events get an optional `sourceAddress` detail, masked by `SourceAddressMasker` on read.
+| Requirement ID | Precondition | Action | Expected | Evidence (test) |
+|-|-|-|-|-|
+| IDN-11 #1 | Account A, no cookie | Login | `200`, new session cookie | `Login_WithCookieOfAnEarlierLogin_ShouldRejectThePreviousCookie_AndAcceptTheNewOne` |
+| IDN-11 #2 | Attacker's valid cookie planted in A's browser | A logs in; the planted cookie is sent again | Planted cookie `401`, new cookie `200` | `Login_WithPlantedCookieOfAnotherAccount_ShouldRejectThePlantedCookie_AndAcceptTheNewOne` |
+| IDN-11 #3 | A signed in, MFA enrollment started with the password | Confirm with a valid TOTP code; send the old cookie | `200` with a new cookie; old cookie `401` | `MfaEnrollConfirm_AfterPasswordStepUp_ShouldRejectTheOldCookie_AndAcceptTheNewOne` |
+| IDN-11 #4 | Rotated session | Request with the new cookie | `200` | `RotateCurrentSession_AfterPrivilegeChange_ShouldRejectTheOldCookie_AndAcceptTheNewOne` |
+| IDN-11 #5 | Rotated session | Logout, or the account is blocked | Neither cookie works | `RotateCurrentSession_ThenLogoutOnTheNewCookie_ShouldRejectTheNewCookie`, `RotateCurrentSession_ThenAccountIsBlocked_ShouldRejectBothCookies` |
+| IDN-11 #6 | One active session | Two rotations with the same old token in parallel | Exactly one `Rotated` | `RotateAsync_TwoRequestsWithSameOldToken_ShouldRotateExactlyOnce` |
+| IDN-11 #7 | Session created earlier, with absolute expiry E | Rotation | New cookie and session still end at E | `RotateCurrentSession_WithAnOldSession_ShouldKeepItsAbsoluteExpiry` |
+| IDN-11 #8 | Audit store refuses `session.rotated` | Login with a planted cookie; MFA confirm | `503` / `401`, no usable session | `Login_WhenTheRotationAuditFails_ShouldReturn503_AndLeaveNoUsableSession`, `MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie` |
+| IDN-11 #9 | Rotation done | Read the audit row | Trigger present; no token, hash or handle | `MfaEnrollConfirm_AfterPasswordStepUp_ShouldAuditTheReauthRotation_WithoutTokenOrHandle` |
+| IDN-22 #1 | A and B have logins in the same period | A reads the history | Only A's events, newest first | `GetLoginHistory_UserAHasEvents_ShouldReturnOnlyOwnEventsNewestFirst` |
+| IDN-22 #2 | As #1 | A sends `?userId=<B>` or `?subjectId=<B>` | Still only A's events | `GetLoginHistory_QueryNamesUserB_ShouldStillReturnOnlyUserA` |
+| IDN-22 #3 | Events on and just outside the bounds | Filter by period and outcome | Exact subset, bounds inclusive | `GetLoginHistory_EventsOnAndJustOutsideBounds_ShouldReturnOnlyEventsOnBounds`, `SearchAsync_WhenPeriodAndOutcomeAreGiven_ReturnsExactSubset` |
+| IDN-22 #4 | Signed in | Range over 90 days, `page=0`, `pageSize=51`, `from=yesterday` | `400` with a stable code | `GetLoginHistory_InvalidFilter_ShouldReturn400WithStableCode`, `GetLoginHistory_PageSizeAtOrAboveLimit_ShouldReturnExpectedStatus` |
+| IDN-22 #5 | Event with source address `203.0.113.45` | Read the history | `203.0.113.*`; no user ID, token or reason code | `GetLoginHistory_EventHasSourceAddress_ShouldReturnMaskedAddressOnly`, `GetLoginHistory_FailedAndAddressedEvents_ShouldReturnNoUserIdTokenOrReasonCode` |
+| IDN-22 #6 | No, unknown, revoked, expired or `MfaPending` session | Read the history | `401`, the audit store is not read | `GetLoginHistory_WithoutValidSession_ShouldReturn401_AndCallNoSource`, `GetLoginHistory_RevokedOrExpiredSession_ShouldReturn401_AndCallNoSource` |
+| IDN-22 #7 | The only event is outside the range | Valid filter | `200`, empty list | `GetLoginHistory_OnlyEventIsOutsideRange_ShouldReturnEmptyList` |
+
+All scenarios passed on 2026-12-04 (see below).
+
+## Decisions
+
+- **What a privilege change is** (the specification does not define it): login, completed second factor (IDN-06), re-authentication for a sensitive change (IDN-18) and a role change that affects the session (`RotationTrigger`). On the platform today: login (`PreviousSessionRetirement`), second factor at login (Team 1's `MfaService`), and turning MFA on after the password step-up (our hook from `mfa/enroll/confirm`). There is no endpoint for a password change or a role change yet; when one is added, it calls the same hook with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
+- **MFA at login is rotated by Team 1:** `MfaService.VerifyAsync` revokes the `MfaPending` session and issues a new `Active` session in the same transaction as its audit record. Calling our hook as well would rotate twice; the hook therefore refuses `MfaPending` sessions and the `MfaCompleted` and `Login` triggers.
+- **Login retires the old session instead of rotating it:** Team 1 already creates a new session on every login, so only the session of the incoming cookie has to be revoked (D7). It is audited on the account that logged in, whoever owned the old session.
+- **Rotation in the same row (D4/D5):** `identity.sessions` has no chain column, so the chain is the session handle and a rotation replaces the token hash in place. "Pending activation" is logical: the new hash is stored, but the new token leaves the server only after the audit record is written; on any failure the session is revoked. `RevokeChainAsync` revokes only that session (IDN-07), `RevokeAllForSubjectAsync` all sessions of the subject (IDN-03).
+- **Lock order (D13):** account `FOR SHARE`, then session `FOR UPDATE`, as in Team 1's status change, so a rotation and a block cannot deadlock and no session outlives a block.
+- **Absolute expiry (D6):** never extended by a rotation; the new cookie gets the old absolute expiry. A session past its inactivity timeout (US-14) is treated as expired.
+- **Concurrent rotations:** exactly one succeeds; the others get `RotationConflict` or `SessionNotFound`, and the client a generic `401`.
+- **History limits:** at most 90 days per query (30 by default), at most 50 per page (20 by default) in `LoginHistoryLimits`; at most 100 per read in `IAccountLoginEventReader.MaxTake` (#326); 30 requests per minute per client address.
+- **Source address:** the full address is stored in the `auth.login` record as the `sourceAddress` detail (#255) and masked only on read, so the audit stays complete and the user never sees it.
+- **#323, no exceptions:** our code and tests use no `throw`, `try/catch` or `Exception`. Failures are values (`Result`, `Result<T>`, typed results with stable codes), cancellation is the `Cancelled` code, and invalid input is `InvalidRequest`. An error raised by code of another team (EF Core, Npgsql, the Audit module) is not intercepted: it reaches the host, which answers `500` without content. This stays fail-closed, because the database transaction is rolled back and a new token is returned only after its audit record was written. For the same reason the reader has no `Unavailable` status (#326).
 
 ## Evidence of work
 
-- Changed files / commit / pull request: `backend/Platform.SessionSecurity/` (new module); `backend/Platform.Tests/SessionSecurity/`; `backend/SecurityLab.slnx` and `backend/Platform.Tests/Platform.Tests.csproj` (one line each); `docs/components/identity/IDN-11_IDN-22.md` (this file); `docs/PROJECT_COMPONENTS.md` (Team 09 row). Pull requests, all merged into `main`: #131 skeleton and contracts (`feature/IDN-11-IDN-22-skeleton`), #180 IDN-11 logic (`feature/IDN-11-session-rotation`), #184 IDN-22 logic (`feature/IDN-22-login-history`).
+- Pull requests (all into `main`):
+
+  | PR | Author | Content |
+  |-|-|-|
+  | #131 | David Blagojević | Module skeleton and all contracts |
+  | #180 | David Blagojević | IDN-11 rotation service, in-memory store, token generator |
+  | #184 | Luka Suković | IDN-22 history service, validator, address masker |
+  | #217 | Luka Suković | Style alignment of IDN-22 with the module conventions |
+  | #229 | Vojin Čakan, David Blagojević | Registration of the module in the API host |
+  | #254 | Stefan Grujić | `IdentitySessionRotationStore` over `identity.sessions`, PostgreSQL tests |
+  | #255 | Filip Milošević | `session.rotated` and `sourceAddress` in the Team 12 catalog, audit adapter |
+  | #220 | Filip Novaković | React page "Istorija prijava" |
+  | #317 | Luka Jeremić | `IAccountLoginEventReader` in `Platform.Audit` |
+  | #351 | Luka Jeremić | `GET /api/auth/login-history`, source adapter, Access policy, rate limit |
+  | #424 | Vojin Čakan, Luka Suković | Login retirement, privilege change hook, absolute expiry in the cookie, HTTP tests |
+  | #475 | David Blagojević | #323: `Result` types, no exceptions in the module, adapters and tests |
+  | #479 | David Blagojević | Rotation after MFA enrollment (IDN-18), reader limit (#326) |
+  | this PR | David Blagojević | This document and the IDN-11 parts of the Team 1 documents |
+
 - Run instructions:
 
   ```powershell
+  # Build (warnings are errors) and run the tests
   dotnet build backend/SecurityLab.slnx --configuration Release
   dotnet test backend/Platform.Tests --configuration Release --filter "FullyQualifiedName~SessionSecurity"
+  # Needs Docker (Testcontainers starts PostgreSQL)
+  dotnet test backend/Platform.Identity.Tests --configuration Release --filter "FullyQualifiedName~SessionRotation|FullyQualifiedName~SessionFixation|FullyQualifiedName~LoginHistoryIntegration|FullyQualifiedName~LoginSourceAddress"
+  # Reader tests need an isolated PostgreSQL (PowerShell 7.4, Docker)
+  pwsh scripts/audit/test-postgres.ps1
+  # Frontend
+  cd frontend; npm ci; npx vitest run src/api/loginHistory.test.ts src/components/loginHistory
   ```
 
-- Tests and results: 139 NUnit tests in `backend/Platform.Tests/SessionSecurity/`: IDN-11 72 (`SessionRotationServiceTests` 32, `InMemorySessionRotationStoreTests` 20, `CryptoSessionTokenGeneratorTests` 5, `ContractsTests` 15), IDN-22 67 (`LoginHistoryServiceTests` 21, `LoginHistoryQueryValidatorTests` 18, `SourceAddressMaskerTests` 20, `InMemoryLoginHistorySourceTests` 8). Run on `main` at commit `3900874`: **139 passed, 0 failed** for the filter above; the whole `Platform.Tests` project **418 passed, 0 failed**. The tests use in-memory implementations and test doubles; they do not confirm a real database or the integration with Team 1 and Team 12.
-- Demo of the current state: run the test command above and show:
-  1. `RotateAsync_WhenPreLoginTokenIsReusedAfterLogin_ReturnsSessionRevoked`: the old identifier is rejected after login.
-  2. `RotateAsync_WhenTwoRequestsUseSameOldToken_ExactlyOneSucceeds`: only one of two parallel rotations wins.
-  3. `RotateAsync_WhenAuditFails_ReturnsAuditFailedAndRevokesOldAndNewSession`: fail-closed audit.
-  4. `SearchAsync_WhenUserBHasEventsInSamePeriod_NeverReturnsThemToUserA`: only own events.
-  5. `SearchAsync_WhenEventsHaveAddresses_ReturnsOnlyMaskedAddresses`: masked addresses.
+  Running the application: follow [DEVELOPMENT.md](../../DEVELOPMENT.md) (`.env`, `docker compose up -d db`, Audit database, `dotnet run --project backend/Platform.Api --urls http://localhost:5080`), then `cd frontend; npm run dev` (the dev server proxies `/api` to port 5080).
+
+- Demo (reproducible, development accounts from `DEVELOPMENT.md`):
+  1. Session fixation over HTTP with a real database: run the `Platform.Identity.Tests` command above with the filter `FullyQualifiedName~SessionFixation` and show the 15 passed tests (planted cookie, earlier login, MFA login, audit failure).
+  2. In the browser, sign in as `student@example.com` and copy the value of the `SecurityLab.Session` cookie (developer tools, Application, Cookies).
+  3. Open "Two-factor authentication" (`/account/mfa`), enter the password, scan the QR code and confirm with a code. The cookie value changes (IDN-11 / IDN-18).
+  4. In the developer tools set the cookie back to the copied value and reload: the app answers `401` and returns to the login page. The old identifier is rejected.
+  5. Sign in again (now with the code) and open "Istorija prijava" (`/login-history`): only own logins, newest first, the address masked (`127.0.0.*`, or `0:0:0:0::*` for `::1`); filter by period and outcome, page with "Sledeća".
+  6. In the address bar call `/api/auth/login-history?userId=<another account id>`: still only own events. `?pageSize=51`: `400 invalid_page_size`. In a private window without a cookie: `401`.
+  7. Show the `session.rotated` and `auth.login` rows in `audit.audit_events`: no token, hash or handle; the full address only in the audit store.
+  8. Reset the demo account afterwards (MFA stays on): see "Reset the local identity database" in `DEVELOPMENT.md`.
+
+### Tests and results
+
+Run on 2026-12-04 (Release, .NET 10 SDK), `main` `41ba45a` with #479 applied:
+
+| Suite | Result |
+|-|-|
+| `Platform.Tests`, filter `SessionSecurity` (unit and host-level) | **345 passed**, 0 failed |
+| whole `Platform.Tests` | 1006 passed, 33 skipped (other teams' database tests), 0 failed |
+| our `Platform.Identity.Tests` (HTTP and PostgreSQL): `IdentitySessionRotationStoreTests` 34, `LoginHistoryIntegrationTests` 26, `SessionFixationIntegrationTests` 15, `SessionRotationAuditIntegrationTests` 7, `LoginSourceAddressIntegrationTests` 6 | **88 passed**, 0 failed |
+| whole `Platform.Identity.Tests` | 1172 passed, 0 failed |
+| `PostgresAccountLoginEventReaderTests` (isolated PostgreSQL) | **27 passed**, 0 failed |
+| frontend `loginHistory.test.ts`, `LoginHistoryPage.test.tsx` (vitest) | **26 passed**, 0 failed |
+
+`SessionSecurity` by class: IDN-11 `SessionRotationServiceTests` 34, `InMemorySessionRotationStoreTests` 25, `PreviousSessionRetirementTests` 10, `SessionPrivilegeChangeRotationTests` 10, `AuditSessionSecurityAuditWriterTests` 20, `SessionRotationAuditMappingTests` 18, `SessionTokenHashConverterTests` 10, `SessionPrivilegeLevelMapperTests` 7, `CryptoSessionTokenGeneratorTests` 5; IDN-22 `LoginHistoryRequestParserTests` 41, `LoginHistoryServiceTests` 23, `SourceAddressMaskerTests` 20, `LoginHistoryQueryValidatorTests` 18, `LoginHistoryControllerTests` 17, `InMemoryLoginHistorySourceTests` 16, `AuditLoginHistorySourceTests` 13, `LoginHistoryReadPolicyTests` 13, `LoginHistorySessionSubjectTests` 2; shared `ContractsTests` 26, `ResultTests` 11, `SessionSecurityModuleTests` 6.
+
+## Known limitations
+
+- The privilege change hook has one HTTP caller (turning MFA on). The platform has no endpoint for a password change or a role change yet; such an endpoint must call `ISessionPrivilegeChangeRotation`.
+- Identity has no level above `Active`, so `SessionPrivilegeLevel.Elevated` is stored as `Active`.
+- The rate limit of the history is per client address, because it runs before the session is read: users behind one NAT share 30 requests per minute.
+- The history response has no total count; "Sledeća" stays enabled on a full last page and then shows an empty page.
+- A database error of the store or the reader gives `500` without content instead of a typed `Unavailable` result (#323, see [Decisions](#decisions)).
+- `AuthController.Login` resolves `IPreviousSessionRetirement` through `HttpContext.RequestServices`; in the real host it is always registered (checked by `SessionSecurityModuleTests` with `ValidateOnBuild`).
 
 ## Next steps and external dependencies
 
-Planned work, one pull request each, in this order:
-
-1. Host skeleton (#229): reference from `Platform.Api`, one `AddSessionSecurity()` call in `Program.cs` and the folder `backend/Platform.Api/Modules/SessionSecurity/` with temporary registrations. The temporary audit writer always fails, so every rotation is fail-closed until the real adapter exists. The temporary session store is an empty in-memory singleton, which is safe only while nothing calls the use case: every rotation returns `SessionNotFound`, and `RevokeAllForSubjectAsync` revokes nothing in `identity.sessions` (IDN-03). For that reason the login call (step 5) is connected only after the session store adapter (step 2); connected earlier, it would fail every login.
-2. Session store adapter over `identity.sessions` (see the decisions above), tested against PostgreSQL in `backend/Platform.Identity.Tests/SessionSecurity/`.
-3. Audit: `session.rotated` and the `sourceAddress` detail in the Team 12 catalog, then our adapter to `ITrustedAuditWriter`.
-4. Login history: a public reader of `auth.login` events of one account in `Platform.Audit` (Team 12), our source adapter, `GET /api/auth/login-history` with its own Access action, the subject from `IIdentityContext`, and a rate limit.
-5. Login and privilege change: on a successful login the session of the incoming cookie is revoked; a rotation hook for re-authentication (IDN-18) and role change; end-to-end session fixation tests over HTTP.
-6. React page for IDN-22: period and outcome filters, paged list, keyboard access, error messages without secrets.
-7. This file: diagrams and evidence updated to the final implementation.
-
-To agree with other teams:
-
-- Team 1 (IDN-02, IDN-06): the call from `AuthController` on login, the adapter writing to `identity.sessions`, the `SessionBound` entry for the new Access action, and the source address and the `Account` resource on failed `auth.login` events. MFA is a stack of pull requests that is not merged yet: #243 (audit events), #232 (TOTP verification, which replaces the session) and #250 (secret protection). MFA verification and our session adapter both write to `identity.sessions`, so the order of their merges is agreed with Team 1.
-- Team 12 (AUD-01), MFA audit: #243 changes `AuditEventCatalog`, `AuditEventTypes` and `docs/components/audit/CONTRACTS.md`, the same files as our `session.rotated` entry, so the two changes are aligned before either is merged.
-- Team 12 (AUD-01):
-  - `session.rotated` is not in their event catalog yet (needs a catalog entry, a detail schema and a test); their reason codes are lower snake case (`session_revoked`), so the adapter maps our codes;
-  - `auth.login` events store no source IP address, so IDN-22 masking shows `*` until the `sourceAddress` detail exists;
-  - a failed `auth.login` has the actor `Anonymous` and an optional `Account` resource, so the history source matches the user by the account resource, not by the actor. A failed login with a wrong password has no resource today, so it would not appear in the user's history.
+- A future password change or role change endpoint (Team 1, ACC-03) calls `ISessionPrivilegeChangeRotation` with `ReauthenticatedForSensitiveChange` or `RoleChanged`.
+- Team 12: the partial index for `auth.login` reads and the reader fixture in `scripts/audit/test-postgres.ps1` (#326).
