@@ -32,7 +32,7 @@ function json(body: unknown, status = 200): Response {
 function auth(request: AuthContextValue['request'], userId = 'signed-in-user') {
   const context: AuthContextValue = {
     request, user: { userId, level: 'Active' }, isLoading: false, isAuthenticated: true,
-    initializationError: null, refreshUser: vi.fn(), login: vi.fn(), logout: vi.fn(),
+    sessionExpired: false, initializationError: null, refreshUser: vi.fn(), login: vi.fn(), logout: vi.fn(),
   }
   useAuthMock.mockReturnValue(context)
 }
@@ -189,6 +189,30 @@ describe('PRG-04 laboratory competencies', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     if (failure === 'save') expect(linked().queryByRole('listitem')).toBeNull()
     else expect(linked().getByText(secondCompetency.name)).toBeTruthy()
+  })
+
+  it('explains why a stale competency cannot be saved and refreshes the catalog', async () => {
+    let available = catalog
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/competencies') return json({ competencies: available })
+      if (init?.method === 'PUT') {
+        available = [firstCompetency]
+        return json({ error: 'competency_not_found' }, 404)
+      }
+      return json(laboratory({ competencies: [] }))
+    })
+    auth(request)
+    render(<LaboratoryCompetencies laboratoryId={laboratoryId} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: secondCompetency.name }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Izabrana kompetencija više nije dostupna. Učitajte prikaz ponovo.')
+    expect(alert.textContent).not.toContain('Laboratorija nije dostupna')
+    fireEvent.click(screen.getByRole('button', { name: 'Učitaj ponovo' }))
+
+    await screen.findByRole('checkbox', { name: firstCompetency.name })
+    expect(screen.queryByRole('checkbox', { name: secondCompetency.name })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('explains empty catalog and links without offering a selection that cannot be saved', async () => {

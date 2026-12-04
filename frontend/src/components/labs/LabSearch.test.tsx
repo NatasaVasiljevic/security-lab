@@ -276,19 +276,27 @@ describe('LAB-05 laboratory search', () => {
     await screen.findByText(/Filteri po osobinama trenutno nisu dostupni/)
 
     expect(screen.getByRole('group', { name: 'Filteri po osobinama' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText('Nema dostupnih oznaka.')).toBeNull()
     search('log')
     expect(await screen.findByText('Analiza logova', { selector: '.labs-search-title' })).toBeTruthy()
   })
 
-  it('allows retrying a failed filter options request', async () => {
-    let attempts = 0
-    vi.stubGlobal('fetch', vi.fn(async () => ++attempts === 1 ? json(503, {}) : json(200, OPTIONS)))
+  it('shows empty tags only after successfully retrying a failed options request', async () => {
+    let finishLoading!: (response: Response) => void
+    const initialRequest = new Promise<Response>(resolve => { finishLoading = resolve })
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(initialRequest)
+      .mockResolvedValueOnce(json(200, { ...OPTIONS, tags: [] })))
     render(<LabSearch user={teacher} />)
+    expect(screen.getByText('Učitavanje dostupnih filtera…')).toBeTruthy()
+    expect(screen.queryByText('Nema dostupnih oznaka.')).toBeNull()
+
+    await act(async () => finishLoading(json(503, {})))
     await screen.findByText('Dostupni filteri nisu učitani.')
+    expect(screen.queryByText('Nema dostupnih oznaka.')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Učitaj filtere ponovo' }))
 
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'security' })).toBeTruthy())
+    expect(await screen.findByText('Nema dostupnih oznaka.')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 

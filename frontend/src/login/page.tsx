@@ -15,6 +15,7 @@ type Props = {
   mfaEnrolled: boolean
   onRestart: () => void
   restarting: boolean
+  sessionExpired?: boolean
   signInError: string
   onLoginAttempt: () => void
   onMfaAttempt: () => void
@@ -35,6 +36,7 @@ export default function LoginPage({
   mfaEnrolled,
   onRestart,
   restarting,
+  sessionExpired: showSessionExpiredNotice,
   signInError,
   onLoginAttempt,
   onMfaAttempt,
@@ -97,6 +99,9 @@ export default function LoginPage({
           </button>
         </>
       : <>
+          {showSessionExpiredNotice && <p className="alert alert-warn feedback-notice login-session-notice" role="alert" lang="sr-Latn">
+            <strong>Sesija je istekla.</strong>{' '}Prijavite se ponovo.
+          </p>}
           {signInError && <p className="login-error" role="alert">{signInError}</p>}
           <OidcFailureNotice />
           <LoginForm
