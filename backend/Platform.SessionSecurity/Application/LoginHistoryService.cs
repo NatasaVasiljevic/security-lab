@@ -16,17 +16,16 @@ namespace Platform.SessionSecurity.Application;
 public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider timeProvider)
     : ISearchLoginHistoryUseCase
 {
-    private readonly ILoginHistorySource _source =
-        source ?? throw new ArgumentNullException(nameof(source));
-
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-
     public async ValueTask<LoginHistoryResult> SearchAsync(
         AuthenticatedSubject? subject,
         SearchLoginHistoryQuery? query,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return LoginHistoryResult.Rejected(LoginHistoryCodes.Cancelled);
+        }
+
         if (subject is null || !subject.IsAuthenticated)
         {
             return LoginHistoryResult.Rejected(LoginHistoryCodes.NotAuthenticated);
@@ -38,14 +37,14 @@ public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider
         }
 
         var validation = LoginHistoryQueryValidator.Validate(
-            query.FromUtc, query.ToUtc, query.Outcome, query.Page, query.PageSize, _timeProvider.GetUtcNow());
+            query.FromUtc, query.ToUtc, query.Outcome, query.Page, query.PageSize, timeProvider.GetUtcNow());
 
         if (validation.Window is not { } window)
         {
             return LoginHistoryResult.Rejected(validation.Code);
         }
 
-        var events = await _source.FindAsync(
+        var found = await source.FindAsync(
             subject.SubjectId,
             window.FromUtc,
             window.ToUtc,
@@ -54,7 +53,13 @@ public sealed class LoginHistoryService(ILoginHistorySource source, TimeProvider
             window.PageSize,
             cancellationToken);
 
-        return LoginHistoryResult.Ok(events.Select(ToHistoryItem).ToArray(), window.Page, window.PageSize);
+        // #323: a failed read is a rejection with the source's code, never a partial or empty success.
+        if (!found.IsSuccess)
+        {
+            return LoginHistoryResult.Rejected(found.Error);
+        }
+
+        return LoginHistoryResult.Ok(found.Value.Select(ToHistoryItem).ToArray(), window.Page, window.PageSize);
     }
 
     private static LoginHistoryItem ToHistoryItem(LoginEvent loginEvent) =>

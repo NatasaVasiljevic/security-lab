@@ -104,6 +104,7 @@ public sealed class SessionRotationServiceTests
             Assert.That(newSession?.AbsoluteExpiresAt, Is.EqualTo(AbsoluteExpiry));
             Assert.That(newSession?.IssuedAt, Is.EqualTo(Now));
             Assert.That(newSession?.SubjectId, Is.EqualTo(UserA));
+            Assert.That(result.AbsoluteExpiresAt, Is.EqualTo(AbsoluteExpiry));
         });
     }
 
@@ -212,36 +213,41 @@ public sealed class SessionRotationServiceTests
     }
 
     [Test]
-    public async Task RotateAsync_WhenAuditWriterThrows_ReturnsAuditFailedAndNoSessionOfChainIsActive()
+    public async Task RotateAsync_WhenCancelledDuringAudit_ReturnsCancelledAndNoSessionOfChainIsActive()
     {
-        var throwingAudit = new ThrowingAuditWriter(new InvalidOperationException("Simulated audit outage."));
-        var fixture = new Fixture(throwingAudit);
+        var cancellingAudit = new CancellingAuditWriter();
+        var fixture = new Fixture(cancellingAudit);
         fixture.Seed(PreLoginToken, subjectId: null, SessionPrivilegeLevel.PreAuthentication);
 
-        var result = await fixture.Service.RotateAsync(LoginRequest(PreLoginToken));
+        var result = await fixture.Service.RotateAsync(LoginRequest(PreLoginToken), cancellingAudit.Source.Token);
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.AuditFailed));
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.Cancelled));
             Assert.That(result.NewToken, Is.Null);
-            Assert.That(throwingAudit.Attempts, Is.EqualTo(1));
+            Assert.That(cancellingAudit.Attempts, Is.EqualTo(1));
             Assert.That(await fixture.ActiveTokensOfChainAsync(), Is.Empty);
+            Assert.That(fixture.Faults.RevokeChainCalls, Is.EqualTo(1));
         });
     }
 
     [Test]
-    public async Task RotateAsync_WhenCancelledDuringAudit_ThrowsAndNoSessionOfChainIsActive()
+    public async Task RotateAsync_WhenCancellationIsRequested_ReturnsCancelledAndChangesNothing()
     {
-        var fixture = new Fixture(new ThrowingAuditWriter(new OperationCanceledException()));
+        var fixture = new Fixture();
         fixture.Seed(PreLoginToken, subjectId: null, SessionPrivilegeLevel.PreAuthentication);
 
-        Assert.ThrowsAsync<OperationCanceledException>(
-            async () => await fixture.Service.RotateAsync(LoginRequest(PreLoginToken)));
+        var result = await fixture.Service.RotateAsync(
+            LoginRequest(PreLoginToken), new CancellationToken(canceled: true));
 
         await Assert.MultipleAsync(async () =>
         {
-            Assert.That(await fixture.ActiveTokensOfChainAsync(), Is.Empty);
-            Assert.That(fixture.Faults.RevokeChainCalls, Is.EqualTo(1));
+            Assert.That(result.Code, Is.EqualTo(SessionRotationCodes.Cancelled));
+            Assert.That(result.NewToken, Is.Null);
+            Assert.That(fixture.Tokens.Issued, Is.Empty);
+            Assert.That(fixture.Audit.Entries, Is.Empty);
+            Assert.That(await fixture.ActiveTokensOfChainAsync(), Is.EqualTo(new[] { PreLoginToken }));
         });
     }
 
@@ -250,7 +256,7 @@ public sealed class SessionRotationServiceTests
     {
         var fixture = new Fixture(new FailingAuditWriter());
         fixture.Seed(PreLoginToken, subjectId: null, SessionPrivilegeLevel.PreAuthentication);
-        fixture.Faults.ThrowOnRevokeChain = true;
+        fixture.Faults.FailRevokeChain = true;
 
         var result = await fixture.Service.RotateAsync(LoginRequest(PreLoginToken));
 
@@ -264,18 +270,22 @@ public sealed class SessionRotationServiceTests
         });
     }
 
-    [Test]
-    public async Task RotateAsync_WhenActivationThrows_ThrowsAndNoSessionOfChainIsActive()
+    [TestCase(SessionRotationCodes.RotationConflict, SessionRotationCodes.RotationConflict)]
+    [TestCase(SessionRotationCodes.InvalidRequest, SessionRotationCodes.RotationConflict)]
+    [TestCase(SessionRotationCodes.Cancelled, SessionRotationCodes.Cancelled)]
+    public async Task RotateAsync_WhenActivationFails_ReturnsRejectionAndNoSessionOfChainIsActive(
+        string activationFailure, string expectedCode)
     {
         var fixture = new Fixture();
         fixture.Seed(PreLoginToken, subjectId: null, SessionPrivilegeLevel.PreAuthentication);
-        fixture.Faults.ThrowOnActivate = true;
+        fixture.Faults.ActivationFailure = activationFailure;
 
-        Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.RotateAsync(LoginRequest(PreLoginToken)));
+        var result = await fixture.Service.RotateAsync(LoginRequest(PreLoginToken));
 
         await Assert.MultipleAsync(async () =>
         {
+            Assert.That(result.Code, Is.EqualTo(expectedCode));
+            Assert.That(result.NewToken, Is.Null);
             Assert.That(await fixture.ActiveTokensOfChainAsync(), Is.Empty);
             Assert.That(fixture.Faults.RevokeChainCalls, Is.EqualTo(1));
         });
@@ -302,9 +312,9 @@ public sealed class SessionRotationServiceTests
     }
 
     [Test]
-    public async Task RotateAsync_WhenAuditWriterThrowsOnRejection_StillReturnsRejection()
+    public async Task RotateAsync_WhenAuditFailsOnRejection_StillReturnsRejection()
     {
-        var fixture = new Fixture(new ThrowingAuditWriter(new InvalidOperationException("Simulated audit outage.")));
+        var fixture = new Fixture(new FailingAuditWriter());
 
         var result = await fixture.Service.RotateAsync(LoginRequest("unknown-token"));
 
@@ -490,13 +500,15 @@ public sealed class SessionRotationServiceTests
             var session = new RotatableSession(
                 ChainId, subjectId, Tokens.ComputeHash(token), level, Now.AddMinutes(-5), AbsoluteExpiry,
                 IsPendingActivation: isPendingActivation);
-            Store.Add(session);
+            Assert.That(Store.Add(session).IsSuccess, Is.True);
             SeededTokens.Add(token);
             return session;
         }
 
         public async Task<RotatableSession?> FindAsync(string? token) =>
-            string.IsNullOrEmpty(token) ? null : await Store.FindAsync(Tokens.ComputeHash(token));
+            string.IsNullOrEmpty(token)
+                ? null
+                : await Store.FindAsync(Tokens.ComputeHash(token)) is { IsSuccess: true } found ? found.Value : null;
 
         public async Task<bool> IsActiveAsync(string? token) =>
             await FindAsync(token) is { } session && session.IsActiveAt(Now);

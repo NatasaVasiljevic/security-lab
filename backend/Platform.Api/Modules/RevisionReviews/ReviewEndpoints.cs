@@ -1,12 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
+using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Access.Infrastructure.Catalog;
-using Platform.Access.Infrastructure.Policies;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;	
 using Platform.Api.Security.RevisionAuthorization;
 
 namespace Platform.Api.Modules.RevisionReviews;
@@ -17,6 +16,12 @@ public static class ReviewEndpoints
 
     public static IServiceCollection AddRevisionReviews(this IServiceCollection services)
     {
+        services.AddAccessAction<RevisionEntryPolicy>(
+            new ActionDefinition(
+                EntryAction,
+                ActionScope.Authenticated,
+                null,
+                false));
         services.TryAddScoped<IPublicationSource, StoredPublicationSource>();
         services.AddScoped<ReviewService>();
         services.AddScoped<DraftRevisionService>();
@@ -25,11 +30,6 @@ public static class ReviewEndpoints
 
     public static IEndpointRouteBuilder MapRevisionReviews(this IEndpointRouteBuilder app)
     {
-        var catalog = app.ServiceProvider.GetRequiredService<InMemoryActionCatalog>();
-        catalog.Register(EntryAction);
-        app.ServiceProvider.GetRequiredService<InMemoryAccessPolicyRegistry>()
-            .Register(EntryAction, new RevisionEntryPolicy());
-
         // The central middleware requires an active account. The services then check each
         // operation on its concrete resource, including course IDs in the body and list rows.
         var group = app.MapGroup("/api/revisions").WithTags("Revision review").RequireAccess(EntryAction);
@@ -48,9 +48,13 @@ public static class ReviewEndpoints
         {
             if (Resolve(http, subjects) is not { } caller)
                 return Task.FromResult(ReviewService.Error(401, "unauthenticated"));
-            if (courseId is not null && !Guid.TryParse(courseId, out _))
-                return Task.FromResult(ReviewService.Error(400, "invalid_input"));
-            Guid? course = courseId is null ? null : Guid.Parse(courseId);
+            Guid? course = null;
+            if (courseId is not null)
+            {
+                if (!Guid.TryParse(courseId, out var parsed))
+                    return Task.FromResult(ReviewService.Error(400, "invalid_input"));
+                course = parsed;
+            }
             return service.ListAsync(course, caller.Id, caller.Subject, true, http.TraceIdentifier, ct);
         });
         group.MapGet("/mine", (HttpContext http, IRequestSubjectResolver subjects, ReviewService service, CancellationToken ct) =>

@@ -28,7 +28,7 @@ public class LaboratoryPersistenceIntegrationTests
     }
 
     // LAB-03: konstruktor sada trazi kurs; minimalna izmena da build prodje (vidi docs/components/LAB-03.md).
-    private static Laboratory NewLab(string title) => new(Guid.NewGuid(), title, Guid.NewGuid());
+    private static Laboratory NewLab(string title) => Laboratory.Create(Guid.NewGuid(), title, Guid.NewGuid()).Laboratory!;
 
     private static async Task DeleteLabs(params Guid[] ids)
     {
@@ -62,6 +62,7 @@ public class LaboratoryPersistenceIntegrationTests
                 Assert.Multiple(() =>
                 {
                     Assert.That(result!.Id, Is.EqualTo(lab.Id));
+                    Assert.That(result.CourseId, Is.EqualTo(lab.CourseId));
                     Assert.That(result.CreatedBy, Is.EqualTo(lab.CreatedBy));
                     Assert.That((result.CreatedAt - lab.CreatedAt).Duration(), Is.LessThan(TimeSpan.FromMilliseconds(1)));
                     Assert.That(result.Status, Is.EqualTo(LabStatus.Draft));
@@ -87,6 +88,7 @@ public class LaboratoryPersistenceIntegrationTests
                 var result = await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db)).GetByIdAsync(lab.Id);
                 Assert.That(result!.Title, Is.EqualTo("After"));
                 Assert.That(result.Id, Is.EqualTo(lab.Id));
+                Assert.That(result.CourseId, Is.EqualTo(lab.CourseId));
                 Assert.That(result.CreatedBy, Is.EqualTo(lab.CreatedBy));
             }
         }
@@ -128,13 +130,13 @@ public class LaboratoryPersistenceIntegrationTests
                 await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db)).AddAsync(lab);
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .AddRevisionAsync(lab.Id)).Number, Is.EqualTo(1));
+                    .AddRevisionAsync(lab.Id)).Value!.Number, Is.EqualTo(1));
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .AddRevisionAsync(lab.Id)).Number, Is.EqualTo(2));
+                    .AddRevisionAsync(lab.Id)).Value!.Number, Is.EqualTo(2));
             await using (var db = CreateContext())
                 Assert.That((await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db))
-                    .GetRevisionsAsync(lab.Id)).Select(x => x.Number), Is.EqualTo(new[] { 1, 2 }));
+                    .GetRevisionsAsync(lab.Id)).Value!.Select(x => x.Number), Is.EqualTo(new[] { 1, 2 }));
         }
         finally { await DeleteLabs(lab.Id); }
     }

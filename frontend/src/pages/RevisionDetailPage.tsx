@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAuth } from '../auth/AuthContext'
 import type { ApiError } from '../api/http'
 import {
   COMMENT_MAX_LENGTH, actionErrorMessage, formatDateTime, getRevision, newIdempotencyKey,
   runRevisionAction, shortHash, type RevisionAction, type RevisionDetail,
 } from '../api/revisions'
-import { DecisionHistory, StatusBadge } from '../components/RevisionBits'
+import { DecisionHistory, PersonLabel, StatusBadge } from '../components/RevisionBits'
 
 type Props = { revisionId: string; onBack: () => void; onChanged?: () => void }
-
-type Mode = 'idle' | 'approve' | 'return'
 
 const SUCCESS: Record<RevisionAction, string> = {
   submit: 'Revizija je predata na pregled.',
@@ -16,16 +15,21 @@ const SUCCESS: Record<RevisionAction, string> = {
   return: 'Revizija je vraćena autoru na doradu.',
 }
 
+// REV-05: stranica jedne revizije. Recenzent odobrava ili vraca direktno odavde, bez dodatnih koraka:
+// panel za odluku je odmah otvoren. Server i dalje odlucuje o pravima (allowedActions) i proverava svaku radnju.
 export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Props) {
+  const { user } = useAuth()
   const [revision, setRevision] = useState<RevisionDetail | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mode, setMode] = useState<Mode>('idle')
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState<RevisionAction | null>(null)
   const [actionError, setActionError] = useState<ApiError | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  // Objava je nepovratna (dodeljuje broj revizije), pa odobrenje trazi potvrdu na istoj stranici.
+  // Vracanje ostaje jedan klik.
+  const [confirmingApprove, setConfirmingApprove] = useState(false)
   // Jedan Idempotency-Key po nameri korisnika; zadrzava se posle mrezne greske
-  // da ponovni pokusaj ne napravi drugu odluku.
+  // da ponovni pokusaj ne napravi drugu odluku. Nova verzija obrazlozenja je nova namera.
   const keys = useRef<Partial<Record<RevisionAction, string>>>({})
 
   const load = useCallback(async () => {
@@ -37,12 +41,11 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
 
   useEffect(() => { load() }, [load])
 
-  function openMode(next: Mode) {
-    // Komentar pripada jednoj nameri: otkazivanje ili promena radnje ga brise,
-    // da komentar za "vrati" ne zavrsi uz odobrenje.
-    setMode(next)
-    setComment('')
-    setActionError(null)
+  function changeComment(value: string) {
+    setComment(value)
+    setConfirmingApprove(false)
+    delete keys.current.approve
+    delete keys.current.return
   }
 
   async function refresh() {
@@ -55,10 +58,11 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
   async function run(action: RevisionAction) {
     if (!revision || busy) return
     if (action === 'return' && comment.trim() === '') {
-      setActionError({ status: 400, code: 'comment_required', message: 'Unesite komentar za autora.' })
+      setActionError({ status: 400, code: 'comment_required', message: 'Unesite obrazloženje za autora.' })
       return
     }
 
+    setConfirmingApprove(false)
     setBusy(action)
     setActionError(null)
     setSuccess(null)
@@ -70,7 +74,6 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
     if (r.ok) {
       delete keys.current[action]
       setRevision(r.data)
-      setMode('idle')
       setComment('')
       setSuccess(SUCCESS[action])
       onChanged?.()
@@ -90,8 +93,10 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
   if (!revision) return <section className="card"><p className="muted">Učitavanje…</p></section>
 
   const can = (a: RevisionAction) => revision.allowedActions.includes(a)
-  const isStale = actionError?.code === 'revision_changed' || actionError?.code === 'invalid_state'
+  const canDecide = can('approve') || can('return')
+  const isStale = ['revision_changed', 'invalid_state', 'idempotency_key_reused'].includes(actionError?.code ?? '')
   const commentTooLong = comment.length > COMMENT_MAX_LENGTH
+  const commentEmpty = comment.trim() === ''
 
   return (
     <>
@@ -103,7 +108,7 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
         </div>
         <dl className="meta">
           <dt>Kurs</dt><dd>{revision.courseName}</dd>
-          <dt>Autor</dt><dd>{revision.author.displayName}</dd>
+          <dt>Autor</dt><dd><PersonLabel person={revision.author} currentUserId={user?.userId} /></dd>
           <dt>Broj revizije</dt><dd>{revision.revisionNumber ?? 'dodeljuje se pri objavi'}</dd>
           <dt>Poslednja izmena</dt><dd>{revision.updatedAt ? formatDateTime(revision.updatedAt) : '—'}</dd>
           <dt>Heš sadržaja</dt><dd><code title={revision.contentHash}>{shortHash(revision.contentHash)}</code></dd>
@@ -135,55 +140,67 @@ export default function RevisionDetailPage({ revisionId, onBack, onChanged }: Pr
           </div>
         )}
 
-        <div className="actions">
-          {can('submit') && (
+        {can('submit') && (
+          <div className="actions">
             <button onClick={() => run('submit')} disabled={busy != null}>
               {busy === 'submit' ? 'Predaja…' : 'Predaj na pregled'}
             </button>
-          )}
-          {can('approve') && mode !== 'approve' && (
-            <button onClick={() => openMode('approve')} disabled={busy != null}>Odobri</button>
-          )}
-          {can('return') && mode !== 'return' && (
-            <button className="secondary" onClick={() => openMode('return')} disabled={busy != null}>Vrati sa komentarom</button>
-          )}
-          {revision.allowedActions.length === 0 && <p className="muted">Nemate dostupnih radnji nad ovom revizijom.</p>}
-        </div>
+          </div>
+        )}
 
-        {mode !== 'idle' && (
-          <div className="decision-form">
+        {canDecide && (
+          <div className="decision-form" aria-label="Odluka o reviziji" role="group">
+            <h3>Odluka</h3>
             <label>
-              {mode === 'return' ? 'Komentar za autora (obavezno)' : 'Komentar (opciono)'}
+              Obrazloženje {can('return') && can('approve') ? '(obavezno kod vraćanja, opciono kod odobrenja)' : can('return') ? '(obavezno)' : '(opciono)'}
               <textarea
                 rows={4}
                 value={comment}
-                onChange={e => setComment(e.target.value)}
+                onChange={e => changeComment(e.target.value)}
                 maxLength={COMMENT_MAX_LENGTH + 100}
                 aria-invalid={commentTooLong}
               />
             </label>
             <p className={`small ${commentTooLong ? 'error-text' : 'muted'}`}>{comment.length} / {COMMENT_MAX_LENGTH}</p>
-            {mode === 'approve' && (
+            {can('approve') && (
               <p className="small muted">
                 Odobravate sadržaj sa hešom <code>{shortHash(revision.contentHash)}</code>. Ako se sadržaj u međuvremenu promeni, server će odbiti odobrenje.
               </p>
             )}
             <div className="actions">
-              <button
-                onClick={() => run(mode)}
-                disabled={busy != null || commentTooLong || (mode === 'return' && comment.trim() === '')}
-              >
-                {busy === mode ? 'Slanje…' : mode === 'approve' ? 'Potvrdi odobrenje i objavi' : 'Vrati na doradu'}
-              </button>
-              <button className="secondary" onClick={() => openMode('idle')} disabled={busy != null}>Otkaži</button>
+              {can('approve') && !confirmingApprove && (
+                <button onClick={() => { setActionError(null); setSuccess(null); setConfirmingApprove(true) }} disabled={busy != null || commentTooLong}>
+                  {busy === 'approve' ? 'Odobravanje…' : 'Odobri i objavi'}
+                </button>
+              )}
+              {can('return') && !confirmingApprove && (
+                <button className="secondary" onClick={() => run('return')} disabled={busy != null || commentTooLong || commentEmpty}>
+                  {busy === 'return' ? 'Vraćanje…' : 'Vrati na doradu'}
+                </button>
+              )}
             </div>
+            {confirmingApprove && (
+              <div className="alert alert-warn" role="alertdialog" aria-label="Potvrda objave">
+                <p>
+                  Objava je nepovratna: revizija dobija broj i postaje vidljiva studentima.
+                  Objavljuje se sadržaj sa hešom <code>{shortHash(revision.contentHash)}</code>.
+                </p>
+                <p>{commentEmpty ? 'Odobrenje bez obrazloženja.' : <>Obrazloženje odobrenja: <q>{comment.trim()}</q></>}</p>
+                <div className="actions">
+                  <button onClick={() => run('approve')} disabled={busy != null}>Potvrdi objavu</button>
+                  <button className="secondary" onClick={() => setConfirmingApprove(false)} disabled={busy != null}>Odustani</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
+
+        {!can('submit') && !canDecide && <p className="muted">Nemate dostupnih radnji nad ovom revizijom.</p>}
       </section>
 
       <section className="card">
         <h2>Istorija odluka</h2>
-        <DecisionHistory decisions={revision.decisions} />
+        <DecisionHistory decisions={revision.decisions} currentUserId={user?.userId} />
       </section>
     </>
   )

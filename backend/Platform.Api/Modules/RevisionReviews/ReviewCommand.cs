@@ -15,8 +15,17 @@ public sealed record ReviewCommand(string Action, long Version, string Hash, str
             || key.Length is < 1 or > 128 || key.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
             return null;
 
+        // Return needs a reason, approve may carry an optional one, submit never has one.
         var comment = body.Comment?.Trim();
-        if (action == "return" ? string.IsNullOrEmpty(comment) || comment.Length > 1000 : body.Comment is not null)
+        if (string.IsNullOrEmpty(comment))
+            comment = null;
+        var invalid = action switch
+        {
+            "return" => comment is null || comment.Length > 1000,
+            "approve" => comment is { Length: > 1000 },
+            _ => body.Comment is not null
+        };
+        if (invalid)
             return null;
 
         return new ReviewCommand(action, version, body.ContentHash!, key, comment);

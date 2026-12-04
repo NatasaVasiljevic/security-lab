@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Authoring.Composition;
 
 namespace Platform.Authoring.Tests.Support;
@@ -31,13 +31,10 @@ internal static class TestHost
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(Config(authors));
+        services.AddAuthoringAccess();
         services.AddAccessControl();
         services.AddAuthoring();
-
-        var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
-        provider.RegisterAuthoringAccess();
-        return provider;
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true});
     }
 }
 

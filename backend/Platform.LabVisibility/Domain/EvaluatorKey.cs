@@ -14,12 +14,15 @@ public sealed record EvaluatorKey
         Answers = answers;
     }
 
-    public static EvaluatorKey Create(
+    public static LabVisibilityResult<EvaluatorKey> Create(
         LabPublicContent content,
         IReadOnlyList<TaskAnswerKey> answers)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        ArgumentNullException.ThrowIfNull(answers);
+        if (content is null)
+            return new LabVisibilityResult<EvaluatorKey>.Failure(LabVisibilityErrorCodes.LabNotFound);
+
+        if (answers is null)
+            return new LabVisibilityResult<EvaluatorKey>.Failure(LabVisibilityErrorCodes.MissingTask);
 
         var knownTaskIds = new HashSet<string>(
             content.Tasks.Select(task => task.TaskId),
@@ -30,34 +33,23 @@ public sealed record EvaluatorKey
 
         foreach (var answer in answers)
         {
-            if (answer is null)
-                throw new ArgumentException(
-                    "Odgovor ne sme biti null.", nameof(answers));
-
-            if (!knownTaskIds.Contains(answer.TaskId))
-                throw new ArgumentException(
-                    "Ključ sadrži odgovor za nepoznat zadatak.",
-                    nameof(answers));
+            if (answer is null || !knownTaskIds.Contains(answer.TaskId))
+                return new LabVisibilityResult<EvaluatorKey>.Failure(LabVisibilityErrorCodes.UnknownTask);
 
             if (!answersByTaskId.TryAdd(answer.TaskId, answer))
-                throw new ArgumentException(
-                    "Zadatak ne sme imati više od jednog odgovora.",
-                    nameof(answers));
+                return new LabVisibilityResult<EvaluatorKey>.Failure(LabVisibilityErrorCodes.DuplicateTask);
         }
 
         if (answersByTaskId.Count != knownTaskIds.Count)
-            throw new ArgumentException(
-                "Svaki zadatak mora imati tačno jedan odgovor.",
-                nameof(answers));
+            return new LabVisibilityResult<EvaluatorKey>.Failure(LabVisibilityErrorCodes.MissingTask);
 
         // Odgovori prate isti redosled kao javni zadaci.
         var orderedAnswers = content.Tasks
             .Select(task => answersByTaskId[task.TaskId])
             .ToArray();
 
-        return new EvaluatorKey(
-            content.LabId,
-            Array.AsReadOnly(orderedAnswers));
+        var key = new EvaluatorKey(content.LabId, Array.AsReadOnly(orderedAnswers));
+        return new LabVisibilityResult<EvaluatorKey>.Success(key);
     }
 
     public override string ToString()
@@ -68,23 +60,31 @@ public sealed record EvaluatorKey
 
 public sealed record TaskAnswerKey
 {
+    public const int MaxExpectedAnswerLength = 4096;
+
     public string TaskId { get; }
     public string ExpectedAnswer { get; }
 
-    public TaskAnswerKey(string taskId, string expectedAnswer)
+    private TaskAnswerKey(string taskId, string expectedAnswer)
+    {
+        TaskId = taskId;
+        ExpectedAnswer = expectedAnswer;
+    }
+
+    public static LabVisibilityResult<TaskAnswerKey> Create(string taskId, string expectedAnswer)
     {
         if (string.IsNullOrWhiteSpace(taskId))
-            throw new ArgumentException(
-                "ID zadatka je obavezan.", nameof(taskId));
+            return new LabVisibilityResult<TaskAnswerKey>.Failure(LabVisibilityErrorCodes.UnknownTask);
 
         if (string.IsNullOrWhiteSpace(expectedAnswer))
-            throw new ArgumentException(
-                "Tačan odgovor je obavezan.", nameof(expectedAnswer));
+            return new LabVisibilityResult<TaskAnswerKey>.Failure(LabVisibilityErrorCodes.EmptyAnswer);
 
-        TaskId = taskId.Trim();
+        if (expectedAnswer.Length > MaxExpectedAnswerLength)
+            return new LabVisibilityResult<TaskAnswerKey>.Failure(LabVisibilityErrorCodes.AnswerTooLong);
 
         // Čuvamo originalni odgovor: razmaci mogu biti deo rešenja.
-        ExpectedAnswer = expectedAnswer;
+        var answer = new TaskAnswerKey(taskId.Trim(), expectedAnswer);
+        return new LabVisibilityResult<TaskAnswerKey>.Success(answer);
     }
 
     public override string ToString()

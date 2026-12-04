@@ -27,15 +27,20 @@ using Platform.LaboratoryPersistence.Composition;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.Identity.Testing;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Laboratories.IntegrationTests;
 
 [TestFixture, Category("Integration"), NonParallelizable]
-public sealed class RevisionHttpWorkflowTests
+public sealed partial class RevisionHttpWorkflowTests
 {
     private readonly PostgreSqlContainer database = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("rev05_http").WithUsername("rev05_tests").WithPassword(Guid.NewGuid().ToString("N")).Build();
     private WebApplicationFactory<Program> host = null!;
+    // The administrator directory (Stub:AdminIds) is read when the host starts, so the ID must be fixed before it.
+    // The matching account is created once in Start().
+    private static readonly Guid LifecycleAdminId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private Guid author, reviewer, course, lab;
     private HttpClient authorClient = null!, reviewerClient = null!;
 
@@ -50,8 +55,17 @@ public sealed class RevisionHttpWorkflowTests
                 new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:Identity"] = database.GetConnectionString(),
+                    ["ConnectionStrings:Audit"] = database.GetConnectionString(),
                     ["ConnectionStrings:Laboratories"] = database.GetConnectionString(),
-                    ["ConnectionStrings:Authoring"] = database.GetConnectionString()
+                    ["ConnectionStrings:Authoring"] = database.GetConnectionString(),
+                    ["Stub:AdminIds"] = LifecycleAdminId.ToString("D"),
+                    // Three failed logins lock the account, so the lockout test stays short (the default is 5).
+                    ["Identity:Lockout:MaxFailedAccessAttempts"] = "3",
+                    // The host runs as Production, and outside Development it refuses to start unless
+                    // Identity:Mfa:RequiredForRoles is set explicitly (MfaPolicyOptionsValidator). An empty value
+                    // means that no role has to complete MFA, so the password login in these tests is enough to
+                    // get a session. It is not a production setting.
+                    ["Identity:Mfa:RequiredForRoles"] = ""
                 }));
             // The minimal host captures some connection strings before the deferred
             // test configuration callback. Rebind real adapters to the isolated DB.
@@ -69,11 +83,24 @@ public sealed class RevisionHttpWorkflowTests
             });
         });
         using var scope = host.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
+        var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        await identity.Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<LaboratoryDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>().Database.MigrateAsync();
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(database.GetConnectionString());
+
+        // The database lives for the whole fixture, so the administrator is created once here and not in a test.
+        // The existence check keeps a repeated or retried start from failing on the primary key.
+        if (!await identity.Accounts.AnyAsync(value => value.Id == LifecycleAdminId))
+        {
+            identity.Accounts.Add(new UserAccount(
+                LifecycleAdminId,
+                "lifecycle-admin@example.test",
+                AccountStatus.Active,
+                AccountRole.Administrator));
+            await identity.SaveChangesAsync();
+        }
     }
 
     [SetUp]
@@ -89,7 +116,7 @@ public sealed class RevisionHttpWorkflowTests
         await identity.SaveChangesAsync();
         authorClient = Client(authorToken); reviewerClient = Client(reviewerToken);
 
-        var laboratory = new Laboratory(course, "HTTP revision", author);
+        var laboratory = Laboratory.Create(course, "HTTP revision", author).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         lab = laboratory.Id;
         var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();
@@ -333,7 +360,7 @@ public sealed class RevisionHttpWorkflowTests
 
     private HttpClient Client(string token)
     {
-        var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var client = host.CreateCsrfClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={token}");
         return client;
     }

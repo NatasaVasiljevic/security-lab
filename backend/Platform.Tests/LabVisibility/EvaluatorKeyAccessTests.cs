@@ -11,6 +11,7 @@ using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
@@ -39,27 +40,28 @@ public class EvaluatorKeyAccessTests
 
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logs));
-        services.AddAccessControl();
+        // #185: radnje se prijavljuju pre AddAccessControl(), kao u Program.cs.
         services.AddLabVisibility();
+        services.AddLabVisibilityAccess();
+        services.AddAccessControl();
         provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateScopes = true,
             ValidateOnBuild = true
         });
-        provider.RegisterLabVisibilityAccess();
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             LabId,
             CourseId,
             TeacherId,
             LabVisibilityState.Published,
             "Analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
         provider.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
 
         await provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
 
         var membership = provider.GetRequiredService<InMemoryCourseMembership>();
         membership.Set(CourseId, TeacherId, LabVisibilityCourseRole.Teacher);

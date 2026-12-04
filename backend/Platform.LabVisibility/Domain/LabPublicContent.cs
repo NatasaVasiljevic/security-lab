@@ -29,7 +29,7 @@ public sealed record LabPublicContent
         Tasks = tasks;
     }
 
-    public static LabPublicContent Create(
+    public static LabVisibilityResult<LabPublicContent> Create(
         Guid labId,
         Guid courseId,
         Guid authorId,
@@ -39,30 +39,25 @@ public sealed record LabPublicContent
         IReadOnlyList<PublicTask> tasks)
     {
         if (labId == Guid.Empty)
-            throw new ArgumentException(
-                "ID laboratorije je obavezan.", nameof(labId));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.MissingLabId);
 
         if (courseId == Guid.Empty)
-            throw new ArgumentException(
-                "ID kursa je obavezan.", nameof(courseId));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.MissingCourseId);
 
         if (authorId == Guid.Empty)
-            throw new ArgumentException(
-                "ID autora je obavezan.", nameof(authorId));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.MissingAuthorId);
 
         if (!Enum.IsDefined(state))
-            throw new ArgumentException(
-                "Nepoznato stanje laboratorije.", nameof(state));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.UnknownState);
 
         if (string.IsNullOrWhiteSpace(title))
-            throw new ArgumentException(
-                "Naslov je obavezan.", nameof(title));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.MissingTitle);
 
         if (string.IsNullOrWhiteSpace(goal))
-            throw new ArgumentException(
-                "Cilj je obavezan.", nameof(goal));
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.MissingGoal);
 
-        ArgumentNullException.ThrowIfNull(tasks);
+        if (tasks is null)
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.InvalidTask);
 
         var taskIds = new HashSet<string>(StringComparer.Ordinal);
         var taskCopies = new List<PublicTask>();
@@ -70,12 +65,10 @@ public sealed record LabPublicContent
         foreach (var task in tasks)
         {
             if (task is null)
-                throw new ArgumentException(
-                    "Zadatak ne sme biti null.", nameof(tasks));
+                return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.InvalidTask);
 
             if (!taskIds.Add(task.TaskId))
-                throw new ArgumentException(
-                    "ID zadatka mora biti jedinstven.", nameof(tasks));
+                return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.DuplicateTaskId);
 
             taskCopies.Add(task);
         }
@@ -86,7 +79,7 @@ public sealed record LabPublicContent
             .ThenBy(task => task.TaskId, StringComparer.Ordinal)
             .ToArray();
 
-        return new LabPublicContent(
+        var content = new LabPublicContent(
             labId,
             courseId,
             authorId,
@@ -94,6 +87,8 @@ public sealed record LabPublicContent
             title.Trim(),
             goal.Trim(),
             Array.AsReadOnly(orderedTasks));
+
+        return new LabVisibilityResult<LabPublicContent>.Success(content);
     }
 }
 
@@ -105,40 +100,47 @@ public sealed record PublicTask
     public string Prompt { get; }
     public IReadOnlyList<string> Options { get; }
 
-    public PublicTask(
+    private PublicTask(string taskId, int order, string prompt, IReadOnlyList<string> options)
+    {
+        TaskId = taskId;
+        Order = order;
+        Prompt = prompt;
+        Options = options;
+    }
+
+    public static LabVisibilityResult<PublicTask> Create(
         string taskId,
         int order,
         string prompt,
         IReadOnlyList<string> options)
     {
         if (string.IsNullOrWhiteSpace(taskId))
-            throw new ArgumentException(
-                "ID zadatka je obavezan.", nameof(taskId));
+            return new LabVisibilityResult<PublicTask>.Failure(LabVisibilityErrorCodes.MissingTaskId);
 
         if (order < 0)
-            throw new ArgumentException(
-                "Redosled ne sme biti negativan.", nameof(order));
+            return new LabVisibilityResult<PublicTask>.Failure(LabVisibilityErrorCodes.NegativeTaskOrder);
 
         if (string.IsNullOrWhiteSpace(prompt))
-            throw new ArgumentException(
-                "Tekst zadatka je obavezan.", nameof(prompt));
+            return new LabVisibilityResult<PublicTask>.Failure(LabVisibilityErrorCodes.MissingTaskText);
 
-        ArgumentNullException.ThrowIfNull(options);
+        if (options is null)
+            return new LabVisibilityResult<PublicTask>.Failure(LabVisibilityErrorCodes.EmptyOption);
 
         var optionCopies = new List<string>();
-
         foreach (var option in options)
         {
             if (string.IsNullOrWhiteSpace(option))
-                throw new ArgumentException(
-                    "Ponuđena opcija ne sme biti prazna.", nameof(options));
+                return new LabVisibilityResult<PublicTask>.Failure(LabVisibilityErrorCodes.EmptyOption);
 
             optionCopies.Add(option);
         }
 
-        TaskId = taskId.Trim();
-        Order = order;
-        Prompt = prompt.Trim();
-        Options = Array.AsReadOnly(optionCopies.ToArray());
+        var task = new PublicTask(
+            taskId.Trim(),
+            order,
+            prompt.Trim(),
+            Array.AsReadOnly(optionCopies.ToArray()));
+
+        return new LabVisibilityResult<PublicTask>.Success(task);
     }
 }
