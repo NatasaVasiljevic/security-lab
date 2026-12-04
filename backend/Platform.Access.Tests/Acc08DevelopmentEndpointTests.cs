@@ -26,6 +26,7 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Development;
+using Platform.Access.Tests.Support;
 using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
@@ -38,6 +39,17 @@ namespace Platform.Access.Tests;
 [Property("RequirementId", "ACC-08")]
 public sealed class Acc08DevelopmentEndpointTests
 {
+    [Test]
+    public void ACC08_DemoRegistrationWithoutSubjectProvider_ReturnsConfigurationError()
+    {
+        var services = new ServiceCollection();
+
+        var result = services.AddAcc08DevelopmentEndpoints();
+
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(services, Is.Empty);
+    }
+
     private sealed class ValidSessionManager : ISessionManager
     {
         public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
@@ -285,8 +297,12 @@ public sealed class Acc08DevelopmentEndpointTests
         var studentB = new SubjectRef(AccessDevelopmentSeed.StudentB.ToString("D"), AccountState.Active);
         var ownerFacts = await resolver.ResolveAsync(extended, studentA, CancellationToken.None);
         var classmateFacts = await resolver.ResolveAsync(extended, studentB, CancellationToken.None);
-        var denied = await decisions.DecideAsync(
-            new AccessRequest(studentB, AccessActions.AttemptCreate.Id, extended, "demo-assignment-deadline"));
+        var request = new AccessRequest(studentB, AccessActions.AttemptCreate.Id, extended, "demo-assignment-deadline");
+        var denied = await decisions.DecideAsync(request);
+        var policies = factory.Services.GetRequiredService<IAccessPolicyRegistry>();
+        Assert.That(policies.TryGet(request.Action, out var policy), Is.True);
+        Assert.That(policy, Is.InstanceOf<IOutcomeAccessPolicy>());
+        var policyResult = await ((IOutcomeAccessPolicy)policy!).EvaluateOutcomeAsync(request, CancellationToken.None);
 
         Assert.That(ownerFacts, Is.Not.Null);
         Assert.That(classmateFacts, Is.Not.Null);
@@ -307,6 +323,8 @@ public sealed class Acc08DevelopmentEndpointTests
             Assert.That(classmateFacts.Attributes.ContainsKey(ResourceAttributeKeys.AttemptsUsed), Is.False);
             Assert.That(denied.Outcome, Is.EqualTo(AccessOutcome.Deny));
             Assert.That(denied.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch));
+            Assert.That(policyResult.Trace.Steps, Does.Contain(
+                new TraceStep("rule.attempt.create.deadline", TraceResult.Failed)));
         });
 
         var scenarios = new (string Persona, ResourceRef Assignment, HttpStatusCode Expected)[]
@@ -336,6 +354,7 @@ public sealed class Acc08DevelopmentEndpointTests
     [Test]
     public async Task ACC08_DemoRoutes_UseCentralAuthorizationWithIsolatedTestSources()
     {
+        var audit = new RecordingAuditWriter();
         using var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
@@ -343,6 +362,8 @@ public sealed class Acc08DevelopmentEndpointTests
                 builder.UseSetting(Acc08DevelopmentEndpoints.DevelopmentSourcesKey, "true");
                 builder.ConfigureTestServices(services =>
                 {
+                    services.RemoveAll<IAccessAuditWriter>();
+                    services.AddSingleton<IAccessAuditWriter>(audit);
                     services.RemoveAll<ISessionManager>();
                     services.AddSingleton<ISessionManager, ValidSessionManager>();
                     services.RemoveAll<IAntiforgery>();
@@ -456,8 +477,22 @@ public sealed class Acc08DevelopmentEndpointTests
             $"/api/acc08-demo/student-a/labs/{labId}");
         Assert.That(studentLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
+        using var ownCourseLab = await client.GetAsync($"/api/acc08-demo/teacher-a/labs/{labId}");
         using var otherCourseLab = await client.GetAsync($"/api/acc08-demo/teacher-b/labs/{labId}");
+        Assert.That(ownCourseLab.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(otherCourseLab.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        var labDenial = await otherCourseLab.Content.ReadFromJsonAsync<JsonElement>();
+        var labCorrelation = otherCourseLab.Headers.GetValues("X-Correlation-ID").Single();
+        var labDecision = audit.Entries.Single(entry => entry.Request.CorrelationId == labCorrelation);
+        Assert.Multiple(() =>
+        {
+            Assert.That(labDenial.GetProperty("correlationId").GetString(), Is.EqualTo(labCorrelation));
+            Assert.That(labDecision.Request.Subject?.Id, Is.EqualTo(AccessDevelopmentSeed.TeacherB.ToString("D")));
+            Assert.That(labDecision.Request.Resource, Is.EqualTo(AccessDevelopmentSeed.LabA));
+            Assert.That(labDecision.Request.Action, Is.EqualTo(AccessActions.LabRead.Id));
+            Assert.That(labDecision.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(labDecision.Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
+        });
 
         var teacherManageLab = await client.PutAsync(
             $"/api/acc08-demo/teacher-a/labs/{labId}/draft",

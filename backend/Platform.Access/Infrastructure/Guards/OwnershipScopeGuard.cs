@@ -100,7 +100,7 @@ public sealed class OwnershipScopeGuard
     {
         if (string.Equals(action, "results.sensitive.read", StringComparison.Ordinal))
         {
-            // GrantHolder has no implementation in this User Story and is fail-closed.
+            // The separate Results policy evaluates grant holders and their grants.
             return new HashSet<AccessRelation> { AccessRelation.GrantHolder };
         }
 

@@ -7,9 +7,15 @@ public sealed class ConstCondition(Tri value) : ICondition<int>
     public Tri Evaluate(int context) => value;
 }
 
-public sealed class ThrowingCondition : ICondition<int>
+public sealed class ThrowingCondition<T> : ICondition<T>
 {
-    public Tri Evaluate(int context) => throw new InvalidOperationException("condition failed");
+    public int Calls { get; private set; }
+
+    public Tri Evaluate(T context)
+    {
+        Calls++;
+        throw new InvalidOperationException("condition failed");
+    }
 }
 
 public sealed class NullChildrenCondition : ICondition<int>

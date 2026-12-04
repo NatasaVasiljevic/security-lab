@@ -284,7 +284,8 @@ public sealed class CourseRoleAccessPolicyTests
             ResourceRef resource,
             CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
 
             if (!string.Equals(
                     resource.Type,
@@ -315,13 +316,15 @@ public sealed class CourseRoleAccessPolicyTests
     private ResourceRef ResourceForAction(string action)
     {
         var type = CourseRolePolicies.All.Single(x => x.Action.Id == action).Action.ResourceType;
-        return type switch
+        var resource = type switch
         {
             "laboratory" => laboratory,
             "assignment" => assignment,
             "attempt" => attempt,
-            _ => throw new InvalidOperationException($"No test resource for '{type}'.")
+            _ => null
         };
+        Assert.That(resource, Is.Not.Null, $"No test resource for '{type}'.");
+        return resource!;
     }
 
     private AccessRequest CreateRequest(string action, ResourceRef? resource = null) => new(

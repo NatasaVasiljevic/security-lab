@@ -18,7 +18,7 @@ public sealed class GuardPipelineTests
     private static readonly Guid OtherAccount = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly DateTimeOffset Now = new(2026, 11, 26, 12, 0, 0, TimeSpan.Zero);
 
-    // Temporary pipeline wrapper until NT supplies ContextualAccessPolicy.
+    // Runs the guard through the decision engine with controlled snapshot inputs.
     private sealed class LoaderGuardPolicy(IEvaluationSnapshotLoader loader) : IOutcomeAccessPolicy
     {
         public string Id => "guard-pipeline-test";

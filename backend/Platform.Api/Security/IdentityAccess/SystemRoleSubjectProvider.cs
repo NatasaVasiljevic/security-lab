@@ -1,3 +1,4 @@
+using Platform.Access.Contracts;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
@@ -42,13 +43,16 @@ public sealed class SystemRoleSubjectProvider(
 
 public static class SystemRoleSubjectProviderRegistration
 {
-    public static IServiceCollection AddSystemRoleSubjectProvider(this IServiceCollection services)
+    public static AccessResult AddSystemRoleSubjectProvider(this IServiceCollection services)
     {
         var original = services.LastOrDefault(
             descriptor => descriptor.ServiceType == typeof(IAccessSubjectProvider) &&
-                          !descriptor.IsKeyedService)
-            ?? throw new InvalidOperationException(
+                          !descriptor.IsKeyedService);
+        if (original is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
                 "Register the final IAccessSubjectProvider before adding SystemRole decoration.");
+        }
 
         services.Remove(original);
         services.AddScoped<IAccessSubjectProvider>(provider =>
@@ -68,6 +72,6 @@ public static class SystemRoleSubjectProviderRegistration
                 provider.GetRequiredService<ILogger<SystemRoleSubjectProvider>>());
         });
 
-        return services;
+        return AccessResult.Success;
     }
 }

@@ -465,10 +465,13 @@ public sealed class DevelopmentSeedDecisionTests
                 AccessActions.AttemptReview.Id
             }));
 
-        var otherCourseAttempt = new ResourceRef(
-            "attempt",
-            "20000000-0000-0000-0000-0000000000d1");
-        Assert.That(resources.SetCourse(otherCourseAttempt, AccessDevelopmentSeed.CourseB).Error, Is.Null);
+        var assistantInOtherCourse = new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseB,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal));
+        Assert.That(memberships.Set(assistantInOtherCourse).Error, Is.Null);
 
         var allowed = await Decide(
             AccessDevelopmentSeed.AssistantA,
@@ -481,13 +484,23 @@ public sealed class DevelopmentSeedDecisionTests
         var wrongCourse = await Decide(
             AccessDevelopmentSeed.AssistantA,
             AccessActions.AttemptReview.Id,
-            otherCourseAttempt);
+            AccessDevelopmentSeed.AttemptB);
+        Assert.That(memberships.Set(assistantInOtherCourse with
+        {
+            DelegatedActions = new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReview.Id }
+        }).Error, Is.Null);
+        var allowedInOtherCourse = await Decide(
+            AccessDevelopmentSeed.AssistantA,
+            AccessActions.AttemptReview.Id,
+            AccessDevelopmentSeed.AttemptB);
 
         Assert.Multiple(() =>
         {
             Assert.That(allowed.Outcome, Is.EqualTo(AccessOutcome.Allow));
-            Assert.That(wrongAction.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(wrongAction.DenialReason, Is.EqualTo(AccessDenialReason.PolicyDenied));
             Assert.That(wrongCourse.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(wrongCourse.DenialReason, Is.EqualTo(AccessDenialReason.PolicyDenied));
+            Assert.That(allowedInOtherCourse.Outcome, Is.EqualTo(AccessOutcome.Allow));
         });
     }
 

@@ -108,7 +108,7 @@ public class ValueComparisonTests
         Assert.That(ValueComparison.IsLessThan(3, DateTimeOffset.UtcNow), Is.EqualTo(Tri.Unknown));
     }
 
-    // ---------- Vreme (P1: striktno Now < rok) ----------
+    // Generički NowBefore koristi strogu granicu.
 
     private static readonly DateTimeOffset Deadline = new(2026, 11, 13, 12, 0, 0, TimeSpan.Zero);
 

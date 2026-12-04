@@ -98,7 +98,7 @@ public class AccessControlMiddlewareTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                await ValueTask.FromCanceled(cancellationToken);
             }
         }
     }

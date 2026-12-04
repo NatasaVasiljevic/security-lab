@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Platform.Access.Contracts;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
@@ -60,15 +61,16 @@ public static class Acc08DevelopmentEndpoints
         return environment.IsDevelopment() && string.Equals(configuration[DevelopmentSourcesKey],"true", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static IServiceCollection AddAcc08DevelopmentEndpoints( this IServiceCollection services)
+    public static AccessResult AddAcc08DevelopmentEndpoints(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(services);
-
         var original = services.LastOrDefault(
             descriptor => descriptor.ServiceType == typeof(IAccessSubjectProvider) &&
-                          !descriptor.IsKeyedService)
-            ?? throw new InvalidOperationException(
+                          !descriptor.IsKeyedService);
+        if (original is null)
+        {
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
                 "Register the final IAccessSubjectProvider before adding ACC-08 Development identity.");
+        }
 
         services.Remove(original);
         services.AddScoped<IAccessSubjectProvider>(provider =>
@@ -86,7 +88,7 @@ public static class Acc08DevelopmentEndpoints
             return new Acc08DevelopmentSubjectProvider(inner);
         });
 
-        return services;
+        return AccessResult.Success;
     }
 
     public static WebApplication MapAcc08DevelopmentEndpoints(this WebApplication app, IHostEnvironment environment, IConfiguration configuration)

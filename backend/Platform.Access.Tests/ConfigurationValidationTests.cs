@@ -576,7 +576,8 @@ public class ConfigurationValidationTests
             ResourceRef resource,
             CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
 
             if (!string.Equals(
                     resource.Type,

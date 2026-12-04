@@ -68,7 +68,7 @@ public sealed class EngineDecisionTraceTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                await ValueTask.FromCanceled(cancellationToken);
             }
         }
     }

@@ -9,6 +9,7 @@ using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.Api.Security.AccessAudit;
 
 namespace Platform.Access.Tests.Composition;
 
@@ -310,6 +311,36 @@ public sealed class ContextualRulesCompositionTests
             resources,
             attributeResolvers.Single(resolver => resolver.ResourceType == "assignment"),
             attributeResolvers.Single(resolver => resolver.ResourceType == "attempt"));
+    }
+
+    [Test]
+    public async Task ACC08_ChangedContextualPolicies_IncludeExpectedVersionInDenialAudit()
+    {
+        using var harness = CreateHarness();
+        var mapper = new AccessDeniedAuditMapper();
+        var cases = new (Guid AccountId, string Action, ResourceRef Resource, string Version)[]
+        {
+            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, AccessDevelopmentSeed.AssignmentExpiredA, "v2"),
+            (AccessDevelopmentSeed.TeacherA, AccessActions.AssignmentManage.Id, AccessDevelopmentSeed.AssignmentArchivedCourse, "v2"),
+            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptSubmit.Id, AccessDevelopmentSeed.AttemptSubmittedA, "v1")
+        };
+        foreach (var (accountId, action, resource, version) in cases)
+        {
+            var decision = await harness.Decide(accountId, action, resource);
+            var request = new AccessRequest(new SubjectRef(accountId.ToString("D"), AccountState.Active),
+                action, resource, decision.CorrelationId);
+            var draft = mapper.CreateDraft(request, decision).RequireValue();
+            var context = mapper.CreateContext(request, decision).RequireValue();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny), action);
+                Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch), action);
+                Assert.That(decision.PolicyVersion, Is.EqualTo(version), action);
+                Assert.That(draft.Details!["policyVersion"], Is.EqualTo(version), action);
+                Assert.That(context.CorrelationId, Is.EqualTo(decision.CorrelationId), action);
+            });
+        }
     }
 
     private sealed class Harness(

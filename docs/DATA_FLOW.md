@@ -15,6 +15,13 @@ flowchart LR
   Result -->|Authorized view| Student
 ```
 
+The example above shows planned platform flows. In the current ACC-08 flow, Identity validates
+the subject and the API obtains course membership, delegation and resource facts before Access
+decides. The ATT adapter is conditional. Missing ASN context denies the affected action, and
+sensitive Results returns `NoPolicy`. An Access Allow can still be followed by an owning-service
+denial. The Audit writer confirms whether an attempted denial record was persisted.
+[Current ACC-08 data flows](components/ACC-05-ACC-08.md#dijagrami-toka-podataka)
+
 ## Identity login flow (IDN-02 / IDN-03)
 
 ```mermaid

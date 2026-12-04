@@ -47,7 +47,7 @@ public sealed class CentralAccessAuditWriterTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                return await ValueTask.FromCanceled<AuditWriteResult>(cancellationToken);
             }
 
             return AuditWriteResult.Recorded(Guid.NewGuid());

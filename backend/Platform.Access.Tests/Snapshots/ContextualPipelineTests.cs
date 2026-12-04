@@ -10,7 +10,7 @@ namespace Platform.Access.Tests.Snapshots;
 
 /// <summary>
 /// Ceo tok koji je u planu opisan po delovima: loader, skup pravila i engine zajedno.
-/// Politika ovde je samo test-wrapper (nije <c>ContextualAccessPolicy</c> iz NT dela) i skup pravila je ilustracija.
+/// Test politika povezuje loader i kontrolisani skup pravila sa centralnom odlukom.
 /// </summary>
 [TestFixture]
 [Property("RequirementId", "ACC-08")]

@@ -109,7 +109,7 @@ In another terminal:
 pwsh -NoProfile -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
 ```
 
-The demo seeds synthetic resources at startup. Its routes show authorization decisions for course roles, student-specific deadlines, attempt limits and archived resources. The component guide lists the scenarios, remaining production integrations and verification commands. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
+The demo seeds synthetic resources at startup. Its 40 requests check course roles, student-specific deadlines, attempt limits and archived resources. The component guide lists the scenarios, remaining production integrations and verification commands. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
 
 ## Trying the authoring API
 
