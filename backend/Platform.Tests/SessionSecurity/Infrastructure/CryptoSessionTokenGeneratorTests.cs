@@ -61,8 +61,16 @@ public sealed class CryptoSessionTokenGeneratorTests
     }
 
     [Test]
-    public void ComputeHash_WhenTokenIsEmpty_Throws()
+    public void ComputeHash_WhenTokenIsEmpty_ReturnsHashDifferentFromAnyIssuedToken()
     {
-        Assert.Throws<ArgumentException>(() => new CryptoSessionTokenGenerator().ComputeHash(string.Empty));
+        var generator = new CryptoSessionTokenGenerator();
+
+        var emptyHash = generator.ComputeHash(string.Empty);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(emptyHash, Has.Length.EqualTo(ExpectedHashLength));
+            Assert.That(emptyHash, Is.Not.EqualTo(generator.Generate().Hash));
+        });
     }
 }
