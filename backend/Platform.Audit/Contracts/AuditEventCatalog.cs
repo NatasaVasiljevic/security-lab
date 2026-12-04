@@ -41,7 +41,8 @@ public static class AuditEventCatalog
             "no_valid_enrollment",
             "already_enabled",
             "invalid_enrollment",
-            "session_inactive"))));
+            "session_inactive",
+            "session_rotation_failed"))));
     private static readonly AuditDetailField MfaVerifiedReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),

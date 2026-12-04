@@ -35,7 +35,8 @@ public sealed class MfaService(
     IOptions<SessionOptions> sessionOptions,
     ICredentialVerifier credentials,
     ILogger<MfaService> logger,
-    IMfaPolicy mfaPolicy) : IMfaService
+    IMfaPolicy mfaPolicy,
+    ISensitiveChangeSessionRotation sessionRotation) : IMfaService
 {
     private const int SecretKeyVersion = 1;
     private static readonly TimeSpan EnrollmentLifetime = TimeSpan.FromMinutes(10);
@@ -50,6 +51,7 @@ public sealed class MfaService(
     private readonly ICredentialVerifier _credentials = credentials;
     private readonly ILogger<MfaService> _logger = logger;
     private readonly IMfaPolicy _mfaPolicy = mfaPolicy;
+    private readonly ISensitiveChangeSessionRotation _sessionRotation = sessionRotation;
 
     public async Task<(MfaOutcome Outcome, string? Uri)> EnrollAsync(
         string? rawToken,
@@ -188,35 +190,38 @@ public sealed class MfaService(
         return (MfaOutcome.Success, TotpHelpers.GenerateTotpUri(email, secret));
     }
 
-    public async Task<MfaOutcome> ConfirmEnrollAsync(
+    public async Task<(MfaOutcome Outcome, RotatedSession? Session)> ConfirmEnrollAsync(
         string? rawToken,
         string? code,
         string correlationId,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(code))
-            return MfaOutcome.InvalidRequest;
+            return (MfaOutcome.InvalidRequest, null);
 
         if (string.IsNullOrWhiteSpace(rawToken))
-            return MfaOutcome.Unauthorized;
+            return (MfaOutcome.Unauthorized, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
         if (session is null || !IsActiveSession(session))
-            return MfaOutcome.Unauthorized;
+            return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
         // No row yet means confirm without /mfa/enroll: a client error like every other missing enrollment.
         var credentials = await _mfaCredentialsStore.GetAsync(userId, ct);
         if (credentials is null)
-            return await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+            return (await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct), null);
+        // The controller answers AlreadyEnabled exactly like a wrong code (401 invalid_mfa). This endpoint has no
+        // password step-up, so a different answer would tell a cookie holder whether MFA is on. The branch answers
+        // before the TOTP check; that timing difference is accepted (microseconds, not measurable over the network).
         if (credentials.MfaEnabled)
-            return await RefuseEnableAsync(userId, "already_enabled", correlationId, MfaOutcome.AlreadyEnabled, ct);
+            return (await RefuseEnableAsync(userId, "already_enabled", correlationId, MfaOutcome.AlreadyEnabled, ct), null);
 
         if (credentials.PendingTotpSecretCiphertext is not { } pendingCiphertext
             || credentials.PendingTotpSecretKeyVersion != SecretKeyVersion
             || credentials.PendingEnrollmentExpiresAt is null
             || credentials.PendingEnrollmentExpiresAt <= _clock.GetUtcNow())
-            return await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+            return (await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct), null);
 
         string secret;
         try
@@ -225,14 +230,15 @@ public sealed class MfaService(
         }
         catch (CryptographicException)
         {
-            return await RefuseEnableAsync(userId, "invalid_enrollment", correlationId, MfaOutcome.Unavailable, ct);
+            return (await RefuseEnableAsync(userId, "invalid_enrollment", correlationId, MfaOutcome.Unavailable, ct), null);
         }
 
         var result = TotpHelpers.Verify(code, secret);
         if (!result.success || IsReplayed(credentials, result.timeStepMatched))
-            return await RefuseEnableAsync(userId, "invalid_code", correlationId, MfaOutcome.InvalidCode, ct);
+            return (await RefuseEnableAsync(userId, "invalid_code", correlationId, MfaOutcome.InvalidCode, ct), null);
 
         var sessionInactive = false;
+        var rotationFailed = false;
 
         // The checks above read the rows without a lock. In the transaction the session and the account are
         // locked and checked again (a block or revocation in between enables nothing), and the conditional UPDATE
@@ -251,23 +257,40 @@ public sealed class MfaService(
                 if (!recorded.IsRecorded)
                 {
                     _logger.LogError("MFA enrollment was rolled back: Audit write ended as {Status}.", recorded.Status);
-                    return MfaOutcome.Unavailable;
+                    return (MfaOutcome.Unavailable, null);
                 }
 
-                await work.CommitAsync(ct);
-                return MfaOutcome.Success;
+                // IDN-11: enabling MFA is a sensitive change confirmed by re-authentication, so the session
+                // is rotated, in this same transaction with its session.rotated record. Either both are committed,
+                // or the rollback leaves MFA off, the pending enrollment and the old session as they were.
+                var rotated = await _sessionRotation.RotateInTransactionAsync(
+                    rawToken, userId, correlationId, work.Transaction, ct);
+                if (rotated is null)
+                {
+                    _logger.LogError("MFA enrollment was rolled back: the session could not be rotated.");
+                    rotationFailed = true;
+                }
+                else
+                {
+                    await work.CommitAsync(ct);
+                    return (MfaOutcome.Success, rotated);
+                }
             }
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException)
         {
             _logger.LogError(ex, "MFA enrollment was rolled back: the database failed.");
-            return MfaOutcome.Unavailable;
+            return (MfaOutcome.Unavailable, null);
         }
 
-        // The transaction above is closed here; it changed nothing.
+        // The transaction above is closed here; it changed nothing. The session.rotated record of a refused rotation
+        // was rolled back with it, so the refusal is recorded here, outside the transaction.
+        if (rotationFailed)
+            return (await RefuseEnableAsync(
+                userId, "session_rotation_failed", correlationId, MfaOutcome.SessionRotationFailed, ct), null);
         return sessionInactive
-            ? await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct)
-            : await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
+            ? (await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct), null)
+            : (await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct), null);
     }
 
     public async Task<MfaOutcome> ConfirmEnrollRequiredAsync(
