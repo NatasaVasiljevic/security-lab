@@ -13,5 +13,6 @@ public enum RevisionChangeOutcome
     VersionLimitReached = 8,
     RevisionNotFound = 9,
     PolicyMissing = 10,
-    StorageFailure = 11
+    StorageFailure = 11,
+    OperationCanceled = 12
 }

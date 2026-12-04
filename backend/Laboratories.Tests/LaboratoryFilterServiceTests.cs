@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -135,9 +136,9 @@ public sealed class LaboratoryFilterServiceTests
         Laboratory foreign = await AddAsync("Foreign working title", LaboratoryDifficulty.Easy,
             tags: ["other-course"], courseId: Guid.NewGuid());
         _publicContent.Save(LabPublicContent.Create(published.Id, published.CourseId, published.CreatedBy,
-            LabVisibilityState.Published, publishedTitle, "Objective", []));
+            LabVisibilityState.Published, publishedTitle, "Objective", []).RequireSuccess());
         _publicContent.Save(LabPublicContent.Create(foreign.Id, foreign.CourseId, foreign.CreatedBy,
-            LabVisibilityState.Published, "Published laboratory on another course", "Objective", []));
+            LabVisibilityState.Published, "Published laboratory on another course", "Objective", []).RequireSuccess());
         var student = new Caller("ana", platformRole);
 
         LabSearchResult result = await _service.SearchAsync("published", student, CancellationToken.None,

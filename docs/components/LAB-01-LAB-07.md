@@ -102,6 +102,39 @@ Ovo je pregled postojecih handlera; Predrag dopunjava svoj API doprinos i demons
 
 LAB-01 registruje iste handlere i na `/api/labs`. LAB-07 rute su na kanonskoj putanji. Ne mesati alias sa drugim modulima koji takodje imaju rute pod `/api/labs`.
 
+### LAB-01: oblik gresaka i kodovi (Predrag)
+
+Ugovor zahteva i odgovora, obrazlozenja i rezultati rucne provere toka su u `LAB-01-api.md`. Ovde je pregled za LAB-01 i LAB-05 rute.
+
+| Status | Kada | Telo |
+| --- | --- | --- |
+| 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
+| 401 | pozivalac nije prepoznat (nema identiteta, neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
+| 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
+| 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
+| 503 | filteri pretrage privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
+| 500 | neocekivana greska | ProblemDetails `"Unexpected error"` + `traceId`, bez tipa izuzetka i stack trace-a |
+
+| Kod | Status | Kada |
+| --- | --- | --- |
+| `INVALID_BODY` | 400 | telo nije JSON, nije `application/json`, vece od 4 KB, prazno ili nije objekat |
+| `INVALID_TITLE` | 400 | naslov nedostaje, prazan je ili ima vise od 200 znakova |
+| `INVALID_COURSE` | 400 | `courseId` nedostaje ili je prazan `Guid` pri kreiranju |
+| `NOT_FOUND` | 404 | laboratorija ne postoji ili nije dostupna pozivaocu |
+| `INVALID_QUERY` | 400 | neispravan upit ili filter pretrage |
+| `FILTERS_UNAVAILABLE` | 503 | metapodaci za filtere nisu dostupni |
+
+Frontend (`frontend/src/api/labs.ts`) prevodi ove kodove u svoje poruke i ne prikazuje tekst sa servera.
+
+Pravila za LAB-01 rute:
+
+- Tudja laboratorija daje isti 404 i isto telo kao nepostojeca, i za `GET` i za `PATCH`. 403 bi potvrdio da laboratorija sa tim ID-em postoji (enumeracija ID-eva). 403 ostaje za pogresnu ulogu i za kurs na kome nastavnik ne predaje.
+- Klijent ne bira `id`, autora, status ni vreme kreiranja; ta polja u telu se ignorisu.
+- Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
+- `{id}` mora biti `Guid`, inace 404.
+
+Demonstracija sa pravom prijavom ceka prelazak LAB-01 na IDN sesiju (Natasin deo, vidi "Prijava: stvarno stanje i granica integracije"). Do tada je tok kreiranje -> citanje -> preimenovanje proveren sa razvojnim identitetom (`LAB-01-api.md`, "KT2: provera toka kroz aplikaciju").
+
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
 - `laboratory.created` i `laboratory.renamed`: `Success` posle uspesnog upisa; `Denied` za odbijanje identiteta/prava; `Failure` za validaciju, nedostajuci cilj ili neuspesan upis.

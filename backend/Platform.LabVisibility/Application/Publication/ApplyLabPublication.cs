@@ -62,7 +62,15 @@ public sealed class ApplyLabPublication(
             return new LabPublicationResult(LabPublicationOutcome.NotFound);
         }
 
-        var target = ToState(publication.Status);
+        // #323 (AUT-07-4): nepoznat status od vlasnika objave je očekivana greška (rezultat), ne izuzetak.
+        // Ništa se ne menja i ne piše se audit, isto kao za nepoznatu laboratoriju (T23).
+        if (ToState(publication.Status) is not LabVisibilityResult<LabVisibilityState>.Success { Value: var target })
+        {
+            return new LabPublicationResult(
+                LabPublicationOutcome.Rejected,
+                LabVisibilityErrorCodes.UnknownPublicationStatus);
+        }
+
         if (target == content.State)
         {
             return new LabPublicationResult(LabPublicationOutcome.Unchanged);
@@ -175,11 +183,12 @@ public sealed class ApplyLabPublication(
             new LabVisibilityAuditEvent(auditAction, labId, actorId, outcome, correlationId),
             cancellationToken);
 
-    private static LabVisibilityState ToState(LabPublicationStatus status) => status switch
+    // Status koji ugovor ne poznaje (npr. nova vrednost enum-a kod REV-a) postaje Failure, ne izuzetak.
+    private static LabVisibilityResult<LabVisibilityState> ToState(LabPublicationStatus status) => status switch
     {
-        LabPublicationStatus.Draft => LabVisibilityState.Draft,
-        LabPublicationStatus.Published => LabVisibilityState.Published,
-        LabPublicationStatus.Archived => LabVisibilityState.Archived,
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null)
+        LabPublicationStatus.Draft => new LabVisibilityResult<LabVisibilityState>.Success(LabVisibilityState.Draft),
+        LabPublicationStatus.Published => new LabVisibilityResult<LabVisibilityState>.Success(LabVisibilityState.Published),
+        LabPublicationStatus.Archived => new LabVisibilityResult<LabVisibilityState>.Success(LabVisibilityState.Archived),
+        _ => new LabVisibilityResult<LabVisibilityState>.Failure(LabVisibilityErrorCodes.UnknownPublicationStatus)
     };
 }
