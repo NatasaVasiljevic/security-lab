@@ -1,11 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
+using Platform.Identity.Interfaces.Federation;
+using Platform.Identity.Options.Federation;
+using Platform.Identity.Services.Federation;
 using Platform.Identity.Models.Federation;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Federation;
@@ -20,8 +24,7 @@ namespace Platform.Identity.Tests.Integration.Persistence.Federation;
 [TestFixture]
 [NonParallelizable]
 [Category("IDN-08")]
-public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
-{
+public sealed class ExternalIdentityLinkerTests : IntegrationTestBase{
     private const string Issuer =
         "https://idp.example.test/realms/security-lab";
 
@@ -33,6 +36,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
 
     private const string StudentEmail = "student@example.com";
     private const string TeacherEmail = "teacher@example.com";
+    private const string AdminEmail = "admin@example.com";
 
     private static readonly Guid StudentId =
         Guid.Parse("22222222-2222-2222-2222-222222222222");
@@ -40,9 +44,15 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
     private static readonly Guid TeacherId =
         Guid.Parse("44444444-4444-4444-4444-444444444444");
 
+    private static readonly Guid AdminId =
+        Guid.Parse("11111111-1111-1111-1111-111111111111");
+
     // A mocked TimeProvider instead of a hand-written clock (Platform.Identity.Tests/AGENTS.md section 3).
     private Mock<TimeProvider> _clock = null!;
     private DateTimeOffset _now;
+
+    // Identity:Federation:ApprovedLinks of the test; empty unless a test approves a link.
+    private List<ApprovedExternalLink> _approvedLinks = null!;
 
     [SetUp]
     public async Task SetUp()
@@ -50,6 +60,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
         _now = new DateTimeOffset(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
         _clock = new Mock<TimeProvider>();
         _clock.Setup(clock => clock.GetUtcNow()).Returns(() => _now);
+        _approvedLinks = [];
 
         await InsertAsync(new UserAccount(
             StudentId,
@@ -62,6 +73,12 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
             TeacherEmail,
             AccountStatus.Active,
             AccountRole.Teacher));
+
+        await InsertAsync(new UserAccount(
+            AdminId,
+            AdminEmail,
+            AccountStatus.Active,
+            AccountRole.Administrator));
     }
 
     // ---------- Acceptance criterion ----------
@@ -122,33 +139,94 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
             Is.EqualTo(_now));
     }
 
+    // ---------- Privileged accounts: the first link needs an approval ----------
     [Test]
     [Category("US-19")]
-    public async Task ResolveAsync_FirstLoginOfTeacher_ReturnsTeacherRole()
+    public async Task ResolveAsync_ApprovedFirstLoginOfTeacher_LinksAndReturnsTeacherRole()
     {
         // Arrange
+        Approve(TeacherId);
         var identity = Verified(email: TeacherEmail);
 
         // Act
         var result = await ResolveAsync(identity);
 
         // Assert
-        Assert.That(
-            result.Outcome,
-            Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
 
-        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
-        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+            Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+            Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+        });
+
+        var link = (await LinksAsync()).Single();
+
+        Assert.That(link.AccountId, Is.EqualTo(TeacherId));
     }
 
     [Test]
     [Category("US-19")]
-    public async Task ResolveAsync_RepeatedLoginOfTeacher_ReturnsTeacherRole()
+    public async Task ResolveAsync_RepeatedLoginOfTeacher_UsesTheStoredLink_WithoutTheApproval()
     {
         // Arrange
+        Approve(TeacherId);
         var identity = Verified(email: TeacherEmail);
 
         await ResolveAsync(identity);
+
+        // The approval is only for the first link; later logins use (issuer, subject).
+        _approvedLinks.Clear();
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.Linked));
+
+            Assert.That(result.AccountId, Is.EqualTo(TeacherId));
+            Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+        });
+
+        Assert.That(await LinksAsync(), Has.Count.EqualTo(1));
+    }
+
+    [TestCase(TeacherEmail)]
+    [TestCase(AdminEmail)]
+    public async Task ResolveAsync_FirstLoginOfPrivilegedAccountWithoutApproval_IsRefused_AndStoresNoLink(
+        string email)
+    {
+        // Arrange
+        var identity = Verified(email: email);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.PrivilegedLinkRequiresApproval));
+
+            Assert.That(result.AccountId, Is.Null);
+        });
+
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_ApprovalForAnotherSubject_IsRefused_AndStoresNoLink()
+    {
+        // Arrange
+        Approve(AdminId, subject: "approved-subject");
+        var identity = Verified(email: AdminEmail);
 
         // Act
         var result = await ResolveAsync(identity);
@@ -156,10 +234,40 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
         // Assert
         Assert.That(
             result.Outcome,
-            Is.EqualTo(FederatedLoginOutcome.Linked));
+            Is.EqualTo(FederatedLoginOutcome.PrivilegedLinkRequiresApproval));
 
-        Assert.That(result.AccountId, Is.EqualTo(TeacherId));
-        Assert.That(result.Role, Is.EqualTo(AccountRole.Teacher));
+        Assert.That(await LinksAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task ResolveAsync_RefusedPrivilegedLink_LeavesNothingBehind_SoALaterApprovalLinks()
+    {
+        // Arrange: the first attempt is refused and must leave no link, lock or partial row behind.
+        var identity = Verified(email: AdminEmail);
+        var refused = await ResolveAsync(identity);
+        Approve(AdminId);
+
+        // Act
+        var result = await ResolveAsync(identity);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                refused.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.PrivilegedLinkRequiresApproval));
+
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(FederatedLoginOutcome.NewlyLinked));
+
+            Assert.That(result.AccountId, Is.EqualTo(AdminId));
+            Assert.That(result.Role, Is.EqualTo(AccountRole.Administrator));
+        });
+
+        var link = (await LinksAsync()).Single();
+
+        Assert.That(link.AccountId, Is.EqualTo(AdminId));
     }
 
     [Test]
@@ -438,7 +546,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
 
         Assert.That(
             await db.Accounts.CountAsync(),
-            Is.EqualTo(2));
+            Is.EqualTo(3));
     }
 
     [Test]
@@ -666,7 +774,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
 
         await using var linkerDb = NewContext();
         await linkerDb.Database.OpenConnectionAsync(ct);
-        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object, Approval);
         var administratorPid = BackendPid(administrator);
         var linkerPid = BackendPid(linkerDb);
 
@@ -727,7 +835,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
         await linkerDb.Database.OpenConnectionAsync(ct);
         await using var administrator = NewContext();
         await administrator.Database.OpenConnectionAsync(ct);
-        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object, Approval);
         var linkerPid = BackendPid(linkerDb);
         var administratorPid = BackendPid(administrator);
 
@@ -782,7 +890,7 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
         await UpdateStatusAsync(administrator, AccountStatus.Blocked, ct);
         await using var linkerDb = NewContext();
         await linkerDb.Database.OpenConnectionAsync(ct);
-        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object);
+        var linker = new ExternalIdentityLinker(linkerDb, _clock.Object, Approval);
         var administratorPid = BackendPid(administrator);
         var linkerPid = BackendPid(linkerDb);
 
@@ -872,9 +980,30 @@ public sealed class ExternalIdentityLinkerPostgresTests : IntegrationTestBase
     {
         await using var db = NewContext();
 
-        return await new ExternalIdentityLinker(db, _clock.Object)
+        return await new ExternalIdentityLinker(db, _clock.Object, Approval)
             .ResolveAsync(identity, ct);
     }
+
+    // The real rule over the approvals made so far in the test.
+    private IFederatedLinkApproval Approval =>
+        new ConfiguredFederatedLinkApproval(
+            Microsoft.Extensions.Options.Options.Create(
+                new FederatedLinkApprovalOptions
+                {
+                    ApprovedLinks = _approvedLinks
+                }),
+            new ConfigurationBuilder().Build());
+
+    private void Approve(
+        Guid accountId,
+        string subject = Subject,
+        string issuer = Issuer) =>
+        _approvedLinks.Add(new ApprovedExternalLink
+        {
+            AccountId = accountId,
+            Issuer = issuer,
+            Subject = subject
+        });
 
     private static ExternalIdentity Verified(
         string email = StudentEmail,
