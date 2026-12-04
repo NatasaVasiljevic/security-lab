@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Access.AspNet;
+using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Security.IdentityAccess;
@@ -17,6 +17,7 @@ public sealed class LabVisibilityEndpointMetadataTests
 {
     [TestCase("api/labs/{id:guid}/student-view")]
     [TestCase("api/labs/{id:guid}/preview")]
+    [TestCase("api/labs/{id:guid}/evaluator-key")]
     public void LabRoute_HasExactlyOneEntryRequirement_WithoutMigrationMarkers(string route)
     {
         using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

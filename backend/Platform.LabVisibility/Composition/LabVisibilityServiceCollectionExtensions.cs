@@ -1,21 +1,31 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Platform.Access.Composition;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Audit.Contracts;
 using Platform.LabVisibility.Application.EvaluatorKeys;
 using Platform.LabVisibility.Application.Preview;
+using Platform.LabVisibility.Application.Publication;
 using Platform.LabVisibility.Application.StudentView;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Policies;
+using Platform.LabVisibility.Infrastructure.Publication;
 
 namespace Platform.LabVisibility.Composition;
 
 public static class LabVisibilityServiceCollectionExtensions
 {
+    // Bez host okruženja (unit testovi sa ServiceCollection) ostaje in-memory članstvo.
+    public static bool UsesInMemoryMembership(IHostEnvironment? environment) =>
+        environment is null
+        || environment.IsDevelopment()
+        || environment.IsEnvironment("Testing");
+
     public static IServiceCollection AddLabVisibility(
         this IServiceCollection services)
     {
@@ -52,18 +62,52 @@ public static class LabVisibilityServiceCollectionExtensions
             return sp.GetRequiredService<InMemoryEvaluatorKeyStore>();
         });
 
+        // Članstvo na kursu (#299): van Development-a i Testing-a jedini izvor je ACC-02,
+        // kroz AccCourseMembership nad IMembershipReader. In-memory članstvo ostaje samo za lokalni
+        // razvoj i testove: u Development-u laboratorije prave IMembershipReader nad ovim ugovorom
+        // (DevelopmentLaboratoryMembershipReader), pa bi adapter tamo napravio krug.
         services.AddSingleton<InMemoryCourseMembership>();
-        services.AddSingleton<ICourseMembership>(
-            sp => sp.GetRequiredService<InMemoryCourseMembership>());
+        services.AddSingleton<AccCourseMembership>();
+        services.AddSingleton<ICourseMembership>(sp =>
+            UsesInMemoryMembership(sp.GetService<IHostEnvironment>())
+                ? sp.GetRequiredService<InMemoryCourseMembership>()
+                : sp.GetRequiredService<AccCourseMembership>());
 
         services.AddLogging();
-        services.AddSingleton<ILabVisibilityAudit, LoggerLabVisibilityAudit>();
+        // KT2 (kartica 2): trajni audit kroz AUD modul kada ga host registruje (AddAudit),
+        // inače zapis u log (testovi i alati bez AUD modula).
+        services.AddSingleton<LoggerLabVisibilityAudit>();
+        services.AddSingleton<AuditWriterLabVisibilityAudit>();
+        services.AddSingleton<ILabVisibilityAudit>(sp =>
+            sp.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ITrustedAuditWriter))
+                ? sp.GetRequiredService<AuditWriterLabVisibilityAudit>()
+                : sp.GetRequiredService<LoggerLabVisibilityAudit>());
         services.AddSingleton<EvaluatorKeyReader>();
 
         services.AddScoped<GetStudentLabView>();
 
         // AUT-07: pregled pre objave (Cvetojević)
         services.AddScoped<PreviewStudentView>();
+
+        // KT2 ugovori (docs/contracts/LabVisibility-KT2.md):
+        // upis ključa (Gajić, kartica 5) i stanje objave od AUT-01/REV (stub do njihovog adaptera).
+        services.AddScoped<ISaveEvaluatorKey, SaveEvaluatorKey>();
+        services.AddSingleton<StubLabPublicationSource>();
+        services.AddSingleton<ILabPublicationSource>(
+            sp => sp.GetRequiredService<StubLabPublicationSource>());
+
+        // AUT-07 (KT2): objava i arhiviranje menjaju šta student vidi (Cvetojević).
+        services.AddSingleton<EfLabPublicationStateStore>();
+        services.AddSingleton<EfEvaluatorKeyCoverage>();
+        services.AddSingleton<ILabPublicationStateStore>(sp =>
+            LabVisibilityDatabase.IsConfigured(sp)
+                ? sp.GetRequiredService<EfLabPublicationStateStore>()
+                : sp.GetRequiredService<InMemoryLabPublicContentReader>());
+        services.AddSingleton<IEvaluatorKeyCoverage>(sp =>
+            LabVisibilityDatabase.IsConfigured(sp)
+                ? sp.GetRequiredService<EfEvaluatorKeyCoverage>()
+                : sp.GetRequiredService<InMemoryEvaluatorKeyStore>());
+        services.AddScoped<ApplyLabPublication>();
 
         return services;
     }
@@ -105,6 +149,14 @@ public static class LabVisibilityServiceCollectionExtensions
                 "lab",
                 true));
 
+        // KT2: upis evaluator ključa (Gajić, kartica 5). Do tada politika odbija sve.
+        services.AddAccessAction<EvaluatorKeyWritePolicy>(
+            new ActionDefinition(
+                LabVisibilityActions.KeyWrite,
+                ActionScope.Course,
+                "lab",
+                true));
+
         return services;
     }
-}
+}

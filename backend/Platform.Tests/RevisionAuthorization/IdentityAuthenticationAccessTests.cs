@@ -27,8 +27,9 @@ public sealed class IdentityAuthenticationAccessTests
     {
         var collection = new ServiceCollection();
         collection.AddAccessControl();
-        collection.AddSingleton(new InMemoryActionCatalog(
-            [new ActionDefinition(action, ActionScope.Public, null, false)], freezeAfterConstruction: true));
+        var catalog = InMemoryActionCatalog.Create([new ActionDefinition(action, ActionScope.Public, null, false)]);
+        Assert.That(catalog.Error, Is.Null);
+        collection.AddSingleton(catalog.Value!);
         using var services = collection.BuildServiceProvider();
         var result = await services.GetRequiredService<IAccessDecision>()
             .DecideAsync(new AccessRequest(null, action, null, "no-policy"));

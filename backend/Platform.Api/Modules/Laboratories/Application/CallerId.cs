@@ -13,11 +13,11 @@ public static class CallerId
 {
     private const string Namespace = "security-lab:laboratories:subject:";
 
-    public static Guid? From(IIdentityContext identity)
+    // Bez identiteta ili bez prijave nema pozivaoca: vraca se null (bez bacanja izuzetka),
+    // a pozivalac to tretira kao neprijavljenog korisnika (401).
+    public static Guid? From(IIdentityContext? identity)
     {
-        ArgumentNullException.ThrowIfNull(identity);
-
-        if (!identity.IsAuthenticated || string.IsNullOrWhiteSpace(identity.UserId))
+        if (identity is null || !identity.IsAuthenticated || string.IsNullOrWhiteSpace(identity.UserId))
         {
             return null;
         }

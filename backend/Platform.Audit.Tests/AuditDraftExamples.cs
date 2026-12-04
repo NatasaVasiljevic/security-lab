@@ -24,6 +24,20 @@ internal static class AuditDraftExamples
     public static AuditResourceRef Course { get; } =
         new(AuditResourceTypes.Course, CourseId.ToString());
 
+    public static AuditResourceRef Group { get; } =
+        new(AuditResourceTypes.Group, "77777777-7777-7777-7777-777777777777");
+
+    public static IEnumerable<AuditEventDraft> Team21CourseChanges()
+    {
+        yield return new(AuditEventTypes.CourseCreated, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseArchived, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseGroupCreated, AuditOutcome.Success, CourseId, Group);
+        yield return new(AuditEventTypes.CourseGroupMemberAdded, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+        yield return new(AuditEventTypes.CourseGroupMemberRemoved, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+    }
+
     public static IEnumerable<(AuditEventDraft Draft, AuditContext Context)> ValidPerEventType()
     {
         yield return (
@@ -37,6 +51,7 @@ internal static class AuditDraftExamples
         yield return (
             new AuditEventDraft(AuditEventTypes.AuthLoginThrottled, AuditOutcome.Denied),
             AnonymousContext);
+        yield return (new AuditEventDraft(AuditEventTypes.AuthMfaThrottled, AuditOutcome.Denied), AnonymousContext);
 
         yield return (
             new AuditEventDraft(
@@ -65,9 +80,51 @@ internal static class AuditDraftExamples
                 Resource: TargetAccount),
             UserContext);
 
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthMfaEnrollmentStarted,
+                AuditOutcome.Success,
+                Resource: TargetAccount),
+            UserContext);
+
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthMfaEnabled,
+                AuditOutcome.Success,
+                Resource: TargetAccount),
+            UserContext);
+
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthMfaVerified,
+                AuditOutcome.Success,
+                Resource: TargetAccount),
+            UserContext);
+
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthSessionRevoked,
+                AuditOutcome.Success,
+                Resource: TargetAccount,
+                Details: Details(
+                    ("revocationCause", "user_request"),
+                    ("revokedHandle", "66666666-6666-6666-6666-666666666666"))),
+            UserContext);
+
+        yield return (
+            new AuditEventDraft(
+                AuditEventTypes.AuthSessionRevoked,
+                AuditOutcome.Success,
+                Resource: TargetAccount,
+                Details: Details(("revocationCause", "mfa_policy"))),
+            ServiceContext);
+
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (AccountCreated(), UserContext);
+
+        yield return (Rotation(), UserContext);
 
         foreach (var eventType in new[] { AuditEventTypes.RevisionSubmitted, AuditEventTypes.RevisionApproved,
                      AuditEventTypes.RevisionReturned })
@@ -76,6 +133,9 @@ internal static class AuditDraftExamples
                 Details(("authorId", UserId.ToString()), ("operationId", DelegationId.ToString()),
                     ("contentHash", new string('a', 64)), ("laboratoryId", TargetAccountId.ToString()),
                     ("revisionNumber", "1"))), UserContext);
+
+        foreach (var draft in Team21CourseChanges())
+            yield return (draft, UserContext);
 
         yield return (
             new AuditEventDraft(
@@ -102,6 +162,13 @@ internal static class AuditDraftExamples
 
         yield return (
             new AuditEventDraft(
+                AuditEventTypes.LabVisibilityAccessed,
+                AuditOutcome.Success,
+                Details: Details(("action", "lab.key.read"), ("laboratoryId", TargetAccountId.ToString()))),
+            ServiceContext);
+
+        yield return (
+            new AuditEventDraft(
                 AuditEventTypes.AuditEventsViewed,
                 AuditOutcome.Success,
                 CourseId,
@@ -113,6 +180,9 @@ internal static class AuditDraftExamples
                     ("filterTo", "2026-11-08T00:00:00Z"),
                     ("resultCount", "3"))),
             UserContext);
+        foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
+            yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
+                Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
     }
 
     public static AuditEventDraft StatusChange(
@@ -124,6 +194,16 @@ internal static class AuditDraftExamples
             Resource: TargetAccount,
             Details: details ?? Details(("oldStatus", "active"), ("newStatus", "blocked")));
 
+     // IDN-01: administrator creates an account.
+    public static AuditEventDraft AccountCreated(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.AccountCreated,
+            outcome,
+            Resource: outcome == AuditOutcome.Success ? TargetAccount : null,
+            Details: details);
+
     public static AuditEventDraft Unlock(
         AuditOutcome outcome = AuditOutcome.Success,
         IReadOnlyDictionary<string, string>? details = null) =>
@@ -132,6 +212,15 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("lockoutEnd", "2026-11-23T10:15:00Z")));
+
+    public static AuditEventDraft Rotation(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.SessionRotated,
+            outcome,
+            Resource: TargetAccount,
+            Details: details ?? Details(("trigger", "login")));
 
     public static IReadOnlyDictionary<string, string> Details(params (string Key, string Value)[] entries) =>
         entries.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);

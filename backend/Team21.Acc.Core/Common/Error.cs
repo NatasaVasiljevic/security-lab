@@ -27,4 +27,7 @@ public record Error(ErrorType Type, string Message)
 
     public static Error Internal(string message) =>
         new(ErrorType.Internal, message);
+
+    public static Error Unavailable(string message) =>
+        new(ErrorType.Unavailable, message);
 }
