@@ -123,6 +123,27 @@ public class AccCourseMembershipTests
         });
     }
 
+    // #323: „nije član“ i „izvor nedostupan“ su različiti ishodi; GetRoleAsync oba vraća kao None.
+    [Test]
+    public async Task GetMembershipAsync_UnavailableSource_IsFailure()
+    {
+        var reader = new FakeMembershipReader { Failure = new InvalidOperationException("db down") };
+
+        var result = await new AccCourseMembership(reader, new CapturingLogger<AccCourseMembership>())
+            .GetMembershipAsync(CourseId, TeacherId);
+
+        Assert.That(result, Is.EqualTo(new LabVisibilityResult<LabCourseRole>.Failure(LabVisibilityErrorCodes.MembershipUnavailable)));
+    }
+
+    [Test]
+    public async Task GetMembershipAsync_NotMember_IsSuccessNone()
+    {
+        var result = await new AccCourseMembership(new FakeMembershipReader(), new CapturingLogger<AccCourseMembership>())
+            .GetMembershipAsync(CourseId, TeacherId);
+
+        Assert.That(result, Is.EqualTo(new LabVisibilityResult<LabCourseRole>.Success(LabCourseRole.None)));
+    }
+
     [Test]
     public void CancelledCaller_IsNotTurnedIntoNone()
     {

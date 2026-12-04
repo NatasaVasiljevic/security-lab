@@ -221,8 +221,13 @@ public class LabVisibilityPostgresTests
         var content = PublishedLab();
         await SeedAsync(dbFactory, content, [TaskAnswerKey.Create("t1", SecretAnswer).RequireSuccess()]);
 
-        Assert.ThrowsAsync<System.IO.InvalidDataException>(async () =>
-            await new EfEvaluatorKeyStore(dbFactory).GetAsync(content.LabId));
+        // #323 (AUT-04-15): bez izuzetka; nepotpun ključ se ne vraća (null) i diže se alarm bez odgovora.
+        var logger = new RecordingLogger<EfEvaluatorKeyStore>();
+        var key = await new EfEvaluatorKeyStore(dbFactory, logger).GetAsync(content.LabId);
+
+        Assert.That(key, Is.Null);
+        Assert.That(logger.Entries.Single().EventId, Is.EqualTo(EfEvaluatorKeyStore.StoredKeyInvalid));
+        Assert.That(logger.Entries.Single().Message, Does.Not.Contain(SecretAnswer));
     }
 
     // ---- Sadržaj i ključ zajedno ili ništa ----

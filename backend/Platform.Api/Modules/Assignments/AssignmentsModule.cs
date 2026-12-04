@@ -8,6 +8,7 @@ using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Infrastructure;
 using Platform.Identity.Interfaces.Sessions;
+using Team21.Acc.Api.Groups;
 
 namespace Platform.Api.Modules.Assignments;
 
@@ -69,9 +70,11 @@ public static class AssignmentsModule
         }
         else
         {
-            // No persistent source yet: nothing is read from or kept in memory, group assignments stay hidden.
+            // No persistent assignment source yet: nothing is read from or kept in memory.
             services.TryAddSingleton<IAssignmentRepository, UnavailableAssignmentRepository>();
-            services.TryAddSingleton<IGroupMembership, DenyAllGroupMembership>();
+            // Group membership comes from ACC-06. Scoped, because its reader (registered by AddTeam21Acc)
+            // uses a database context; a failed read hides the group assignment.
+            services.TryAddScoped<IGroupMembership, AssignmentGroupMembershipAdapter>();
         }
 
         return services;
