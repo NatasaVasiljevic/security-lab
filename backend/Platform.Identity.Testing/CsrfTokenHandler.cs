@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Testing;

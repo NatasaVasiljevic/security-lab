@@ -13,11 +13,14 @@ namespace Platform.Identity.Persistence.Federation;
 /// IDN-08: maps a validated external identity to exactly one internal account.
 /// First-time linking uses a transaction and an account row lock to prevent
 /// concurrent account status changes between validation and link creation.
+/// A verified e-mail links only a Student account; any other role needs the
+/// exact (issuer, subject) approved in advance (IFederatedLinkApproval).
 /// Infrastructure failures are handled by FederatedLoginService.
 /// </summary>
 internal sealed class ExternalIdentityLinker(
     PlatformIdentityDbContext db,
-    TimeProvider time) : IExternalIdentityLinker
+    TimeProvider time,
+    IFederatedLinkApproval approval) : IExternalIdentityLinker
 {
     internal const string IssuerSubjectIndex =
         "ux_external_logins_issuer_subject";
@@ -134,6 +137,21 @@ internal sealed class ExternalIdentityLinker(
                     account.Role)
                 : FederatedLoginResult.Refused(
                     FederatedLoginOutcome.AccountAlreadyLinked);
+        }
+
+        // A verified e-mail alone is not enough for a privileged account:
+        // otherwise whoever controls that e-mail at the provider could take
+        // over a Teacher or Administrator account. The role comes from the
+        // locked account row. Returning here disposes the transaction
+        // (rollback), so nothing is stored and the row lock is released.
+        if (!approval.AllowsFirstLink(
+                account.Id,
+                account.Role,
+                identity.Issuer,
+                identity.Subject))
+        {
+            return FederatedLoginResult.Refused(
+                FederatedLoginOutcome.PrivilegedLinkRequiresApproval);
         }
 
         // 3. Insert: database constraints remain the final authority

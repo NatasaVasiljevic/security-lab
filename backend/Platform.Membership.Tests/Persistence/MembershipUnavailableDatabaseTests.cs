@@ -37,6 +37,22 @@ public sealed class MembershipUnavailableDatabaseTests
         Assert.That(await store.AddAsync(NewStudent(), null), Is.EqualTo(AddMemberResult.Unavailable));
     }
 
+    // Bez ICourseEnrollmentLock upis se odbija (bezbedno), ali sa jasnim razlogom u log-u.
+    // Pad baze se u skladištu ne beleži, pa upozorenje dokazuje da je odbijeno zbog lock-a, pre baze.
+    [Test]
+    public async Task Enrollment_without_course_lock_is_refused_with_a_clear_warning()
+    {
+        var log = new RecordingLogger<EfMembershipStore>();
+        var store = UnreachableMembershipDatabase.StoreWithoutCourseLock(log);
+
+        var result = await store.AddAsync(NewStudent(), Audit);
+
+        Assert.That(result, Is.EqualTo(AddMemberResult.Unavailable));
+        Assert.That(log.Entries, Has.Count.EqualTo(1));
+        Assert.That(log.Entries[0].Level, Is.EqualTo(Microsoft.Extensions.Logging.LogLevel.Warning));
+        Assert.That(log.Entries[0].Message, Does.Contain("ICourseEnrollmentLock"));
+    }
+
     [Test]
     public async Task Reading_from_an_unreachable_database_is_not_reported_as_not_enrolled()
     {

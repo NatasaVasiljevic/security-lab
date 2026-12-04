@@ -23,7 +23,6 @@ using Platform.Api.Modules.Administration.Integration;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Platform.Api.Modules.Kt1;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -31,6 +30,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;

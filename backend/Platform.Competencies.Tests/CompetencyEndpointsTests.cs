@@ -19,7 +19,6 @@ using Platform.Api.Endpoints;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
-using Platform.Api.Services.Identity;
 using Platform.Competencies.Contracts;
 using Platform.Competencies.Composition;
 using Platform.Competencies.Domain;

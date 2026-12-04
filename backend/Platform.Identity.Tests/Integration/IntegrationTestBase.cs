@@ -107,6 +107,17 @@ public abstract class IntegrationTestBase
             services.AddSingleton<IStartupFilter>(new ClientAddressStartupFilter(clientAddress))));
 
     /// <summary>
+    /// A variant of <see cref="Factory"/> whose <see cref="TimeProvider"/> is <paramref name="clock"/>, usually a Moq
+    /// mock with <c>Setup(t => t.GetUtcNow())</c>, so a test can move time. <see cref="Factory"/> itself keeps the real clock.
+    /// </summary>
+    protected static WebApplicationFactory<Program> HostWithClock(TimeProvider clock) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton(clock);
+        }));
+
+    /// <summary>
     /// A variant of <see cref="Factory"/> whose PlatformIdentityDbContext runs <paramref name="interceptor"/>, for tests
     /// that inject a concurrent change at an exact point of a save. <see cref="Factory"/> itself stays without it.
     /// </summary>

@@ -11,13 +11,15 @@ namespace Platform.Api.Modules.SessionSecurity.LoginHistory;
 /// extra filtering in memory. A subject that is not a Guid has no events (an empty list; nothing is raised).
 /// The full source address stays on the server; the core masks it (AUD-19).
 /// #323: nothing here raises an error. A read the audit reader answers with
-/// <see cref="AccountLoginEventReadStatus.Invalid"/>, or an unknown outcome filter, gives an empty list and
-/// never another account's events (fail-closed). The core validates the query before it calls this source, so
-/// this happens only on a programming error; <see cref="ILoginHistorySource"/> has no failure result yet.
+/// <see cref="AccountLoginEventReadStatus.Invalid"/>, or an unknown outcome filter, gives
+/// <see cref="LoginHistoryCodes.InvalidRequest"/> and never another account's events (fail-closed); a
+/// cancelled call gives <see cref="LoginHistoryCodes.Cancelled"/>. The core validates the query before it calls
+/// this source, so an invalid read happens only on a programming error. Database errors of the reader are not
+/// intercepted; they reach the host, which answers 500.
 /// </summary>
 internal sealed class AuditLoginHistorySource(IAccountLoginEventReader reader) : ILoginHistorySource
 {
-    public async ValueTask<IReadOnlyList<LoginEvent>> FindAsync(
+    public async ValueTask<Result<IReadOnlyList<LoginEvent>>> FindAsync(
         string subjectId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
@@ -26,30 +28,37 @@ internal sealed class AuditLoginHistorySource(IAccountLoginEventReader reader) :
         int take,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Result<IReadOnlyList<LoginEvent>>.Fail(LoginHistoryCodes.Cancelled);
+        }
+
+        // A subject that is not an account has no login events.
         if (!Guid.TryParse(subjectId, out var accountId) || accountId == Guid.Empty)
         {
-            return [];
+            return Result<IReadOnlyList<LoginEvent>>.Ok([]);
         }
 
         if (!TryMapOutcome(outcome, out var auditOutcome))
         {
-            return [];
+            return Result<IReadOnlyList<LoginEvent>>.Fail(LoginHistoryCodes.InvalidRequest);
         }
 
         var result = await reader.ReadAsync(
             accountId, fromUtc, toUtc, auditOutcome, skip, take, cancellationToken);
         if (result.Status != AccountLoginEventReadStatus.Ok)
         {
-            return [];
+            return Result<IReadOnlyList<LoginEvent>>.Fail(LoginHistoryCodes.InvalidRequest);
         }
 
-        return result.Events
+        IReadOnlyList<LoginEvent> events = result.Events
             .Select(loginEvent => new LoginEvent(
                 subjectId,
                 loginEvent.OccurredAt,
                 loginEvent.Outcome == AuditOutcome.Success,
                 loginEvent.SourceAddress))
             .ToArray();
+        return Result<IReadOnlyList<LoginEvent>>.Ok(events);
     }
 
     private static bool TryMapOutcome(LoginOutcomeFilter? outcome, out AuditOutcome? auditOutcome)

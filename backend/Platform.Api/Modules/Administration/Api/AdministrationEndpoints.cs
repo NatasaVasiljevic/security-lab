@@ -5,7 +5,6 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Administration.Persistence;
-using Platform.Api.Services.Identity;
 using Platform.Api.Modules.Administration.Integration;
 using Platform.Identity.Services.Sessions;
 

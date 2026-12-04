@@ -123,13 +123,15 @@ public sealed record CourseAuditQueryResult
 
     public IReadOnlyList<CourseAuditQueryError> Errors { get; }
 
+    /// <summary>A page to return. Without a page there is nothing to send, so the result is
+    /// <see cref="Unavailable"/> (#336: no exception, no partial data).</summary>
     public static CourseAuditQueryResult Ok(CourseAuditPage page) =>
-        new(CourseAuditQueryStatus.Ok, page ?? throw new ArgumentNullException(nameof(page)), []);
+        page is null ? Unavailable : new(CourseAuditQueryStatus.Ok, page, []);
 
+    /// <summary>Refused filters. A refusal without an error names nothing to fix, so it fails closed as
+    /// <see cref="Unavailable"/> instead of a 400 without errors (#336: no exception).</summary>
     public static CourseAuditQueryResult Invalid(IReadOnlyList<CourseAuditQueryError> errors) =>
-        errors is { Count: > 0 }
-            ? new(CourseAuditQueryStatus.Invalid, null, errors)
-            : throw new ArgumentException("An invalid result needs at least one error.", nameof(errors));
+        errors is { Count: > 0 } ? new(CourseAuditQueryStatus.Invalid, null, errors) : Unavailable;
 
     public static CourseAuditQueryResult Unavailable { get; } = new(CourseAuditQueryStatus.Unavailable, null, []);
 }

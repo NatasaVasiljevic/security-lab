@@ -1,4 +1,5 @@
 using Platform.SessionSecurity.Contracts;
+using Platform.SessionSecurity.Domain;
 
 // IDN-11 TIM 09
 namespace Platform.SessionSecurity.Infrastructure;
@@ -9,7 +10,7 @@ namespace Platform.SessionSecurity.Infrastructure;
 /// succeeds, and the revocation and expiry of the old session are checked inside the same lock.
 /// A replacement is stored as pending activation and becomes usable only through
 /// <see cref="ActivateAsync"/>. A database adapter replaces this class without changes to the
-/// application layer.
+/// application layer. #323: every failure is a result.
 /// </summary>
 public sealed class InMemorySessionRotationStore : ISessionRotationStore
 {
@@ -19,32 +20,44 @@ public sealed class InMemorySessionRotationStore : ISessionRotationStore
 
     /// <summary>
     /// Adds an existing session (seed data). Sessions are created by the login flow of Team 1,
-    /// so the port itself has no create operation.
+    /// so the port itself has no create operation. A missing session gives
+    /// <see cref="SessionRotationCodes.InvalidRequest"/>, a token hash that is already stored
+    /// <see cref="SessionRotationCodes.RotationConflict"/>.
     /// </summary>
-    public void Add(RotatableSession session)
+    public Result Add(RotatableSession? session)
     {
-        ArgumentNullException.ThrowIfNull(session);
+        if (session is null || string.IsNullOrEmpty(session.TokenHash))
+        {
+            return Result.Fail(SessionRotationCodes.InvalidRequest);
+        }
 
         lock (gate)
         {
-            if (!sessionsByTokenHash.TryAdd(session.TokenHash, session))
-            {
-                throw new InvalidOperationException("A session with the same token hash already exists.");
-            }
+            return sessionsByTokenHash.TryAdd(session.TokenHash, session)
+                ? Result.Ok()
+                : Result.Fail(SessionRotationCodes.RotationConflict);
         }
     }
 
-    public ValueTask<RotatableSession?> FindAsync(
+    public ValueTask<Result<RotatableSession>> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(tokenHash);
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(Result<RotatableSession>.Fail(SessionRotationCodes.Cancelled));
+        }
+
+        if (string.IsNullOrEmpty(tokenHash))
+        {
+            return ValueTask.FromResult(Result<RotatableSession>.Fail(SessionRotationCodes.InvalidRequest));
+        }
 
         lock (gate)
         {
-            return ValueTask.FromResult(
-                sessionsByTokenHash.TryGetValue(tokenHash, out var session) ? session : null);
+            return ValueTask.FromResult(sessionsByTokenHash.TryGetValue(tokenHash, out var session)
+                ? Result<RotatableSession>.Ok(session)
+                : Result<RotatableSession>.Fail(SessionRotationCodes.SessionNotFound));
         }
     }
 
@@ -54,43 +67,41 @@ public sealed class InMemorySessionRotationStore : ISessionRotationStore
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(oldTokenHash);
-        ArgumentNullException.ThrowIfNull(replacement);
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(SessionRotationStoreStatus.Cancelled);
+        }
+
+        if (replacement is null)
+        {
+            return ValueTask.FromResult(SessionRotationStoreStatus.InvalidReplacement);
+        }
+
+        if (string.IsNullOrEmpty(oldTokenHash))
+        {
+            return ValueTask.FromResult(SessionRotationStoreStatus.NotFound);
+        }
 
         lock (gate)
         {
-            if (!sessionsByTokenHash.TryGetValue(oldTokenHash, out var current)
-                || current.IsPendingActivation)
-            {
-                return ValueTask.FromResult(SessionRotationStoreStatus.NotFound);
-            }
-
-            if (current.IsRevoked)
-            {
-                return ValueTask.FromResult(SessionRotationStoreStatus.AlreadyRevoked);
-            }
-
-            if (current.IsExpiredAt(now))
-            {
-                return ValueTask.FromResult(SessionRotationStoreStatus.Expired);
-            }
-
-            EnsureValidReplacement(current, replacement);
-
-            sessionsByTokenHash[oldTokenHash] = current with { RevokedAt = now };
-            sessionsByTokenHash.Add(replacement.TokenHash, replacement);
-            return ValueTask.FromResult(SessionRotationStoreStatus.Rotated);
+            return ValueTask.FromResult(RotateUnderLock(oldTokenHash, replacement, now));
         }
     }
 
-    public ValueTask<bool> ActivateAsync(
+    public ValueTask<Result> ActivateAsync(
         string tokenHash,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(tokenHash);
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(Result.Fail(SessionRotationCodes.Cancelled));
+        }
+
+        if (string.IsNullOrEmpty(tokenHash))
+        {
+            return ValueTask.FromResult(Result.Fail(SessionRotationCodes.InvalidRequest));
+        }
 
         lock (gate)
         {
@@ -99,58 +110,89 @@ public sealed class InMemorySessionRotationStore : ISessionRotationStore
                 || session.IsRevoked
                 || session.IsExpiredAt(now))
             {
-                return ValueTask.FromResult(false);
+                return ValueTask.FromResult(Result.Fail(SessionRotationCodes.RotationConflict));
             }
 
             sessionsByTokenHash[tokenHash] = session with { IsPendingActivation = false };
-            return ValueTask.FromResult(true);
+            return ValueTask.FromResult(Result.Ok());
         }
     }
 
-    public ValueTask<int> RevokeChainAsync(
+    public ValueTask<Result<int>> RevokeChainAsync(
         Guid chainId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(RevokeNotRevoked(session => session.ChainId == chainId, now));
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(Result<int>.Fail(SessionRotationCodes.Cancelled));
+        }
+
+        return ValueTask.FromResult(Result<int>.Ok(
+            RevokeNotRevoked(session => session.ChainId == chainId, now)));
     }
 
-    public ValueTask<int> RevokeAllForSubjectAsync(
+    public ValueTask<Result<int>> RevokeAllForSubjectAsync(
         string subjectId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(subjectId);
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(RevokeNotRevoked(
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(Result<int>.Fail(SessionRotationCodes.Cancelled));
+        }
+
+        if (string.IsNullOrEmpty(subjectId))
+        {
+            return ValueTask.FromResult(Result<int>.Fail(SessionRotationCodes.InvalidRequest));
+        }
+
+        return ValueTask.FromResult(Result<int>.Ok(RevokeNotRevoked(
             session => string.Equals(session.SubjectId, subjectId, StringComparison.Ordinal),
-            now));
+            now)));
     }
 
     // Must be called under the lock.
-    private void EnsureValidReplacement(RotatableSession current, RotatableSession replacement)
+    private SessionRotationStoreStatus RotateUnderLock(
+        string oldTokenHash,
+        RotatableSession replacement,
+        DateTimeOffset now)
     {
-        if (replacement.ChainId != current.ChainId
-            || replacement.AbsoluteExpiresAt != current.AbsoluteExpiresAt)
+        if (!sessionsByTokenHash.TryGetValue(oldTokenHash, out var current)
+            || current.IsPendingActivation)
         {
-            throw new ArgumentException(
-                "The replacement must keep the chain and the absolute expiry of the old session.",
-                nameof(replacement));
+            return SessionRotationStoreStatus.NotFound;
         }
 
-        if (!replacement.IsPendingActivation || replacement.IsRevoked)
+        if (current.IsRevoked)
         {
-            throw new ArgumentException(
-                "The replacement must be stored as pending activation and not revoked.",
-                nameof(replacement));
+            return SessionRotationStoreStatus.AlreadyRevoked;
         }
 
-        if (sessionsByTokenHash.ContainsKey(replacement.TokenHash))
+        if (current.IsExpiredAt(now))
         {
-            throw new InvalidOperationException("A session with the same token hash already exists.");
+            return SessionRotationStoreStatus.Expired;
         }
+
+        if (!IsValidReplacement(current, replacement))
+        {
+            return SessionRotationStoreStatus.InvalidReplacement;
+        }
+
+        sessionsByTokenHash[oldTokenHash] = current with { RevokedAt = now };
+        sessionsByTokenHash.Add(replacement.TokenHash, replacement);
+        return SessionRotationStoreStatus.Rotated;
     }
+
+    // Must be called under the lock. Same chain and absolute expiry, pending and not revoked, and a
+    // token hash that is not stored yet.
+    private bool IsValidReplacement(RotatableSession current, RotatableSession replacement) =>
+        replacement.ChainId == current.ChainId
+        && replacement.AbsoluteExpiresAt == current.AbsoluteExpiresAt
+        && replacement.IsPendingActivation
+        && !replacement.IsRevoked
+        && !string.IsNullOrEmpty(replacement.TokenHash)
+        && !sessionsByTokenHash.ContainsKey(replacement.TokenHash);
 
     // Pending replacements are revoked too, so they can never be activated afterwards.
     private int RevokeNotRevoked(Func<RotatableSession, bool> belongsToTarget, DateTimeOffset now)

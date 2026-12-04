@@ -3,7 +3,6 @@ using Npgsql;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Api.Modules.Administration.Api;
