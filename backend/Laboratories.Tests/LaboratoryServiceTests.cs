@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -531,7 +532,7 @@ public sealed class LaboratoryServiceTests
         // Citac vrati sadrzaj druge laboratorije: content.LabId mora biti isti kao laboratory.Id.
         Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
         LabPublicContent otherLab = LabPublicContent.Create(
-            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []);
+            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []).RequireSuccess();
         var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
             NullLogger<LaboratoryService>.Instance, new FixedContentReader(otherLab), _audit, _mutations);
         var student = new Caller("ana", PlatformRole.Student);
@@ -711,7 +712,7 @@ public sealed class LaboratoryServiceTests
     // Upisuje javni sadrzaj laboratorije (LabVisibility) za dati kurs; podrazumevano objavljen.
     private void Publish(Laboratory lab, Guid courseId, LabVisibilityState state = LabVisibilityState.Published) =>
         _publicContent.Save(LabPublicContent.Create(
-            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []).RequireSuccess());
 
     private sealed class Caller(string userId, PlatformRole role) : IIdentityContext
     {

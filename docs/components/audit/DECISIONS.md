@@ -178,7 +178,7 @@ from member 1 to member 7. The plan estimates did not change.
 | S-11 | 9 | 3 | | |
 | S-12 | 3 | 8 | | |
 | S-13 | 9 | 8 | | |
-| S-14 | 4 | 8 | | |
+| S-14 | 9 | 8 | | |
 | S-15 | 5 | 5 | | |
 | S-16 | 2 | 5 | | |
 | S-17 | 6 | 5 | | |

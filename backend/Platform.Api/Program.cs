@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Services;
@@ -34,12 +33,11 @@ using Platform.Api.Authorization;
 using Platform.Api.Development;
 using Platform.Api.Endpoints;
 using Platform.Api.Endpoints.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
-using Platform.Api.Services.Identity;
 using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
+using Platform.Api.Modules.Audit;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Authoring.Composition;
@@ -64,6 +62,8 @@ using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
 
 using Platform.Api.Security.AuthoringAccess;
+using Platform.Identity.Development;
+using Platform.Identity.Services.Csrf;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
@@ -117,6 +117,10 @@ if (kt1Enabled)
 builder.Services.AddIdentityModule(builder.Configuration);
 
 builder.Services.AddAudit(builder.Configuration);
+// AUD-06 S-15 (#450): zaštićeno čitanje kursnog audita; HTTP ruta je MapCourseAuditEvents() ispod (#441).
+builder.Services.AddCourseAuditViewQueries();
+// AUD-06 S-14 / SEC-04: limit po nalogu za istu rutu (429 posle Access odluke, pre S-15).
+builder.Services.AddCourseAuditRateLimit();
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
 
 // PRG-04 uses its own schema, but can share the already configured PostgreSQL server.
@@ -147,7 +151,6 @@ builder.Services.AddAntiforgery(options =>
     // module limit, so antiforgery must never read (buffer) a form body to look for the token there.
     options.SuppressReadingTokenFromFormBody = true;
 });
-builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, CsrfSessionBinding>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton(TimeProvider.System);
 
@@ -213,8 +216,6 @@ builder.Services
 // AUT-04 / AUT-07 / #185: LabVisibility radnje i politike, pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddLabVisibilityAccess();
 
-builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
-builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
 // IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
@@ -401,6 +402,8 @@ app.MapAccountEndpoints();
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
+// AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
+app.MapCourseAuditEvents();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
 app.MapAuthoringEndpoints();
 

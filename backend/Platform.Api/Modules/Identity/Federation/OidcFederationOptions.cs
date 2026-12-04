@@ -24,6 +24,21 @@ public sealed class OidcFederationOptions
     public string FailureRedirect { get; set; } =
         "/login?oidc=failed";
 
+    /// <summary>
+    /// IDN-06 / IDN-08: MfaPending session of an account that already has MFA.
+    /// The login page reads ?mfa=verify and opens the code form.
+    /// The value only selects a screen; the MFA endpoints accept only a MfaPending session.
+    /// </summary>
+    public string MfaVerifyRedirect { get; set; } =
+        "/login?mfa=verify";
+
+    /// <summary>
+    /// US-19 / IDN-08: MfaPending session whose role requires MFA while the account has none.
+    /// The login page reads ?mfa=enroll and opens the required enrollment.
+    /// </summary>
+    public string MfaEnrollRedirect { get; set; } =
+        "/login?mfa=enroll";
+
     internal string Url(string path) =>
         PublicOrigin!.TrimEnd('/') + path;
 
@@ -92,7 +107,9 @@ public sealed class OidcFederationOptions
         }
 
         if (!IsLocalPath(SuccessRedirect) ||
-            !IsLocalPath(FailureRedirect))
+            !IsLocalPath(FailureRedirect) ||
+            !IsLocalPath(MfaVerifyRedirect) ||
+            !IsLocalPath(MfaEnrollRedirect))
         {
             throw new InvalidOperationException(
                 "Oidc redirects must be local paths.");

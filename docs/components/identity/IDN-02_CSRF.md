@@ -64,8 +64,8 @@ The request token is issued for the session cookie sent with `GET /api/auth/csrf
 
 | Part | File |
 |-|-|
-| Names, cookie options, issuing and clearing | `backend/Platform.Api/Services/Identity/CsrfToken.cs` |
-| Binding to the session | `backend/Platform.Api/Services/Identity/CsrfSessionBinding.cs` (`IAntiforgeryAdditionalDataProvider`) |
+| Names, cookie options, issuing and clearing | `backend/Platform.Identity/Services/Csrf/CsrfToken.cs` |
+| Binding to the session | `backend/Platform.Identity/Services/Csrf/CsrfSessionBinding.cs` (`IAntiforgeryAdditionalDataProvider`) |
 | Check | `backend/Platform.Api/Middleware/CsrfProtectionMiddleware.cs`, registered in `Program.cs` right after `UseCorrelationContext` |
 | Session validity without activity | `ISessionManager.PeekAsync`, implemented by `SessionManager` |
 | Token endpoint, login and logout | `AuthController.Csrf` (`GET /api/auth/csrf`, response `CsrfTokenResponse`), `AuthController.Login`, `AuthController.Logout` |
@@ -81,7 +81,7 @@ The middleware never logs the token or the cookie (AUD-03). If it cannot tell wh
 
 If the repeated login still gets `403`, `LoginForm` shows "Security check failed. Refresh the page and try again.", not the message for a wrong password: the password was never checked.
 
-Calls that change state and use `csrfFetch`: `auth/apiClient.ts` (login, logout, `request`), `api/http.ts` (`apiRequest`), `api/accounts.ts`, `api/labs.ts` (`createLab`), `services/courseService.ts`, `components/labs/EditTaskForm.tsx`, `components/CourseworkKt1.tsx`. A new call that changes state must use `csrfFetch` or one of these clients.
+Calls that change state and use `csrfFetch`: `auth/apiClient.ts` (`request`, used by the login and MFA forms), `api/http.ts` (`apiRequest`, used by `auth/authApi.ts` for login and logout and by other API modules), `api/accounts.ts`, `api/labs.ts` (`createLab`), `services/courseService.ts`, `components/labs/EditTaskForm.tsx`, `components/CourseworkKt1.tsx`. A new call that changes state must use `csrfFetch` or one of these clients.
 
 ### Tests for other modules
 

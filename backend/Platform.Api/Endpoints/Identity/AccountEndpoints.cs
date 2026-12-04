@@ -1,5 +1,5 @@
 using Platform.Access.Middleware;
-using Platform.Api.Models.Identity;
+using Platform.Api.Contracts.Identity;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Identity.Services.Access;
 using Platform.Identity.Interfaces.Accounts;

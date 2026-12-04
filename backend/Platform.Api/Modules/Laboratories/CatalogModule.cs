@@ -28,9 +28,12 @@ public static class CatalogModule
         return services;
     }
 
+        // Sesija se provjerava PRIJE centralnog ACC-05 za katalog i za LAB rute,
+    // da bi identitet bio poznat kad centralna provjera trazi subjekta.
     internal static bool RequiresSession(HttpContext context) =>
         context.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action
-            == CatalogReadPolicy.ActionId;
+            == CatalogReadPolicy.ActionId
+        || LaboratorySubjectProvider.IsLaboratoryRoute(context);
 
     public static IEndpointRouteBuilder MapCatalog(
         this IEndpointRouteBuilder app,

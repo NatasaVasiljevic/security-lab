@@ -9,6 +9,7 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.LabVisibility.Infrastructure.Publication;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -185,7 +186,7 @@ public sealed class ApplyLabPublicationTests
         var auditEvent = new LabVisibilityAuditEvent(
             action, Guid.NewGuid(), Guid.NewGuid().ToString(), outcome, "corr-1");
 
-        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var draft = LabVisibilityAuditDrafts.Of(auditEvent);
         var context = LabVisibilityAuditMapping.ToContext(auditEvent);
 
         Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
@@ -219,7 +220,7 @@ public sealed class ApplyLabPublicationTests
         }
 
         var auditEvent = audit.Events.Single();
-        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var draft = LabVisibilityAuditDrafts.Of(auditEvent);
         var context = LabVisibilityAuditMapping.ToContext(auditEvent);
 
         Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
@@ -230,6 +231,35 @@ public sealed class ApplyLabPublicationTests
             Assert.That(draft.Outcome, Is.EqualTo(expectedOutcome));
             Assert.That(schema!.ActorsByOutcome[draft.Outcome], Does.Contain(AuditActorKind.Service));
         });
+    }
+
+    // #323 (AUT-07-4): status koji ugovor ne poznaje je rezultat, ne izuzetak; laboratorija ostaje kakva jeste.
+    [Test]
+    public async Task UnknownPublicationStatus_IsRejected_WithoutException_AndNothingChanges()
+    {
+        SaveContent(LabVisibilityState.Draft, "t1");
+        SetSource((LabPublicationStatus)99);
+
+        var result = await ApplyAsync();
+
+        Assert.That(result.Outcome, Is.EqualTo(LabPublicationOutcome.Rejected));
+        Assert.That(result.ReasonCode, Is.EqualTo(LabVisibilityErrorCodes.UnknownPublicationStatus));
+        Assert.That(await StateAsync(), Is.EqualTo(LabVisibilityState.Draft));
+        Assert.That(audit.Events, Is.Empty);
+    }
+
+    // #323 (AUT-07-4): stub ne baca izuzetak ni za null; odbija ga rezultatom i zadržava postojeće stanje.
+    [Test]
+    public async Task PublicationStub_SetNull_IsRejectedWithoutException()
+    {
+        var stub = provider.GetRequiredService<StubLabPublicationSource>();
+        var before = await stub.GetAsync(LabVisibilityDemoSeed.PublishedLabId);
+
+        Assert.That(stub.Set(null), Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.MissingLabId)));
+        Assert.That(
+            stub.Set(new LabPublication(Guid.Empty, Guid.NewGuid(), LabPublicationStatus.Published, DateTimeOffset.UtcNow)),
+            Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.MissingLabId)));
+        Assert.That(await stub.GetAsync(LabVisibilityDemoSeed.PublishedLabId), Is.EqualTo(before));
     }
 
     // Uslovna promena (T27): ako stanje nije ono koje je objava očekivala, ništa se ne prepisuje.
@@ -261,22 +291,22 @@ public sealed class ApplyLabPublicationTests
 
     private LabPublicContent SaveContent(LabVisibilityState state, params string[] taskIds)
     {
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             labId,
             CourseId,
             Guid.Parse(TeacherId),
             state,
             "Objava: analiza dnevnika",
             "Pronađi povezane događaje",
-            taskIds.Select((id, index) => new PublicTask(id, index + 1, $"Pitanje {id}?", ["A", "B"])).ToArray());
+            taskIds.Select((id, index) => TestLabs.NewTask(id, index + 1, $"Pitanje {id}?", ["A", "B"])).ToArray());
 
         provider.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         return content;
     }
 
-    private ValueTask SaveKeyAsync(LabPublicContent content) =>
+    private ValueTask<LabVisibilityResult> SaveKeyAsync(LabPublicContent content) =>
         provider.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, content.Tasks.Select(task => new TaskAnswerKey(task.TaskId, Secret)).ToArray()));
+            TestLabs.NewKey(content, content.Tasks.Select(task => TestLabs.NewAnswer(task.TaskId, Secret)).ToArray()));
 
     private void SetSource(LabPublicationStatus status) =>
         provider.GetRequiredService<StubLabPublicationSource>()

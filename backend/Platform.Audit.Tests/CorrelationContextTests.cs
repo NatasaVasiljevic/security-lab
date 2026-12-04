@@ -13,7 +13,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Platform.Access.Middleware;
 using Platform.Access.Composition;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;

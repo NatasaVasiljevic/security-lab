@@ -60,23 +60,24 @@ public sealed class InMemoryGroupMembershipTests
             Is.False);
     }
 
-    [TestCase("")]
-    [TestCase("student 1")]
-    [TestCase("student-1\n")]
-    public void Add_WithInvalidStudentId_Throws(string studentId)
+    [TestCase("", Group, Student, GroupMembershipResult.InvalidCourseId)]
+    [TestCase(Course, " ", Student, GroupMembershipResult.InvalidGroupId)]
+    [TestCase(Course, Group, "", GroupMembershipResult.InvalidStudentId)]
+    [TestCase(Course, Group, "student 1", GroupMembershipResult.InvalidStudentId)]
+    [TestCase(Course, Group, "student-1\n", GroupMembershipResult.InvalidStudentId)]
+    public async Task Add_WithInvalidValue_ReturnsErrorAndAddsNothing(
+        string courseId,
+        string groupId,
+        string studentId,
+        string expectedError)
     {
         var membership = new InMemoryGroupMembership();
 
-        Assert.Throws<ArgumentException>(() => membership.Add(Course, Group, studentId));
-    }
+        var result = membership.Add(courseId, groupId, studentId);
 
-    [TestCase("", Group)]
-    [TestCase(Course, " ")]
-    public void Add_WithMissingCourseOrGroup_Throws(string courseId, string groupId)
-    {
-        var membership = new InMemoryGroupMembership();
-
-        Assert.Throws<ArgumentException>(() => membership.Add(courseId, groupId, Student));
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.ErrorCode, Is.EqualTo(expectedError));
+        Assert.That(await membership.IsGroupMemberAsync(studentId, courseId, groupId), Is.False);
     }
 
     [Test]
@@ -87,14 +88,14 @@ public sealed class InMemoryGroupMembershipTests
 
         var removed = membership.Remove(Course, Group, Student);
 
-        Assert.That(removed, Is.True);
+        Assert.That(removed.IsSuccess, Is.True);
         Assert.That(await membership.IsGroupMemberAsync(Student, Course, Group), Is.False);
     }
 
     [TestCase(Course, "group-b", Student)]
     [TestCase("course-2", Group, Student)]
     [TestCase(Course, Group, "student-2")]
-    public async Task Remove_ForAnotherMembership_ReturnsFalseAndKeepsExistingOne(
+    public async Task Remove_ForAnotherMembership_ReturnsNotFoundAndKeepsExistingOne(
         string courseId,
         string groupId,
         string studentId)
@@ -104,17 +105,23 @@ public sealed class InMemoryGroupMembershipTests
 
         var removed = membership.Remove(courseId, groupId, studentId);
 
-        Assert.That(removed, Is.False);
+        Assert.That(removed.ErrorCode, Is.EqualTo(GroupMembershipResult.MembershipNotFound));
         Assert.That(await membership.IsGroupMemberAsync(Student, Course, Group), Is.True);
     }
 
-    [TestCase("", Group, Student)]
-    [TestCase(Course, " ", Student)]
-    [TestCase(Course, Group, "student 1")]
-    public void Remove_WithInvalidValue_Throws(string courseId, string groupId, string studentId)
+    [TestCase("", Group, Student, GroupMembershipResult.InvalidCourseId)]
+    [TestCase(Course, " ", Student, GroupMembershipResult.InvalidGroupId)]
+    [TestCase(Course, Group, "student 1", GroupMembershipResult.InvalidStudentId)]
+    public void Remove_WithInvalidValue_ReturnsError(
+        string courseId,
+        string groupId,
+        string studentId,
+        string expectedError)
     {
         var membership = new InMemoryGroupMembership();
 
-        Assert.Throws<ArgumentException>(() => membership.Remove(courseId, groupId, studentId));
+        var result = membership.Remove(courseId, groupId, studentId);
+
+        Assert.That(result.ErrorCode, Is.EqualTo(expectedError));
     }
 }

@@ -180,7 +180,7 @@ public sealed class LoginHistoryControllerTests
         };
 
     private static RecordingLoginHistorySource Source() =>
-        new(new InMemoryLoginHistorySource(
+        new(SyntheticLoginEvents.Source(
         [
             new LoginEvent(UserA.ToString("D"), Now.AddHours(-1), true, FullAddress),
             new LoginEvent(UserB.ToString("D"), Now.AddHours(-1), true, "198.51.100.7"),

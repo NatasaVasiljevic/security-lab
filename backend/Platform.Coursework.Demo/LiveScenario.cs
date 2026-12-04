@@ -3,8 +3,8 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Modules.Administration;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Demo;

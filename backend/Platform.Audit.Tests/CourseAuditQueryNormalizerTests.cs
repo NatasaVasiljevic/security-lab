@@ -280,6 +280,10 @@ public sealed class CourseAuditQueryNormalizerTests
         Assert.That(string.Join(";", errors), Does.Not.Contain(marker));
     }
 
+    [Test]
+    public void Normalize_WithoutQuery_RefusesTheCourseAsRequired() =>
+        AssertSingleError(null!, CourseAuditQueryField.CourseId, CourseAuditQueryErrorCode.Required);
+
     internal static CourseAuditQueryNormalizer Normalizer() => new(new FixedTimeProvider(Now));
 
     private static NormalizedCourseAuditQuery Valid(CourseAuditQuery query)

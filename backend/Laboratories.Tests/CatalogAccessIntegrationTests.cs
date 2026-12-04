@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -9,7 +10,6 @@ using Microsoft.Extensions.Logging;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -143,7 +143,7 @@ public sealed class CatalogAccessIntegrationTests
             await laboratories.AddAsync(lab);
             await metadata.SaveAsync(new(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
                 LaboratoryType.AccessControl, ["test"]));
-            content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []));
+            content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []).RequireSuccess());
             return lab.Id;
         }
 

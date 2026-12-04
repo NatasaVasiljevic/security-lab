@@ -16,12 +16,12 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using OtpNet;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Services.Audit;
+using Microsoft.Net.Http.Headers;
 namespace Platform.Identity.Tests.Integration.Mfa;
 
 /// <summary>
@@ -282,8 +282,9 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         // Act
         var wrongCode = MfaTestData.WrongCode(secret);
         var refused = await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = wrongCode });
-        await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
-        var second = await PostAsync("/api/auth/mfa/enroll", session, new { Password });
+        var confirmed = await PostAsync("/api/auth/mfa/enroll/confirm", session, new { Code = MfaTestData.CurrentCode(secret) });
+        // IDN-11: turning MFA on rotates the session, so the old cookie is rejected and the next request uses the new one.
+        var second = await PostAsync("/api/auth/mfa/enroll", RotatedSession(confirmed), new { Password });
 
         // Assert
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
@@ -331,6 +332,11 @@ public sealed class MfaSecretExposureIntegrationTests : MfaIntegrationTestBase
         string.Join('\n', response.Headers.Concat(response.Content.Headers)
             .Select(header => $"{header.Key}: {string.Join(", ", header.Value)}"))
         + '\n' + await response.Content.ReadAsStringAsync();
+
+    private static string RotatedSession(HttpResponseMessage response) =>
+        response.Headers.GetValues("Set-Cookie")
+            .Select(value => SetCookieHeaderValue.Parse(value))
+            .Single(cookie => cookie.Name == SessionCookie.Name).Value.ToString();
 
     private static string SecretFrom(string uri) => HttpUtility.ParseQueryString(new Uri(uri).Query)["secret"]!;
 

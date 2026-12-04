@@ -76,8 +76,17 @@ flowchart LR
 
 - `GET /api/revisions/pending-reviews?courseId=<guid>` vraća samo autorizovane revizije na pregledu. Filter kursa je opcioni i ne dodeljuje pristup.
 - `GET /api/revisions/mine` i `GET /api/revisions/{id}` podržavaju postojeći prikaz liste i detalja. Bez dozvole za detalj vraća se `404`.
-- `POST /api/revisions/{id}/submit|approve|return` koristi `Idempotency-Key` (1–128 ASCII slova, cifara, crtica ili donjih crta), `rowVersion` kao decimalni string i `contentHash` kao 64 mala heksadecimalna znaka. `return` zahteva komentar do 1000 znakova nakon trimovanja.
+- `POST /api/revisions/{id}/submit|approve|return` koristi `Idempotency-Key` (1–128 ASCII slova, cifara, crtica ili donjih crta), `rowVersion` kao decimalni string i `contentHash` kao 64 mala heksadecimalna znaka. `return` zahteva komentar do 1000 znakova nakon trimovanja. `approve` prima opciono obrazloženje do 1000 znakova; prazan ili samo razmaci se čuva kao da komentara nema. `submit` ne prima komentar.
 - `409 revision_changed` označava zastarelu verziju ili drugi hash. `409 idempotency_key_reused` označava ponavljanje ključa sa promenjenim zahtevom. `422 validation_failed` vraća greške validatora. `503 publication_unavailable` označava da nema pouzdanog sadržaja za objavu.
+- Autor revizije i akter svake odluke u istoriji prikazuju se e-mailom naloga iz Identity modula (`IAccountEmailReader`, jedan upit po zahtevu). Ako nalog ne postoji, `displayName` ostaje ID naloga. Ako čitanje iz Identity modula ne uspe (npr. baza nije dostupna), `PersistenceOperation.RunAsync` vraća `Failure`, servis upisuje upozorenje u log bez detalja greške i prikazuje ID-jeve; čitanje revizije i liste ne pada sa `500`, jer prikaz imena nije bezbednosno kritičan.
+- REV-05 API modul (`ReviewService`, `DraftRevisionService`, `StoredPublicationSource`, `PublicationDefinition`) koristi Result Pattern iz `PersistenceOperation` (#323, #332) i nema eksplicitno hvatanje ni bacanje izuzetaka:
+  - Neuspešan upis odluke ili potvrda transakcije daje `500 storage_failure`. Ako je revizija u međuvremenu dobila drugu verziju (sveže čitanje posle neuspeha), odgovor je `409 revision_changed`. Pre potvrde transakcije sve se pri izlasku poništava.
+  - Nedostupno skladište laboratorija pri pravljenju nacrta daje `503 laboratory_unavailable` bez upisa.
+  - Oštećena sačuvana definicija nema pregled u detalju, a odobrenje vraća `422 validation_failed`.
+  - Svaki javni ulaz (`ApplyAsync`, `GetAsync`, `ListAsync`, `CreateAsync`) ide kroz `ReviewService.Guarded`: neuspeh bilo gde u zahtevu (kontekst, zaključavanje, čitanje, Access, Audit) vraća `500 storage_failure` i upozorenje u log sa `CorrelationId`, bez detalja greške; otkazan zahtev vraća `499 request_canceled`. Nijedan izuzetak ne izlazi iz modula (odeljak 5.2 Pravila polaganja). Otvorena transakcija se poništava pri izlasku samo ako do potvrde (commit) nije došlo.
+  - Posle uspešne potvrde odluka i Audit zapis su trajno sačuvani, a servis još priprema odgovor (`Detail`: čitanje istorije, politike, definicije i provera dozvola). Ako to ne uspe, klijent dobija `500 storage_failure` iako je odluka sačuvana. Klijent tada ponavlja zahtev sa **istim** `Idempotency-Key`: servis pronalazi sačuvanu operaciju i vraća `200` sa istim ishodom, bez druge odluke i bez novog Audit zapisa. Novi ključ bi dobio `409 revision_changed`, jer je verzija revizije već promenjena.
+  - `StoredPublicationSource` pri nedostupnoj bazi ne vraća kandidata, pa odobrenje odgovara sa `503 publication_unavailable`.
+- Upotreba AI alata za ovaj deo opisana je u [`REV-05-AI-USAGE.md`](REV-05-AI-USAGE.md).
 - Ponovljeni uspešan zahtev istog aktera za istu reviziju vraća stanje i istoriju do originalne operacije, uz trenutno izračunate dozvole. Provera pristupa važi i pri ponavljanju. Ključ, verzija, odluka, komentar i rezultat ostaju upisani posle restarta.
 
 `FOR UPDATE` zaključava red revizije, `FOR SHARE` štiti politiku tokom odluke, a EF proverava `RowVersion`. Pri objavi se SHA-256 računa nad kopijom tačnih validiranih bajtova. Zaključavanje po ID-u laboratorije i jedinstveni indeks sprečavaju dodelu istog broja dvema objavama. Brojevi počinju od 1 u ovom skladištu. U slučaju zajedničkog REV-01 skladišta treba usaglasiti jedan izvor brojeva. Transakcija upisuje stanje, odluku i potvrdu zajedno.
@@ -115,7 +124,8 @@ Ovaj ugovor validira konfiguraciju pre objave. Izvršavanje evaluacije nad stude
 
 | Zahtev | Preduslov i akcija | Očekivano | Dokaz |
 | --- | --- | --- | --- |
-| REV-05 | Vraćanje bez komentara ili nevažeća verzija | Zahtev se odbija | `ReviewCommandTests` |
+| REV-05 | Vraćanje bez komentara, komentar uz predaju, komentar duži od 1000 znakova ili nevažeća verzija | Zahtev se odbija | `ReviewCommandTests` |
+| REV-05 | Odobrenje sa obrazloženjem ili bez njega | Obrazloženje se trimuje, prazno postaje „bez komentara“ | `Parse_KeepsOptionalApproveJustification`, `Parse_TreatsMissingOrBlankApproveJustificationAsNone` |
 | REV-05 / SEC-01 | Pravi PostgreSQL adapter, laboratorija iz kursa A, zahtev ili pravo za kurs B, tuđi autor ili nepoznat kurs | Dozvoljeno samo poklapanje sa stvarnim kursom; odbijeni zahtevi ne stvaraju reviziju ni definiciju | `CreateRevision_UsesPersistedLaboratoryCourse`, `CreateRevision_UnavailableLaboratoryStore_DoesNotWriteRevisionOrDefinition` |
 | ADM-02 / LAB-03 | Baza pre migracije, stari podaci i ponovna primena migracije | Stari podaci sačuvani, nepoznat kurs ostaje NULL; prazan GUID se odbija | `LaboratoryCourseMigration_PreservesLegacyRowsAndRejectsEmptyCourse` |
 | SEC-01 | Anonimni pozivalac ili pozivalac bez registrovane politike pozove approve | 401 ili 403 pre pristupa bazi | `ReviewAuthorizationTests` |
@@ -123,6 +133,13 @@ Ovaj ugovor validira konfiguraciju pre objave. Izvršavanje evaluacije nad stude
 | REV-01 / REV-02 | Objave dve definicije iste laboratorije i pokušaji sa neispravnim tipom ili referentnim skupom | Objave dobijaju brojeve 1 i 2 i različite snapshot-e. Neispravne definicije daju 422 i ostaju na pregledu. | `Publish_UsesStoredDefinitionAndValidatesEvaluator` |
 | REV-02 / SEC-08 | Odobrenje nevalidnih ili promenjenih bajtova | 422 ili 409; stanje i istorija ostaju bez objave | `Approve_InvalidOrChangedSnapshot_DoesNotPublish` |
 | REV-05 | Vraćanje, ponovna predaja i pokušaj starom verzijom | Komentar se čuva, a stara komanda se odbija | `ReturnThenSubmit_KeepsCommentAndRejectsStaleRetryWithNewKey` |
+| REV-05 / AUD-02 | Odobrenje sa obrazloženjem na pravom PostgreSQL-u | Obrazloženje se upisuje u potvrdu operacije i vraća u istoriji odluka kao `Approved` sa brojem revizije 1 | `ApproveWithComment_StoresCommentAndShowsItInDecisionHistory` |
+| REV-05 / AUD-02 | Istorija odluka sa poznatim i nepoznatim nalogom | Autor se prikazuje e-mailom, nepoznat akter ID-jem | `Detail_ShowsAccountEmailsAndFallsBackToIdForUnknownAccount` |
+| REV-05 | Čitanje e-mailova iz Identity modula ne uspe | Detalj revizije se vraća, autor i akteri se prikazuju ID-jevima | `Detail_EmailLookupFails_FallsBackToIdsInsteadOfFailing` |
+| REV-02 / SEC-08 | Sačuvana definicija nije ispravan JSON, recenzent otvara detalj i odobrava | Detalj bez pregleda; odobrenje `422`, revizija ostaje na pregledu bez operacije | `CorruptStoredDefinition_RejectsApproveAndHidesPreview` |
+| REV-05 / OPS | Baza nije dostupna, pozivaju se detalj, lista i odobrenje | Svaki ulaz vraća `500`, bez izuzetka | `UnavailableDatabase_EveryEntryPointReturnsStorageFailure` |
+| REV-05 / AUD-02 | Odluka je potvrđena, a priprema odgovora posle potvrde ne uspe | Prvi odgovor je `500`, odluka ostaje sačuvana; ponavljanje sa istim ključem vraća `200` i u istoriji ostaje jedna odluka | `ResponseFailsAfterCommit_RetryWithSameKeyReturnsStoredDecision` |
+| REV-01 / OPS | Baza nije dostupna pri učitavanju definicije za objavu | Nema kandidata (odobrenje daje `503`) | `UnavailableDatabase_PublicationSourceReturnsNoCandidate` |
 | OPS-01 | Učitan model i poslednja migracija | Migracija je registrovana i odgovara modelu | `ReviewOperationsMigration_MatchesRuntimeModel` |
 
 ```sh

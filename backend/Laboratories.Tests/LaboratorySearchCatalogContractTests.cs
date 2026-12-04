@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -14,7 +15,6 @@ using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -276,7 +276,7 @@ public sealed class LaboratorySearchCatalogContractTests
             await repository.AddAsync(lab);
             await metadata.SaveAsync(new(lab.Id, "Shared LAB-02 objective", difficulty, type, tags));
             content.Save(LabPublicContent.Create(lab.Id, lab.CourseId, Guid.Parse(Teacher),
-                LabVisibilityState.Draft, title, "Shared LAB-02 objective", []));
+                LabVisibilityState.Draft, title, "Shared LAB-02 objective", []).RequireSuccess());
             return lab.Id;
         }
 

@@ -30,6 +30,12 @@ public static class LaboratoriesModule
         services.AddScoped<ILaboratoryMutationAudit, AuditLaboratoryMutationAudit>();
         services.AddScoped<LaboratorySearchService>();
 
+        // LAB-01 demo podaci (KT2): samo Development i samo kad je LabDemo:Enabled (launch profil), kao LAB-05 demo.
+        if (environment.IsDevelopment() && configuration?.GetValue<bool>(LaboratoryDemoSeed.EnabledSetting) == true)
+        {
+            services.AddHostedService<LaboratoryDemoSeed>();
+        }
+
         if (environment.IsDevelopment())
         {
             // Metadata routes use the central course-role policy. Bridge only the local demo
@@ -50,19 +56,20 @@ public static class LaboratoriesModule
             services.TryAddScoped<ILaboratoryMetadataStore, MetadataCatalogStore>();
         }
 
-        if (environment.IsDevelopment())
+        // LAB rute koriste pravu IDN sesiju (kao katalog i LAB-07).
+        // Fake (X-Test-User) samo kad ga test izricito ukljuci, i samo u Development rezimu.
+        bool useTestIdentity = environment.IsDevelopment()
+            && configuration?.GetValue<bool>("Laboratories:UseTestIdentity") == true;
+
+        if (useTestIdentity)
         {
-            // FAKE implementacije - samo u Development rezimu.
-            // FakeIdentityContext - IDN modul (tim 18)
-            // FakeAccessDecision  - ACC modul (tim 3)
             services.AddScoped<IIdentityContext, FakeIdentityContext>();
             services.AddSingleton<IAccessDecision, FakeAccessDecision>();
         }
         else
         {
-            // Niko nije prepoznat, sve je odbijeno.
-            services.AddScoped<IIdentityContext, AnonymousIdentityContext>();
-            services.AddSingleton<IAccessDecision, DenyAllAccessDecision>();
+            services.AddScoped<IIdentityContext, SessionLabIdentityContext>();
+            services.AddSingleton<IAccessDecision, SessionAccessDecision>();
         }
 
         AddLaboratoryAccess(services);

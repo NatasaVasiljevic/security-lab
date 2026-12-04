@@ -26,4 +26,9 @@
     <ProjectReference Include="..\Platform.Identity.Testing\Platform.Identity.Testing.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Platform.Tests/LabVisibility/LabVisibilityResultTestExtensions.cs"
+             Link="LabVisibility/LabVisibilityResultTestExtensions.cs" />
+  </ItemGroup>
+
 </Project>
