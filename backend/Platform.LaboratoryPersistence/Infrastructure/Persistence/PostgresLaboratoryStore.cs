@@ -66,16 +66,22 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
                 return RevisionWriteResult.NotFound;
 
             int lastNumber = await context.LabRevisions
-                .AsNoTracking()
-                .Where(x => x.LaboratoryId == laboratoryId)
-                .MaxAsync(x => (int?)x.Number, ct) ?? 0;
+            .AsNoTracking()
+            .Where(x => x.LaboratoryId == laboratoryId)
+            .MaxAsync(x => (int?)x.Number, ct) ?? 0;
 
-            record = new LabRevisionRecord
-            {
-                Id = Guid.NewGuid(),
-                LaboratoryId = laboratoryId,
-                Number = checked(lastNumber + 1)
-            };
+        // Prevent integer overflow when the maximum revision number is reached.
+        if (lastNumber == int.MaxValue)
+        {
+            return RevisionWriteResult.NumberLimitReached;
+        }
+
+        record = new LabRevisionRecord
+        {
+            Id = Guid.NewGuid(),
+            LaboratoryId = laboratoryId,
+            Number = checked(lastNumber + 1)
+        };
 
             context.LabRevisions.Add(record);
 

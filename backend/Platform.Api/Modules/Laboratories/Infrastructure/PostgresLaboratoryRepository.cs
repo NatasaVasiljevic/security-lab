@@ -66,10 +66,11 @@ public async Task<RepositoryResult<LabRevision>> AddRevisionAsync(
         return RepositoryResult<LabRevision>.NotFound;
     }
 
-    if (result.Status == RevisionWriteStatus.Conflict)
-    {
-        return RepositoryResult<LabRevision>.Unavailable;
-    }
+    if (result.Status is RevisionWriteStatus.Conflict
+    or RevisionWriteStatus.NumberLimitReached)
+{
+    return RepositoryResult<LabRevision>.Unavailable;
+}
 
     if (result.Revision is null)
     {
