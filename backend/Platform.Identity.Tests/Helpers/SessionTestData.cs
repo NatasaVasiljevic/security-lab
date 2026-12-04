@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -12,14 +13,14 @@ namespace Platform.Identity.Tests.Helpers;
 public static class SessionTestData
 {
     public static async Task<List<Session>> GetForUserAsync(
-        CustomWebApplicationFactory<Program> factory, Guid userId)
+        WebApplicationFactory<Program> factory, Guid userId)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
         return await db.Sessions.AsNoTracking().Where(session => session.UserId == userId).ToListAsync();
     }
 
-    public static async Task<int> CountAsync(CustomWebApplicationFactory<Program> factory)
+    public static async Task<int> CountAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
@@ -27,7 +28,7 @@ public static class SessionTestData
     }
 
     public static async Task<(string RawToken, Session Session)> CreateAsync(
-        CustomWebApplicationFactory<Program> factory,
+        WebApplicationFactory<Program> factory,
         Guid userId,
         AuthLevel level = AuthLevel.Active,
         TimeSpan? lifetime = null,
@@ -44,7 +45,7 @@ public static class SessionTestData
     }
 
     public static async Task<Session?> GetAsync(
-        CustomWebApplicationFactory<Program> factory,
+        WebApplicationFactory<Program> factory,
         Guid id,
         CancellationToken ct = default)
     {
@@ -54,7 +55,7 @@ public static class SessionTestData
     }
 
     public static async Task<Session?> FindByTokenAsync(
-        CustomWebApplicationFactory<Program> factory,
+        WebApplicationFactory<Program> factory,
         string rawToken,
         CancellationToken ct = default)
     {
@@ -65,7 +66,7 @@ public static class SessionTestData
 
     /// <summary>US-14: moves the last request of a session into the past, to test the inactivity timeout.</summary>
     public static async Task SetLastActivityAsync(
-        CustomWebApplicationFactory<Program> factory,
+        WebApplicationFactory<Program> factory,
         Guid sessionId,
         DateTimeOffset lastActivityAt,
         CancellationToken ct = default)
@@ -92,7 +93,7 @@ public static class SessionTestData
     /// Moves every session of the user back in time so that it expired a minute ago (created 6 minutes ago with a
     /// 5-minute lifetime), as if its <c>MfaPending</c> timeout had passed (US-14).
     /// </summary>
-    public static async Task ExpireForUserAsync(CustomWebApplicationFactory<Program> factory, Guid userId)
+    public static async Task ExpireForUserAsync(WebApplicationFactory<Program> factory, Guid userId)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
