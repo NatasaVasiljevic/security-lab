@@ -33,11 +33,6 @@ public sealed class LabPreviewController(
             HttpContext.TraceIdentifier,
             cancellationToken);
 
-        return result.Outcome switch
-        {
-            PreviewOutcome.Ok => Ok(result.Preview),
-            PreviewOutcome.Unauthenticated => StatusCode(401, new { code = "unauthenticated" }),
-            _ => NotFound(new { code = "lab_not_available" })
-        };
+        return LabVisibilityHttpMapper.Preview(result);
     }
 }
