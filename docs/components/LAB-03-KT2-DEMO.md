@@ -22,12 +22,15 @@ Za svaki korak ispisuje ocekivani i dobijeni status i `[OK]` ili `[FAIL]`, a na 
 - Pokretanje API-ja (terminal 1):
 
   ```powershell
+  $env:Laboratories__UseTestIdentity = "true"
   dotnet run --project backend/Platform.Api --launch-profile Platform.Api
   ```
 
+  Od PR #468 razvojni identitet (`X-Test-User`) je podrazumevano iskljucen: LAB rute koriste pravu IDN sesiju, kao i prava aplikacija. Promenljiva `Laboratories__UseTestIdentity = "true"` ga ukljucuje, i to **samo u Development rezimu**. Bez nje svaki demo zahtev dobija `401`.
+
   API slusa na `http://localhost:5080`, u `Development` rezimu. Provera: `curl.exe -i http://localhost:5080/api/health` daje `200`.
 
-- Identitet: razvojno zaglavlje `X-Test-User: <id>:<uloga>`. Radi **samo u Development rezimu**; van njega niko nije prepoznat (401). Nema lozinki ni tokena.
+- Identitet: razvojno zaglavlje `X-Test-User: <id>:<uloga>`. Radi **samo u Development rezimu i uz `Laboratories__UseTestIdentity = "true"`**; inace niko nije prepoznat (401). Nema lozinki ni tokena.
 - Demo podaci (Development, `Program.cs`): kurs `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`.
 
   | Korisnik | Uloga na kursu `aaaa…` |

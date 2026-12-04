@@ -12,7 +12,9 @@
   zaglavljem X-Test-User (bez lozinki i tokena), i za svaki korak ispisuje ocekivani i
   dobijeni status.
 
-  API se pokrece posebno:
+  API se pokrece posebno, sa ukljucenim razvojnim identitetom (od PR #468 je
+  podrazumevano iskljucen i radi samo u Development rezimu):
+    $env:Laboratories__UseTestIdentity = "true"
     dotnet run --project backend/Platform.Api --launch-profile Platform.Api
 
 .EXAMPLE
@@ -111,6 +113,7 @@ function Send([string]$Method, [string]$Path, [string]$User, [string]$Json) {
 
 if (-not $SkipLive) {
     Title "2/2  Zivi tok kroz API ($BaseUrl, Development, X-Test-User)"
+    Write-Host "  API mora biti pokrenut sa `$env:Laboratories__UseTestIdentity = `"true`" (od PR #468)." -ForegroundColor DarkGray
     $health = Send "GET" "/api/health" "" ""
     if ($health.Status -ne 200) {
         Result "API radi (/api/health)" $false "Nema odgovora sa $BaseUrl. Pokreni: dotnet run --project backend/Platform.Api --launch-profile Platform.Api"
@@ -122,6 +125,10 @@ if (-not $SkipLive) {
         # 1) nastavnik kursa kreira laboratoriju
         $created = Send "POST" "$base/" $teacher ('{"title":"' + $title + '","courseId":"' + $course + '"}')
         Expect "1. Nastavnik kreira laboratoriju na kursu" 201 $created.Status
+        if ($created.Status -eq 401) {
+            Write-Host "         Savet: API ne prepoznaje X-Test-User. Proveri da je pokrenut sa" -ForegroundColor Yellow
+            Write-Host "         `$env:Laboratories__UseTestIdentity = `"true`" u Development rezimu (od PR #468)." -ForegroundColor Yellow
+        }
         $id = if ($created.Status -eq 201) { ($created.Body | ConvertFrom-Json).id } else { "" }
 
         if (-not $id) {
