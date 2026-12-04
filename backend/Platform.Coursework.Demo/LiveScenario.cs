@@ -1,3 +1,4 @@
+using FluentResults;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -20,10 +21,9 @@ internal static class LiveScenario
         var checkedPin = false;
         using (var badPin = api.CreateClient(wrongPin: true, observeCertificateCheck: accepted => checkedPin = !accepted))
         {
-            var rejected = false;
-            try { using var response = await badPin.GetAsync("/api/health", ct); }
-            catch (HttpRequestException) { rejected = true; }
-            if (!report.Check("A different TLS pin is rejected", rejected && checkedPin, "tls")) return false;
+            var probe = await Result.Try<HttpResponseMessage>(() => badPin.GetAsync("/api/health", ct));
+            using var response = probe.ValueOrDefault;
+            if (!report.Check("A different TLS pin is rejected", probe.IsFailed && checkedPin && !ct.IsCancellationRequested, "tls")) return false;
         }
         using (var anonymous = new LiveSession(api, report))
         {
@@ -202,21 +202,13 @@ internal static class LiveScenario
             if (!response.IsSuccessStatusCode || !response.Headers.TryGetValues("Set-Cookie", out var values)) return null;
             var cookies = values.Where(v => v.StartsWith(CsrfToken.CookieName + "=", StringComparison.Ordinal)).Take(2).ToArray();
             if (cookies.Length != 1) return null;
-            try
-            {
-                var parsed = await response.Content.ReadFromJsonAsync<CsrfTokenResponse>(Json, ct);
-                return parsed is { Token.Length: > 0 } ? (cookies[0].Split(';')[0], parsed.Token) : null;
-            }
-            catch (JsonException) { return null; }
+            var parsed = await Result.Try<CsrfTokenResponse?>(() => response.Content.ReadFromJsonAsync<CsrfTokenResponse>(Json, ct));
+            return parsed.ValueOrDefault is { Token.Length: > 0 } value ? (cookies[0].Split(';')[0], value.Token) : null;
         }
         public void Dispose() => Disconnect();
     }
     internal sealed record Reply(string Body, bool NoStore, string[] IssuedCookies)
     {
-        public T? Parse<T>() where T : class
-        {
-            try { return JsonSerializer.Deserialize<T>(Body, Json); }
-            catch (JsonException) { return null; }
-        }
+        public T? Parse<T>() where T : class => Result.Try(() => JsonSerializer.Deserialize<T>(Body, Json)).ValueOrDefault;
     }
 }

@@ -1,8 +1,8 @@
+using FluentResults;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using Platform.Api.Modules.Kt1;
 
@@ -90,7 +90,9 @@ public class MainCompositionTests
         using var baseline = new Kt1Factory();
         using var configured = baseline.WithWebHostBuilder(builder =>
             builder.UseSetting("RateLimiting:Login:PermitLimit", "0"));
-        var error = Assert.Catch(() => configured.CreateClient());
-        Assert.That(error?.GetBaseException(), Is.InstanceOf<OptionsValidationException>());
+        var started = Result.Try(() => configured.CreateClient(), error => new Error(error.Message));
+        using var unexpectedClient = started.ValueOrDefault;
+        Assert.That(started.IsFailed, Is.True);
+        Assert.That(started.Errors.Select(error => error.Message), Has.Some.Contains("PermitLimit"));
     }
 }

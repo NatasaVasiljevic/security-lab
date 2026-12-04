@@ -11,7 +11,7 @@ public sealed class AdministrationPolicy(IAccountReader accounts, ICourseAdminis
     public const string Delegate = "course.delegation.create";
     public const string Revoke = "course.delegation.revoke";
     public string Id => "adm08.scoped.delegation";
-    public string Version => "adm08:v1";
+    public string Version => "v1";
     public static AdminCapability Required(string action) => action switch
     {
         Read => AdminCapability.ViewAdministration,
@@ -21,7 +21,7 @@ public sealed class AdministrationPolicy(IAccountReader accounts, ICourseAdminis
     };
     public async ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return await ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return false;
         if (request.Subject is null || !Guid.TryParse(request.Subject.Id, out var actor) ||
             request.Resource?.Type != "course" || !Guid.TryParse(request.Resource.Id, out var course) ||
             actor == Guid.Empty || course == Guid.Empty || Required(request.Action) == AdminCapability.None)
