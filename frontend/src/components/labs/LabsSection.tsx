@@ -12,7 +12,7 @@ import './labs.css'
 // i zove server preko svog API modula. Sva prava i validaciju proverava server.
 export default function LabsSection() {
   const [userKey, setUserKey] = useState('none')
-  const [taskId, setTaskId] = useState('demo-task-1')
+  const [taskId, setTaskId] = useState('')
   const user = TEST_USERS.find(u => u.value === userKey)?.user ?? null
 
   return (
@@ -55,7 +55,7 @@ export default function LabsSection() {
           />
         </div>
 
-        <EditTaskForm taskId={taskId} />
+        {taskId ? <EditTaskForm taskId={taskId} /> : <p className="hint">Unesite ID nacrta da biste otvorili uređivanje.</p>}
       </div>
     </section>
   )

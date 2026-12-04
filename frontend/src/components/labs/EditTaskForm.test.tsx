@@ -174,6 +174,21 @@ describe('AUT-01 EditTaskForm', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['conflict', 'Verzija nacrta je zastarela'],
+    ['draft_not_editable', 'Nacrt više nije moguće uređivati'],
+  ])('prikazuje backend 409 grešku za %s bez lažnog uspeha', async (errorCode, expectedText) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(task), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: errorCode }), { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<EditTaskForm taskId={task.id} />)
+    await screen.findByDisplayValue(task.title)
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj izmene' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(expectedText)
+    expect(screen.queryByText(/uspešno sačuvane/i)).toBeNull()
+  })
+
   it('odbija nepotpun odgovor ili pogrešnu verziju i ne šalje PUT', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
       id: task.id, title: 'Valid title', goal: '', type: 'AccessControl', status: 'Draft', version: 0,
