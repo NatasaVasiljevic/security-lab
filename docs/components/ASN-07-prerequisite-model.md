@@ -10,12 +10,12 @@
 
 - Processes and user scenarios: nastavnik određuje da zadatak X na kursu može da se započne tek kada student uradi zadatak Y na istom kursu. Ovaj deo čuva te veze u bazi, odbija neispravne veze (samoreferenca, duplikat, ciklus, zadatak drugog kursa) i kao kod definiše šta znači da je student „uradio“ Y.
 - Contracts with other modules:
-  - `IAssignmentPrerequisiteStore` (nudimo): čitanje i upis tabele preduslova. Implementacije: `PostgresAssignmentPrerequisiteStore` (EF Core, PostgreSQL) i `InMemoryAssignmentPrerequisiteStore` (testovi i rad bez baze).
-  - `AssignmentPrerequisiteCatalog` (nudimo): upis uz proveru pravila, čitanje i brisanje veze.
-  - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Koristi ih provera pri startu pokušaja (Kristina) i prikaz „zaključano“ (Tamara).
+  - `IAssignmentPrerequisiteStore` (nudimo): čitanje i upis tabele preduslova. `AddAsync` u jednom koraku proverava duplikat i ciklus i upisuje vezu. Implementacije: `PostgresAssignmentPrerequisiteStore` (EF Core, PostgreSQL) i `InMemoryAssignmentPrerequisiteStore` (testovi i Development podaci).
+  - `AssignmentPrerequisiteCatalog` (nudimo): upis uz proveru pravila (`AddPrerequisiteRequest` → `AddPrerequisiteOutcome`), čitanje i brisanje veze.
+  - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Već ih koristi prikaz „zaključano“ (Tamara, `AssignmentLockService`); provera pri startu pokušaja (Kristina) koristiće isto pravilo.
   - `IAssignmentRepository` (koristimo): postojanje i kurs zadatka, modul `Platform.Assignments` (tim 15).
   - `IAttemptOutcomeReader` i `AttemptOutcomeSnapshot` (tražimo, predlog): stanje pokušaja i ishod evaluacije od modula za pokušaje (ATT) i evaluaciju (EVAL).
-- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. Endpoint za nastavnika, povezivanje u `Platform.Api` i prava implementacija `IAttemptOutcomeReader` su planirani.
+- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. Endpoint za nastavnika, povezivanje PostgreSQL skladišta u `Platform.Api` i prava implementacija `IAttemptOutcomeReader` su planirani.
 
 ## Odluka: šta znači „urađeno“
 
@@ -35,6 +35,31 @@ Otvorena pitanja za dogovor sa Kristinom i timom za pokušaje:
 
 - Da li se uslov proverava samo pri startu pokušaja ili i pri predaji? Predlog: samo pri startu, a već započet pokušaj se ne prekida ako nastavnik kasnije doda preduslov (kao zamrzavanje uslova, ASN-08).
 - Tačan oblik `IAttemptOutcomeReader`: da li ATT vraća poslednji rezultat po pokušaju ili treba posebno pitati EVAL.
+
+## Ishodi umesto izuzetaka (KT2)
+
+Neispravan unos, duplikat ili ciklus su očekivani slučajevi, pa se vraćaju kao vrednost, a ne kao izuzetak. Tako nijedan zahtev ne može da padne sa neobrađenim izuzetkom zbog ovog dela, i u kodu modula nema `try`/`catch`.
+
+| Mesto | Šta vraća umesto izuzetka |
+|---|---|
+| `AssignmentPrerequisite.Create` | `PrerequisiteResult`: veza ili razlog (`InvalidCourseId`, `MissingAssignmentId`, `MissingRequiredAssignmentId`, `SelfReference`, `UnknownCompletionRequirement`, `InvalidCreatorId`). Konstruktor je privatan, pa neispravna veza ne može da postoji. |
+| `AssignmentPrerequisiteCatalog.AddAsync` | `AddPrerequisiteOutcome`: `Added`, `Duplicate`, `WouldCreateCycle`, `AssignmentNotInCourse` ili `InvalidInput`. |
+| `AssignmentPrerequisiteCatalog.GetForAssignmentAsync` / `RemoveAsync` | Za prazan ID prazna lista, odnosno `false`. |
+| `CompletionPolicy` | Za neispravan ID studenta, nepostojeći pokušaj ili izvor pokušaja: „nije urađeno“. Zadatak ostaje zaključan (fail closed), a zahtev ne puca. |
+| `PostgresAssignmentPrerequisiteStore.AddAsync` | `INSERT ... ON CONFLICT DO NOTHING`: 0 upisanih redova znači `Duplicate`, bez greške primarnog ključa. |
+| `AddAssignmentPrerequisites` | `AssignmentPrerequisitesRegistration.MissingConnectionString` umesto izuzetka pri registraciji. |
+
+Jedini preostali `throw` je u `AssignmentPrerequisitesDbContextFactory`, koju koristi samo alat `dotnet ef` kada nema connection string-a. To nije tok zahteva: poruka se ispisuje u terminalu i niko je ne hvata.
+
+### Istovremeni upisi
+
+`AddAsync` u PostgreSQL-u radi u jednoj transakciji:
+
+1. `pg_advisory_xact_lock` zaključava kurs do kraja transakcije. Drugi upis u isti kurs čeka.
+2. Pod zaključavanjem čita sve veze kursa i proverava duplikat i ciklus.
+3. Upisuje vezu (`ON CONFLICT DO NOTHING`) i potvrđuje transakciju.
+
+Rani izlaz (duplikat, ciklus) ne potvrđuje transakciju: `await using` je na kraju poništava i oslobađa zaključavanje, pa ni tu ne treba `try`/`finally`. Nivo izolacije `SERIALIZABLE` bi umesto čekanja vratio grešku serijalizacije, koju bi opet trebalo hvatati. Ako dva nastavnika istovremeno dodaju A→B i B→A, drugi vidi upis prvog i dobija `WouldCreateCycle`. Skladište u memoriji isto radi pod `Lock`-om.
 
 ## Model podataka
 
@@ -98,7 +123,7 @@ flowchart LR
   ATT["Pokušaji i evaluacija<br/>ATT-06, EVAL-04"]
   TEACH["API za nastavnika<br/>planirano"]
   CHECK["Provera pri startu pokušaja<br/>(Kristina)"]
-  LOCK["Prikaz „zaključano“<br/>(Tamara)"]
+  LOCK["Prikaz „zaključano“<br/>AssignmentLockService (Tamara)"]
 
   CAT --> GRAPH
   CAT -->|oba zadatka na istom kursu| REPO
@@ -111,7 +136,9 @@ flowchart LR
   CHECK -. FindMissing .-> POL
   CHECK -. pokušaji studenta .-> READER
   READER -. implementacija .-> ATT
-  LOCK -. polje u odgovoru API-ja .-> CHECK
+  LOCK -->|preduslovi dodela| STORE
+  LOCK -->|FindMissing| POL
+  LOCK -->|pokušaji studenta| READER
 
   style MOD fill:#0f172a,stroke:#60a5fa,stroke-width:3px,color:#f8fafc
   style CAT fill:#1e3a8a,stroke:#93c5fd,color:#ffffff
@@ -121,7 +148,7 @@ flowchart LR
   style MEM fill:#1e3a8a,stroke:#93c5fd,color:#ffffff
 ```
 
-Blok sa plavim okvirom je moj deo. Pune strelice postoje u kodu, isprekidane su planirane veze sa delovima kolega i drugih timova. Kutije sa duplim ivicama su ugovori (interfejsi) na granici modula. `CompletionPolicy` ne zavisi ni od baze ni od drugih modula, pa je isto pravilo iskoristivo u proveri pri startu i u prikazu „zaključano“.
+Blok sa plavim okvirom je moj deo. Pune strelice postoje u kodu, isprekidane su planirane veze sa delovima kolega i drugih timova. Prikaz „zaključano“ već koristi skladište i `CompletionPolicy`; u Developmentu `IAttemptOutcomeReader` daje privremene podatke, a van Developmenta API vraća 503 dok ATT ne ponudi pravi čitač. Kutije sa duplim ivicama su ugovori (interfejsi) na granici modula. `CompletionPolicy` ne zavisi ni od baze ni od drugih modula, pa je isto pravilo iskoristivo u proveri pri startu i u prikazu „zaključano“.
 
 ## Data flow diagram
 
@@ -138,6 +165,7 @@ flowchart LR
     P1["P1 Upis preduslova<br/>AssignmentPrerequisiteCatalog"]
     P2["P2 Da li je urađeno<br/>CompletionPolicy"]
     P3["P3 Start pokušaja<br/>(Kristina, tim 15)"]
+    P4["P4 Moji zadaci, „zaključano“<br/>(Tamara)"]
   end
 
   subgraph DATA["Granica poverenja: baza (PostgreSQL)"]
@@ -156,14 +184,19 @@ flowchart LR
   P3 -. preduslovi i pokušaji .-> P2
   P2 -. lista Y koji nedostaju ili otključano .-> P3
   P3 -. start ili 403 zaključano .-> S
+  S -->|lista zadataka, ID iz sesije| P4
+  P4 -->|preduslovi vidljivih dodela| D1
+  P4 -->|preduslovi i pokušaji| P2
+  P2 -->|Y koji nedostaju| P4
+  P4 -->|isLocked, samo vidljivi Y| S
 ```
 
-Sve što dolazi od klijenta je nepouzdano. ID studenta se uzima iz sesije, a ID kursa se proverava prema dodelama na serveru, ne prema onome što klijent pošalje. Odluka „urađeno“ donosi se samo na serveru (ASN-07: „uslov se proverava na serveru, ne samo u interfejsu“). Baza je posebna granica: pravila iz domena ponavlja kroz ključ i CHECK ograničenja, pa ni upis mimo aplikacije ne može da napravi samoreferencu ili nepoznat zahtev.
+Pune strelice postoje u kodu, isprekidane su planirane. Sve što dolazi od klijenta je nepouzdano. ID studenta se uzima iz sesije, a ID kursa se proverava prema dodelama na serveru, ne prema onome što klijent pošalje. Odluka „urađeno“ donosi se samo na serveru (ASN-07: „uslov se proverava na serveru, ne samo u interfejsu“). Baza je posebna granica: pravila iz domena ponavlja kroz ključ i CHECK ograničenja, pa ni upis mimo aplikacije ne može da napravi samoreferencu ili nepoznat zahtev.
 
 ## Security requirements
 
 - Server-side access checks: odluka „urađeno“ se donosi samo na serveru (`CompletionPolicy`). Upis veze proverava da oba zadatka postoje i pripadaju istom kursu. Ko sme da menja preduslove (samo nastavnik kursa) proveravaće se preko modula Access pre poziva `AssignmentPrerequisiteCatalog`; to je sledeći korak.
-- Input validation and sensitive data: prazni ID-jevi, samoreferenca, nepoznat zahtev, ID kursa ili korisnika van `^[A-Za-z0-9_-]{1,64}$` se odbijaju u domenu, a ključna pravila ponovo u bazi. Tabela ne čuva odgovore, bodove ni lične podatke, samo ID-jeve, ko je postavio uslov i kada. `AttemptOutcomeSnapshot` nosi samo statuse i ishod, bez odgovora studenta i skrivenih rešenja (EVAL-03).
+- Input validation and sensitive data: prazni ID-jevi, samoreferenca, nepoznat zahtev, ID kursa ili korisnika van `^[A-Za-z0-9_-]{1,64}$` se odbijaju u domenu (`AssignmentPrerequisite.Create` vraća razlog), a ključna pravila ponovo u bazi. Tabela ne čuva odgovore, bodove ni lične podatke, samo ID-jeve, ko je postavio uslov i kada. `AttemptOutcomeSnapshot` nosi samo statuse i ishod, bez odgovora studenta i skrivenih rešenja (EVAL-03).
 - Negative scenarios:
 
 | Pretnja | Kontrola | Test |
@@ -175,9 +208,12 @@ Sve što dolazi od klijenta je nepouzdano. ID studenta se uzima iz sesije, a ID 
 | Delimičan ishod prođe kad nije dozvoljen | O4, poređenje sa zahtevom | `Outcome_IsComparedWithRequirement` (6 slučajeva) |
 | Ciklus zauvek zaključa zadatke | `PrerequisiteGraph.WouldCreateCycle` | `TwoAssignmentCycle_IsDetected`, `ThreeAssignmentCycle_IsDetected`, `Cycle_IsRejected_AndNothingIsWritten` |
 | Preduslov poveže zadatke dva kursa | provera kursa preko `IAssignmentRepository` | `RequiredAssignmentFromOtherCourse_IsRejected`, `CourseIdThatDoesNotMatchAssignments_IsRejected` |
-| Dupla veza | primarni ključ i provera pre upisa | `Duplicate_IsRejected_AndStoredOnce`, `Duplicate_IsRejectedByPrimaryKey` |
+| Dupla veza | provera pod zaključavanjem kursa i `ON CONFLICT DO NOTHING` | `Duplicate_IsRejected_AndStoredOnce`, `Duplicate_IsReportedAsOutcome`, `SameLinkInOtherCourse_IsDuplicate_WithoutException` |
+| Dva istovremena upisa naprave ciklus ili duplikat | `pg_advisory_xact_lock` po kursu, provera i upis u istoj transakciji | `ConcurrentOppositeLinks_OnlyOneIsAdded` (memorija i PostgreSQL), `ConcurrentSameLink_IsStoredOnce` |
+| Neispravan unos obori zahtev (500) | `Create` i katalog vraćaju ishod, ne izuzetak | `InvalidInput_IsRejected_WithoutException`, `EmptyAssignmentId_ReturnsNothing_WithoutException` |
+| Neispravan ID studenta obori listu ili otključa zadatak | `CompletionPolicy` vraća „nije urađeno“ (fail closed) | `InvalidStudentId_UnlocksNothing` (3 slučaja), `MissingAttemptSource_UnlocksNothing`, `NullAttempt_DoesNotCount` |
 | Samoreferenca upisana mimo aplikacije | `ck_prerequisites_not_self` u bazi | `AssignmentCannotRequireItself`, `SelfReference_IsRejectedByDatabase` |
-| Nepoznat zahtev u bazi tiho otključa | CHECK u bazi, domen baca grešku pri čitanju | `UnknownCompletionRequirement_IsRejected`, `UnknownCompletionRequirement_IsRejectedByDatabase` |
+| Nepoznat zahtev tiho otključa | `Create` vraća `UnknownCompletionRequirement`, CHECK u bazi | `UnknownCompletionRequirement_IsRejected`, `UnknownCompletionRequirement_IsRejectedByDatabase` |
 | Ubacivanje znakova kroz ID kursa | dozvoljen skup znakova, `\z` umesto `$` | `InvalidCourseId_IsRejected` (6 slučajeva) |
 | Model promenjen bez migracije | poređenje modela i migracija | `Migrations_MatchTheModel` |
 
@@ -216,14 +252,17 @@ dotnet ef migrations add <Naziv> --project backend/Platform.AssignmentPrerequisi
 
 ## Evidence of work
 
-- Changed files / commit / pull request: `backend/Platform.AssignmentPrerequisites/`, `backend/Platform.AssignmentPrerequisites.Tests/`, `backend/SecurityLab.slnx`, ovaj dokument. Grana `feature/ASN-07-prerequisite-model`, PR ka `feature/ASN-02-ASN-07`.
+- KT1: grana `feature/ASN-07-prerequisite-model`, PR ka `feature/ASN-02-ASN-07`. Domenski model, pravilo „urađeno“, oba skladišta, migracija, testovi i ovaj dokument.
+- KT2: ista grana `feature/ASN-07-prerequisite-model`, novi PR ka `feature/ASN-02-ASN-07`.
+  - Result pattern umesto izuzetaka u domenu, katalogu i `CompletionPolicy`; bez `try`/`catch` u modulu.
+  - Provera ciklusa i upis u jednoj transakciji sa zaključavanjem kursa.
+  - `DevelopmentLockData` i `AssignmentLockServiceTests` (Tamara) prave veze preko `AssignmentPrerequisite.Create`.
 - Run instructions: odeljak „Pokretanje i demonstracija“ iznad.
-- Tests and results: jedinični testovi domena, pravila i kataloga (62) prolaze; testovi EF modela i integracioni testovi nad PostgreSQL-om se pokreću lokalno uz `docker compose up -d db`.
+- Tests and results: jedinični testovi domena, pravila i kataloga (66) prolaze, kao i testovi prikaza „zaključano“; testovi EF modela i integracioni testovi nad PostgreSQL-om (uključujući istovremene upise) se pokreću lokalno uz `docker compose up -d db`.
 - Next steps:
   - Sa Kristinom: oblik `IAttemptOutcomeReader` i poziv `CompletionPolicy.FindMissing` pri startu pokušaja.
-  - Sa Tamarom: koja polja API vraća za „zaključano“ (npr. `isLocked` i ID-jevi zadataka koji nedostaju, bez detalja tuđih grupa, ASN-10).
-  - Sa Dimitrijem: zajednički test podaci za ASN-07 i scenariji „direktan API poziv bez urađenog preduslova“.
-  - Registracija `AddAssignmentPrerequisites` u `Platform.Api` i razvojni podaci za `course-oib`.
-  - API za nastavnika uz proveru prava preko modula Access (tim 3) i zapis promene u audit (tim 12).
-  - Provera ciklusa i upis u jednoj transakciji (zaključavanje po kursu), da dva istovremena upisa ne naprave krug.
+  - Sa Dimitrijem: scenariji „direktan API poziv bez urađenog preduslova“.
+  - Povezivanje `AddAssignmentPrerequisites` (PostgreSQL) u `Platform.Api` umesto podataka u memoriji.
+  - API za nastavnika uz proveru prava preko modula Access i zapis promene u audit.
   - Strani ključ ka tabeli dodela kad je tim 15 napravi.
+
