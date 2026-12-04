@@ -161,7 +161,10 @@ The plan's 113 story points are the historical estimate from v2.1. Every member 
 their own stories at the team sync; the new value is entered in Tapiz and here.
 
 S-18 moved from member 7 to member 1 (done in PR #247). S-21 was to move from member 1 to member 7,
-but stayed with member 1 (done in PR #497). The plan estimates did not change.
+but stayed with member 1 (done in PR #497). S-14 moved from member 4 to member 9, who built it
+(PR #433, PR #182), with the agreement of member 4 in the
+[review of PR #182](https://github.com/owlCoder/security-lab/pull/182#pullrequestreview-6193907399).
+The plan estimates did not change.
 
 | Story | Owner | Plan SP | New SP | Card in Tapiz |
 |-|-|-|-|-|
@@ -199,4 +202,4 @@ but stayed with member 1 (done in PR #497). The plan estimates did not change.
 | 2026-11-17 | D2 updated to PR #197 (`8d73858`): what replaces the removed Access audit chain, with tests; D13 and D15 done in #197; open point on the audit write timeout (AUD-01) |
 | 2026-12-03 | D2 accepted with the confirmation of member 1 (comment on PR #383); D9 resolved in code by PR #372; A8 updated for PR #354, #361 and #427 (S-20) |
 | 2026-12-01 | KT2 update (S-20): #197 is merged and the timeout point is resolved in code, but D2 and D6 stay open without linked confirmations; D3 and D8 updated; D10 to D12 resolved in code; new A8 (Result pattern) and A9 (reading older records); S-18 moved to member 1 and S-21 to member 7 |
-| 2026-12-04 | S-21 stayed with member 1 and is done (PR #497); KT1 minimum and story estimates updated (S-20) |
+| 2026-12-04 | S-21 stayed with member 1 and is done (PR #497); S-14 moved from member 4 to member 9 (review of PR #182); KT1 minimum and story estimates updated (S-20) |
