@@ -28,8 +28,8 @@
 | Method and path | Success | Errors |
 | --- | --- | --- |
 | `GET /api/authoring/templates` | `200` `{ templates: [{ id, name, title, goal, type }], correlationId }` | `401 unauthenticated`, `403 forbidden` |
-| `POST /api/authoring/templates/{templateId}/drafts` (no body) | `201` draft | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `409 conflict`, `400 invalid_request` |
-| `POST /api/authoring/drafts` | `201` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `409 conflict` |
+| `POST /api/authoring/templates/{templateId}/drafts` body `{ labId }` | `201` draft | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `404 laboratory_not_found`, `409 conflict`, `400 invalid_request` |
+| `POST /api/authoring/drafts` body `{ labId, title, goal, type }` | `201` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 laboratory_not_found`, `409 conflict` |
 | `GET /api/authoring/drafts` | `200` `{ drafts: [draft], correlationId }`, only the caller's drafts | `401 unauthenticated`, `403 forbidden` |
 | `GET /api/authoring/drafts/{draftId}` | `200` draft | `401 unauthenticated`, `403 forbidden`, `404 draft_not_found` |
 | `PUT /api/authoring/drafts/{draftId}` | `200` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 draft_not_found`, `409 conflict`, `409 draft_not_editable` |
@@ -143,7 +143,8 @@ dotnet run --urls http://localhost:5080
 ```powershell
 curl.exe -i http://localhost:5080/api/authoring/templates
 $t = "a1000000-0000-4000-8000-000000000001"
-curl.exe -i -X POST "http://localhost:5080/api/authoring/templates/$t/drafts"
+# labId must be the id of a laboratory you created in LAB (POST /api/laboratories)
+curl.exe -i -X POST "http://localhost:5080/api/authoring/templates/$t/drafts" -H "Content-Type: application/json" -d "{\"labId\":\"<laboratory id>\"}"
 ```
 Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-222222222222"` (a student) to see `403`, or with `Remove-Item Env:Identity__DevSubjectId` to see `401`.
 
@@ -165,7 +166,7 @@ Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-2222222222
   - Audit: no authoring events yet.
   - AUT-01 backend: done (draft create, list, read and edit endpoints with the owner check).
   - Revisions (REV): consumer of draft content.
-- **Next steps:** agree the laboratory identifier (`LabId`) with LAB, REV and LabVisibility (`LabId` is already returned by every draft endpoint); audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
+- **Next steps:** confirm the `LabId` = `Laboratory.Id` agreement with REV and LabVisibility (the Authoring side is done, see "LabId = Laboratory.Id"); audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
 
 ## AUT-01 HTTP API update — 2026-11-29
 
@@ -263,4 +264,16 @@ Run the backend solution tests:
 dotnet test backend/SecurityLab.slnx --configuration Release
 ```
 
-Record the final test results after running these commands.
+Result on 2026-12-04 (after the LabId = Laboratory.Id change, PostgreSQL running): `Platform.Authoring.Tests` total 169, failed 0, succeeded 169, skipped 0.
+
+## LabId = Laboratory.Id (KT2)
+
+The `labId` of a draft is the `Id` of the laboratory in LAB. The laboratory is created first in LAB; the draft is then created in Authoring *for that laboratory*. Revisions, publication and visibility refer to the laboratory by this id.
+
+- **Request:** `labId` is required in `POST /api/authoring/drafts` and in the body of `POST /api/authoring/templates/{templateId}/drafts`. A missing or empty `labId` is `400 invalid_request`. This is a breaking change for clients: the template copy used to have no body.
+- **Check through a port:** `DraftService` asks `ILaboratoryDirectory.CanAuthorAsync(actorId, labId)` before it stores anything. Authoring does not read LAB's tables or types. Authorization is still decided first.
+- **Adapter:** `Platform.Api/Modules/Authoring/LaboratoryDirectoryAdapter` implements the port over `ILaboratoryRepository` and `ICourseMembership`. It reuses LAB's `LabRenamePolicy`: the caller must be a teacher of the laboratory's course and its creator. The course always comes from the stored laboratory, never from the request.
+- **Errors:** an unknown laboratory and a laboratory the caller may not use both give `404 laboratory_not_found` (nothing reveals which laboratories exist). A laboratory that already has a draft gives `409 conflict`: the lab id is unique (unique index in PostgreSQL, same rule in the in-memory stores).
+- **Lifetime:** the adapter may be scoped (PostgreSQL repository), so `DraftService` is now always scoped; Program.cs registers the adapter next to `AddAuthoring()`.
+- **Old drafts:** drafts created before this change have random lab ids that match no laboratory. They are treated as development data and are not migrated. To clean a development database: `DELETE FROM authoring_drafts.drafts;`
+- **Still open:** REV confirms that editing a draft never touches revisions or attempts; the frontend sends `labId` (`createDraftFromTemplate` and the create form).
