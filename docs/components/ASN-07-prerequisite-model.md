@@ -216,6 +216,7 @@ Pune strelice postoje u kodu, isprekidane su planirane. Sve što dolazi od klije
 | Nepoznat zahtev tiho otključa | `Create` vraća `UnknownCompletionRequirement`, CHECK u bazi | `UnknownCompletionRequirement_IsRejected`, `UnknownCompletionRequirement_IsRejectedByDatabase` |
 | Ubacivanje znakova kroz ID kursa | dozvoljen skup znakova, `\z` umesto `$` | `InvalidCourseId_IsRejected` (6 slučajeva) |
 | Model promenjen bez migracije | poređenje modela i migracija | `Migrations_MatchTheModel` |
+| Migracija ne radi na novoj instalaciji | migracija na potpuno praznoj bazi (Testcontainers) | `CleanDatabase_GetsAllMigrations`, `Migration_CreatesKeyAndCheckConstraints`, `Migration_CreatesIndexes`, `MigrationHistory_IsInOwnSchema`, `MigrationRunTwice_ChangesNothing` |
 
 ## Pokretanje i demonstracija
 
@@ -227,7 +228,9 @@ Sve komande se pokreću iz korena repozitorijuma.
    dotnet test backend/Platform.AssignmentPrerequisites.Tests/Platform.AssignmentPrerequisites.Tests.csproj
 ```
 
-   Integracioni testovi (`Category=Integration`) koriste `.env` i lokalnu bazu. Bez pokrenute baze ili bez `.env` (na primer u CI-ju) se preskaču.
+   Integracioni testovi (`Category=Integration`):
+    - `PostgresStoreIntegrationTests` koriste `.env` i lokalnu bazu. Bez pokrenute baze ili bez `.env` se preskaču.
+    - `CleanDatabaseMigrationTests` sami pokreću praznu bazu u Docker-u (Testcontainers) i proveravaju migraciju od nule. Potreban je pokrenut Docker.
 
 2. Tabela u bazi:
 
@@ -258,7 +261,8 @@ dotnet ef migrations add <Naziv> --project backend/Platform.AssignmentPrerequisi
   - Provera ciklusa i upis u jednoj transakciji sa zaključavanjem kursa.
   - `DevelopmentLockData` i `AssignmentLockServiceTests` (Tamara) prave veze preko `AssignmentPrerequisite.Create`.
 - Run instructions: odeljak „Pokretanje i demonstracija“ iznad.
-- Tests and results: jedinični testovi domena, pravila i kataloga (66) prolaze, kao i testovi prikaza „zaključano“; testovi EF modela i integracioni testovi nad PostgreSQL-om (uključujući istovremene upise) se pokreću lokalno uz `docker compose up -d db`.
+- Tests and results: jedinični testovi domena, pravila i kataloga (66) prolaze, kao i testovi prikaza „zaključano“; testovi EF modela, integracioni testovi nad PostgreSQL-om (uključujući istovremene upise) i migracija na praznoj bazi (Testcontainers).
+- Referencijalni integritet: dok dodele nemaju tabelu u bazi, katalog proverava da oba zadatka postoje i pripadaju istom kursu (`AssignmentNotInCourse`); strani ključ se dodaje novom migracijom kad tabela dodela postoji.
 - Next steps:
   - Sa Kristinom: oblik `IAttemptOutcomeReader` i poziv `CompletionPolicy.FindMissing` pri startu pokušaja.
   - Sa Dimitrijem: scenariji „direktan API poziv bez urađenog preduslova“.
