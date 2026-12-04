@@ -679,7 +679,7 @@ public sealed class LaboratoryServiceTests
         Guid id = Guid.NewGuid();
         await _service.RenameAsync(id, "Title", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
         Assert.That(_mutations.Events, Is.EqualTo(new[] {
-            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Failure, null, id, "not_found") }));
+            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Failure, null, null, "not_found") }));
     }
 
     [Test]
