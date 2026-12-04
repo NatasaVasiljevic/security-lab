@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Npgsql;
 using Platform.Api.Modules.SessionSecurity.LoginHistory;
 using Platform.Audit.Contracts;
 using Platform.SessionSecurity.Domain;
@@ -20,7 +23,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_MapsOutcomeFilterToAuditOutcome(LoginOutcomeFilter? filter, AuditOutcome? expected)
     {
         var reader = new RecordingAccountLoginEventReader();
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         await source.FindAsync(SubjectA, Now.AddDays(-1), Now, filter, 0, 20);
 
@@ -31,7 +34,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_PassesAccountRangeSkipAndTakeToTheReader()
     {
         var reader = new RecordingAccountLoginEventReader();
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         await source.FindAsync(SubjectA, Now.AddDays(-30), Now, null, 40, 20);
 
@@ -52,7 +55,7 @@ public sealed class AuditLoginHistorySourceTests
         var reader = new RecordingAccountLoginEventReader(
             new AccountLoginEvent(Now, AuditOutcome.Success, SourceAddress),
             new AccountLoginEvent(Now.AddMinutes(-1), AuditOutcome.Failure, null));
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var events = (await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
@@ -72,7 +75,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_WhenAuditOutcomeIsDenied_MapsToNotSucceeded()
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Denied, null));
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var events = (await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
@@ -86,7 +89,7 @@ public sealed class AuditLoginHistorySourceTests
         {
             FixedResult = AccountLoginEventReadResult.Invalid,
         };
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
 
@@ -102,7 +105,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_WhenOutcomeFilterIsUnknown_ReturnsInvalidRequestAndDoesNotReadAudit()
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, (LoginOutcomeFilter)99, 0, 20);
 
@@ -120,7 +123,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_WhenSubjectIsNotAGuid_ReturnsEmptyAndDoesNotReadAudit(string subjectId)
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var events = (await source.FindAsync(subjectId, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
@@ -132,7 +135,7 @@ public sealed class AuditLoginHistorySourceTests
     public async Task FindAsync_WhenCancellationIsRequested_ReturnsCancelledAndDoesNotReadAudit()
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
-        var source = new AuditLoginHistorySource(reader);
+        var source = Source(reader);
 
         var result = await source.FindAsync(
             SubjectA, Now.AddDays(-1), Now, null, 0, 20, new CancellationToken(canceled: true));
@@ -142,5 +145,64 @@ public sealed class AuditLoginHistorySourceTests
             Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Cancelled));
             Assert.That(reader.CallCount, Is.Zero);
         });
+    }
+
+    // #326: a database error of the reader is a typed Unavailable result, never an empty history or a 500.
+
+    [Test]
+    public async Task FindAsync_WhenTheDatabaseFails_ReturnsUnavailable()
+    {
+        var source = Source(FailingReader(new NpgsqlException("synthetic connection failure")));
+
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Unavailable));
+        });
+    }
+
+    [Test]
+    public async Task FindAsync_WhenTheDatabaseTimesOut_ReturnsUnavailable()
+    {
+        var source = Source(FailingReader(new TimeoutException("synthetic timeout")));
+
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Unavailable));
+    }
+
+    [Test]
+    public void FindAsync_WhenTheReadIsCancelled_PropagatesTheCancellation()
+    {
+        var source = Source(FailingReader(new OperationCanceledException()));
+
+        Assert.ThrowsAsync<OperationCanceledException>(
+            async () => await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20));
+    }
+
+    [Test]
+    public void FindAsync_WhenTheReaderHasAnotherError_DoesNotTurnItIntoUnavailable()
+    {
+        var source = Source(FailingReader(new InvalidOperationException("synthetic programming error")));
+
+        Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20));
+    }
+
+    private static AuditLoginHistorySource Source(IAccountLoginEventReader reader) =>
+        new(reader, NullLogger<AuditLoginHistorySource>.Instance);
+
+    // A dependency failure is simulated with the error the dependency raises (RESULT-PATTERN.md allows it in tests).
+    private static IAccountLoginEventReader FailingReader(Exception error)
+    {
+        var reader = new Mock<IAccountLoginEventReader>(MockBehavior.Strict);
+        reader
+            .Setup(r => r.ReadAsync(
+                It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<AuditOutcome?>(),
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(error);
+        return reader.Object;
     }
 }
