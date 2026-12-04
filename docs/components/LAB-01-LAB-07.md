@@ -301,6 +301,18 @@ Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; pr
 
 **Prava prijava:** svi LAB pozivi iz frontenda nose kolacic sesije (`credentials: 'same-origin'`). Podrazumevano ("Bez test korisnika") se `X-Test-User` ne salje, pa kreiranje i promena naslova rade sa pravom IDN sesijom cim je LAB-01 server cita (prijava i provera prava). `TestUserPicker` ostaje samo kao pomocni alat za razvoj: zaglavlje koje salje server uzima u obzir samo kad je test identitet u razvoju izricito ukljucen. Test `labsApi.test.ts` ("prava prijava, bez test korisnika") proverava da kreiranje i promena naslova tada nose samo kolacic.
 
+**Demo scenario za frontend** (nalozi i demo laboratorija iz README sekcije „LAB module – running and demo“, sekcija „Laboratorije i jezicke verzije“ na `http://localhost:5173`):
+
+1. Bez prijave, u „Prikaz laboratorije“ unesite bilo koji ID: poruka „Niste prijavljeni…“ i link „Prijavite se“ (401), sadrzaj se ne prikazuje.
+2. Prijava kao `teacher@example.com`, „Promena naslova“ sa ID-em `77777777-7777-7777-7777-777777777777`: poruka da je naslov promenjen, ID ostaje isti.
+3. Prijava kao `student@example.com`, ista promena: „Laboratorija ne postoji ili nemate pristup.“, bez otkrivanja da laboratorija postoji.
+4. Prikaz po jeziku i XSS bez REV baze, u FAKE rezimu (`$env:VITE_LAB07_FAKE_CONTENT="true"; npm run dev`, test korisnik nije potreban):
+   - „Primer: veb server (sr i en)“, pa prebacivanje Srpski / English: menja se samo tekst, revizija i evaluator ostaju isti;
+   - „Primer: tekst sa HTML-om (samo sr)“: `<script>` i HTML se vide kao obican tekst; na English se prikazuje napomena da prevod ne postoji i srpski tekst.
+5. Sve se prolazi tastaturom: Tab kroz polja, strelice za jezik, Enter za slanje.
+
+**Upotreba AI alata:** AI asistent (Claude) mi je pomagao pri izradi frontend dela (komponente, API klijent, testovi) i pri proveri uskladjenosti sa `main` granom i radom ostalih timova. Sve izmene sam pregledala, pokrenula testove i build i rucno proverila tok u pretrazivacu pre slanja.
+
 
 ## KT2: Skladiste i PostgreSQL (LAB-01, Gordana)
 
