@@ -2,6 +2,8 @@
 
 Stanje provereno 09.11.2026. na grani `feature/ASN-02-ASN-07`, revizija `b7be493`. Pregled opisuje kod te revizije; implementacione veze u dijagramima ne znače da je svaka komponenta već dostupna kroz API. PR #166 je i dalje otvoren, nije spojen ni u ovu granu ni u `origin/main` (`dcfc388`); njegova zasebna grana dodaje status zaključavanja u listu dodela.
 
+> **Ažurirano 04.12.2026. (ASN-02 API):** delovi o endpointu `GET /api/me/assignments` (pristup, odgovor, registracija, testovi) opisuju stanje grane `feature/ASN-02-ASN-07` posle PR-ova #454, #458 i #460. Ostali delovi, uključujući ASN-07, i dalje opisuju reviziju `b7be493`.
+
 ## 1. Pregled
 
 ASN-02 omogućava prijavljenom studentu pregled dodeljenih zadataka. Trenutno radi tok React stranica → API → serversko filtriranje po aktivnim upisima, uz razvojne podatke u memoriji. ASN-07 modeluje uslov „zadatak X zahteva prethodno urađen Y“ i definiše šta se smatra urađenim zadatkom. Njegov domen, katalog veza i PostgreSQL adapter postoje, ali nisu povezani sa javnim API-jem niti pokretanjem pokušaja.
@@ -15,14 +17,14 @@ Obe komponente pripadaju [modularnom monolitu Security Lab](../ARCHITECTURE.md) 
 | Deo | Implementirano stanje |
 |---|---|
 | Servis | [`MyAssignmentsService`](../../backend/Platform.AssignmentOverview/Application/MyAssignmentsService.cs) implementira `IMyAssignmentsService`. Preko `IStudentCourseReader` dobija aktivne kurseve, a preko `IAssignmentRepository.GetForCoursesAsync` dodele. Ponovo odbacuje dodele tuđih kurseva čak i ako ih repozitorijum vrati. |
-| API | [`MyAssignmentsEndpoints`](../../backend/Platform.Api/Endpoints/MyAssignmentsEndpoints.cs): `GET /api/me/assignments`, bez ulaznog ID-ja studenta. `IIdentityContext.Current` daje identitet iz proverene sesije. Endpoint odbija neautentifikovan identitet sa `401`. |
-| Odgovor | `assignments` i `correlationId`; na ovoj reviziji stavka sadrži `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`. Bez upisa vraća se prazna lista. Endpoint postavlja `Cache-Control: no-store`. `isLocked` i `missingAssignmentIds` nisu deo DTO-a na ovoj grani; ta polja postoje na grani PR-a #166. |
+| API | [`MyAssignmentsEndpoints`](../../backend/Platform.Api/Endpoints/MyAssignmentsEndpoints.cs): `GET /api/me/assignments`, bez ulaznog ID-ja studenta. Ruta traži `RequireAccess("assignment.list.visible")`, a `IIdentityContext.Current` daje identitet iz proverene sesije. Neautentifikovan zahtev dobija `401`. Servisi vraćaju `OverviewResult` (result pattern, bez izuzetaka), a endpoint ishod mapira na `200`, `401` ili `503`. |
+| Odgovor | `assignments` i `correlationId`; na ovoj reviziji stavka sadrži `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`. Bez upisa vraća se prazna lista. Endpoint postavlja `Cache-Control: no-store`. Stavka sadrži i `isLocked`, `missingAssignmentIds` (ASN-07) i `availability` (ASN-10, stabilne vrednosti `available`, `notYetAvailable`, `deadlinePassed`, `locked`, `archived`, `unavailable`). `correlationId` u telu je isti kao `X-Correlation-ID` header. |
 | Frontend | [`MyAssignmentsPage`](../../frontend/src/pages/MyAssignmentsPage.tsx), ruta `/my-assignments` iza `ProtectedRoute` i [`getMyAssignments`](../../frontend/src/api/myAssignments.ts). Klijent proverava oblik odgovora, zadržava dozvoljena polja i prikazuje tabelu, prazno stanje ili grešku. Vreme prikazuje u lokalnoj zoni korisnika. |
-| Registracija i podaci | [`AddMyAssignments`](../../backend/Platform.Api/Modules/MyAssignments/MyAssignmentsModule.cs) registruje servis; u Development režimu koristi `DevelopmentStudentCourseReader` i `DevelopmentAssignmentRepository`. Izvan njega registruje `Unavailable*` implementacije koje bacaju izuzetak. |
+| Registracija i podaci | [`AddMyAssignments`](../../backend/Platform.Api/Modules/MyAssignments/MyAssignmentsModule.cs) registruje servis; u Development režimu koristi `DevelopmentStudentCourseReader` i `DevelopmentAssignmentRepository`. Izvan njega registruje `UnavailableMyAssignmentsService` i `UnavailableAssignmentLockService`, koji bez izuzetka vraćaju ishod „nedostupno“; endpoint tada vraća `503 service_unavailable` bez podataka, a detalj ide samo u log. |
 
-[`SessionCheckMiddleware`](../../backend/Platform.Api/Middleware/SessionCheckMiddleware.cs) proverava kolačić preko `ISessionManager`, a [`SessionIdentityContext`](../../backend/Platform.Api/Services/Identity/SessionIdentityContext.cs) čita potvrđeni identitet iz serverskog konteksta. `MfaPending` ne prolazi proveru endpointa. Parametar poput `?studentId=...` ne menja korisnika čije se dodele čitaju.
+[`SessionCheckMiddleware`](../../backend/Platform.Api/Middleware/SessionCheckMiddleware.cs) proverava kolačić preko `ISessionManager`, a [`SessionIdentityContext`](../../backend/Platform.Identity/Services/Sessions/SessionIdentityContext.cs) čita potvrđeni identitet iz serverskog konteksta. `MfaPending` ne prolazi proveru endpointa. Parametar poput `?studentId=...` ne menja korisnika čije se dodele čitaju.
 
-Ruta koristi `DelegatesToLegacyAuthorization()`: postojeći Access middleware prepušta joj sopstvene provere. To nije izvršavanje akcije `assignment.read.own`. Zaštitu liste trenutno čine provera sesije i filtriranje po kursevima. Frontend ne donosi odluke o pristupu. Ograničenja liste i produkcionih adaptera navedena su u odeljku 7.
+Ruta koristi `RequireAccess("assignment.list.visible")`, istu ACC-05 radnju kao lista `GET /api/assignments` (ASN-05). Radnja ima opseg `Authenticated` bez resursa: centralni Access middleware uzima subjekat iz sesije (`AssignmentSubjectProvider`) i bez aktivne sesije odbija zahtev sa `401` pre endpointa, uz log i audit zapis `access.denied` sa istim `correlationId`. Akcija `assignment.read.own` ima opseg `Course` sa resursom `assignment`, a ruta nema ID kursa, pa se ne koristi za listu. Pristup podacima ograničava filtriranje po kursevima na serveru. Frontend ne donosi odluke o pristupu. Ograničenja liste i produkcionih adaptera navedena su u odeljku 7.
 
 ### ASN-07 — preduslovi i pravilo „urađeno“
 
@@ -51,7 +53,7 @@ flowchart TB
   API["ASP.NET Core API<br/>MyAssignmentsEndpoints"]
   ID["Identity<br/>IIdentityContext + SessionManager"]
   SESS[("PostgreSQL<br/>identity.sessions")]
-  ACCESS["Access: assignment.read.own<br/>planirano za listu"]
+  ACCESS["Access (ACC-05)<br/>RequireAccess: assignment.list.visible"]
 
   subgraph OVERVIEW["ASN-02: Platform.AssignmentOverview"]
     LIST["IMyAssignmentsService<br/>MyAssignmentsService"]
@@ -80,7 +82,7 @@ flowchart TB
   LIST --> DEV
   LIST --> REPO
   REPO -->|"DI za ASN-02"| ASSIGNDATA
-  API -. "provera liste" .-> ACCESS
+  API -->|"provera liste"| ACCESS
   API -. "API preduslova + Access" .-> CAT
   API -. "start endpoint" .-> START
   CAT --> REPO
@@ -114,7 +116,7 @@ flowchart LR
     P1["P1 API liste + Identity<br/>GET /api/me/assignments<br/>sesija i identitet"]
     P2["P2 MyAssignmentsService<br/>kursevi + minimalni DTO"]
     D1[("D1 Aktivni upisi i dodele<br/>in-memory, samo Development")]
-    ACCESS["Planirano: assignment.read.own"]
+    ACCESS["Access: assignment.list.visible<br/>log + audit access.denied"]
 
     subgraph ISOLATED["ASN-07: bez HTTP ulaza"]
       CALLER["Testni pozivalac biblioteke"]
@@ -139,7 +141,7 @@ flowchart LR
   P1 <-->|"hash tokena /<br/>sesija ili odbijanje"| SESS
   P1 <-->|"ID iz sesije / filtrirana lista"| P2
   P2 <-->|"student i kursevi /<br/>aktivni upisi i dodele"| D1
-  P1 <-.->|"kontekst / odluka"| ACCESS
+  P1 <-->|"sesija / dozvola ili 401"| ACCESS
 
   CALLER <-->|"veza X zahteva Y /<br/>Added, odbijanje ili izuzetak"| P3
   P3 <-->|"ID-jevi / postojanje i kurs"| D2
@@ -155,7 +157,7 @@ flowchart LR
   START <-.->|"student, preduslovi, ishodi /<br/>nedostajući preduslovi"| P4
 ```
 
-Kod ASN-02, nepoznata/opozvana/istekla sesija ili čekanje na MFA dovode do `401` pre poziva servisa. Dodele tuđeg kursa se odbacuju na serveru. Izvan Development režima nedostajući adapter izaziva grešku bez liste; to nije autorizacioni odgovor `403`. PostgreSQL provera sesije pripada Identity modulu, dok ASN-02 upisi i dodele ostaju u memoriji.
+Kod ASN-02, nepoznata/opozvana/istekla sesija ili čekanje na MFA dovode do `401` pre poziva servisa. Dodele tuđeg kursa se odbacuju na serveru. Izvan Development režima servisi vraćaju ishod „nedostupno“, a endpoint `503 service_unavailable` bez liste i bez detalja greške; to nije autorizacioni odgovor `403`. Svako odbijanje ostavlja trag u logu sa istim `correlationId` kao `X-Correlation-ID`, bez sesijskog tokena. PostgreSQL provera sesije pripada Identity modulu, dok ASN-02 upisi i dodele ostaju u memoriji.
 
 Kod ASN-07, katalog vraća `AssignmentNotInCourse`, `Duplicate` ili `WouldCreateCycle` bez upisa; domen odbija samoreferencu i nevalidne ulaze izuzetkom. PostgreSQL adapter dodatno koristi ograničenja baze. Memorijsko i PostgreSQL skladište su alternative, a ne dvostruki upis. `CompletionPolicy` ne čita bazu samostalno: prima snapshot-e, proverava vlasništvo i vraća odluku bez studentskih odgovora.
 
@@ -183,12 +185,12 @@ Sledeći backend rezultati su **izvršeni u prethodnoj lokalnoj proveri 09.11.20
 | Paket / izvor | Šta proverava | Dostupan rezultat |
 |---|---|---|
 | [`Platform.AssignmentOverview.Tests`](../../backend/Platform.AssignmentOverview.Tests/MyAssignmentsServiceTests.cs) | Sopstveni/tuđi kurs, dodatno filtriranje nepouzdanog rezultata repozitorijuma, prazan ID. | 4 prošla, 0 neuspešnih. |
-| [`Platform.MyAssignments.Tests`](../../backend/Platform.MyAssignments.Tests/) | HTTP tok, sesijski identitet, odbijene sesije/MFA, ignorisanje klijentskog ID-ja, polja odgovora, razvojni podaci i greška izvan Development režima. | 11 prošlo, 0 neuspešnih. |
+| [`Platform.MyAssignments.Tests`](../../backend/Platform.MyAssignments.Tests/) | HTTP tok, sesijski identitet, odbijene sesije/MFA, ignorisanje klijentskog ID-ja, polja odgovora i stabilne vrednosti `availability`, razvojni podaci, `503` izvan Development režima, isti `correlationId` u telu i headeru; prava prijava i odjava nad PostgreSQL-om (Testcontainers, PR #458); trag odbijenog zahteva u logu i auditu bez tokena (PR #460). | 04.12.2026: 29 prošlo, 0 neuspešnih (Release, sa PR #460). |
 | [`Platform.AssignmentPrerequisites.Tests`](../../backend/Platform.AssignmentPrerequisites.Tests/) | Model, graf, katalog, `CompletionPolicy`, EF model/migracija i pomoćno čitanje konfiguracije; zasebni PostgreSQL testovi. | 67 prošlo, 5 preskočeno, 0 neuspešnih. |
 | [`myAssignments.test.tsx`](../../frontend/src/__tests__/myAssignments.test.tsx) | 10 Vitest slučajeva: zahtev bez ID-ja studenta, oblik i polja odgovora, lista/prazno stanje, 401/403, mrežna greška, tekstualni prikaz i vremenska zona. | Istorijski uspeh naveden u [frontend dokumentaciji](ASN-02-frontend.md#evidence-of-work). Ovde nije izvršeno: `frontend/node_modules` nije prisutan. |
 | PR #166, zasebna grana `feature/ASN-07-locked-view` | `AssignmentLockService`, `isLocked`, `missingAssignmentIds`, zaključavanje bez otkrivanja nevidljivih preduslova. | PR navodi 8 novih unit testova i 1 integracioni test; CI grane je uspešan. Nije deo revizije `b7be493`. |
 
-API build je u istoj prethodnoj proveri uspeo. ASN-02 HTTP testovi koriste testni `ISessionManager`; nisu dokaz kompletnog browser → realna prijava → trajne dodele toka. Frontend test za `403` proverava prikaz takvog odgovora, a ne postojanje `assignment.read.own` provere na serveru.
+API build je u istoj prethodnoj proveri uspeo. Većina ASN-02 HTTP testova koristi testni `ISessionManager`; `MyAssignmentsRealSessionTests` koristi pravu prijavu, sesiju u PostgreSQL-u i odjavu (posle odjave ista sesija dobija `401`). Dodele su i dalje privremeni podaci, pa to nije dokaz toka nad trajnim dodelama. Frontend test za `403` proverava prikaz takvog odgovora, a ne postojanje `assignment.read.own` provere na serveru.
 
 Pet [`PostgresStoreIntegrationTests`](../../backend/Platform.AssignmentPrerequisites.Tests/PostgresStoreIntegrationTests.cs) slučajeva pokriva trajnost, duplikat, samoreferencu, nevalidan zahtev i brisanje. Setup ih preskače bez connection string-a ili dostupne baze, a uz bazu izvršava migraciju. Njihovo preskakanje ne potvrđuje rad baze. Domenski test `AttemptOfAnotherStudent_DoesNotUnlock` postoji, ali nema HTTP testa koji dokazuje ASN-07 odbijanje ili dozvolu na javnoj putanji starta.
 
@@ -205,7 +207,7 @@ Za KT1 demonstraciju ASN-02 može se pratiti [postojeće uputstvo](ASN-02-fronte
 ## 7. Trenutna ograničenja
 
 - **ASN-02 podaci i filteri:** nema produkcionih adaptera za članstva/dodele; servis ne proverava arhiviranje, istek, otkazivanje, grupnu vidljivost ili duplikate. Još ne primenjuje individualni produženi rok pri sastavljanju liste. Aktivno članstvo nije isto što i trenutno dostupna dodela.
-- **Autorizacija:** `assignment.read.own` nije povezan sa listom; katalog preduslova nema proveru prava nastavnika. `ProtectedRoute` i sakrivanje UI elemenata nisu serverska zaštita.
+- **Autorizacija:** lista koristi `assignment.list.visible` (bez resursa), ne `assignment.read.own`; katalog preduslova nema proveru prava nastavnika. `ProtectedRoute` i sakrivanje UI elemenata nisu serverska zaštita.
 - **ASN-07 javni tok:** nema registracije modula, API-ja za preduslove, start endpointa koji koristi ASN-07 niti provere preduslova u `StartAttemptService`.
 - **ATT/EVAL i integritet:** nedostaje stvarni `IAttemptOutcomeReader`; ostaju usaglašavanje važećeg rezultata pri ponovnoj evaluaciji, atomskost provere ciklusa/upisa i veza sa trajnim dodelama.
 - **Frontend i potvrda rada:** na reviziji `b7be493` frontend nema `isLocked`, razlog zaključavanja ni prikaz statusa. PR #166 dodaje `isLocked` i `missingAssignmentIds` u serverski JSON odgovor, ali ne menja frontend i nije spojen u ovu granu. Ne postoji dokaz celog ASN-07 end-to-end toka, a PostgreSQL testovi u navedenoj proveri nisu izvršeni.
@@ -217,7 +219,7 @@ Za KT1 demonstraciju ASN-02 može se pratiti [postojeće uputstvo](ASN-02-fronte
 | Oblast | Predloženo dovršavanje |
 |---|---|
 | ASN-02 integracije | Povezati stvarna članstva i trajne dodele kroz postojeće ugovore; usaglasiti identifikatore kursa i Access kontekst liste. |
-| Serverska pravila liste | Dodati `assignment.read.own` i filtere dostupnosti/statusa, uz individualni rok, grupe i uklanjanje duplikata prema dogovorenom obimu. |
+| Serverska pravila liste | Dodati filtere dostupnosti/statusa, uz individualni rok, grupe i uklanjanje duplikata prema dogovorenom obimu. |
 | ASN-07 start | Uvesti obaveznu proveru preduslova pre `TryStartAsync`, povezati je sa javnim endpointom i DI konfiguracijom tako da javna putanja ne može da je zaobiđe. Identitet uzimati iz serverske sesije. |
 | Podaci i upravljanje | Implementirati ATT/EVAL čitač važećih ishoda; povezati PostgreSQL store; dodati autorizovan API za preduslove i odgovarajući audit. Rešiti konkurentne izmene grafa i referencijalni integritet. |
 | Frontend | Preuzeti `isLocked` i bezbedan `missingAssignmentIds` kada PR #166 bude integrisan i prikazati status; dodati pokretanje pokušaja, nazive kursa/laboratorije i odgovarajuću vremensku zonu. Ne otkrivati nedostupne zadatke kroz razloge zaključavanja. |
