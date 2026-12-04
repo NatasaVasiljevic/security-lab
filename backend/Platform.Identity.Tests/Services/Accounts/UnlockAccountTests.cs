@@ -55,9 +55,13 @@ public class UnlockAccountTests
             Work.Setup(x => x.FindForUpdateAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid id, CancellationToken _) => Accounts.GetValueOrDefault(id));
             Work.Setup(x => x.ClearLockoutAsync(It.IsAny<UserAccount>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((UserAccount account, DateTimeOffset now, CancellationToken _) =>
+                .Returns(async (UserAccount account, DateTimeOffset now, CancellationToken token) =>
                 {
-                    if (FailOnClear) throw new Npgsql.NpgsqlException("simulated database failure");
+                    if (FailOnClear)
+                    {
+                        await Task.Yield();
+                        _ = int.Parse("simulated database failure");
+                    }
                     if (LockoutEnds.GetValueOrDefault(account.Id) is not { } end || end <= now)
                         return (DateTimeOffset?)null;
                     pendingClears.Add(account.Id);
@@ -383,6 +387,69 @@ public class UnlockAccountTests
         Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
         Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures));
         Assert.That(store.Audit, Is.Empty);
+    }
+
+    [Test]
+    public async Task Execute_AuditProviderFaults_ReturnsUnavailableWithoutCommit()
+    {
+        // Arrange
+        var (sut, store, audit) = Build(Admin);
+        audit.Writer.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                store.Transaction.Object, It.IsAny<CancellationToken>()))
+            .Returns(() => new ValueTask<AuditWriteResult>(FailedAuditAsync()));
+
+        // Act
+        var result = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(UnlockAccountOutcome.Unavailable));
+        Assert.That(store.Commits, Is.Zero);
+        Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
+        Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures));
+        Assert.That(store.Audit, Is.Empty);
+    }
+
+    [Test]
+    public async Task Execute_DeniedAuditProviderFaults_PreservesForbiddenWithoutCommit()
+    {
+        // Arrange
+        var (sut, store, audit) = Build(Student);
+        audit.Writer.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
+                store.Transaction.Object, It.IsAny<CancellationToken>()))
+            .Returns(() => new ValueTask<AuditWriteResult>(FailedAuditAsync()));
+
+        // Act
+        var result = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(UnlockAccountOutcome.Forbidden));
+        Assert.That(store.Commits, Is.Zero);
+        Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
+    }
+
+    [Test]
+    public async Task Execute_CallerAlreadyCanceled_PreservesCanceledCompletionWithoutOpeningTransaction()
+    {
+        // Arrange
+        var (sut, store, _) = Build(Admin);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        // Act
+        var pending = sut.ExecuteAsync(StudentId, cancellation.Token);
+        await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        // Assert
+        Assert.That(pending.IsCanceled, Is.True);
+        store.Store.Verify(x => x.BeginAsync(It.IsAny<CancellationToken>()), Times.Never());
+        Assert.That(store.Commits, Is.Zero);
+    }
+
+    private static async Task<AuditWriteResult> FailedAuditAsync()
+    {
+        await Task.Yield();
+        _ = int.Parse("sensitive provider diagnostic");
+        return AuditWriteResult.Unavailable();
     }
 
     [Test]

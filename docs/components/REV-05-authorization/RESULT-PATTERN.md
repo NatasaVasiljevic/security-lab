@@ -8,6 +8,10 @@ obradjuju se rezultatom; dozvoljeni su hvatanje tehnickih izuzetaka zavisnosti,
 standardno otkazivanje preko CancellationToken i prekid pokretanja zbog
 neispravne konfiguracije.
 
+Dopuna 4.12.2026. dodatno uklanja eksplicitno hvatanje i bacanje iz navedenih
+REV adaptera i HTTP limiter adaptera. To je strozi lokalni obim izmjene, a ne
+tvrdnja da ranije pojasnjenje asistenta zabranjuje svaki tehnicki izuzetak.
+
 `AuditMappingResult<T>` koristi zatvorene `Success` / `Failure` record tipove,
 po uzoru na postojece rezultate revizijskog domena (`RevisionContentHash` i
 `RevisionDecisionRecord`). Nakon premjestanja producenta kroz #327, nalazi se u
@@ -27,7 +31,10 @@ Nema promjene tog ugovora, kataloga dogadjaja ili baze.
 | AccountStatusChangedAsync | nepoznata enum vrijednost | AuditWriteResult.Rejected(InvalidDetailValue), bez poziva writera |
 | CreateCompletedEvent | nepoznata REV akcija | UnknownEventType; ReviewService vraca 503 audit_unavailable i transakcija se ponistava |
 | RevisionAuditContextProvider | nema HTTP konteksta | InvalidContext, bez konstruisanja izmisljene sesije ili korelacije |
-| RevisionAccessAuditWriter.WriteResultAsync | kontekst ili upis nije dostupan | vraca eksplicitan AuditWriteResult; tehnicka greska providera postaje Unavailable |
+| RevisionAccessAuditWriter.WriteOperationAsync | neuspjesan ili otkazan provider | PersistenceResult sa Success / Failure / Canceled; WriteResultAsync zadrzava AuditWriteResult kompatibilnost |
+| AddRevisionAuditForwarding / AddRevisionRequestIdentity | nedostajuce ili nepodrzane registracije | AccessResult.Failure(InvalidConfiguration), bez djelimicne registracije; Program provjerava rezultat i zavrsava sa kodom 1 |
+| IdentityRateLimitingExtensions | audit kasni, ne uspije ili ignorise otkazivanje | posmatran rezultat, rok od jedne sekunde i alarm; HTTP ostaje 429, a kasniji pad se posmatra do zavrsetka |
+| UnlockAccount | kvar zavisnosti u operaciji ili obradi odbijanja | AccountOperationResult; neuspjela operacija daje Unavailable, odbijanje ostaje odbijanje, nema commit-a prije uspjesnog Audit upisa |
 
 Kompatibilni `IAccessAuditWriter.WriteAsync` nema povratnu vrijednost. Njegov
 REV adapter zato za neuspjeh emituje alarm `AccessAuditEventIds.Lost`; ne baca
@@ -42,22 +49,60 @@ stari forwarder u produkcioni tok.
 
 Neuspjela priprema REV ili unlock dogadjaja loguje samo stabilni razlog i
 serversku korelaciju. Odbijen nepoznat status loguje tip dogadjaja, razlog i
-korelaciju. Tehnicka greska kompatibilnog REV adaptera loguje tip izuzetka i
-korelaciju, bez poruke ili samog objekta izuzetka; Lost alarm ostaje zaseban.
+korelaciju. Tehnicka greska kompatibilnog REV adaptera sada loguje stabilan opis i
+korelaciju, bez tipa, poruke ili objekta greske; Lost alarm ostaje zaseban.
 PostgresTransactionalAuditWriter za nedostajucu transakciju vraca Unavailable;
 ne otvara samostalnu transakciju i ne baca ArgumentNullException.
 
 Uspjesni dogadjaji, Anonymous/User aktor, serverska korelacija i transakcioni
 uslov `IsRecorded` ostaju isti. Standardno otkazivanje pozivaoca se propagira.
 
-## Namjerno zadrzani izuzeci
+## Kompatibilnost i granice dopune 4.12.2026.
 
-- IdentityAuditProducer i REV adapter propagiraju otkazivanje pozivaoca.
-- AddRevisionAuditForwarding i RevisionRequestIdentity.Decorate provjeravaju
-  registraciju servisa pri sastavljanju hosta.
-- RevisionSecurityDbContextFactory zahtijeva konekciju za migracije.
-- Identity ValidateOnStart zadrzava standardnu .NET provjeru konfiguracije.
-- Testovi mogu simulirati pad baze ili otkazivanje izuzetkom zavisnosti.
+`PersistenceOperation.RunAsync` iz Laboratories sloja posmatra zavrsetak task-a
+pomocu `ConfigureAwaitOptions.SuppressThrowing`. Api ga vec koristi u ReviewService-u;
+isti mehanizam se koristi za REV audit adaptere i limiter. Synchronous provider
+poziv se izvrsava unutar async funkcije, pa je obuhvacen i pad prije povratka task-a.
+
+Identity ne dobija zavisnost od Laboratories infrastrukture. Za UnlockAccount
+isti obrazac je lokalni `Helpers/Accounts/AccountOperation` sa rezultatom u
+`Models/Accounts/AccountOperationResult`. Potrebno je i dalje razlikovati
+otkazivanje od kvara. Kompatibilni javni metodi vracaju otkazan task preko
+`Task.FromCanceled` kada to zahtijeva postojeci ugovor; ne prijavljuju lazni uspjeh.
+
+Forwarder posmatra zavrsetak originalnog writera prije dodatnog REV upisa,
+a zatim zadrzava originalni ishod. To cuva raniju garanciju da se REV audit
+pokusava i kada originalni writer ne uspije. Forwarder nije ukljucen u Program.
+
+Limiterov odvojeni task dobija samo scope factory, vrstu dogadjaja, korelaciju i
+nezavisni token. Ne zadrzava HttpContext ni request scope. Ako writer ignorise
+rok, odgovor se oslobadja poslije jedne sekunde, a task zadrzava sopstveni scope
+i posmatra kasniji zavrsetak; nema pristupa Task.Exception ili ContinueWith.
+
+Navedeni testovi simuliraju kvar zavisnosti neuspjesnim parsiranjem unutar
+async task-a, a otkazivanje otkazanim task-om. Provjeravaju rezultate, alarme,
+rollback i HTTP odgovor. To simulira kvar biblioteke; ne dokazuje da bibliotekama
+vise nije moguce da prijave kvar. Framework tipovi u ILogger.Log potpisima ostaju.
+Ostali Identity servisi i standardna ValidateOnStart konfiguracija nisu ovim
+proglaseni refaktorisanim.
+
+### Otvorena design-time granica: RevisionSecurityDbContextFactory
+
+Jedini preostali eksplicitni prekid u navedenim REV fajlovima je provjera
+`REVISION_SECURITY_MIGRATION_CONNECTION_STRING` u design-time factory-ju. Nije
+dio HTTP toka. EF namece `IDesignTimeDbContextFactory<RevisionSecurityDbContext>`
+sa povratnim tipom `RevisionSecurityDbContext`, bez Result/Failure varijante.
+Kada konekcija nedostaje, nema ispravnog konteksta koji factory smije da vrati.
+
+Vracanje null bi prekrsilo ugovor i samo pomjerilo gresku u EF alat. Izmisljena
+konekcija, runtime kredencijali ili druga baza bi promijenili sigurnosnu granicu.
+Prekid procesa bi bio destruktivniji od postojece provjere. Zato ova jedna linija
+ostaje vidljiva i ne predstavlja se kao rijesena provjera sa nula pogodaka.
+
+Za asistenta: da li je dozvoljen postojeci prekid design-time komande kada
+migraciona konfiguracija nedostaje? Ako nije, treba posebno dogovoriti zamjenu
+design-time ulazne tacke alatom koji moze vratiti neuspjesan rezultat i izlazni
+kod, uz ocuvanje odvojenih migracionih kredencijala. Ne zaobilaziti provjeru.
 
 ## Provjera
 

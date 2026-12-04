@@ -324,7 +324,11 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
         true));
 
 builder.Services.AddAccessControl();
-builder.Services.AddRevisionRequestIdentity();
+if (builder.Services.AddRevisionRequestIdentity().Error is { } revisionIdentityError)
+{
+    Console.Error.WriteLine(revisionIdentityError.Message);
+    return 1;
+}
 if (builder.Services.AddTeam21SessionAccess().Error is { } team21AccessError)
 {
     Console.Error.WriteLine(team21AccessError.Message);
