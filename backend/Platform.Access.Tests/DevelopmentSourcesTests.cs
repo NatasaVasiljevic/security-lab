@@ -72,10 +72,10 @@ public sealed class DevelopmentSourcesRegistrationTests
         Assert.That(memberships, Is.InstanceOf<InMemoryMembershipReader>());
         Assert.That(descriptors, Is.InstanceOf<InMemoryResourceDescriptorResolver>());
 
-       
+
         Assert.That(owners, Is.SameAs(descriptors));
 
-        
+
         var attributeTypes = provider.GetServices<IResourceAttributeResolver>()
             .Select(resolver => resolver.ResourceType)
             .ToArray();
@@ -102,7 +102,7 @@ public sealed class DevelopmentSourcesRegistrationTests
     [Test]
     public void ACC08_AlreadyRegisteredMembershipReader_IsNotReplaced()
     {
-        
+
         var real = new InMemoryMembershipReader();
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(real);
@@ -341,7 +341,7 @@ public sealed class DevelopmentSeedDecisionTests
     [Test]
     public async Task ACC08_StudentReadsAttemptOfClassmateInSameCourse_Deny()
     {
-        
+
         var decision = await Decide(
             AccessDevelopmentSeed.StudentA,
             "attempt.read",

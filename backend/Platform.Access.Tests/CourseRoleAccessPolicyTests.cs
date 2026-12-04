@@ -228,7 +228,7 @@ public sealed class CourseRoleAccessPolicyTests
         Assert.That(result.Outcome, Is.EqualTo(AccessOutcome.Allow));
     }
 
-    
+
 
     [Test]
     public async Task AddAccessControl_DefaultContextReaders_DenyCourseActions()

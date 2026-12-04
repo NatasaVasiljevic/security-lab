@@ -165,8 +165,7 @@ public static class AccessDevelopmentSeed
             ResourceAttributeKeys.AssignmentAvailabilities.Available, FutureDue, maxAttempts: 3, attemptsUsed: 0,
             courseStatus: ResourceAttributeKeys.CourseStatuses.Archived),
         AssignmentDescriptor(AssignmentExtendedA, CourseA, StudentA,
-            ResourceAttributeKeys.AssignmentAvailabilities.Available, PastDue, maxAttempts: 3, attemptsUsed: 1,
-            individualDueAtUtc: FutureDue),
+            ResourceAttributeKeys.AssignmentAvailabilities.Available, PastDue, maxAttempts: 3, attemptsUsed: 1),
         AssignmentDescriptor(AssignmentLateStartA, CourseA, StudentA,
             ResourceAttributeKeys.AssignmentAvailabilities.Available, PastDue, maxAttempts: 3, attemptsUsed: 1,
             allowStartAfterDeadline: true),
@@ -203,6 +202,9 @@ public static class AccessDevelopmentSeed
             ResourceAttributeKeys.AttemptStatuses.Completed, ResourceAttributeKeys.CourseStatuses.Archived)
     ];
 
+    internal static DateTimeOffset? GetIndividualDueAt(ResourceDescriptor assignment) =>
+        assignment.Id == AssignmentExtendedA.Id && assignment.OwnerId == StudentA ? FutureDue : null;
+
     private static ResourceDescriptor AssignmentDescriptor(
         ResourceRef resource,
         Guid courseId,
@@ -212,7 +214,6 @@ public static class AccessDevelopmentSeed
         int maxAttempts,
         int? attemptsUsed,
         string courseStatus = ResourceAttributeKeys.CourseStatuses.Active,
-        DateTimeOffset? individualDueAtUtc = null,
         bool allowStartAfterDeadline = false,
         string assignmentStatus = ResourceAttributeKeys.AssignmentStatuses.Active,
         string laboratoryStatus = ResourceAttributeKeys.LaboratoryStatuses.Draft) =>
@@ -220,8 +221,7 @@ public static class AccessDevelopmentSeed
             Text(ResourceAttributeKeys.CourseStatus, courseStatus),
             Text(ResourceAttributeKeys.LaboratoryStatus, laboratoryStatus),
             Text(ResourceAttributeKeys.Availability, availability),
-            (ResourceAttributeKeys.DueAtUtc, AttributeValue.Of(
-                individualDueAtUtc is { } extension && extension > dueAtUtc ? extension : dueAtUtc)),
+            (ResourceAttributeKeys.DueAtUtc, AttributeValue.Of(dueAtUtc)),
             (ResourceAttributeKeys.AllowStartAfterDeadline, AttributeValue.Of(allowStartAfterDeadline)),
             (ResourceAttributeKeys.MaxAttempts, AttributeValue.Of(maxAttempts)),
             (ResourceAttributeKeys.AttemptsUsed, attemptsUsed is { } used

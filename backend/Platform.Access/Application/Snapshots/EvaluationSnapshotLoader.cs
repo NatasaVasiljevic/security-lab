@@ -86,7 +86,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "A snapshot requires an authenticated subject.");
         }
 
-        
+
         var result = await AccessOperation.RunAsync(
             token => LoadCoreAsync(request, subject, token), Timeout.InfiniteTimeSpan, cancellationToken)
             .ConfigureAwait(false);
@@ -103,7 +103,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
         var resourceTask = ResolveResourceAsync(request.Resource, subject, request.Action, cancellationToken);
         var grantsTask = LoadGrantsAsync(accountId, request.Action, cancellationToken);
 
-        
+
         await Task.WhenAll(resourceTask, grantsTask).ConfigureAwait(false);
         var resource = await resourceTask.ConfigureAwait(false);
         if (resource.Error is { } resourceError)

@@ -115,7 +115,7 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         {
             return guardResult;
         }
-        
+
         if (rules is null)
         {
             return requiresRules

@@ -12,10 +12,10 @@ namespace Platform.Access.Composition;
 
 public static class AccessDevelopmentServiceCollectionExtensions
 {
-    
+
     public const string DevelopmentSourcesKey = "Access:DevelopmentSources";
 
-    
+
     public static IServiceCollection AddAccessDevelopmentSources(
         this IServiceCollection services, IHostEnvironment environment, IConfiguration configuration) =>
         AccessServiceCollectionExtensions.RecordFailure(services,

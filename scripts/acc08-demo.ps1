@@ -85,6 +85,7 @@ Check "Teacher cannot manage an assignment in an archived course" "Put" "/api/ac
 Check "Student cannot manage assignment" "Put" "/api/acc08-demo/student-a/assignments/10000000-0000-0000-0000-0000000000a1/manage" 403
 $labId = "30000000-0000-0000-0000-000000000001"
 Check "Student reads laboratory" "Get" "/api/acc08-demo/student-a/labs/$labId" 200
+Check "Teacher of another course cannot read laboratory" "Get" "/api/acc08-demo/teacher-b/labs/$labId" 403
 Check "Teacher manages laboratory draft" "Put" "/api/acc08-demo/teacher-a/labs/$labId/draft" 200
 Check "Student cannot manage laboratory draft" "Put" "/api/acc08-demo/student-a/labs/$labId/draft" 403
 Check "Teacher publishes laboratory" "Post" "/api/acc08-demo/teacher-a/labs/$labId/publish" 200
