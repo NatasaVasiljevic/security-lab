@@ -48,9 +48,10 @@ internal sealed class EfCredentialStore(PlatformIdentityDbContext db) : ICredent
             .FirstOrDefaultAsync(ct);
     }
 
-    public async Task<bool> TryClearFailuresAsync(Guid accountId, DateTimeOffset now, CancellationToken ct = default) =>
+    public async Task<bool> TryClearFailuresAsync(
+        Guid accountId, string verifiedPasswordHash, DateTimeOffset now, CancellationToken ct = default) =>
         await NotLocked(now)
-            .Where(a => a.Id == accountId)
+            .Where(a => a.Id == accountId && a.PasswordHash == verifiedPasswordHash)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(a => a.FailedLoginCount, 0)
                 .SetProperty(a => a.LockoutEnd, (DateTimeOffset?)null), ct) == 1;

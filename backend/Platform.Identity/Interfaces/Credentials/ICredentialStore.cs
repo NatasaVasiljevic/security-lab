@@ -28,7 +28,14 @@ public interface ICredentialStore
     Task<DateTimeOffset?> LockIfLimitReachedAsync(
         string normalizedEmail, int maxAttempts, DateTimeOffset now, DateTimeOffset lockoutEnd, CancellationToken ct = default);
 
-    /// <summary>IDN-05: finishes a correct password. Resets the counter unless the account is locked by now.</summary>
-    /// <returns>False when the account is locked, so the login must be refused.</returns>
-    Task<bool> TryClearFailuresAsync(Guid accountId, DateTimeOffset now, CancellationToken ct = default);
+    /// <summary>
+    /// IDN-05: finishes a correct password. Resets the counter only while the account still has
+    /// <paramref name="verifiedPasswordHash"/>, the hash the password was verified against, and is not locked by now.
+    /// </summary>
+    /// <returns>
+    /// False when the account is locked by now, or when the password hash changed since it was verified (#524: a
+    /// password change or reset committed during the check), so the login must be refused.
+    /// </returns>
+    Task<bool> TryClearFailuresAsync(
+        Guid accountId, string verifiedPasswordHash, DateTimeOffset now, CancellationToken ct = default);
 }
