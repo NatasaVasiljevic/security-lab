@@ -55,6 +55,7 @@ export async function toApiError(response: Response): Promise<ApiError> {
     const body = await response.json()
     if (body && typeof body === 'object') {
       if (typeof body.code === 'string') code = body.code
+      else if (typeof body.error === 'string') code = body.error
       if (typeof body.message === 'string' && body.message.trim() !== '') message = body.message
       if (Array.isArray(body.errors)) {
         errors = body.errors

@@ -165,7 +165,7 @@ Ugovor zahteva i odgovora, obrazlozenja i rezultati rucne provere toka su u `LAB
 | Status | Kada | Telo |
 | --- | --- | --- |
 | 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
-| 401 | pozivalac nije prepoznat (nema vazece IDN sesije; u automatskim testovima i neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
+| 401 | pozivalac nije prijavljen (nema ili nevazeca IDN sesija); `X-Test-User` u aplikaciji ne vazi | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
 | 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
 | 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
 | 503 | filteri pretrage privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
@@ -189,7 +189,7 @@ Pravila za LAB-01 rute:
 - Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
 - `{id}` mora biti `Guid`, inace 404.
 
-LAB-01 je povezan sa pravom IDN sesijom od PR-a #468. Raniji dokaz toka kreiranje -> citanje -> preimenovanje sa razvojnim identitetom u `LAB-01-api.md` ostaje istorijski rezultat. README sada opisuje pravu prijavu i preimenovanje demo laboratorije. Puna demonstracija iz ekrana dodatno zahteva pripremljen kurs i clanove, objavljenu REV reviziju i engleski prevod; njihov zavrsni dokaz treba evidentirati sa datumom i verzijom koda.
+LAB-01 je povezan sa pravom IDN sesijom od PR-a #468. Tok kreiranje -> citanje -> preimenovanje proveren je sa pravom prijavom 5. decembra 2026. na commitu `a6ab3c50` (nastavnik sa MFA i student, ukljucujuci odbijanja 403/404/401 i lazni `X-Test-User`): tabela u `LAB-01-api.md`, sekcija "KT2: provera sa pravom prijavom". Raniji dokaz sa razvojnim identitetom ostaje istorijski rezultat. Forma za kreiranje (kursevi iz ACC-01) i LAB-07 prikaz iz ekrana (objavljena REV revizija i engleski prevod) traze svoje baze.
 
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
@@ -275,7 +275,7 @@ Stanje na osnovi `e56aafce`, 5.12.2026; pregled koda i postojecih dokaza:
 | Stavka | Trenutno stanje | Potreban zavrsni dokaz / odgovornost |
 | --- | --- | --- |
 | Prijava i LAB-01 tok iz ekrana | Prava sesija je povezana; README demo pokriva pripremljenu laboratoriju i preimenovanje. `LaboratoryDemoSeed` preskace PostgreSQL. | Natasa priprema pokretanje, kurs i clanove; Predrag i Marija proveravaju kreiranje -> citanje -> preimenovanje sa pravom sesijom i beleze datum/verziju. |
-| Stvarni sr/en prikaz | `scripts/lab07/seed.ps1` (Lana, 5.12.2026) primenjuje REV i LAB-07 migracije i upisuje objavljenu reviziju demo laboratorije, njen en prevod, nacrt bez prevoda i REV dozvole; seed je pokriven testom `LabLocalizationSeedTests`. | Marija proverava prikaz bez FAKE sadrzaja (isti `RevisionId` i evaluator, razlicit tekst) i belezi datum i verziju. |
+| Stvarni sr/en prikaz | `scripts/lab07/seed.ps1` (Lana, 5.12.2026) primenjuje REV, LAB-07 i LabVisibility migracije i upisuje objavljenu reviziju demo laboratorije, njen en prevod, nacrt bez prevoda, REV dozvole i objavljen zapis vidljivosti; seed je pokriven testom `LabLocalizationSeedTests`. | Marija proverava prikaz bez FAKE sadrzaja (isti `RevisionId` i evaluator, razlicit tekst) i belezi datum i verziju. |
 | Dostupnost LAB-07 sadrzaja | Uradjeno: `LabContentReadPolicy` koristi isto pravilo kao LAB-03. Student vidi sadrzaj samo kada laboratorija nije arhivirana i kada je njen javni sadrzaj u LabVisibility potvrdjeno `Published`. Povucen (`Draft`/`Archived`), nepostojeci ili neispravan zapis vidljivosti daje isti 404 kao nepostojeca laboratorija, i kada REV ima objavljenu reviziju. `seed.ps1` upisuje objavljen zapis vidljivosti za demo laboratoriju. Testovi (pravi EF reader Tima 6 nad PostgreSQL-om): `ArchivedLaboratory_IsHiddenFromStudent_ButAuthorStillReadsIt`, `WithdrawnPublicContent_IsHiddenFromStudent_ButAuthorStillReadsIt`, `UnconfirmedVisibility_IsHiddenFromStudent_EvenWithPublishedRevision`, `PublishedPublicContent_KeepsContentVisibleToStudent`, `Seed_DemoLaboratoryIsPublishedInLabVisibility`. | REV objava jos ne upisuje LabVisibility zapis: dok se ne povezu, zapis vidljivosti se objavljuje kroz AUT-07 (ili seed za demo). |
 | Audit prevoda | Uradjeno 5.12.2026: `laboratory.translation.added` posle upisa, akter iz sesije, kurs iz revizije, bez teksta; pozitivni i negativni HTTP testovi. | Tim 12 pregleda novi tip u AUD katalogu (`audit/CONTRACTS.md`). |
 | Zajednicki LAB ID i objava | Dogovor je `LabId = Laboratory.Id` ([#405](https://github.com/owlCoder/security-lab/issues/405)). Na ovoj osnovi Authoring integracija iz [#531](https://github.com/owlCoder/security-lab/pull/531) / [#549](https://github.com/owlCoder/security-lab/pull/549) i REV -> LabVisibility objava jos nisu objedinjene. | Zajednicka REV/Authoring/LabVisibility integracija; dokumentovati stvarni demo put i preostali stub. Gocin interni brojac nije zamena za REV objavu. |
@@ -334,7 +334,7 @@ Za Gocine ugovorne testove proverena NUnit/VSTest komanda je `--filter "TestCate
 | Prevod `POST .../revisions/{revisionId}/translations` | samo autor laboratorije koji je nastavnik kursa (`LabTranslationPolicy`), samo `en`, samo za nacrt; drugi prevod istog jezika 409 |
 | Skladiste | `PostgresLabLocalizationRepository`, sema `lab_localization`, tabela `translations`, PK `(revision_id, language)`, sopstvena EF migracija `CreateLabTranslations`; ista baza kao REV (`ConnectionStrings:Laboratories`). Bez nje: memorija samo u Development/Testing, inace 503 pri upisu |
 | Audit | `AuditLocalizationAudit` pise `laboratory.translation.added` posle upisa (akter iz sesije, kurs iz revizije, resurs `Revision`, detalji `laboratoryId` i `language`); odbijanje je `access.denied` |
-| Demo podaci | `scripts/lab07/seed.ps1` + `seed.sql`: objavljena revizija demo laboratorije `77777777-...`, en prevod, nacrt bez prevoda, REV dozvole; idempotentno |
+| Demo podaci | `scripts/lab07/seed.ps1` + `seed.sql`: objavljena revizija demo laboratorije `77777777-...`, en prevod, nacrt bez prevoda, REV dozvole, `Published` zapis u `lab_visibility`; idempotentno |
 
 **Pretnje, kontrole, testovi i dokaz (LAB-07 backend, skraceno; puna tabela u LAB-07-localization.md):**
 
