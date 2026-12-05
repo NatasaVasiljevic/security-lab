@@ -100,12 +100,13 @@ public sealed class CatalogMetadataContractTests
         await factory.Services
             .GetRequiredService<ILaboratoryMetadataStore>()
             .SaveAsync(
-                new LaboratoryMetadata(
+                LaboratoryMetadata.Create(
                     lab.Id,
                     "Provera API ugovora",
                     LaboratoryDifficulty.Hard,
                     LaboratoryType.MfaAndSessions,
-                    new[] { "contract-test", "mfa" }));
+
+                new[] { "contract-test", "mfa" }).Value!);
 
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()
@@ -183,12 +184,15 @@ public sealed class CatalogMetadataContractTests
             return Task.FromResult(value);
         }
 
-        public Task SaveAsync(
+        public Task<MetadataWriteResult> SaveAsync(
             LaboratoryMetadata value,
             CancellationToken ct = default)
         {
             metadata[value.LaboratoryId] = value;
-            return Task.CompletedTask;
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.Success));
         }
     }
 
