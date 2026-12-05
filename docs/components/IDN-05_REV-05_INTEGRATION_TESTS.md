@@ -15,11 +15,13 @@
 - **Ugovori sa drugim modulima:**
   - `POST /api/auth/login` (`AuthController`, IDN-02) i politika `RateLimitPolicies.Login` (IDN-05).
   - `POST /api/revisions/{id}/approve` i `ReviewService` / `RevisionApprovalPolicy` (REV-05, ACC-05).
-  - Ova komponenta ne menja produkcioni kod. Testovi samo gađaju postojeće ugovore preko HTTP-a.
+  - Jedina izmena produkcionog koda je atribut `[EnableRateLimiting(RateLimitPolicies.Login)]` na `AuthController.Login` (#141). Bez njega je limiter bio registrovan, ali prava ruta za prijavu nije bila ograničena. Sve ostalo su testovi koji gađaju postojeće ugovore preko HTTP-a.
 - **Status implementacije:**
-  - IDN-05: napisano 10 testova, 8 aktivnih i 2 `[Ignore]` (blokada po nalogu, `ILoginAttemptLimiter` ne postoji). Poslednje pokretanje: 25 prošlo, 7 palo, 2 preskočena (cela biblioteka, ne samo moji testovi). Svih 7 pada jer `AuthController.Login` nema `[EnableRateLimiting(RateLimitPolicies.Login)]`.
-  - REV-05: napisano 8 testova nad pravim PostgreSQL-om. Kompajliraju se, ali još nisu uspešno pokrenuti (zahtevaju Docker).
-  - Planirano: ponovno pokretanje kad vlasnik IDN-02 doda atribut na `Login`; skidanje `[Ignore]` kad se implementira blokada po nalogu.
+  - IDN-05: `LoginEndpointRateLimitingTests` ima 12 test metoda (14 slučajeva). Osam su moje (limit, provera lozinke, sesija, klijent, `X-Forwarded-For`, IDN-04, log, uspešna prijava). Četiri metode (6 slučajeva) za audit odbijanja (`auth.login.throttled`, pad writer-a, prekid veze, timeout) dodao je kukicl03 u #204/#503.
+  - IDN-05, blokada po nalogu: dva ranija `[Ignore]` testa su uklonjena. Blokadu po nalogu sa pravom bazom pokrivaju `AccountLockoutIntegrationTests` i `LoginLockoutIntegrationTests` (milanmilosev1), a ceo tok zaključavanja i otključavanja i moj `RevisionHttpWorkflowTests.CrossModule.cs`.
+  - REV-05: `RevisionTwoStepApprovalHttpTests` ima 13 test metoda (14 slučajeva) nad pravim PostgreSQL-om (Testcontainers). `RevisionHttpWorkflowTests.CrossModule.cs` ima 2 testa celog toka kroz module.
+  - Testovi otključavanja (`AccountUnlockIntegrationTests`) premešteni su u `Integration/Accounts` i prebačeni na deljeni host i bazu (#539, issue #262).
+  - CI: svi navedeni projekti su u `backend/SecurityLab.slnx` i pokreću se automatski (vidi „Kontinuirana integracija”).
 
 ## Arhitektura komponente
 
@@ -136,7 +138,7 @@ Pokrivenost testovima (`RevisionTwoStepApprovalHttpTests`):
 
 ## Dijagram toka podataka
 
-Detaljan DFD obe komponente je u `DFD_REV-05_IDN-05.md`. Tok samih testova:
+DFD-ovi produkcionih komponenti su u `docs/components/identity/IDN-05.md`, `docs/components/identity/IDN-05-lockout.md` i `docs/components/REV-05-authorization/DATA-FLOW.md`. Tok samih testova:
 
 ```mermaid
 flowchart LR
@@ -176,19 +178,48 @@ Test uvek proverava dvoje: odgovor koji vidi klijent i trag koji je ostao (kod R
 
 | Zahtev | Minimalni kriterijum | Gde je testirano |
 | --- | --- | --- |
-| IDN-05 / SEC-04 | Prekomerni neuspešni pokušaji aktiviraju usporavanje/blokadu | `LoginEndpointRateLimitingTests` (`FailedLogins_AboveTheLimit…`, `CorrectPassword_FromAThrottledClient…`, `Throttling_IsPerClient…`). Blokada po nalogu: dva testa `[Ignore]`. |
+| IDN-05 / SEC-04 | Prekomerni neuspešni pokušaji aktiviraju usporavanje/blokadu | `LoginEndpointRateLimitingTests` (`FailedLogins_AboveTheLimit…`, `ThrottledAttempt_NeverReachesThePasswordCheck`, `CorrectPassword_FromAThrottledClient…`, `Throttling_IsPerClient…`, `RotatingForwardedForHeader…`). Blokada po nalogu: `RevisionHttpWorkflowTests.LoginLockoutAndAdminUnlock_…` (tri pogrešne lozinke zaključavaju nalog, otključavanje, ponovna prijava). |
 | IDN-04 | Ne otkriva postojanje naloga | `Throttle429_IsIdenticalForExistingAndNonExistingEmail` |
-| AUD-03 / AUD-04 | Tajne se ne upisuju u log; zahtev se prati kroz module | `ThrottledAttempt_IsLoggedWithCorrelationId_ButWithoutCredentials` |
+| AUD-03 / AUD-04 | Tajne se ne upisuju u log; zahtev se prati kroz module | `ThrottledAttempt_IsLoggedWithCorrelationId_ButWithoutCredentials`; audit zaključavanja i otključavanja bez emaila i lozinke u `LoginLockoutAndAdminUnlock_…` |
+| AUD-02 | Audit objave ima autora promene i objavljenu verziju | `RevisionPublication_AuthorSubmitsAndReviewerApproves_PublishesAndAuditsBothActors`, `IndependentReviewer_CanApprove_After…` (`revision.approved` sa recenzentom kao akterom i `authorId`) |
 | REV-05 | Autor ne može sam da odobri reviziju ako je politika to zahtevala | `AuthorSelfApproval_WhenPolicyRequiresIndependence…`, `IndependentReviewer_CanApprove_After…`, `PolicyTightenedAfterSubmission…`, `PolicyRowRemovedAfterSubmission…` |
-| ACC-05 | Odbijanje po defaultu, uz trajan zapis | `DeniedSelfApproval_IsAuditedOnce…`, `IndependentReviewer_WithoutApproveGrant…` (2 slučaja), `…WithApproveButWithoutReadGrant…` |
+| ACC-05 | Odbijanje po defaultu, uz trajan zapis | `DeniedSelfApproval_IsAuditedOnce…`, `IndependentReviewer_WithoutApproveGrant…` (2 slučaja), `…WithApproveButWithoutReadGrant…`, `AdministratorWithoutCourseGrant_CannotApproveRevision` (globalna uloga ne zaobilazi kursni grant), `AdministratorWithExplicitCourseGrant_CanApproveRevision` |
+| SEC-08 / OPS-01 | Revizija se ne menja mimo pravila; ponovljen zahtev ne pravi duplikat | `Approve_WithModifiedContentHash…` (409 `revision_changed`), `Submit_WhenRevisionIsAlreadyInReview…` (409 `invalid_state`), `Submit_RetriedWithSameIdempotencyKey…`, `Submit_ReusingIdempotencyKeyWithDifferentPayload…` |
+
+## Kontinuirana integracija
+
+Testovi ne traže posebnu CI konfiguraciju: svi projekti su u `backend/SecurityLab.slnx`.
+
+- `.github/workflows/ci.yml`: posle `dotnet build` korak „Test backend solution with isolated Audit PostgreSQL” pokreće `scripts/audit/test-postgres.ps1`, koji izvršava `dotnet test backend/SecurityLab.slnx` (uključuje `Platform.RateLimiting.Tests`, `Platform.Identity.Tests` i `Platform.Laboratories.IntegrationTests`) i čuva TRX rezultate. Poseban korak obara build ako nijedan test nije izvršen, a rezultati se objavljuju kao artifact `backend-test-results-<sha>`.
+- `.github/workflows/rev05.yml`: posao „REV-05 domain and persistence” posebno pokreće `Platform.Laboratories.Tests` i `Platform.Laboratories.IntegrationTests` (uključujući `RevisionTwoStepApprovalHttpTests`) i proverava da snapshot migracija odgovara modelu.
+
+Neuspešan test u bilo kom od ova dva posla obara CI proveru PR-a (OPS-03).
 
 ## Dokaz o radu
 
-- **Izmenjeni fajlovi / grana:** `<grana>`. Fajlovi: `backend/Platform.RateLimiting.Tests/LoginEndpointRateLimitingTests.cs`, `backend/Platform.Laboratories.IntegrationTests/RevisionTwoStepApprovalHttpTests.cs`, ovaj dokument.
-- **Pokretanje:**
-  - IDN-05: `cd backend/Platform.RateLimiting.Tests && dotnet test`
-  - REV-05 (zahteva Docker): `cd backend/Platform.Laboratories.IntegrationTests && dotnet test --filter "FullyQualifiedName~RevisionTwoStepApprovalHttpTests"`
+- **PR-ovi:**
+  - #141 (`29755e1a`): prvi IDN-05 i REV-05 testovi i atribut na `Login`;
+  - #181: ovaj dokument;
+  - #447: REV-05 negativni testovi (administrator, heš, idempotentnost, `invalid_state`) i `TEST-EVIDENCE.md`;
+  - #452: test celog toka kroz module;
+  - #539: testovi otključavanja na deljenom hostu (#262).
+- **Fajlovi:**
+  - `backend/Platform.Api/Controllers/Identity/AuthController.cs`
+  - `backend/Platform.RateLimiting.Tests/LoginEndpointRateLimitingTests.cs`
+  - `backend/Platform.Laboratories.IntegrationTests/RevisionTwoStepApprovalHttpTests.cs`
+  - `backend/Platform.Laboratories.IntegrationTests/RevisionHttpWorkflowTests.CrossModule.cs`
+  - `backend/Platform.Laboratories.IntegrationTests/RevisionHttpWorkflowTests.cs`
+  - `backend/Platform.Identity.Tests/Integration/Accounts/AccountUnlockIntegrationTests.cs`
+  - `docs/components/REV-05-authorization/TEST-EVIDENCE.md`
+  - ovaj dokument
+- **Pokretanje lokalno** (REV-05 i otključavanje zahtevaju Docker):
+  - IDN-05: `dotnet test backend/Platform.RateLimiting.Tests --filter "FullyQualifiedName~LoginEndpointRateLimitingTests"`
+  - REV-05: `dotnet test backend/Platform.Laboratories.IntegrationTests --filter "FullyQualifiedName~RevisionTwoStepApprovalHttpTests|FullyQualifiedName~RevisionHttpWorkflowTests"`
+  - Otključavanje: `dotnet test backend/Platform.Identity.Tests --filter "FullyQualifiedName~AccountUnlockIntegrationTests"`
 - **Testovi i rezultati:**
-  - IDN-05: 7.11.2026, trenutni `main`, 34 testa u projektu: 25 prošlo, 2 preskočena, 7 palo (nedostaje `[EnableRateLimiting]` na `Login`).
-  - REV-05: [datum] / [commit] / [rezultat].
-- **Sledeći koraci:** vlasnik IDN-02 dodaje atribut na `Login` i ponovo pokrećem IDN-05; pokretanje REV-05 testova uz Docker; skidanje `[Ignore]` kad `ILoginAttemptLimiter` bude gotov; predlog da CI pokreće i `Platform.RateLimiting.Tests`.
+  - Istorijski (7.11.2026): pre atributa na `Login` 7 IDN-05 testova je padalo jer ruta nije vraćala 429. Atribut je dodat u #141.
+    - Poslednje pokretanje: 5.12.2026 / commit `a6ab3c50`, CI run: https://github.com/owlCoder/security-lab/actions/runs/47571437890
+    - IDN-05 (`LoginEndpointRateLimitingTests`): 14/14 prošlo, 0 palo, 0 preskočeno; trajanje ~17 s (procena).
+    - REV-05 (`RevisionTwoStepApprovalHttpTests` + `RevisionHttpWorkflowTests`): svi testovi prošli, 0 palo, 0 preskočeno; trajanje ~72 s (procena, uključuje podizanje PostgreSQL kontejnera).
+- **Pravilo tima (bez izuzetaka):** moji testovi nemaju `throw` ni `catch`. Pad audit-a i baze se simulira preko `AuditWriteResult` dvojnika i preimenovane audit tabele.
+- **Moguća dopuna:** negativni testovi za grane koje ovi testovi ne pokrivaju (`self_approval_forbidden` iza Access sloja, `422 validation_failed`, `503 audit_unavailable`, `503 publication_unavailable`).
