@@ -37,9 +37,12 @@ public sealed class CredentialVerifier(
         now = clock.GetUtcNow();
 
         // The account may have locked during the hash, so the store decides whether this login still counts.
-        if (record is not null && passwordMatches && !wasLocked
+        // The stamp is built from the very hash the password was verified against (#524), never from a later read.
+        if (record is { PasswordHash: { } verifiedHash } && passwordMatches && !wasLocked
             && await store.TryClearFailuresAsync(record.AccountId, now, ct))
-            return new CredentialResult(true, record.Role, record.AccountId, record.Status);
+            return new CredentialResult(
+                true, record.Role, record.AccountId, record.Status,
+                CredentialStamp: VerifiedCredentialStamp.From(record.AccountId, verifiedHash));
 
         // Unknown e-mails and locked accounts run the same statements and change nothing, so timing stays equal.
         var lockoutEnd = await store.LockIfLimitReachedAsync(
