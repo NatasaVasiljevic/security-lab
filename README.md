@@ -144,8 +144,9 @@ The documentation covers the implementation, architecture and DFD diagrams, API 
 To prepare the demo environment, run:
 
 ```powershell
-./scripts/seed-team20-demo.ps1
+powershell -ExecutionPolicy Bypass -File scripts/seed-team20-demo.ps1 -VerifyRepeat -CleanUp
 ```
+The `-VerifyRepeat` option checks that running the seed twice does not create duplicate records. The `-CleanUp` option removes the temporary PostgreSQL container after a successful run. Without `-CleanUp`, the container remains available for inspection, and the script prints the command needed to remove it.
 
 The script creates an isolated PostgreSQL container and prepares test data. It does not seed the development database or register fake laboratory completion records.
 
