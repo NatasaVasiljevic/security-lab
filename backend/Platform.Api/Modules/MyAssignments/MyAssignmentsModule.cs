@@ -1,6 +1,7 @@
 using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Infrastructure;
+using Platform.AssignmentOverview.Prerequisites;
 using Platform.AssignmentPrerequisites.Composition;
 using Platform.AssignmentPrerequisites.Contracts;
 using Platform.Assignments.Contracts;
@@ -41,6 +42,7 @@ public static class MyAssignmentsModule
 
             services.AddSingleton<IAttemptOutcomeReader, DevelopmentAttemptOutcomeReader>();
             services.AddSingleton<ICourseNameReader, DevelopmentCourseNameReader>();
+            services.AddScoped<IAssignmentPrerequisiteGate, AssignmentPrerequisiteGate>();
         }
         else
         {
@@ -49,7 +51,12 @@ public static class MyAssignmentsModule
 
             // Nazivi kurseva iz modula Tima 21; on sam proverava članstvo pozivaoca.
             services.AddScoped<ICourseNameReader, Team21CourseNameReader>();
+            services.AddScoped<IAssignmentPrerequisiteGate, UnavailablePrerequisiteGate>();
         }
+
+        // ASN-07: the start of an attempt (ASN-04) goes through the prerequisite check on the server.
+        // AssignmentAttemptsController uses this wrapper; StartAttemptService of Team 15 is unchanged inside it.
+        services.AddScoped<GuardedStartAttemptService>();
 
         return services;
     }
