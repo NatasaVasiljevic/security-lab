@@ -94,7 +94,7 @@ public interface ILaboratoryMetadataStore
 
 public interface ILabPrerequisiteStore
 {
-    Task AddAsync(
+    Task<PrerequisiteStoreResult<bool>> AddAsync(
         Guid laboratoryId,
         Guid prerequisiteLabId,
         CancellationToken ct = default);
@@ -108,7 +108,7 @@ public interface ILabPrerequisiteStore
         Guid laboratoryId,
         CancellationToken ct = default);
 
-    Task<T> RunInPrerequisiteLockAsync<T>(
+    Task<PrerequisiteStoreResult<T>> RunInPrerequisiteLockAsync<T>(
         Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default);
 }
