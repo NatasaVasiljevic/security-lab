@@ -12,6 +12,9 @@ using Platform.Identity.Models.Credentials;
 using Platform.Identity.Models.PasswordReset;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Microsoft.Extensions.Options;
+using Platform.Api.Modules.Identity.RateLimiting;
+using System.Threading.RateLimiting;
 
 namespace Platform.Identity.Tests.Controllers;
 
@@ -26,6 +29,7 @@ public sealed class PasswordControllerTests
     private const string ResetToken = "test-reset-token";
 
     private readonly Guid _userId = Guid.NewGuid();
+    private readonly Guid _sessionHandle = Guid.NewGuid();
 
     private readonly Mock<IPasswordResetRequestService>
         _resetRequest = new(MockBehavior.Strict);
@@ -38,6 +42,27 @@ public sealed class PasswordControllerTests
 
     private readonly Mock<IIdentityContext>
         _identity = new(MockBehavior.Strict);
+
+    private readonly IOptions<IdentityRateLimitOptions>
+        _rateLimitOptions =
+            new OptionsWrapper<IdentityRateLimitOptions>(
+                new IdentityRateLimitOptions());
+
+    private readonly PasswordChangeAccountRateLimiter
+        _accountRateLimiter;
+
+    public PasswordControllerTests()
+    {
+        _accountRateLimiter =
+            new PasswordChangeAccountRateLimiter(
+                _rateLimitOptions);
+    }
+
+    [TearDown]
+    public void DisposeRateLimiter()
+    {
+        _accountRateLimiter.Dispose();
+    }
 
     [TestCase(true, 202)]
     [TestCase(false, 400)]
@@ -212,8 +237,9 @@ public sealed class PasswordControllerTests
             AuthLevel.Active);
 
         _passwordChange
-            .Setup(service => service.ChangePasswordAsync(
+            .Setup(service => service.ChangePasswordForSessionAsync(
                 _userId,
+                _sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -253,8 +279,9 @@ public sealed class PasswordControllerTests
             Times.Once);
 
         _passwordChange.Verify(
-            service => service.ChangePasswordAsync(
+            service => service.ChangePasswordForSessionAsync(
                 _userId,
+                _sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None),
@@ -355,18 +382,138 @@ public sealed class PasswordControllerTests
         VerifyNoUnexpectedCalls();
     }
 
-    private PasswordController CreateController() =>
-        new(
-            _resetRequest.Object,
-            _resetCompletion.Object,
-            _passwordChange.Object,
-            _identity.Object)
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangePassword_InvalidSessionHandle_ShouldReturn401(
+        bool useEmptyHandle)
+    {
+        // Arrange
+        Guid? sessionHandle =
+            useEmptyHandle
+                ? Guid.Empty
+                : default(Guid?);
+
+        _identity
+            .SetupGet(context => context.Current)
+            .Returns(
+                new CallerIdentity(
+                    true,
+                    _userId,
+                    AuthLevel.Active,
+                    sessionHandle));
+
+        PasswordController controller = CreateController();
+
+        // Act
+        IActionResult response =
+            await controller.ChangePassword(
+                new PasswordChangeRequest(
+                    CurrentPassword,
+                    NewPassword),
+                CancellationToken.None);
+
+        // Assert
+        AssertStatus(response, 401);
+        AssertNoStore(controller);
+
+        _identity.VerifyGet(
+            context => context.Current,
+            Times.Once);
+
+        VerifyNoUnexpectedCalls();
+    }
+    [Test]
+    public async Task ChangePassword_AccountRateLimitExceeded_ShouldReturn429WithoutCallingService()
+    {
+        // Arrange
+        SetupCaller(
+            true,
+            _userId,
+            AuthLevel.Active);
+
+        int permitLimit =
+            _rateLimitOptions.Value
+                .PasswordChangePerAccount.PermitLimit;
+
+        for (int index = 0; index < permitLimit; index++)
         {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext()
-            }
-        };
+            using RateLimitLease lease =
+                _accountRateLimiter.Acquire(_userId);
+
+            Assert.That(lease.IsAcquired, Is.True);
+        }
+
+        PasswordController controller = CreateController();
+
+        // Act
+        IActionResult response =
+            await controller.ChangePassword(
+                new PasswordChangeRequest(
+                    CurrentPassword,
+                    NewPassword),
+                CancellationToken.None);
+
+        // Assert
+        AssertStatus(response, 429);
+        AssertNoStore(controller);
+
+        Assert.That(
+            controller.Response.Headers.RetryAfter.ToString(),
+            Is.Not.Empty);
+
+        Assert.That(
+            controller.Response.Headers
+                .ContainsKey("X-Correlation-ID"),
+            Is.True);
+
+        Assert.That(
+            controller.Response.Headers.SetCookie.Count,
+            Is.Zero);
+
+        Assert.That(
+            response,
+            Is.InstanceOf<ObjectResult>());
+
+        if (response is ObjectResult objectResult)
+        {
+            string body =
+                System.Text.Json.JsonSerializer.Serialize(
+                    objectResult.Value);
+
+            Assert.That(
+                body,
+                Does.Contain("rate_limited"));
+
+            Assert.That(
+                body,
+                Does.Not.Contain(CurrentPassword));
+
+            Assert.That(
+                body,
+                Does.Not.Contain(NewPassword));
+        }
+
+        _identity.VerifyGet(
+            context => context.Current,
+            Times.Once);
+
+        VerifyNoUnexpectedCalls();
+    }
+
+    private PasswordController CreateController() =>
+    new(
+        _resetRequest.Object,
+        _resetCompletion.Object,
+        _passwordChange.Object,
+        _identity.Object,
+        _accountRateLimiter,
+        _rateLimitOptions)
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        }
+    };
 
     private void SetupCaller(
         bool authenticated,
@@ -380,7 +527,7 @@ public sealed class PasswordControllerTests
                     authenticated,
                     userId,
                     level,
-                    Guid.NewGuid()));
+                    _sessionHandle));
     }
 
     private static void AssertStatus(

@@ -15,6 +15,9 @@ using Platform.Identity.Models.Credentials;
 using Platform.Identity.Models.PasswordReset;
 using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
+using System.Globalization;
+using System.Threading.RateLimiting;
+using Microsoft.Extensions.Options;
 
 namespace Platform.Api.Controllers.Identity;
 
@@ -27,7 +30,10 @@ public sealed class PasswordController(
     IPasswordResetRequestService resetRequestService,
     IPasswordResetCompletionService resetCompletionService,
     IPasswordChangeService passwordChangeService,
-    IIdentityContext identity) : ControllerBase
+    IIdentityContext identity,
+    PasswordChangeAccountRateLimiter accountRateLimiter,
+    IOptions<IdentityRateLimitOptions> rateLimitOptions)
+    : ControllerBase
 {
     [AllowAnonymous]
     [RequireAccess(IdentityAccessActions.PasswordResetRequest)]
@@ -113,19 +119,53 @@ public sealed class PasswordController(
             {
                 IsAuthenticated: true,
                 Level: AuthLevel.Active,
-                UserId: Guid userId
+                UserId: Guid userId,
+            CurrentSessionHandle: Guid sessionHandle
             } ||
-            userId == Guid.Empty)
+            userId == Guid.Empty ||
+            sessionHandle == Guid.Empty)
         {
             return Unauthorized(new
             {
                 code = SessionCheckMiddleware.InvalidSessionCode
             });
         }
+        using RateLimitLease lease =
+            accountRateLimiter.Acquire(userId);
+
+        if (!lease.IsAcquired)
+        {
+            int retryAfterSeconds =
+                lease.TryGetMetadata(
+                    MetadataName.RetryAfter,
+                    out TimeSpan retryAfter)
+                    ? Math.Max(
+                        1,
+                        (int)Math.Ceiling(
+                            retryAfter.TotalSeconds))
+                    : rateLimitOptions.Value
+                        .PasswordChangePerAccount.WindowSeconds;
+
+            Response.Headers.RetryAfter =
+                retryAfterSeconds.ToString(
+                    CultureInfo.InvariantCulture);
+
+            Response.Headers["X-Correlation-ID"] =
+                HttpContext.TraceIdentifier;
+
+            return StatusCode(
+                StatusCodes.Status429TooManyRequests,
+                new
+                {
+                    code = "rate_limited",
+                    message = "Previse pokusaja. Pokusajte ponovo kasnije."
+                });
+        }
 
         PasswordChangeResult result =
-            await passwordChangeService.ChangePasswordAsync(
+            await passwordChangeService.ChangePasswordForSessionAsync(
                 userId,
+                sessionHandle,
                 request.CurrentPassword,
                 request.NewPassword,
                 ct);
