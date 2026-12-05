@@ -151,7 +151,7 @@ public sealed class LabLocalizationSeedTests
         new(services.GetRequiredService<IDbContextFactory<LaboratoriesDbContext>>());
 
     private PostgresLabLocalizationRepository Translations() =>
-        new(database.GetConnectionString(), TimeProvider.System);
+        new(database.GetConnectionString(), TimeProvider.System, new RevisionDraftLock());
 
     private async Task<long> Count(string sql)
     {

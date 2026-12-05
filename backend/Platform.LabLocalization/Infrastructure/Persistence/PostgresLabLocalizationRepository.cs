@@ -2,6 +2,7 @@ namespace Platform.LabLocalization.Infrastructure.Persistence;
 
 // Inside the namespace: otherwise "LabLocalization" would mean the namespace Platform.LabLocalization, not the class.
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Platform.LabLocalization.Application;
 using Platform.LabLocalization.Domain;
@@ -12,7 +13,7 @@ using Platform.LabLocalization.Domain;
 /// Technical failures (no database, lost connection) are not expected results and stay exceptions;
 /// the endpoint turns them into 500 without details.
 /// </summary>
-public sealed class PostgresLabLocalizationRepository(string connectionString, TimeProvider clock)
+public sealed class PostgresLabLocalizationRepository(string connectionString, TimeProvider clock, IDraftRevisionLock drafts)
     : ILabLocalizationRepository
 {
     private const string UniqueViolation = "23505";
@@ -40,6 +41,12 @@ public sealed class PostgresLabLocalizationRepository(string connectionString, T
     public async Task<LocalizationResult<LabLocalization>> AddAsync(LabLocalization localization, CancellationToken ct = default)
     {
         await using var db = new LabLocalizationDbContext(_options);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Provera nacrta i upis su u istoj transakciji, pod zakljucanom revizijom (vidi IDraftRevisionLock).
+        if (!await drafts.LockIfDraftAsync(
+                db.Database.GetDbConnection(), transaction.GetDbTransaction(), localization.RevisionId, ct))
+            return LocalizationResult<LabLocalization>.Failure(LocalizationErrorCodes.RevisionNotDraft);
+
         db.Translations.Add(new LabTranslationRow
         {
             RevisionId = localization.RevisionId,
@@ -53,6 +60,7 @@ public sealed class PostgresLabLocalizationRepository(string connectionString, T
         try
         {
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
             return LocalizationResult<LabLocalization>.Success(localization);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: UniqueViolation })

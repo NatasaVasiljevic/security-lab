@@ -342,7 +342,7 @@ Za Gocine ugovorne testove proverena NUnit/VSTest komanda je `--filter "TestCate
 | --- | --- | --- | --- |
 | Jezik menja reviziju ili ocenjivanje | revizija i evaluator pre jezika; prevod nema evaluator | `SerbianAndEnglish_ShowTheSameRevisionAndEvaluator`, `Seed_SerbianAndEnglishShowTheSameRevisionAndEvaluator` | D4 |
 | Student ili tudji nastavnik menja tekst | `LabTranslationPolicy` kroz `IAccessDecision`, pre citanja podataka | `StudentAddsTranslation_Returns403_StoresNothingAndIsAudited`, `TeacherWhoIsNotAuthorOrMember_CannotAddTranslation` | D4 |
-| Objavljen tekst se menja mimo REV pregleda | prevod samo za nacrt (409 `REVISION_NOT_DRAFT`) | `PublishedRevision_CannotBeTranslated_Returns409` | D4 |
+| Objavljen tekst se menja mimo REV pregleda | prevod samo za nacrt (409 `REVISION_NOT_DRAFT`); provera nacrta i upis u istoj transakciji pod `FOR SHARE` na redu revizije, pa objava i prevod ne mogu da se preteknu | `PublishedRevision_CannotBeTranslated_Returns409`, `TranslationRacingPublication_NeverLandsOnAPublishedRevision` | D4 |
 | Gubitak prevoda posle restarta | PostgreSQL skladiste, bez tihog pada u memoriju van Development-a | `Translation_SurvivesApiRestart`, `Translation_IsStoredInPostgreSql` | D4 |
 | Privilegovana izmena bez traga ili sa podmetnutim akterom | audit posle upisa, akter iz sesije, bez teksta | `AddedTranslation_IsAuditedWithTrustedActorAndWithoutText`, `RefusedOrConflictingTranslation_IsNotAuditedAsSuccess` | D4 |
 

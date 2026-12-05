@@ -27,6 +27,7 @@ public static class LabLocalizationModule
         // Skladište se bira pri razrešavanju, iz konačne konfiguracije (i testovi je zadaju naknadno):
         // sa ConnectionStrings:Laboratories prevodi su u PostgreSQL-u (šema lab_localization);
         // bez nje memorija samo u Development/Testing, a inače odbijajuće skladište (503 pri upisu).
+        services.TryAddSingleton<IDraftRevisionLock, RevisionDraftLock>();
         services.TryAddSingleton<InMemoryLabLocalizationRepository>();
         services.TryAddSingleton<UnavailableLabLocalizationRepository>();
         services.TryAddScoped<ILabLocalizationRepository>(provider =>
@@ -34,7 +35,8 @@ public static class LabLocalizationModule
             var connectionString = provider.GetRequiredService<IConfiguration>().GetConnectionString(ConnectionStringName);
             if (!string.IsNullOrWhiteSpace(connectionString))
             {
-                return new PostgresLabLocalizationRepository(connectionString, provider.GetRequiredService<TimeProvider>());
+                return new PostgresLabLocalizationRepository(connectionString, provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<IDraftRevisionLock>());
             }
 
             var environment = provider.GetRequiredService<IHostEnvironment>();

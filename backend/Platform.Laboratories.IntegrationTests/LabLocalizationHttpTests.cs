@@ -28,7 +28,9 @@ using Platform.LabLocalization.Infrastructure.Persistence;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
-using Platform.LabVisibility.Infrastructure.Persistence;using Testcontainers.PostgreSql;
+using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Laboratories.Domain.Enums;
+using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
 using Platform.Identity.Services.Sessions;
 
@@ -407,6 +409,47 @@ public sealed class LabLocalizationHttpTests
         Assert.That((await ReadContent(studentClient, "?lang=en")).Language, Is.EqualTo("sr"));
     }
 
+    // Objava i prevod istovremeno: druga konekcija drži isto zaključavanje kao REV objava (FOR UPDATE u
+    // ReviewService). Prevod je već prošao proveru nacrta van transakcije i mora da sačeka objavu.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task TranslationRacingPublication_NeverLandsOnAPublishedRevision(bool publicationCommits)
+    {
+        var (draft, _) = await CreateDraft();
+        await using var rev = new NpgsqlConnection(database.GetConnectionString());
+        await rev.OpenAsync();
+        await using var publication = await rev.BeginTransactionAsync();
+        await Sql(rev, publication, """SELECT 1 FROM laboratories."LabRevisions" WHERE "Id" = @id FOR UPDATE""", draft);
+
+        var pending = PostTranslation(teacherClient, lab, draft, "en", "Racing text");
+        await WaitUntilTranslationWaitsForLock();
+        Assert.That(pending.IsCompleted, Is.False, "Upis prevoda nije sačekao objavu.");
+
+        if (publicationCommits)
+        {
+            await Sql(rev, publication, $"""UPDATE laboratories."LabRevisions" SET "Status" = {(int)LabRevisionStatus.Published} WHERE "Id" = @id""", draft);
+            await publication.CommitAsync();
+        }
+        else
+        {
+            await publication.RollbackAsync();
+        }
+
+        using var response = await pending;
+        var stored = await StoredTranslations(draft);
+        if (publicationCommits)
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(await ErrorCode(response), Is.EqualTo("REVISION_NOT_DRAFT"));
+            Assert.That(stored, Is.Zero);
+        }
+        else
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), await response.Content.ReadAsStringAsync());
+            Assert.That(stored, Is.EqualTo(1));
+        }
+    }
+
     [Test]
     public async Task ExistingTranslation_IsNotOverwritten()
     {
@@ -581,6 +624,39 @@ public sealed class LabLocalizationHttpTests
         var laboratory = Laboratory.Create(course, "Localized laboratory", teacher).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         return laboratory.Id;
+    }
+
+    private static async Task Sql(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, Guid id)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("id", id);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<long> StoredTranslations(Guid revision)
+    {
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM lab_localization.translations WHERE revision_id = @id", connection);
+        command.Parameters.AddWithValue("id", revision);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    // Čeka dok upis prevoda ne stane na zaključavanju revizije (FOR SHARE), najviše 10 sekundi.
+    private async Task WaitUntilTranslationWaitsForLock()
+    {
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'",
+                connection);
+            if ((long)(await command.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("Upis prevoda nije stigao do zaključavanja revizije.");
     }
 
     // Student ne sme ni da sazna da laboratorija postoji: isti odgovor kao za nepostojeću.
