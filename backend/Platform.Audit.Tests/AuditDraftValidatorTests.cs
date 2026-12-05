@@ -579,6 +579,7 @@ public sealed class AuditDraftValidatorTests
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "already_enabled")]
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "invalid_enrollment")]
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "session_inactive")]
+    [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "session_rotation_failed")]
     [TestCase(AuditEventTypes.AuthMfaEnrollmentStarted, AuditOutcome.Failure, "invalid_password")]
     [TestCase(AuditEventTypes.AuthMfaEnrollmentStarted, AuditOutcome.Failure, "account_locked")]
     public void Validate_WhenMfaReasonCodeIsInOutcomeList_AcceptsIt(
@@ -605,6 +606,23 @@ public sealed class AuditDraftValidatorTests
             Details: Details(("reasonCode", "attempt_limit")));
 
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_WhenSessionRotationFailedIsUsedForMfaVerification_RejectsValue()
+    {
+        // Arrange
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthMfaVerified,
+            AuditOutcome.Failure,
+            Resource: TargetAccount,
+            Details: Details(("reasonCode", "session_rotation_failed")));
+
+        // Act
+        var result = _validator.Validate(draft, UserContext);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
     }
 
     [Test]

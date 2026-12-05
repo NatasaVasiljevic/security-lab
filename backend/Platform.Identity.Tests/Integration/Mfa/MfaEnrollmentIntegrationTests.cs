@@ -311,6 +311,41 @@ public sealed class MfaEnrollmentIntegrationTests : MfaIntegrationTestBase
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
+    // enroll/confirm has no password step-up, so a cookie holder must not learn from it whether MFA is on.
+    [Test]
+    [Category("US-17")]
+    public async Task EnrollConfirm_AlreadyEnabledAndWrongCode_ShouldReturnTheSameStatusAndBody()
+    {
+        // Arrange
+        var pendingSecret = TotpHelpers.GenerateSecret();
+        var pendingUser = await UserTestData.AddAsync(Factory, "mfa-confirm-same-pending@platform.com", Password);
+        await MfaTestData.AddPendingAsync(Factory, pendingUser.Id, pendingSecret, DateTimeOffset.UtcNow.AddMinutes(5));
+        var pendingSession = await SessionTestData.CreateAsync(Factory, pendingUser.Id);
+        var enabledSecret = TotpHelpers.GenerateSecret();
+        var enabledUser = await UserTestData.AddAsync(Factory, "mfa-confirm-same-enabled@platform.com", Password);
+        await MfaTestData.AddEnabledAsync(Factory, enabledUser.Id, enabledSecret);
+        var enabledSession = await SessionTestData.CreateAsync(Factory, enabledUser.Id);
+
+        // Act
+        var wrongCode = await PostWithSessionAsync("/api/auth/mfa/enroll/confirm", pendingSession.RawToken,
+            new { Code = MfaTestData.WrongCode(pendingSecret) });
+        var alreadyEnabled = await PostWithSessionAsync("/api/auth/mfa/enroll/confirm", enabledSession.RawToken,
+            new { Code = MfaTestData.CurrentCode(enabledSecret) });
+        var wrongCodeBody = await wrongCode.Content.ReadAsStringAsync();
+        var alreadyEnabledBody = await alreadyEnabled.Content.ReadAsStringAsync();
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(wrongCode.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(wrongCodeBody, Does.Contain("invalid_mfa"));
+            Assert.That(alreadyEnabled.StatusCode, Is.EqualTo(wrongCode.StatusCode));
+            Assert.That(alreadyEnabledBody, Is.EqualTo(wrongCodeBody));
+            Assert.That(alreadyEnabled.Content.Headers.ContentType?.ToString(),
+                Is.EqualTo(wrongCode.Content.Headers.ContentType?.ToString()));
+        });
+    }
+
     [Test]
     public async Task EnrollConfirm_MissingCode_ReturnsBadRequest()
     {
