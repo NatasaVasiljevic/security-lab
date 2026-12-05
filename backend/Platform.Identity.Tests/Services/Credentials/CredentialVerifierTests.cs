@@ -80,7 +80,7 @@ public sealed class CredentialVerifierTests
             NormalizedEmail, Lockout.MaxFailedAccessAttempts, Now, NewLockoutEnd,
             It.IsAny<CancellationToken>()), Times.Once());
         store.Verify(s => s.TryClearFailuresAsync(
-            It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
+            It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
         store.VerifyNoOtherCalls();
     }
 

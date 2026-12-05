@@ -37,8 +37,9 @@ public sealed class CredentialVerifier(
         now = clock.GetUtcNow();
 
         // The account may have locked during the hash, so the store decides whether this login still counts.
-        if (record is not null && passwordMatches && !wasLocked
-            && await store.TryClearFailuresAsync(record.AccountId, now, ct))
+        // It also refuses when the password changed during the hash (#524): it clears only for the hash verified here.
+        if (record is { PasswordHash: { } verifiedHash } && passwordMatches && !wasLocked
+            && await store.TryClearFailuresAsync(record.AccountId, verifiedHash, now, ct))
             return new CredentialResult(true, record.Role, record.AccountId, record.Status);
 
         // Unknown e-mails and locked accounts run the same statements and change nothing, so timing stays equal.

@@ -573,8 +573,9 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
         storeMock.Setup(s => s.LockIfLimitReachedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(),
                 It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .Returns<string, int, DateTimeOffset, DateTimeOffset, CancellationToken>(inner.LockIfLimitReachedAsync);
-        storeMock.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
-            .Returns<Guid, DateTimeOffset, CancellationToken>(inner.TryClearFailuresAsync);
+        storeMock.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<Guid, string, DateTimeOffset, CancellationToken>(inner.TryClearFailuresAsync);
 
         var store = storeMock.Object;
         var verifier = new CredentialVerifier(
