@@ -17,11 +17,13 @@ const oib: MyAssignment = {
   isLocked: false,
   missingAssignmentIds: [],
   availability: 'available',
+  courseName: 'Osnove informacione bezbednosti',
 }
 const security: MyAssignment = {
   ...oib,
   assignmentId: 'a0000000-0000-0000-0000-000000000002',
   courseId: 'course-security',
+  courseName: 'Bezbednost veb aplikacija',
   publishedLabRevisionId: 'rev-xss-1',
   availableFromUtc: '2026-11-01T08:00:00+00:00',
   maxAttempts: 2,
@@ -90,6 +92,8 @@ describe('getMyAssignments (API contract)', () => {
       { ...oib, missingAssignmentIds: [1] },
       { ...oib, availability: undefined },
       { ...oib, availability: 1 },
+      { ...oib, courseName: undefined },
+      { ...oib, courseName: 42 },
     ]) {
       ok([bad])
       const r = await getMyAssignments()
@@ -104,9 +108,18 @@ describe('MyAssignmentsPage', () => {
     await renderPage()
     const rows = screen.getAllByRole('row')
     expect(rows).toHaveLength(3) // header + 2
-    expect(screen.getByText('course-oib')).toBeTruthy()
+    expect(screen.getByText('Osnove informacione bezbednosti')).toBeTruthy()
+    expect(screen.getByText('Bezbednost veb aplikacija')).toBeTruthy()
+    expect(screen.queryByText('course-oib')).toBeNull()
     expect(screen.getByText('rev-xss-1')).toBeTruthy()
     expect(screen.getByText('Odmah')).toBeTruthy()
+  })
+
+  it('shows a neutral text instead of the course ID when the name is not available', async () => {
+    ok([{ ...oib, courseName: null }])
+    const { container } = await renderPage()
+    expect(screen.getByText('Naziv kursa nije dostupan')).toBeTruthy()
+    expect(container.textContent).not.toContain('course-oib')
   })
 
   it('shows a message when the student has no assignments', async () => {
@@ -148,7 +161,7 @@ describe('MyAssignmentsPage', () => {
 
   it('renders server text as plain text, never as HTML (SEC-05)', async () => {
     const payload = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
-    ok([{ ...oib, courseId: payload }])
+    ok([{ ...oib, courseName: payload }])
     const { container } = await renderPage()
     expect(screen.getByText(payload)).toBeTruthy()
     expect(container.querySelector('img')).toBeNull()
