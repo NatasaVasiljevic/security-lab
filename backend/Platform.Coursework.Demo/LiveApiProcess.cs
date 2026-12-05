@@ -1,3 +1,4 @@
+using FluentResults;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -107,11 +108,10 @@ internal sealed class LiveApiProcess : IAsyncDisposable
         stderr = ObserveAsync(process.StandardError, null);
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         startup.CancelAfter(TimeSpan.FromSeconds(40));
-        var exited = process.WaitForExitAsync(startup.Token);
-        Task ready;
-        try { ready = await Task.WhenAny(listening.Task, exited).WaitAsync(startup.Token); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ApiStartResult.ListenerUnavailable; }
-        if (ready != listening.Task) return ApiStartResult.ListenerUnavailable;
+        var exited = Result.Try(() => process.WaitForExitAsync(startup.Token));
+        var ready = await Task.WhenAny(listening.Task, exited);
+        if (ready != listening.Task || startup.IsCancellationRequested) return ApiStartResult.ListenerUnavailable;
+        startup.Cancel();
         BaseAddress = await listening.Task;
         return ApiStartResult.Started;
     }

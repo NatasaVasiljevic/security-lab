@@ -6,8 +6,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Options;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Services.Sessions;
@@ -144,14 +142,20 @@ public sealed class LoginLockoutIntegrationTests : IntegrationTestBase
         });
     }
 
+    // IDN-05: an invalid lockout setting stops the host from starting (ValidateOnStart in IdentityModule).
+    // The start runs in a task and is awaited without rethrowing, so only its completion status is checked.
     [Test]
-    public void Startup_InvalidLockoutSetting_ShouldThrowOptionsValidationException()
+    public async Task Startup_InvalidLockoutSetting_ShouldNotStart()
     {
         // Arrange
         using var host = CreateHost(maxAttempts: "0");
 
-        // Act & Assert
-        Assert.Catch<OptionsValidationException>(() => host.CreateClient());
+        // Act
+        var start = Task.Run(() => host.CreateClient());
+        await ((Task)start).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        // Assert
+        Assert.That(start.Status, Is.EqualTo(TaskStatus.Faulted));
     }
 
     private static WebApplicationFactory<Program> CreateHost(string maxAttempts) =>

@@ -1,6 +1,11 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using NUnit.Framework;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Access.Api;
 using Platform.Api.Modules.Administration.Api;
@@ -24,6 +29,21 @@ public sealed class CourseworkStartupTests
 
         Assert.That(result.Enabled, Is.EqualTo(enabled));
         Assert.That(result.Error, Is.EqualTo(invalid ? $"Invalid boolean setting: {key}." : null));
+    }
+
+    [Test]
+    public async Task DraftPolicyDeniesAndLogsCorrelationWhenAProviderIsNotRegistered()
+    {
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var logger = new FakeLogger<RuntimeDraftPolicy>();
+        var policy = new RuntimeDraftPolicy(services.GetRequiredService<IServiceScopeFactory>(), logger);
+        const string correlation = "missing-attempt-provider";
+        var request = new AccessRequest(new(Guid.NewGuid().ToString("D"), AccountState.Active),
+            AttemptPolicy.Update, new("attempt", Guid.NewGuid().ToString("D")), correlation);
+
+        Assert.That(await policy.EvaluateAsync(request), Is.False);
+        Assert.That(logger.Collector.GetSnapshot().Any(entry => entry.Level == LogLevel.Warning &&
+            entry.GetStructuredStateValue("CorrelationId") == correlation), Is.True);
     }
 
     [TestCase("Kt1Demo:Enabled")]

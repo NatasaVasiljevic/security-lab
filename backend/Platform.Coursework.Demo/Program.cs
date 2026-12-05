@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FluentResults;
 
 namespace Platform.Coursework.Demo;
 
@@ -55,29 +56,32 @@ internal static class Program
                 : await LiveScenario.RunAsync(fixture, api, report, linked.Token);
         }
 
-        try { report.Succeeded = await RunAsync(); }
-        catch (Exception ex)
+        var run = await Result.Try<bool>(RunAsync, fault => new Error(fault.GetType().Name));
+        report.Succeeded = run.IsSuccess && run.ValueOrDefault;
+        if (run.IsFailed) report.Fail(linked.IsCancellationRequested ? "DemoCancelled" : run.Errors[0].Message);
+        Console.CancelKeyPress -= cancel;
+
+        // Report each cleanup result without exposing inputs or diagnostic details from providers.
+        async ValueTask<bool> Cleanup(string component, Func<ValueTask> dispose)
         {
-            // Never persist exception messages, HTTP bodies, connection strings or tokens.
-            report.Succeeded = false;
-            report.FailureType = ex.GetType().Name;
+            var result = await Result.Try(dispose, fault => new Error(fault.GetType().Name));
+            if (result.IsFailed) report.CleanupErrors.Add($"{component}: {result.Errors[0].Message}");
+            return result.IsSuccess;
         }
-        finally
+        if (api is not null) await Cleanup("API", api.DisposeAsync);
+        if (stub is not null) await Cleanup("ATT stub", stub.DisposeAsync);
+        if (fixture is not null)
         {
-            Console.CancelKeyPress -= cancel;
-            try { if (api is not null) await api.DisposeAsync(); }
-            catch (Exception ex) { report.CleanupErrors.Add("API:" + ex.GetType().Name); }
-            try { if (stub is not null) await stub.DisposeAsync(); }
-            catch (Exception ex) { report.CleanupErrors.Add("ATT stub:" + ex.GetType().Name); }
-            try
-            {
-                if (fixture is not null) { await fixture.DisposeAsync(); report.IsolatedStateRemoved = true; }
-            }
-            catch (Exception ex) { report.CleanupErrors.Add("Fixture:" + ex.GetType().Name); }
-            report.FinishedAt = DateTimeOffset.UtcNow;
-            if (report.CleanupErrors.Count != 0) report.Succeeded = false;
-            await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(report,
-                new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+            report.IsolatedStateRemoved = await Cleanup("Fixture", fixture.DisposeAsync);
+        }
+        report.FinishedAt = DateTimeOffset.UtcNow;
+        if (report.CleanupErrors.Count != 0) report.Succeeded = false;
+        var saved = await Result.Try(() => File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(report,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true })));
+        if (saved.IsFailed)
+        {
+            Console.Error.WriteLine("Live demonstration evidence could not be saved.");
+            return 1;
         }
         if (!report.Succeeded)
         {

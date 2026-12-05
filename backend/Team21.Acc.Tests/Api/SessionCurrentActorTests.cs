@@ -1,10 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Team21.Integration;
-using Platform.Api.Services.Identity;
 using Team21.Acc.Core.Interfaces;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;

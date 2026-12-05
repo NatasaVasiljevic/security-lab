@@ -38,7 +38,7 @@ curl -i -X POST https://localhost:5080/api/auth/login -H "Content-Type: applicat
 
 ## How it works
 
-1. `LoginService` (`Platform.Api/Services/Identity`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces`, implemented by `CredentialVerifier` in `Platform.Identity/Services`).
+1. `LoginService` (`Platform.Identity/Services/Login`) validates the input and calls `ICredentialVerifier` (`Platform.Identity/Interfaces/Credentials`, implemented by `CredentialVerifier` in `Platform.Identity/Services/Credentials`).
 2. The verifier trims and lower-cases the e-mail, reads `identity.accounts` and checks the password with BCrypt (`IPasswordHasher`, work factor 12, SHA-384 pre-hash so long passwords are not cut at 72 bytes). The hash check also runs for unknown e-mails (dummy hash), so timing does not show which e-mails exist.
 3. Only an `Active` account gets a session. Blocked and archived accounts get the same `401` as a wrong password; the real reason is only in the audit event.
 4. `ISessionCreator.CreateAsync(userId, level)` creates a new session every time (session fixation protection). The level is `MfaPending` when the account has MFA enabled (`identity.mfa_credentials`, IDN-06) or its role requires MFA (`Identity:Mfa:RequiredForRoles`, US-19), otherwise `Active`. `StoreSessionCreator` stores it through `ISessionStore` in `identity.sessions`; its absolute lifetime comes from `Session:AbsoluteLifetimeMinutes` for `Active` sessions and `Session:MfaPendingTimeoutMinutes` for `MfaPending` sessions.
@@ -60,7 +60,7 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 | US-07, US-08 frontend | Send the request with credentials included. Read only the status code and `code`; show one generic message for `401`. |
 | US-09 seed users | Done. `DevelopmentAccountSeeder` seeds four accounts into `identity.accounts` with a BCrypt hash and lower-case e-mails (see [`DEVELOPMENT.md`](../../DEVELOPMENT.md)). |
 | IDN-03 | Done. Login reads the status from `identity.accounts`, and `PUT /api/admin/accounts/{id}/status` writes to the same table (`EfAccountStatusStore`), so a blocked or archived account cannot log in. Blocking also revokes its sessions in the same transaction. See [`IDN-03_ACCOUNT_STATUS.md`](../../IDN-03_ACCOUNT_STATUS.md). |
-| US-13 tests | Use an `ISessionCreator` mock (Moq) as in `Platform.Identity.Tests/Services/LoginTests.cs`. |
+| US-13 tests | Use an `ISessionCreator` mock (Moq) as in `Platform.Identity.Tests/Services/Login/LoginTests.cs`. |
 
 ## Known limitations
 
@@ -73,4 +73,4 @@ To create a hash for a seed user or a test: `new BCryptPasswordHasher().Hash(pas
 
 ## Tests
 
-`Platform.Identity.Tests/Services/LoginTests.cs` (login use case and audit content, collaborators replaced by Moq mocks), `StoreSessionCreatorTests.cs` (level mapping, database failure), `SessionStoreTests.cs` (hash only, revocation) and `PasswordAndCredentialTests.cs` (BCrypt, verifier with a mocked `ICredentialStore`). The controller, status codes and cookie flags are not covered by these unit tests; they belong to HTTP-level tests (US-13). `Migrations_MatchTheModel` covers the migration. The revocation of the incoming session (step 6) is covered over HTTP by `Platform.Identity.Tests/Integration/Login/SessionFixationIntegrationTests.cs` (planted cookie of another account, cookie of an earlier login, MFA login with `mfa/verify`, audit without token or handle, `503` when the audit fails).
+`Platform.Identity.Tests/Services/Login/LoginTests.cs` (login use case and audit content, collaborators replaced by Moq mocks), `StoreSessionCreatorTests.cs` (level mapping, database failure), `SessionStoreTests.cs` (hash only, revocation) and `PasswordAndCredentialTests.cs` (BCrypt, verifier with a mocked `ICredentialStore`). The controller, status codes and cookie flags are not covered by these unit tests; they belong to HTTP-level tests (US-13). `Migrations_MatchTheModel` covers the migration. The revocation of the incoming session (step 6) is covered over HTTP by `Platform.Identity.Tests/Integration/Login/SessionFixationIntegrationTests.cs` (planted cookie of another account, cookie of an earlier login, MFA login with `mfa/verify`, audit without token or handle, `503` when the audit fails).

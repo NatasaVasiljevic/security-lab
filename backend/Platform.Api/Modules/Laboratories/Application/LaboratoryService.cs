@@ -96,7 +96,8 @@ public sealed class LaboratoryService(
             logger.LogWarning(
                 "Laboratory create not stored: laboratoryId={LaboratoryId} status={Status}",
                 laboratory.Id, added.Status);
-            return await FinishMutationAsync(LabActions.Create, LabResult.StorageFailed, courseId, laboratory.Id);
+            // Generated ID is not an existing resource until the repository accepts it.
+            return await FinishMutationAsync(LabActions.Create, LabResult.StorageFailed, courseId);
         }
 
         logger.LogInformation(
@@ -151,13 +152,13 @@ public sealed class LaboratoryService(
         Guid? callerId = CallerId.From(caller);
         if (callerId is null)
         {
-            return await FinishMutationAsync(LabActions.Rename, LabResult.Unauthenticated, laboratoryId: id);
+            return await FinishMutationAsync(LabActions.Rename, LabResult.Unauthenticated);
         }
 
         Laboratory? laboratory = await repository.GetByIdAsync(id, cancellationToken);
         if (laboratory is null)
         {
-            return await FinishMutationAsync(LabActions.Rename, LabResult.NotFound, laboratoryId: id);
+            return await FinishMutationAsync(LabActions.Rename, LabResult.NotFound);
         }
 
         // LAB-03 (KT2): kurs se uzima iz sacuvane laboratorije; za laboratoriju bez kursa clanstvo se ne pita.

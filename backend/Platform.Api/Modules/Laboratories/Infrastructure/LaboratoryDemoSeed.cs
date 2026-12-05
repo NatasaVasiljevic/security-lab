@@ -16,6 +16,7 @@ public sealed class LaboratoryDemoSeed(
     public const string Title = "LAB-01 demo: Kontrola pristupa";
     public static readonly Guid LaboratoryId = Guid.Parse("77777777-7777-7777-7777-777777777777");
     public static readonly Guid DemoCourseId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    public static readonly Guid SecondDemoCourseId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     public static readonly Guid DemoTeacherId = Guid.Parse("44444444-4444-4444-4444-444444444444");
 
     public async Task StartAsync(CancellationToken cancellationToken)

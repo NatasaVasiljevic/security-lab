@@ -1,9 +1,10 @@
 namespace Platform.Identity.Models.Sessions;
 
 /// <summary>
-/// IDN-06 / IDN-11: the session that replaced the current one after a sensitive change. The token is for the
-/// cookie only; <paramref name="ExpiresAt"/> is the absolute expiry carried over from the replaced session.
+/// IDN-11 (#485): the session after a rotation in the caller's transaction. The token is valid only after the
+/// caller commits; ExpiresAt is the unchanged absolute expiry of the session (a rotation never extends it).
 /// </summary>
+/// <param name="Token">Opaque secret for the cookie. Never logged or audited.</param>
 public sealed record RotatedSession(string Token, DateTimeOffset ExpiresAt)
 {
     // AUD-03: never print the session token.

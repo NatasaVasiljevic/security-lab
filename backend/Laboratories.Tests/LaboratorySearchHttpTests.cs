@@ -258,6 +258,19 @@ public sealed class LaboratorySearchHttpTests
     }
 
     [Test]
+    public async Task Search_FindsMaximumLengthTitleWithOuterSpaces()
+    {
+        using var factory = new SearchHostFactory("Development");
+        using var client = factory.CreateClient();
+        string title = new('a', Laboratory.MaxTitleLength);
+        var lab = await CreateLabAsync(client, Teacher, title);
+
+        var result = await SearchAsync(client, Teacher, $"  {title}  ");
+
+        Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { lab.Id }));
+    }
+
+    [Test]
     public async Task Search_WithQueryLongerThanLongestTitle_Returns400()
     {
         using var factory = new SearchHostFactory("Development");

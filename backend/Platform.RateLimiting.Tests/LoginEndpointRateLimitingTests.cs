@@ -11,7 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
-using Platform.Api.Services.Identity;
+using Moq;
+using Platform.Laboratories.Infrastructure.Persistence;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
@@ -235,7 +236,7 @@ public sealed class LoginEndpointRateLimitingTests
 
     [TestCase("unavailable")]
     [TestCase("rejected")]
-    [TestCase("throws")]
+    [TestCase("faulted")]
     public async Task ThrottledAuditFailure_Keeps429AndDoesNotCheckPassword(string failure)
     {
         var audit = new ThrottleAuditWriter(failure);
@@ -275,8 +276,8 @@ public sealed class LoginEndpointRateLimitingTests
         finally
         {
             audit.Pending.TrySetResult(AuditWriteResult.Recorded(Guid.NewGuid()));
-            try { await blocked.WaitAsync(TimeSpan.FromSeconds(5)); }
-            catch (OperationCanceledException) { /* The disconnected client need not receive a body. */ }
+            var completion = await PersistenceOperation.RunAsync(() => blocked.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.That(completion, Is.Not.TypeOf<PersistenceResult<HttpContext>.Failure>());
         }
         Assert.That(audit.Writes.Count(value => value.Draft.EventType == AuditEventTypes.AuthLoginThrottled), Is.EqualTo(1));
     }
@@ -301,7 +302,8 @@ public sealed class LoginEndpointRateLimitingTests
         }
         finally
         {
-            audit.Pending.TrySetException(new InvalidOperationException("sensitive-writer-diagnostic"));
+            audit.FailAfterRelease = true;
+            audit.Pending.TrySetResult(AuditWriteResult.Unavailable());
             await audit.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
@@ -386,6 +388,7 @@ public sealed class LoginEndpointRateLimitingTests
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationToken Token { get; private set; }
+        public bool FailAfterRelease { get; set; }
 
         public async ValueTask<AuditWriteResult> WriteAsync(AuditEventDraft draft, AuditContext context,
             CancellationToken cancellationToken = default)
@@ -401,12 +404,25 @@ public sealed class LoginEndpointRateLimitingTests
                 {
                     "unavailable" => AuditWriteResult.Unavailable(),
                     "rejected" => AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext),
-                    "throws" => throw new InvalidOperationException("sensitive-writer-diagnostic"),
-                    "pending" => await Pending.Task,
+                    "faulted" => await FaultedWriteAsync(),
+                    "pending" => await ReleasedWriteAsync(),
                     _ => AuditWriteResult.Recorded(Guid.NewGuid())
                 };
             }
             finally { Finished.TrySetResult(); }
+        }
+
+        private async Task<AuditWriteResult> ReleasedWriteAsync()
+        {
+            var result = await Pending.Task;
+            return FailAfterRelease ? await FaultedWriteAsync() : result;
+        }
+
+        private static async Task<AuditWriteResult> FaultedWriteAsync()
+        {
+            await Task.Yield();
+            _ = int.Parse("sensitive-writer-diagnostic");
+            return AuditWriteResult.Unavailable();
         }
     }
 }
@@ -438,6 +454,8 @@ internal sealed class FakeSessionCreator : ISessionCreator
 
 internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore
 {
+    private readonly Mock<IMfaCredentialsStore> unexpected = new(MockBehavior.Strict);
+
     public Task<MfaCredentials?> GetAsync(Guid userId, CancellationToken ct) =>
         Task.FromResult<MfaCredentials?>(null);
 
@@ -448,7 +466,7 @@ internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore
         Task.FromResult<AccountRole?>(null);
 
     public Task<IMfaUnitOfWork> BeginAsync(CancellationToken ct) =>
-        throw new NotSupportedException("Login rate-limit tests never enroll or verify a second factor.");
+        unexpected.Object.BeginAsync(ct);
 
     public Task<bool> RecordFailedAttemptAsync(
         Guid userId,

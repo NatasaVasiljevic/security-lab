@@ -234,6 +234,8 @@ rejected backup code or an attempt-limit denial.
 | `course.delegation.expired` | Memberships (ACC-07), background job | Success | `Service` | required | `Account` (required) | `action`, `delegationId` |
 | `access.denied` | Access, Team 3 (ACC-05), through the host adapter | Denied | `User` or `Anonymous` | optional, only from a trusted resource resolver | optional | `action`, `denialReason`, `policyId`, `policyVersion` |
 | `lab.visibility.accessed` | Lab visibility, Team 6 (AUT-04, AUT-07) | Success, Denied, Failure | Success, Failure: `User` or `Service` (evaluator, publication sync). Denied: `User`, `Service` or `Anonymous` | optional, only from a trusted resource resolver (`LabPublicContent.CourseId`) | none | `action` and `laboratoryId` (both required), `reasonCode`. A successful `lab.student.view` is not a mandatory audit record (application log only). `action` is one of `LabVisibilityActions.Audited`: the four access actions plus `lab.publication.publish` and `lab.publication.archive` (AUT-07-2). A rejected publication is `Denied` with `reasonCode` `key_incomplete`, `invalid_transition` or `state_changed`, because a rule refused the attempt. A state change without a user is recorded as the `Service` actor `PublicationSyncPrincipal`. |
+| `laboratory.created` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
+| `laboratory.renamed` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
 | `audit.events.viewed` | Audit (AUD-06) | Success | `User` | required | `Course` (required) | `filterType`, `filterOutcome`, `filterFrom`, `filterTo`, `resultCount` |
 
 `reasonCode` is allowed for `Denied` or `Failure` in schemas that define it. It is required for
@@ -241,7 +243,9 @@ rejected backup code or an attempt-limit denial.
 `Failure` or `Denied`; none of them requires it on `Success`, and the closed values for each outcome
 are shown below. For `account.created`, the proposed IDN-01 producer contract requires one of
 `invalid_email`, `weak_password`, or `identifier_taken` on `Failure`; the producer omits it on
-`Success`. This account creation agreement still needs Team 12 confirmation. In other schemas,
+`Success`. This account creation agreement still needs Team 12 confirmation. For
+`laboratory.created` and `laboratory.renamed`, `reasonCode` is required on Denied or Failure,
+forbidden on Success, and restricted to the outcome-specific lists below. In other schemas,
 `reasonCode` remains optional and uses the free Code format. For
 `auth.session.revoked`, it remains Failure-only and free Code. A refused `auth.mfa.enrollment.started`
 (wrong password or locked account at the step-up check) never carries the password. An empty GUID is
@@ -255,7 +259,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 
 | Key | Format |
 |-|-|
-| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`, `session_rotation_failed`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. Other events (including `auth.session.revoked`) retain free Code values. |
+| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`, `session_rotation_failed`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. For `laboratory.created` and `laboratory.renamed`: Denied requires `unauthenticated` or `access_denied`; Failure requires `invalid_title`, `invalid_course`, `not_found` or `storage_failed`; forbidden on Success. Other events (including `auth.session.revoked`) retain free Code values. |
 | `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded`, `mfa_policy` (Code format; `mfa_policy` is a successful service-actor event and must omit `revokedHandle`). |
 | `revokedHandle` | UUID |
 | `oldStatus`, `newStatus` | one of `active`, `blocked`, `archived` |
@@ -313,6 +317,7 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 | Revision publishing (AUD-02) | not in this version | Can add its event type through a catalog change. |
 | Audit query (AUD-06) | `audit.events.viewed` | Our own story S-14/S-15. |
 | Lab visibility, Team 6 (AUT-04, AUT-07) | `lab.visibility.accessed` | `AuditWriterLabVisibilityAudit` calls `ITrustedAuditWriter` with its own 1 s timeout (PR #226). |
+| Laboratories, Team 14 (LAB-01 and LAB-03) | `laboratory.created`, `laboratory.renamed`; service-level `access.denied` | Uses `IAuditWriter` through `AuditLaboratoryMutationAudit` and `AuditLabAccessAudit`. Mutation writes are best effort and not transactional with the laboratory. LAB identity and Audit identity are not yet integrated; attribution and duplicate-denial limitations are described below. Follow-up to PR #440; Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
 
 ### Team 21 event schemas and integration status
 
@@ -345,6 +350,74 @@ configuration. The production database used by Team 21, Membership and Audit
 and the actual runtime role names still need confirmation from the environment
 owners. ACC-06 transactional producer integration is incomplete.
 [Team 12 confirmation in #321](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7322110899)
+
+
+### Laboratory mutation producer (LAB-01, Team 14)
+
+Both `laboratory.created` and `laboratory.renamed` use the schema-version-1 rules
+in `AuditEventCatalog.LaboratoryMutation`. `CourseId` is optional (an empty UUID is
+invalid), and `Resource` is forbidden. `laboratoryId` is a non-empty UUID detail:
+it is required for Success and optional for other outcomes. The only other allowed
+detail is `reasonCode`; titles, descriptions, old/new text, and caller-supplied
+identity data are excluded.
+
+| Outcome | Allowed actor | `reasonCode` |
+|-|-|-|
+| Success | `User` | forbidden |
+| Denied | `User` or `Anonymous` | required: `unauthenticated`, `access_denied` |
+| Failure | `User` | required: `invalid_title`, `invalid_course`, `not_found`, `storage_failed` |
+
+A successful event describes a completed repository write. These producers use
+ordinary `IAuditWriter`, not a shared transaction or outbox: the business change
+remains when the Audit result is Rejected or Unavailable. The adapter reports
+that result to the technical log without request content; this is not proof that
+the audit record was stored. There is also a process-failure gap between the
+business write and the audit write. Do not retry the business mutation just to
+retry an audit record.
+
+For a failed creation (`Failure` / `storage_failed`), omit `laboratoryId`: the
+server-generated candidate ID does not identify a laboratory saved by this
+attempt. For a rename rejected as `unauthenticated`, or when the initial lookup
+finds no laboratory (`Failure` / `not_found`), also omit `laboratoryId`: the route
+ID is supplied by the client and has not been verified as an existing target.
+Once the target has been loaded, its known laboratory ID can remain in the
+details when access is denied or the update fails, even if the HTTP result is
+`404`. An ID in a Denied or Failure event is not by itself evidence that a
+resource was created or changed.
+
+**Identity integration limitation (also applies to LAB-03, D10):** LAB-01 decides
+its caller through its local `IIdentityContext`: `FakeIdentityContext` reads
+`X-Test-User` in Development, while other environments currently register
+`AnonymousIdentityContext`. The ordinary Audit writer independently obtains its
+actor from the validated IDN session through `ServerAuditContextProvider`, plus
+server UTC time and correlation. It does not take its actor from `X-Test-User`.
+Thus a teacher with a valid IDN session outside Development can produce a
+Denied event with `reasonCode=unauthenticated` and a User actor: that reason
+means the LAB-local identity was unauthenticated, not that no IDN session existed.
+In Development, a fake LAB caller and the session actor can also differ. A fake
+success without a real User session is rejected by the success actor rule.
+Until LAB and IDN use the same validated caller, these records are **not reliable
+proof of who attempted the LAB change**. Do not infer the fake caller from the
+Audit actor or treat a LAB-local denial as evidence that the session was absent.
+This limitation is documented here rather than bypassing the trusted context
+with a header or caller-supplied actor.
+
+**Two events for one service-level denial are intentional.** When a create or
+rename is refused after the request reaches `LaboratoryService`, the existing
+`AuditLabAccessAudit` produces `access.denied`, and the mutation adapter also
+produces `laboratory.created` or `laboratory.renamed` with Denied and
+`reasonCode=access_denied`. The first records the authorization decision; the
+second records the mutation outcome. AUD-06 can display both when they belong
+to the viewed course. They describe the same attempt, not two independent
+attempts or two changes. A request rejected before the service need not have a
+mutation event. Events can share a correlation ID, but correlation is not a
+deduplication key and must not be used to discard one of the distinct event types.
+
+This follow-up documents the types introduced by PR #440 and their current
+producer behavior. It does not claim completed Identity integration or transactional
+Audit guarantees. Team 12 confirmed the
+`laboratory.created` and `laboratory.renamed` contract in
+[the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878).
 
 
 ## Test double
@@ -402,6 +475,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-11-29 | Team 12 accepts the #278 contract (PR #301): `auth.mfa.throttled` and `account.unlocked.lockoutKind`. For `both`, `lockoutEnd` is the latest cleared end; no separate MFA expiry field. No schema change; agreement in [INTEGRATION.md](INTEGRATION.md) S11-07 and status row S11-12. `auth.login` actor wording aligned with `LoginService` |
 | 0.1 | 2026-12-01 | `account.created` event type added (IDN-01, administrator creates an account, ADM-01/AUD-01). The account and its record are one transaction; a refusal is a Failure with a closed `reasonCode` list and no resource. Additive change: existing event types and producers are not affected, the schema version stays 1. Needs Team 12 confirmation on the PR |
 | 0.1 | 2026-12-01 | Team 12 approved the five ACC-01/ACC-06 mutation event schemas and the schema-specific `Group` resource type in #321. Schema version stays 1. Production database configuration remains unverified, and ACC-06 producer integration is incomplete. |
+| 0.1 | 2026-12-04 | Follow-up to PR #440: document `laboratory.created` and `laboratory.renamed`, their outcome/actor rules, optional course, detail allowlist and closed reason lists; best-effort mutation writes, unpersisted creation ID omission, LAB/IDN attribution limitation (LAB-03 D10), and the intentional pair of denial events. Existing schemas and schema version 1 are unchanged. Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
 
 ## REV-05 integration (2026-11-06)
 
