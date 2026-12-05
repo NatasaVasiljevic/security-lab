@@ -1,6 +1,9 @@
+using NUnit.Framework;
 using Platform.AssignmentOverview.Contracts;
 using Platform.Assignments.Contracts;
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 using Platform.Assignments.Application;
 
 namespace Platform.AssignmentOverview.Tests.Support;
@@ -79,13 +82,19 @@ internal sealed class FakeDeadlineExtensionStore : IDeadlineExtensionStore
 
     public void Extend(Assignment assignment, string studentId, DateTimeOffset newDueAtUtc)
     {
-        _items[(assignment.Id, studentId)] = new StudentDeadlineOverride(
+        var created = StudentDeadlineOverride.Create(
             assignment.Id,
             studentId,
             newDueAtUtc,
             assignment.DueAtUtc,
             "nastavnik-1",
             newDueAtUtc.AddDays(-5));
+        if (created is not Result<StudentDeadlineOverride, OverrideCreationError>.Success success)
+        {
+            Assert.Fail($"Neispravno produzenje u testu: {created}");
+            return;
+        }
+        _items[(assignment.Id, studentId)] = success.Value;
     }
 
     public ValueTask<StudentDeadlineOverride?> GetAsync(
@@ -98,13 +107,13 @@ internal sealed class FakeDeadlineExtensionStore : IDeadlineExtensionStore
     }
 
     // Servis samo cita rokove; cuvanje mora da postoji jer ga ugovor trazi.
-    public ValueTask SaveAsync(
+    public ValueTask<DeadlineSaveOutcome> SaveAsync(
         StudentDeadlineOverride deadlineOverride,
         DeadlineExtensionAuditEntry auditEntry,
         CancellationToken cancellationToken = default)
     {
         _items[(deadlineOverride.AssignmentId, deadlineOverride.StudentId)] = deadlineOverride;
-        return ValueTask.CompletedTask;
+        return ValueTask.FromResult(DeadlineSaveOutcome.Saved);
     }
 }
 

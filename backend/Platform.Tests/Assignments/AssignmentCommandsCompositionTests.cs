@@ -59,8 +59,7 @@ public sealed class AssignmentCommandsCompositionTests
         var store = new DevelopmentDeadlineExtensionStore();
 
         Assert.That(await store.GetAsync(Guid.NewGuid(), "student"), Is.Null);
-        Assert.ThrowsAsync<AssignmentPortUnavailableException>(async () =>
-            await store.SaveAsync(null!, null!));
+        Assert.That(await store.SaveAsync(null!, null!), Is.EqualTo(DeadlineSaveOutcome.Failed));
     }
 
     // Outside Development nothing is kept in memory: both stores stay unavailable (API 503).

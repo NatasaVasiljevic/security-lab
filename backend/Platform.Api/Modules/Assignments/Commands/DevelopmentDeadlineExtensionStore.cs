@@ -9,7 +9,8 @@ namespace Platform.Api.Modules.Assignments.Commands;
 /// The ASN-02 list ("Moji zadaci") reads individual deadlines for every assignment; with the always-throwing
 /// <see cref="UnavailableDeadlineExtensionStore"/> the whole list answered 503 in Development. Reading now gives
 /// "no extension", so the general deadline applies (the earlier one, never a longer deadline than allowed).
-/// Saving still fails closed (503) until member 1 adds the database store with the transactional audit (D3).
+/// Saving still fails closed (<see cref="DeadlineSaveOutcome.Failed"/>, 503) until member 1 adds the database
+/// store with the transactional audit (D3).
 /// Every other environment keeps <see cref="UnavailableDeadlineExtensionStore"/>.
 /// </summary>
 public sealed class DevelopmentDeadlineExtensionStore : IDeadlineExtensionStore
@@ -23,9 +24,9 @@ public sealed class DevelopmentDeadlineExtensionStore : IDeadlineExtensionStore
         return ValueTask.FromResult<StudentDeadlineOverride?>(null);
     }
 
-    public ValueTask SaveAsync(
+    public ValueTask<DeadlineSaveOutcome> SaveAsync(
         StudentDeadlineOverride deadlineOverride,
         DeadlineExtensionAuditEntry auditEntry,
         CancellationToken cancellationToken = default) =>
-        throw new AssignmentPortUnavailableException(nameof(IDeadlineExtensionStore));
+        ValueTask.FromResult(DeadlineSaveOutcome.Failed);
 }
