@@ -202,7 +202,12 @@ public sealed class GuardedStartAttemptServiceTests
             new LoggingAssignmentVisibilityLog(
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<LoggingAssignmentVisibilityLog>.Instance));
 
-        return new GuardedStartAttemptService(_assignments, authorization, visibility, gate, inner);
+        // P2: u odgovor idu samo ID-jevi iz Anine ASN-02 liste. Sve dodele ovde su za ceo kurs, pa ih Ana vidi.
+        var courses = new FakeStudentCourseReader();
+        courses.Enroll(Ana, "oib");
+        var studentAssignments = new Platform.AssignmentOverview.Application.MyAssignmentsService(courses, _assignments);
+
+        return new GuardedStartAttemptService(_assignments, authorization, visibility, studentAssignments, gate, inner);
     }
  
     private static Assignment NewAssignment()

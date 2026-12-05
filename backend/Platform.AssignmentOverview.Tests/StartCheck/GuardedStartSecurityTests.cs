@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Prerequisites;
 using Platform.AssignmentOverview.Tests.Support;
 using Platform.AssignmentPrerequisites.Contracts;
@@ -25,6 +26,7 @@ public sealed class GuardedStartSecurityTests
     private const string Marko = "marko";
     private const string Course = "oib";
     private const string GroupG1 = "g1";
+    private const string GroupG2 = "g2";
 
     private Assignment _prerequisite = null!;   // dodela za ceo kurs, mora prva
     private Assignment _groupLocked = null!;    // dodela samo za grupu g1, zahteva _prerequisite
@@ -32,6 +34,7 @@ public sealed class GuardedStartSecurityTests
 
     private FakeAssignmentRepository _assignments = null!;
     private FakeEnrollmentCheck _enrollment = null!;
+    private FakeStudentCourseReader _courses = null!;
     private InMemoryGroupMembership _groups = null!;
     private SpyPrerequisiteStore _store = null!;
     private SpyOutcomeReader _outcomes = null!;
@@ -52,6 +55,11 @@ public sealed class GuardedStartSecurityTests
         _enrollment = new FakeEnrollmentCheck();
         _enrollment.Enroll(Ana, Course);
         _enrollment.Enroll(Marko, Course);
+
+        // Isti upisi za ASN-02 listu (modul članstava), da lista i provera upisa govore isto.
+        _courses = new FakeStudentCourseReader();
+        _courses.Enroll(Ana, Course);
+        _courses.Enroll(Marko, Course);
 
         _groups = new InMemoryGroupMembership();
         Assert.That(_groups.Add(Course, GroupG1, Marko).IsSuccess, Is.True);
@@ -207,6 +215,182 @@ public sealed class GuardedStartSecurityTests
         });
     }
 
+    // ===================================================================================
+    // P2: ID-jevi preduslova koje student ne vidi.
+    // Pravilo: zaključanost računa CEO skup preduslova, ali studentu se pokazuju samo ID-jevi
+    // dodela iz njegove ASN-02 liste (isto pravilo kao AssignmentLockService za prikaz „zaključano“).
+    // U svim P2 testovima ciljna dodela je za ceo kurs, pa je Ana vidi i prolazi P1 proveru.
+    // ===================================================================================
+
+    // P2-T01: jedini preduslov je dodela grupe g2, u kojoj Ana nije. Ostaje zaključano, ID se ne otkriva.
+    [Test]
+    public async Task Start_WhenMissingPrerequisiteIsInOtherGroup_DoesNotRevealItsId()
+    {
+        var hidden = NewAssignment(AssignmentScope.Group, GroupG2);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(hidden, target);
+        await RequireAsync(target, hidden.Id);
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(hidden.Id));
+            Assert.That(result.MissingAssignmentIds, Is.Empty);
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P2-T02: dva preduslova koja fale, jedan vidljiv i jedan skriven. Vraća se samo vidljivi.
+    [Test]
+    public async Task Start_WhenSomeMissingPrerequisitesAreHidden_RevealsOnlyVisibleOnes()
+    {
+        var hidden = NewAssignment(AssignmentScope.Group, GroupG2);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(hidden, target);
+        await RequireAsync(target, _prerequisite.Id);
+        await RequireAsync(target, hidden.Id);
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.EqualTo(new[] { _prerequisite.Id }));
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(hidden.Id));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P2-T03: veza pokazuje na dodelu koje više nema. Nema ishoda, pa ostaje zaključano; ID se ne otkriva.
+    [Test]
+    public async Task Start_WhenPrerequisiteAssignmentNoLongerExists_DoesNotRevealId()
+    {
+        var gone = Guid.NewGuid();
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(target);
+        await RequireAsync(target, gone);
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(gone));
+            Assert.That(result.MissingAssignmentIds, Is.Empty);
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P2-T04: start i ASN-02 lista (AssignmentLockService) za iste podatke pokazuju iste ID-jeve,
+    // i oboje smatraju dodelu zaključanom iako je jedan preduslov skriven.
+    [Test]
+    public async Task Start_AndLockList_ReportSameMissingIds()
+    {
+        var hidden = NewAssignment(AssignmentScope.Group, GroupG2);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(hidden, target);
+        await RequireAsync(target, _prerequisite.Id);
+        await RequireAsync(target, hidden.Id);
+
+        var list = await StudentList(_groups).GetForStudentAsync(Ana);
+        Assert.That(list.IsSuccess, Is.True);
+        var locks = await new AssignmentLockService(_store, _outcomes).GetLockStatusesAsync(Ana, list.Value!);
+        var lockStatus = locks.Value![target.Id];
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lockStatus.IsLocked, Is.True);
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.EquivalentTo(lockStatus.MissingAssignmentIds));
+            Assert.That(result.MissingAssignmentIds, Is.EquivalentTo(new[] { _prerequisite.Id }));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P2-T05 (pozitivna kontrola): vidljiv preduslov koji fali ostaje u odgovoru,
+    // a vidljiv preduslov koji je Ana već uspešno uradila se ne navodi.
+    [Test]
+    public async Task Start_WhenVisiblePrerequisiteIsMissing_ReportsVisibleId()
+    {
+        var done = NewAssignment(AssignmentScope.Course, groupId: null);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(done, target);
+        await RequireAsync(target, _prerequisite.Id);
+        await RequireAsync(target, done.Id);
+        _outcomes.Inner.AddPassed(Ana, done.Id);
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.EqualTo(new[] { _prerequisite.Id }));
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(done.Id));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P2-T06: arhivirana dodela nije u ASN-02 listi (ASN-10), pa se ni pri startu ne navodi,
+    // ali i dalje blokira, isto kao u prikazu „zaključano“.
+    [Test]
+    public async Task Start_WhenMissingPrerequisiteIsArchived_MatchesLockListAndDoesNotRevealId()
+    {
+        var archived = new Assignment(
+            Guid.NewGuid(),
+            Course,
+            "revision-" + Guid.NewGuid().ToString("N"),
+            DateTimeOffset.UtcNow.AddDays(-10),
+            DateTimeOffset.UtcNow.AddDays(-5),
+            3,
+            AssignmentScope.Course,
+            status: AssignmentStatus.Archived);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(archived, target);
+        await RequireAsync(target, archived.Id);
+
+        var list = await StudentList(_groups).GetForStudentAsync(Ana);
+        var locks = await new AssignmentLockService(_store, _outcomes).GetLockStatusesAsync(Ana, list.Value!);
+
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(locks.Value![target.Id].IsLocked, Is.True);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.EquivalentTo(locks.Value[target.Id].MissingAssignmentIds));
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(archived.Id));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    private async Task RequireAsync(Assignment assignment, Guid requiredAssignmentId)
+    {
+        var created = AssignmentPrerequisite.Create(
+            Course, assignment.Id, requiredAssignmentId, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow);
+        Assert.That(created.Value, Is.Not.Null);
+        await _store.AddAsync(created.Value!);
+        _store.ResetCounters();
+    }
+
+    // ASN-02 lista studenta, sastavljena kao u Program.cs: upisi + provera grupe tima 13.
+    private MyAssignmentsService StudentList(IGroupMembership groups)
+        => new(
+            _courses,
+            _assignments,
+            visibility: new VisibleAssignmentsService(_assignments, _enrollment, groups, SilentLog()));
+
+    private static LoggingAssignmentVisibilityLog SilentLog()
+        => new(NullLogger<LoggingAssignmentVisibilityLog>.Instance);
+
     // Kanonski kod za dodelu koju student ne vidi: isti kao za nepostojeću (ASN-05, AssignmentLookupService).
     private const string HiddenAssignmentCode = PrerequisiteReasonCodes.AssignmentNotFound;
 
@@ -223,7 +407,8 @@ public sealed class GuardedStartSecurityTests
             new LoggingAssignmentVisibilityLog(NullLogger<LoggingAssignmentVisibilityLog>.Instance));
 
         // Autorizacija na nivou kursa (IStartAttemptAuthorization) prolazi; ovi testovi gađaju grupu.
-        return new GuardedStartAttemptService(_assignments, new StartCheckAuthorization(true), visibility, gate, inner);
+        return new GuardedStartAttemptService(
+            _assignments, new StartCheckAuthorization(true), visibility, StudentList(groups), gate, inner);
     }
 
     private static Assignment NewAssignment(AssignmentScope scope, string? groupId)

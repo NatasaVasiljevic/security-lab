@@ -1,3 +1,4 @@
+using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
@@ -12,11 +13,14 @@ namespace Platform.AssignmentOverview.Prerequisites;
 // P1 (Dimitrije): pod autorizacijom se podrazumeva i vidljivost dodele (upis i grupa, ASN-05),
 // preko AssignmentLookupService tima 13. Dodela koju student ne vidi daje isti odgovor kao
 // nepostojeca, a preduslovi i ishodi se tada ne citaju.
+// P2 (Dimitrije): zakljucanost racuna ceo skup preduslova, ali u odgovor idu samo ID-jevi dodela iz
+// studentove ASN-02 liste (IMyAssignmentsService), isto pravilo kao AssignmentLockService za prikaz.
 public sealed class GuardedStartAttemptService
 {
     private readonly IAssignmentRepository _assignments;
     private readonly IStartAttemptAuthorization _authorization;
     private readonly AssignmentLookupService _visibility;
+    private readonly IMyAssignmentsService _studentAssignments;
     private readonly IAssignmentPrerequisiteGate _gate;
     private readonly StartAttemptService _inner;
  
@@ -24,12 +28,14 @@ public sealed class GuardedStartAttemptService
         IAssignmentRepository assignments,
         IStartAttemptAuthorization authorization,
         AssignmentLookupService visibility,
+        IMyAssignmentsService studentAssignments,
         IAssignmentPrerequisiteGate gate,
         StartAttemptService inner)
     {
         _assignments = assignments;
         _authorization = authorization;
         _visibility = visibility;
+        _studentAssignments = studentAssignments;
         _gate = gate;
         _inner = inner;
     }
@@ -82,7 +88,8 @@ public sealed class GuardedStartAttemptService
         if (!check.IsUnlocked)
         {
             return check.ReasonCode is null || check.ReasonCode == PrerequisiteReasonCodes.NotMet
-                ? StartAttemptResult.NotMet(check.MissingAssignmentIds)
+                ? StartAttemptResult.NotMet(
+                    await VisibleOnlyAsync(studentId, check.MissingAssignmentIds, cancellationToken))
                 : StartAttemptResult.Failed(check.ReasonCode);
         }
  
@@ -94,5 +101,31 @@ public sealed class GuardedStartAttemptService
             cancellationToken);
 
         return StartAttemptResult.Started(attemptId);
+    }
+
+    // P2: menja samo sta se otkriva, ne i odluku. Dodela ostaje zakljucana i kad su svi preduslovi skriveni.
+    // Skriveni, arhivirani i nepostojeci preduslovi nisu u ASN-02 listi, pa se ne navode.
+    // Lista se trazi jednom (ne po preduslovu) i samo kad je dodela zakljucana.
+    // Ako lista nije dostupna, ne navodi se nijedan ID (fail closed za otkrivanje).
+    private async ValueTask<IReadOnlyList<Guid>> VisibleOnlyAsync(
+        string studentId,
+        IReadOnlyList<Guid> missing,
+        CancellationToken cancellationToken)
+    {
+        if (missing.Count == 0)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        var list = await _studentAssignments.GetForStudentAsync(studentId, cancellationToken);
+
+        if (!list.IsSuccess || list.Value is null)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        var visibleIds = list.Value.Select(a => a.AssignmentId).ToHashSet();
+
+        return missing.Where(visibleIds.Contains).ToList();
     }
 }
