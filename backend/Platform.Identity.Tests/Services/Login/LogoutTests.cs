@@ -5,6 +5,8 @@ using Platform.Identity.Enums;
 using Platform.Audit.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 
 using Platform.Identity.Services.Audit;
 
@@ -138,6 +140,10 @@ public class LogoutTests
 
         public Task<(string RawToken, Session Session)?> CreateForActiveAccountAsync(
             Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<StoredSessionCreation> CreateForVerifiedCredentialsAsync(
+            VerifiedCredentialStamp stamp, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
+            throw new NotSupportedException();
 
         public Task<Session?> FindByTokenAsync(string rawToken, CancellationToken ct) =>
             throw new NotSupportedException();

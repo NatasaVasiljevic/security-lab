@@ -1,6 +1,8 @@
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 
 // IDN-11 TIM 09
 namespace Platform.Tests.SessionSecurity.TestDoubles;
@@ -23,6 +25,10 @@ internal sealed class FixedSessionStore(string? knownToken, Session? session) : 
     public Task<(string RawToken, Session Session)?> CreateForActiveAccountAsync(
         Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
         Task.FromResult<(string RawToken, Session Session)?>(null);
+
+    public Task<StoredSessionCreation> CreateForVerifiedCredentialsAsync(
+        VerifiedCredentialStamp stamp, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
+        Task.FromResult(StoredSessionCreation.AccountNotActive);
 
     public Task<Session?> FindByTokenAsync(string rawToken, CancellationToken ct) =>
         Task.FromResult<Session?>(null);

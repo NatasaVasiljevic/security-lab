@@ -18,17 +18,10 @@ public sealed class StudentLabViewController(LabCaller labCaller, GetStudentLabV
         var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
-        {
-            return Unauthorized();
-        }
+            return LabVisibilityHttpMapper.StudentView(false, null);
 
         var view = await getStudentLabView.ExecuteAsync(id, subject, HttpContext.TraceIdentifier, cancellationToken);
 
-        if (view is null)
-        {
-            return NotFound();
-        }
-
-        return Ok(view);
+        return LabVisibilityHttpMapper.StudentView(true, view);
     }
 }

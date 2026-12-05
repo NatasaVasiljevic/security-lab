@@ -13,6 +13,12 @@ public enum SessionCreationOutcome
     /// </summary>
     AccountNotActive,
 
+    /// <summary>
+    /// The password was verified, but the password hash changed before the session would be stored (password change
+    /// or reset, #524). No session was stored. Login answers like any other refused login.
+    /// </summary>
+    CredentialsOutdated,
+
     /// <summary>The level is not defined or the store failed, so no session was stored. Login answers 503.</summary>
     Unavailable
 }

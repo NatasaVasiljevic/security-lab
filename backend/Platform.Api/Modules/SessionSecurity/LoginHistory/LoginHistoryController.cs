@@ -30,6 +30,7 @@ public sealed class LoginHistoryController(IIdentityContext identity, ISearchLog
     internal const string RangeTooLargeCode = "range_too_large";
     internal const string InvalidPageCode = "invalid_page";
     internal const string InvalidPageSizeCode = "invalid_page_size";
+    internal const string UnavailableCode = "login_history_unavailable";
 
     private const string NoStore = "no-store";
 
@@ -72,8 +73,9 @@ public sealed class LoginHistoryController(IIdentityContext identity, ISearchLog
             result.Page,
             result.PageSize);
 
-    // #323: every rejection arrives as a value and is mapped here; nothing is raised or intercepted. Any other
-    // code, including Cancelled from the core, is a 400 with the generic invalid_request code.
+    // #323: every rejection arrives as a value and is mapped here; nothing is raised or intercepted. An unreadable
+    // source is a 503 without detail (#326). Any other code, including Cancelled from the core, is a 400 with the
+    // generic invalid_request code.
     private IActionResult ToError(string code) => code switch
     {
         LoginHistoryCodes.NotAuthenticated => Unauthorized(new { code = UnauthenticatedCode }),
@@ -81,6 +83,7 @@ public sealed class LoginHistoryController(IIdentityContext identity, ISearchLog
         LoginHistoryCodes.RangeTooLarge => BadRequest(new { code = RangeTooLargeCode }),
         LoginHistoryCodes.InvalidPage => BadRequest(new { code = InvalidPageCode }),
         LoginHistoryCodes.InvalidPageSize => BadRequest(new { code = InvalidPageSizeCode }),
+        LoginHistoryCodes.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { code = UnavailableCode }),
         _ => BadRequest(new { code = InvalidRequestCode }),
     };
 }

@@ -1,5 +1,7 @@
 ﻿using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Identity.Interfaces.Sessions;
 
@@ -16,6 +18,17 @@ public interface ISessionStore
     /// </summary>
     Task<(string RawToken, Session Session)?> CreateForActiveAccountAsync(
         Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct);
+
+    /// <summary>
+    /// Password login (#524): creates a session only while the account is <see cref="Enums.AccountStatus.Active"/>
+    /// AND its password hash is still the one <paramref name="stamp"/> was built from. Both are checked after the
+    /// account row is locked with FOR SHARE, in the same transaction as the insert, and the lock is held until the
+    /// commit. A password change or reset (FOR UPDATE) therefore either committed before this call, which then
+    /// returns <c>CredentialsOutdated</c> and stores nothing, or it waits for this commit and revokes the session.
+    /// An account that is missing or not active returns <c>AccountNotActive</c>.
+    /// </summary>
+    Task<StoredSessionCreation> CreateForVerifiedCredentialsAsync(
+        VerifiedCredentialStamp stamp, AuthLevel level, TimeSpan lifetime, CancellationToken ct);
 
     Task<Session?> FindByTokenAsync(string rawToken, CancellationToken ct);
 
