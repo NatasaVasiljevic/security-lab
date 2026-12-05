@@ -8,6 +8,8 @@
 
 **Grane:** KT1 `feature/LAB-01-api` (PR #78), KT2 `feature/LAB-01-api-contract-tests`
 
+> **Stanje posle PR #468 (provereno 5.12.2026):** LAB-01 rute koriste pravu IDN sesiju (`SessionLabIdentityContext`, `SessionAccessDecision`). `X-Test-User` se prihvata samo u automatskim testovima, uz `Laboratories:UseTestIdentity=true` u Development-u. Opisi `FakeIdentityContext` / `AnonymousIdentityContext` ispod su KT1/KT2 istorija; aktuelan tok je u [LAB-01-LAB-07.md](LAB-01-LAB-07.md), odeljak „Prijava i provera prava”.
+
 ## Odgovornosti i granice
 
 - **Procesi i scenariji:**
@@ -20,7 +22,7 @@
 
 | Veza | Svrha | Stanje |
 | --- | --- | --- |
-| `IIdentityContext` (lokalni port LAB modula) | ko je pozivalac | razvoj: `FakeIdentityContext` (`X-Test-User`); van Development-a `AnonymousIdentityContext` (niko nije prijavljen). **Prava prijava jos nije povezana** (vidi "KT2: provera toka kroz aplikaciju") |
+| `IIdentityContext` (lokalni port LAB modula) | ko je pozivalac | `SessionLabIdentityContext` nad proverenom IDN sesijom (PR #468). `FakeIdentityContext` (`X-Test-User`) samo u testovima, uz `Laboratories:UseTestIdentity=true` u Development-u |
 | `IAccessDecision` (lokalni port LAB modula) | sme li uloga da izvrsi radnju | razvoj: `FakeAccessDecision`; van Development-a `DenyAllAccessDecision` |
 | Centralni ACC-05 middleware (`RequireAccess`) | ista provera radnje kroz `LaboratoryAccessPolicy` | povezano (issue #185, opis u `LAB-03.md`) |
 | `ICourseMembership` + `LabCoursePolicy` / `LabOpenPolicy` (LAB-03) | uloga na kursu pri kreiranju i citanju | povezano; LAB-01 samo prosledjuje `courseId` i mapira ishod u HTTP odgovor |
@@ -194,7 +196,7 @@ Sve sto dolazi preko granice poverenja smatra se nepouzdanim: naslov, kurs, ID i
 - **Osetljivi podaci:** odgovori o gresci imaju samo polja `code`, `message`, `type`, `title`, `status`, `traceId`, `correlationId`. Ne sadrze tip izuzetka, stack trace, imena klasa, ID iz zahteva ni poslati naslov. Log belezi ID laboratorije i autora, bez tajni.
 - **Greske kao vrednosti (Result):** LAB-01 kod ne baca izuzetke. Neispravno telo vraca `BodyReadResult.Invalid`, neuspeh skladista `RepositoryResult` (500 sa `traceId`), a odsutan identitet `null` iz `CallerId`. Jedino `JsonException` iz `System.Text.Json` (nema metodu bez izuzetka) i izuzeci tudjih biblioteka u `SafeErrors` se hvataju i odmah pretvaraju u kontrolisan odgovor.
 - **Ogranicenja (poznata):**
-  - `X-Test-User` je simulacija identiteta, ne dokaz. LAB modul jos nije povezan sa pravom prijavom (vidi ispod). Van Development okruzenja pristup laboratorijama se odbija.
+  - `X-Test-User` je simulacija identiteta, ne dokaz, i koristi se samo u automatskim testovima. Od PR #468 LAB rute citaju pravu IDN sesiju; bez sesije odgovor je 401.
   - Razvojni korisnik (`marko`) se deterministicki mapira u `Guid` autora (`CallerId`). Pravi korisnicki ID je vec `Guid` i koristi se direktno.
   - Dva istovremena preimenovanja iste laboratorije: poslednji upis pobedjuje.
 
@@ -217,7 +219,7 @@ Provereno 26. novembra 2026. na lokalnom racunaru: backend `dotnet run --project
 
 **Nalazi:**
 
-- **Prava prijava nije povezana sa LAB modulom.** Aplikacija nije trazila prijavu: identitet dolazi iz razvojnog `X-Test-User` zaglavlja (`FakeIdentityContext`). Platforma vec ima sesiju (`SessionIdentityContext`, `LabCaller`), ali je koriste samo LabVisibility/AUT-07 rute, a Identity za nju trazi PostgreSQL. Povezivanje LAB ruta sa pravom sesijom radi Natasa (LAB-01, prava prijava). Do tada je tok proveren sa razvojnim identitetom, a van Development-a LAB rute odbijaju svaki zahtev (401).
+- **Prava prijava nije povezana sa LAB modulom** (nalaz od 26.11.2026, reseno u PR #468, vidi napomenu na pocetku). Aplikacija nije trazila prijavu: identitet dolazi iz razvojnog `X-Test-User` zaglavlja (`FakeIdentityContext`). Platforma vec ima sesiju (`SessionIdentityContext`, `LabCaller`), ali je koriste samo LabVisibility/AUT-07 rute, a Identity za nju trazi PostgreSQL. Povezivanje LAB ruta sa pravom sesijom radi Natasa (LAB-01, prava prijava). Do tada je tok proveren sa razvojnim identitetom, a van Development-a LAB rute odbijaju svaki zahtev (401).
 - **Citanje i preimenovanje nemaju ekran.** Frontend ima samo formu za kreiranje, pa su koraci 4–8 provereni direktno preko API-ja. Formu za promenu naslova radi Marija.
 - Kod `curl.exe` u PowerShell-u JSON telo se lako pokvari zbog navodnika. Za rucnu proveru koristiti `Invoke-RestMethod` (primer ispod).
 

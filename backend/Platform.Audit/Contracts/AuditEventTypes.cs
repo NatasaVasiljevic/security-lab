@@ -43,6 +43,8 @@ public static class AuditEventTypes
     public const string ResultsSensitiveAccessed = "results.sensitive.accessed";
     public const string LaboratoryCreated = "laboratory.created";
     public const string LaboratoryRenamed = "laboratory.renamed";
+    // LAB-07 (Team 14): a teacher adds a translation to a draft revision. Refusals stay access.denied.
+    public const string LaboratoryTranslationAdded = "laboratory.translation.added";
     // ASN-06 / ASN-04 (Team 15): individual deadline extension and attempt start. Refusals stay access.denied.
     public const string AssignmentDeadlineExtended = "assignment.deadline.extended";
     public const string AssignmentAttemptStarted = "assignment.attempt.started";

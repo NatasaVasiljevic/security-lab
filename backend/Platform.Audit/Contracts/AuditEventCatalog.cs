@@ -397,6 +397,26 @@ public static class AuditEventCatalog
 
         LaboratoryMutation(AuditEventTypes.LaboratoryCreated),
         LaboratoryMutation(AuditEventTypes.LaboratoryRenamed),
+
+        // LAB-07 (Team 14): a translation saved for a draft revision. Written only after the translation is stored.
+        // A refusal is access.denied (lab.localization.translate), so this type has no Denied outcome; validation
+        // errors and conflicts change nothing and are not recorded. Never the translated text, only identifiers
+        // and the language code.
+        new AuditEventSchema(
+            AuditEventTypes.LaboratoryTranslationAdded,
+            Outcomes((AuditOutcome.Success, User)),
+            AuditPresence.Required,
+            AuditPresence.Required,
+            AuditResourceTypes.Revision,
+            Fields(
+                ("laboratoryId", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("language", new AuditDetailField(
+                    AuditDetailFormat.Code,
+                    AllowedValuesByOutcome: ValuesByOutcome((AuditOutcome.Success, Codes("en")))))),
+            new[] { "laboratoryId", "language" }.ToFrozenSet(StringComparer.Ordinal))
+        {
+            ResourceIdFormat = AuditDetailFormat.Uuid
+        },
         Revision(AuditEventTypes.RevisionSubmitted),
         Revision(AuditEventTypes.RevisionApproved),
         Revision(AuditEventTypes.RevisionReturned),

@@ -119,6 +119,15 @@ Open <http://localhost:5173/login>, then the section "Laboratorije i jezičke ve
 2. Log out and log in as **student@example.com**. The same rename is refused with `404` ("Laboratorija ne postoji ili nemate pristup"), so a student does not even learn that the laboratory exists.
 3. Without login the laboratory routes return `401`; `X-Test-User` does not grant access.
 
+### LAB-07: Serbian and English on the real server
+
+1. Prepare the data once (Docker and `.env` as above): `powershell -ExecutionPolicy Bypass -File scripts/lab07/seed.ps1`. It applies the REV and LAB-07 migrations and adds a published revision of the demo laboratory, its English translation and a draft without a translation. Expected: `LAB-07 seed PASS`. Running it again changes nothing.
+2. Add `ConnectionStrings__Laboratories` to `.env` (the script prints the exact line if it is missing) and restart the API.
+3. As **student@example.com**, open the demo laboratory in "Prikaz laboratorije": Serbian and English show the same revision and the same evaluator (`event-set-v1`), only the text differs.
+4. As **teacher@example.com**, add an English translation to the draft `07070707-0000-4000-8000-000000000002`. It is stored in PostgreSQL (it survives an API restart) and recorded in the audit log as `laboratory.translation.added`.
+
+Details: [docs/components/LAB-07-localization.md](docs/components/LAB-07-localization.md).
+
 ### Tests
 
 ```
@@ -131,7 +140,7 @@ Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. D
 
 - In Development laboratories are kept in memory: they are lost when the API restarts, and the demo laboratory is created again.
 - The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
-- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
+- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories`); `scripts/lab07/seed.ps1` applies the migrations and adds the demo data. Translations are stored in PostgreSQL (schema `lab_localization`).
 
 ## Running the checks
 
