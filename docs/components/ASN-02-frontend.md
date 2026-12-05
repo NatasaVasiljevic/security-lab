@@ -8,7 +8,7 @@
 
 ## Responsibilities and boundaries
 
-- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: kurs, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status sa osnovnim razlogom (ASN-10): „Dostupno", „Još nije dostupno", „Rok je istekao", „Zaključano" ili „Arhivirano". Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
+- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: naziv kursa, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status sa osnovnim razlogom (ASN-10): „Dostupno", „Još nije dostupno", „Rok je istekao", „Zaključano" ili „Arhivirano". Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
 - Contracts with other modules:
   - `GET /api/me/assignments` (koristimo): endpoint (Lazar, tim 16), koji poziva `IMyAssignmentsService` (Danica, tim 16) i `AssignmentLockService` (Tamara, tim 16, ASN-07). Endpoint je zaštićen sa `RequireAccess("assignment.list.visible")`. Polje `availability` (ASN-10) računa `MyAssignmentsService` pravilom tima 15 (`Assignment.GetAvailability`), a endpoint ga spaja sa `isLocked` u `MyAssignmentAvailability.From`.
   - Provera prijave (koristimo): `ProtectedRoute` i `AuthContext` preko `GET /api/auth/me` i sesijskog kolačića `SecurityLab.Session`, tim 1 (IDN-02).
@@ -102,7 +102,7 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | Provera pristupa | Na serveru: `RequireAccess("assignment.list.visible")` (ACC-05). Odbijanje daje 403, a stranica tada ne prikazuje podatke; frontend se zbog toga ne menja. |
 | Servis nedostupan | Endpoint vraća 503 (`service_unavailable`) kada modul nije povezan; stranica prikazuje opštu poruku bez podataka i bez internih detalja. |
 | Sesija | Tim 1 (IDN-02): `GET /api/auth/me` i kolačić `SecurityLab.Session`, koristi se postojeći `ProtectedRoute`. |
-| Nazivi kursa i laboratorije | API vraća samo ID-jeve; nazive treba dodati u odgovor (tim 21, ACC-01 i katalog laboratorija). |
+| Nazivi kursa i laboratorije | Naziv kursa: `courseName` u odgovoru (Lazar, PR #494, preko modula kurseva tima 21; `null` kad nije dostupan). Naziv laboratorije ne postoji, jer dodela (tim 15) čuva samo ID revizije, pa se prikazuje ID revizije. |
 | Vremenska zona kursa (ASN-15) | API je ne vraća; do tada lokalna zona sa oznakom. |
 | Početak pokušaja | Javni endpoint za start ne postoji (tim 15, ASN-04; provera preduslova pri startu: Kristina, ASN-07). Dugme se dodaje kad endpoint bude dostupan. |
 | Mock režim (`npm run dev:mock`) | Ne koristi se: provera prijave (`AuthContext`) ne prolazi kroz mock, pa zaštićene stranice tamo nisu dostupne. Demo ide na pravom API-ju. |
@@ -111,7 +111,8 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 
 - Server-side access checks: frontend ih ne zamenjuje. Podatke štiti endpoint (sesija iz kolačića, `assignment.list.visible`, filtriranje po aktivnim kursevima, zaključanost računata na serveru). Na 401, 403 i 503 stranica ne prikazuje podatke; na 401 nudi ponovnu prijavu.
 - Input validation and sensitive data:
-  - Odgovor servera se proverava pre prikaza; zadržavaju se samo `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `isLocked`, `missingAssignmentIds` i `availability`.
+  - Odgovor servera se proverava pre prikaza; zadržavaju se samo `assignmentId`, `courseId`, `publishedLabRevisionId`, `availableFromUtc`, `dueAtUtc`, `maxAttempts`, `isLocked`, `missingAssignmentIds`, `availability` i `courseName`.
+  - Naziv kursa je samo za prikaz; kad je `null`, prikazuje se „Naziv kursa nije dostupan", a ne ID kursa.
   - Razlog nedostupnosti je samo ishod pravila (npr. „Rok je istekao"), bez internih pravila dodele kao što je `AllowStartAfterDeadline` (ASN-10).
   - Preduslov koji nije u studentovoj listi se ne prikazuje, ni kao ID; time stranica ne otkriva skrivene zadatke ni pravila drugih grupa (ASN-07, ASN-10).
   - Tekst iz API-ja se prikazuje kao tekst (React escaping, bez `dangerouslySetInnerHTML`) (SEC-05).
@@ -129,6 +130,7 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | Pregledač sa pogrešnim satom odlučuje o roku | status dolazi sa servera | `takes availability from the server, not from the browser clock (OPS-09)` |
 | Polje `availability` nestane iz odgovora | ugovor odgovora i tačne vrednosti su zaključani testovima | backend `ResponseContainsOnlyStudentVisibleFields`, `Availability_IsMappedToStableValues` |
 | Otkrivanje skrivenog zadatka kroz razlog zaključavanja | prikazuju se samo preduslovi iz studentove liste, bez ID-jeva | `never shows a prerequisite that is not in the student list` |
+| Interni ID kursa prikazan studentu | kad naziv nije dostupan, prikazuje se neutralan tekst | `shows a neutral text instead of the course ID when the name is not available` |
 | Istekla ili nepostojeća sesija | 401: poruka i link za prijavu, bez podataka | `401 asks the user to log in again and shows no data` |
 | Pristup odbijen | 403: poruka o zabrani, bez podataka | `403 shows a denial and no data` |
 | Servis nedostupan na serveru | 503: opšta poruka, bez podataka | `503 shows an error and no data` |
@@ -144,9 +146,9 @@ Pozitivni scenariji: `shows every assignment returned by the server`, `shows a m
 - Run instructions:
   1. Backend i baza po `README.md` i `docs/DEVELOPMENT.md`: `.env`, `docker compose up -d db`, lokalna Audit baza (odeljak „Local Audit database required by Identity login"; bez nje prijava vraća 503), pa `dotnet run --project backend/Platform.Api --urls http://localhost:5080`.
   2. `cd frontend`, `npm ci`, `npm run dev`, pa <http://localhost:5173>.
-  3. Prijava kao `student@example.com` (lozinka iz `.env`), link „Moji zadaci". Očekivano u Development podacima: četiri dodele sa `course-oib` i `course-security`, bez dodele sa `course-other`; `rev-sql-injection-2` je „Zaključano" uz „Prvo uradite: rev-sql-injection-1", a `rev-xss-2` je „Dostupno".
+  3. Prijava kao `student@example.com` (lozinka iz `.env`), link „Moji zadaci". Očekivano u Development podacima: četiri dodele sa kurseva „Osnove informacione bezbednosti" i „Bezbednost veb aplikacija", bez dodele sa kursa „OIB — prethodna generacija"; `rev-sql-injection-2` je „Zaključano" uz „Prvo uradite: rev-sql-injection-1", a `rev-xss-2` je „Dostupno".
 - Tests and results:
-  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 19 za ASN-02 frontend); `npm run build` prolazi.
+  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 20 za ASN-02 frontend); `npm run build` prolazi.
   - Backend za isti tok: `Platform.MyAssignments.Tests` 22/22 i `Platform.AssignmentOverview.Tests` 17/17.
   - Ručno (KT1), na pokrenutom API-ju sa PostgreSQL-om, kroz frontend proxy: bez prijave `/my-assignments` preusmerava na prijavu, a `GET /api/me/assignments` vraća 401. Kao `student@example.com` lista ne sadrži dodelu sa `course-other` i ima `Cache-Control: no-store`. Dodat `?studentId=` drugog korisnika ne menja rezultat.
-- Next steps: nazivi kursa i laboratorije i vremenska zona kursa kad ih API doda (ASN-15); individualni rok (ASN-06) i otkazana dodela (ASN-09) u `availability`; dugme za početak pokušaja kad tim 15 izloži endpoint.
+- Next steps: vremenska zona kursa kad je API doda (ASN-15); individualni rok (ASN-06) i otkazana dodela (ASN-09) u `availability`; dugme za početak pokušaja kad tim 15 izloži endpoint.
