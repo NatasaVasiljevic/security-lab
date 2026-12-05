@@ -133,6 +133,24 @@ Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. D
 - The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
 - A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
 
+## Team 20 — LAB-02/LAB-06 Documentation and Demo
+
+The complete documentation for Team 20's LAB-02 and LAB-06 implementation is available in the following document:
+
+- [Complete Team 20 Documentation — LAB-02 and LAB-06](docs/components/TEAM20-LAB02-LAB06-DOCUMENTATION.md)
+
+The documentation covers the implementation, architecture and DFD diagrams, API endpoints, security mechanisms, tests, team members' contributions, and known limitations.
+
+To prepare the demo environment, run:
+
+```powershell
+./scripts/seed-team20-demo.ps1
+```
+
+The script creates an isolated PostgreSQL container and prepares test data. It does not seed the development database or register fake laboratory completion records.
+
+The database fixtures alone do not create Identity accounts, course memberships, or LAB-04/REV publications. These prerequisites, along with the pending integration with Team 15, are described in the central documentation.
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
