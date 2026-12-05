@@ -590,6 +590,70 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
+    public void AddIdentityModule_PasswordChangeDependencies_ShouldResolveScopedServices()
+    {
+        // Arrange
+        using IServiceScope firstScope =
+            Factory.Services.CreateScope();
+
+        using IServiceScope secondScope =
+            Factory.Services.CreateScope();
+
+        // Act
+        IPasswordChangeStore firstStore =
+            firstScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeStore>();
+
+        IPasswordChangeService firstService =
+            firstScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeService>();
+
+        IPasswordChangeStore repeatedStore =
+            firstScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeStore>();
+
+        IPasswordChangeService repeatedService =
+            firstScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeService>();
+
+        IPasswordChangeStore secondStore =
+            secondScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeStore>();
+
+        IPasswordChangeService secondService =
+            secondScope.ServiceProvider
+                .GetRequiredService<IPasswordChangeService>();
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                firstStore,
+                Is.TypeOf<EfPasswordChangeStore>());
+
+            Assert.That(
+                firstService,
+                Is.TypeOf<PasswordChangeService>());
+
+            Assert.That(
+                repeatedStore,
+                Is.SameAs(firstStore));
+
+            Assert.That(
+                repeatedService,
+                Is.SameAs(firstService));
+
+            Assert.That(
+                secondStore,
+                Is.Not.SameAs(firstStore));
+
+            Assert.That(
+                secondService,
+                Is.Not.SameAs(firstService));
+        });
+    }
+
+    [Test]
     public async Task ChangePasswordAsync_ValidRequest_ShouldPersistThroughService()
     {
         // Arrange
