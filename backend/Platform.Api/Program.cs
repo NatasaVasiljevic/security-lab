@@ -481,6 +481,9 @@ if (app.Environment.IsDevelopment())
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
     var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
     var startupCancellation = app.Lifetime.ApplicationStopping;
+    // REV-05: with LabDemo:Enabled and ConnectionStrings:Laboratories, apply the REV migrations before the policy seed.
+    if (builder.Configuration.GetValue("Revisions:Development:MigrateOnStartup", true))
+        await app.Services.ApplyRevisionMigrationsAsync(startupCancellation);
     await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
@@ -504,6 +507,8 @@ if (app.Environment.IsDevelopment())
     {
         await app.SeedDevelopmentAccountsAsync(startupCancellation);
     }
+    // REV-05 demo: teacher2, course grants and four revisions; after the account and policy seeds.
+    await app.Services.SeedRevisionReviewDemoAsync(startupCancellation);
     // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
     // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
     // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.

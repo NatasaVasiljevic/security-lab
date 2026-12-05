@@ -36,22 +36,13 @@ app.MapPost("/api/auth/password-reset", ...).RequireRateLimiting(RateLimitPolici
 | `RateLimiting__AccountCreate__WindowSeconds` | 60 |
 | `RateLimiting__MfaVerify__PermitLimit` | 20 |
 | `RateLimiting__MfaVerify__WindowSeconds` | 300 |
-| `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
-| `RateLimiting__KnownNetworks__0`, ... (CIDR) | prazno |
 
-Neispravna vrednost (npr. `PermitLimit=0`, loša IP adresa) zaustavlja pokretanje aplikacije.
+Neispravna vrednost (npr. `PermitLimit=0`) zaustavlja pokretanje aplikacije.
 
-## Iza reverse proxy-ja
+## Ključ brojača
 
-`X-Forwarded-For` se prihvata samo kada zahtev stiže sa adrese iz `KnownProxies`/`KnownNetworks`,
-i to samo poslednja adresa (ona koju je dopisao naš proxy). Ako proxy nije podešen, limit se računa
-po adresi proxy-ja, pa svi korisnici dele isti brojač. Zato ga obavezno podesiti u produkciji, npr.:
-
-```
-RateLimiting__KnownProxies__0=10.0.0.5
-```
-
-IPv6 adrese se grupišu po /64 bloku.
+Ključ je IP adresa konekcije; IPv6 adrese se grupišu po /64 bloku. Headeri kao `X-Forwarded-For`
+se ne čitaju, pa ih klijent ne može iskoristiti za nove pokušaje.
 
 ## MFA kod (#270)
 
@@ -129,6 +120,9 @@ važi za login i MFA politiku; reset lozinke i promena statusa naloga ne emituju
 - **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
   `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
   ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
+- **Nema podrške za reverse proxy.** Projekat ga nema, pa limiter ne čita `X-Forwarded-For`. Ako se
+  API jednog dana postavi iza proxy-ja, svi zahtevi bi došli sa adrese proxy-ja i delili jedan brojač;
+  tada treba dodati obradu tog headera samo za adrese tog proxy-ja.
 - **CSRF provera (US-15) je pre limitera.** Prijava bez ispravnog `X-CSRF-TOKEN` dobija
   `403 csrf_invalid`, ne racuna se u limit i ne pravi `auth.login.throttled`, cak i kada je
   klijent vec ogranicen (tada `403`, ne `429`). Isto vazi za promenu statusa naloga. Vidi

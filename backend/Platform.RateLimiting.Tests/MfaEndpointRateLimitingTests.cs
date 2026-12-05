@@ -123,7 +123,7 @@ public sealed class MfaEndpointRateLimitingTests
     [Test]
     public async Task RotatingForwardedForHeader_DoesNotBypassTheLimit()
     {
-        // Nijedan proxy nije podesen, pa se X-Forwarded-For ignorise i na MFA rutama.
+        // Kljuc je IP konekcije, pa se X-Forwarded-For ne cita ni na MFA rutama.
         using var api = new MfaApiFactory(Limit);
         for (var i = 0; i < Limit; i++)
             await SendCode(api, VerifyPath, ClientA, WrongCode, forwardedFor: $"198.51.100.{i + 1}");
