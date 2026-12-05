@@ -1,4 +1,4 @@
-import { apiRequest, type ApiResult } from './http'
+import { apiRequest, type ApiError, type ApiResult } from './http'
 
 // ASN-02 (team 16): the logged-in student's assignments.
 // The server picks the student from the session cookie and filters by active enrollment.
@@ -83,4 +83,46 @@ export function formatUtcForDisplay(iso: string): string {
     hour: '2-digit', minute: '2-digit',
     timeZoneName: 'short',
   })
+}
+
+// ASN-04 (team 15) + ASN-07 (team 16): the student starts an attempt. Every check is on the server
+// (session, access, availability, attempt limit, prerequisites); the client only sends the request.
+export type StartedAttempt = { attemptId: string; assignmentId: string }
+
+export function startAttemptPath(assignmentId: string): string {
+  return `/api/assignments/${encodeURIComponent(assignmentId)}/attempts`
+}
+
+/**
+ * No body and no student ID: the server takes the student from the session.
+ * A new Idempotency-Key per start request; the server returns the same attempt for the same key.
+ */
+export async function startAttempt(assignmentId: string): Promise<ApiResult<StartedAttempt>> {
+  const result = await apiRequest<StartedAttempt>('POST', startAttemptPath(assignmentId), undefined, {
+    'Idempotency-Key': crypto.randomUUID(),
+  })
+  if (!result.ok) return result
+
+  const d = result.data as unknown as Record<string, unknown> | undefined
+  if (!d || typeof d.attemptId !== 'string' || d.assignmentId !== assignmentId) {
+    return { ok: false, error: { status: 201, code: 'invalid_response', message: 'Server je vratio neočekivan odgovor.' } }
+  }
+  return { ok: true, data: { attemptId: d.attemptId, assignmentId: d.assignmentId } }
+}
+
+const START_ATTEMPT_ERRORS: Record<string, string> = {
+  prerequisite_not_met: 'Prvo uradite prethodne zadatke.',
+  attempt_limit_reached: 'Iskoristili ste sve pokušaje za ovaj zadatak.',
+  assignment_unavailable: 'Zadatak trenutno nije dostupan.',
+  access_denied: 'Nemate dozvolu da započnete ovaj zadatak.',
+  assignments_unavailable: 'Servis trenutno nije dostupan. Pokušajte kasnije.',
+}
+
+/** Text for a refused start. Unknown codes get a generic text and are never treated as success. */
+export function startAttemptErrorMessage(error: ApiError): string {
+  if (error.status === 401) return 'Sesija je istekla ili niste prijavljeni.'
+  if (error.status === 0) return error.message
+  if (Object.hasOwn(START_ATTEMPT_ERRORS, error.code)) return START_ATTEMPT_ERRORS[error.code]
+  if (error.status === 403) return START_ATTEMPT_ERRORS.access_denied
+  return 'Pokušaj nije pokrenut. Pokušajte ponovo.'
 }
