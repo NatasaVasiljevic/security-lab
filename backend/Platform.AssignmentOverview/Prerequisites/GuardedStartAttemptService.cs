@@ -1,3 +1,4 @@
+using Platform.AssignmentPrerequisites.Domain;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
  
@@ -8,21 +9,27 @@ namespace Platform.AssignmentOverview.Prerequisites;
 //   1. dodela postoji, 2. student ima pravo da pokrene (autorizacija),
 //   3. preduslovi su ispunjeni, 4. tek onda poziv tudjeg servisa.
 // Autorizacija ide PRE preduslova, da student koji nema pristup ne sazna sta je zakljucano.
+// P1 (Dimitrije): pod autorizacijom se podrazumeva i vidljivost dodele (upis i grupa, ASN-05),
+// preko AssignmentLookupService tima 13. Dodela koju student ne vidi daje isti odgovor kao
+// nepostojeca, a preduslovi i ishodi se tada ne citaju.
 public sealed class GuardedStartAttemptService
 {
     private readonly IAssignmentRepository _assignments;
     private readonly IStartAttemptAuthorization _authorization;
+    private readonly AssignmentLookupService _visibility;
     private readonly IAssignmentPrerequisiteGate _gate;
     private readonly StartAttemptService _inner;
  
     public GuardedStartAttemptService(
         IAssignmentRepository assignments,
         IStartAttemptAuthorization authorization,
+        AssignmentLookupService visibility,
         IAssignmentPrerequisiteGate gate,
         StartAttemptService inner)
     {
         _assignments = assignments;
         _authorization = authorization;
+        _visibility = visibility;
         _gate = gate;
         _inner = inner;
     }
@@ -53,8 +60,24 @@ public sealed class GuardedStartAttemptService
         {
             return StartAttemptResult.Failed(PrerequisiteReasonCodes.AccessDenied);
         }
- 
-        var check = await _gate.CheckAsync(studentId, assignment, cancellationToken);
+
+        // Isti kod kao u AssignmentPrerequisiteGate; provera je pomerena ovde jer bi
+        // AssignmentLookupService nevalidan ID tiho pretvorio u "dodela ne postoji".
+        if (!Identifiers.IsValidPrincipalId(studentId))
+        {
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.InvalidStudent);
+        }
+
+        // P1: upis i grupa (ASN-05) pre preduslova. Greska u proveri clanstva je odbijanje (fail closed),
+        // a otkazivanje (OperationCanceledException) prolazi napolje.
+        var visible = await _visibility.GetVisibleByIdAsync(assignment.Id, studentId, cancellationToken);
+
+        if (visible == null)
+        {
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AssignmentNotFound);
+        }
+
+        var check = await _gate.CheckAsync(studentId, visible, cancellationToken);
  
         if (!check.IsUnlocked)
         {

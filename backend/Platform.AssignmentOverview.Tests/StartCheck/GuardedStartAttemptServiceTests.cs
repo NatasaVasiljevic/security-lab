@@ -188,9 +188,21 @@ public sealed class GuardedStartAttemptServiceTests
     private GuardedStartAttemptService Build(StartCheckAuthorization authorization)
     {
         var gate = new AssignmentPrerequisiteGate(_store, _outcomes);
-        var inner = new StartAttemptService(_assignments, _attempts, authorization, new InMemoryGroupMembership());
- 
-        return new GuardedStartAttemptService(_assignments, authorization, gate, inner);
+        var groups = new InMemoryGroupMembership();
+        var inner = new StartAttemptService(_assignments, _attempts, authorization, groups);
+
+        // P1: novi konstruktor trazi proveru vidljivosti (ASN-05). Ana je studentkinja kursa "oib",
+        // a sve dodele u ovim testovima su za ceo kurs, pa se ponasanje ovih testova ne menja.
+        var enrollment = new FakeEnrollmentCheck();
+        enrollment.Enroll(Ana, "oib");
+        var visibility = new AssignmentLookupService(
+            _assignments,
+            enrollment,
+            groups,
+            new LoggingAssignmentVisibilityLog(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<LoggingAssignmentVisibilityLog>.Instance));
+
+        return new GuardedStartAttemptService(_assignments, authorization, visibility, gate, inner);
     }
  
     private static Assignment NewAssignment()
