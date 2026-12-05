@@ -4,6 +4,7 @@ import CreateDraftForm from '../components/drafts/CreateDraftForm'
 import DraftList from '../components/drafts/DraftList'
 import { labTypeLabel } from '../components/drafts/DraftTypes'
 import type { CreateDraftData, Draft } from '../components/drafts/DraftTypes'
+import { EditTaskForm } from '../components/labs/EditTaskForm'
 
 // DEMO: nacrti postoje samo u stanju stranice, ništa se ne šalje serveru.
 // ID i status zapravo dodeljuje server, pa ova funkcija nestaje kad se stranica poveže.
@@ -19,6 +20,7 @@ export default function DraftsPage() {
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editId, setEditId] = useState<string | null>(null)
 
   // Izvodi se iz liste, ne čuva se kopija koja može da zastari.
   const selectedDraft = drafts.find(draft => draft.id === selectedId) ?? null
@@ -31,6 +33,17 @@ export default function DraftsPage() {
   function handleToggleForm() {
     setShowCreateForm(current => !current)
     setSelectedId(null)
+    setEditId(null)
+  }
+
+  function handleOpen(draftId: string) {
+    setEditId(null)
+    setSelectedId(draftId)
+  }
+
+  function handleEdit(draftId: string) {
+    setSelectedId(null)
+    setEditId(draftId)
   }
 
   return (
@@ -69,8 +82,16 @@ export default function DraftsPage() {
 
       <DraftList
         drafts={drafts}
-        onOpen={setSelectedId}
+        onOpen={handleOpen}
+        onEdit={handleEdit}
       />
+
+      {editId && (
+        <EditTaskForm
+          taskId={editId}
+          onClose={() => setEditId(null)}
+        />
+      )}
     </section>
   )
 }

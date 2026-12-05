@@ -27,6 +27,7 @@ public sealed class EvaluatorKeyRow
 {
     public Guid LabId { get; set; }
     public string TaskId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
     public string ExpectedAnswer { get; set; } = "";
 
     // Odgovor nikad ne ide u log, ni slučajno (AUD-03).

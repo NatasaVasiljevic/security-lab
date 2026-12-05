@@ -56,7 +56,9 @@ internal static partial class AuditDetailFormats
             AuditDetailFormat.AccessDenialReason => AccessDenialReasons.Contains(value, StringComparer.Ordinal),
             AuditDetailFormat.PolicyId => PolicyIdPattern().IsMatch(value),
             AuditDetailFormat.PolicyVersion => PolicyVersionPattern().IsMatch(value),
-            AuditDetailFormat.Uuid => Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty,
+            AuditDetailFormat.Uuid => value.Length == 36
+                && Guid.TryParseExact(value, "D", out var id)
+                && id != Guid.Empty,
             AuditDetailFormat.OutcomeName => OutcomeNames.Contains(value, StringComparer.Ordinal),
             AuditDetailFormat.UtcTimestamp => IsUtcTimestamp(value),
             AuditDetailFormat.Count => CountPattern().IsMatch(value) && int.Parse(value, CultureInfo.InvariantCulture) <= MaxCount,

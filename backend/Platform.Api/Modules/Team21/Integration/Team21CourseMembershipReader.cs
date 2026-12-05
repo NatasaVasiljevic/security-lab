@@ -3,6 +3,7 @@ using Platform.Access.Contracts;
 using Platform.Membership.Application;
 using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
+using Platform.Membership.Infrastructure.Persistence;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
@@ -47,10 +48,9 @@ internal sealed class Team21CourseMembershipReader : ICourseMembershipReader
         {
             membership = await _read(accountId, courseId, ct);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (ct.IsCancellationRequested && DatabaseFailures.IsDatabaseError(error))
         {
-            _logger.LogWarning("The Team 21 course membership source is unavailable.");
-            membership = null;
+            return await Task.FromCanceled<CourseMembership?>(ct);
         }
 
         if (ct.IsCancellationRequested)

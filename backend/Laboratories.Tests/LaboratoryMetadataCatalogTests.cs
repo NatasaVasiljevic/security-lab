@@ -121,9 +121,7 @@ public sealed class LaboratoryMetadataCatalogTests
         using var client = factory.CreateCsrfClient();
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.TeacherId.ToString());
         client.DefaultRequestHeaders.Add("Cookie", SessionCookie.Name + "=metadata-catalog-test");
-        MetadataTestData.ConfigureAccess(
-            factory.Services.GetRequiredService<InMemoryMembershipReader>(),
-            factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>());
+        MetadataTestData.ConfigureAccess(factory.Services.GetRequiredService<InMemoryMembershipReader>(), factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>(), factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
         using (var scope = factory.Services.CreateScope())
         {
             if (connection is not null)

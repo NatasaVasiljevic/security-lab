@@ -11,10 +11,13 @@ internal static class AccessAudit
         AccessRequest request,
         AccessDecision decision,
         TimeSpan timeout,
-        ILogger logger)
+        ILogger logger,
+        DecisionTrace? trace = null)
     {
         var write = await AccessOperation.RunAsync(
-            token => writer.WriteResultAsync(request, decision, token), timeout).ConfigureAwait(false);
+            token => trace is null
+                ? writer.WriteResultAsync(request, decision, token)
+                : writer.WriteResultAsync(request, decision, trace, token), timeout).ConfigureAwait(false);
 
         if (write.Error is { } error)
         {

@@ -4,8 +4,14 @@
 // Zahtevi idu preko apiRequest, pa dobijaju CSRF zaglavlje i token sesije.
 
 import { apiRequest, type ApiError, type ApiResult } from './http'
+import { isUnlockStatus, type UnlockStatus } from './prerequisiteContracts'
 
 export type { ApiError, ApiResult }
+export type { UnlockStatus }
+
+function invalidResponse<T>(): ApiResult<T> {
+  return { ok: false, error: { status: 200, code: 'invalid_response', message: 'Server je vratio neočekivan odgovor.' } }
+}
 
 export type PrerequisiteResponse = {
   laboratoryId: string
@@ -49,12 +55,17 @@ function withMessage<T>(result: ApiResult<T>): ApiResult<T> {
 export async function getPrerequisites(
   laboratoryId: string,
 ): Promise<ApiResult<string[]>> {
-  return withMessage(
-    await apiRequest<string[]>(
+  const result = withMessage(
+    await apiRequest<unknown>(
       'GET',
       `${BASE}/${encodeURIComponent(laboratoryId)}/prerequisites`,
     ),
   )
+  if (!result.ok) return result
+  if (!Array.isArray(result.data) || !result.data.every(id => typeof id === 'string' && id.trim().length > 0)) {
+    return invalidResponse()
+  }
+  return { ok: true, data: result.data }
 }
 
 export async function addPrerequisite(
@@ -82,30 +93,29 @@ export async function removePrerequisite(
   )
 }
 
-export type UnlockStatus = {
-  isUnlocked: boolean
-  missingPrerequisites: string[]
-}
-
 // Server kaže da li je laboratorija otključana i koji preduslovi nedostaju.
 export async function getUnlockStatus(
   laboratoryId: string,
 ): Promise<ApiResult<UnlockStatus>> {
-  return withMessage(
-    await apiRequest<UnlockStatus>(
+  const result = withMessage(
+    await apiRequest<unknown>(
       'GET',
       `${BASE}/${encodeURIComponent(laboratoryId)}/access`,
     ),
   )
+  if (!result.ok) return result
+  return isUnlockStatus(result.data) ? { ok: true, data: result.data } : invalidResponse()
 }
 
 // Naziv laboratorije iz kataloga; null ako nije dostupan studentu.
 export async function getLabTitle(
   laboratoryId: string,
 ): Promise<string | null> {
-  const result = await apiRequest<{ title?: string }>(
+  const result = await apiRequest<unknown>(
     'GET',
     `/api/catalog/${encodeURIComponent(laboratoryId)}`,
   )
-  return result.ok && result.data.title ? result.data.title : null
+  if (!result.ok || !result.data || typeof result.data !== 'object') return null
+  const title = (result.data as Record<string, unknown>).title
+  return typeof title === 'string' && title.trim().length > 0 ? title : null
 }

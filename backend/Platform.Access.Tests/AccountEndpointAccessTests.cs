@@ -107,6 +107,7 @@ public sealed class AccountEndpointAccessTests
                     ActionScope.Authenticated,
                     null,
                     false))
+            .AddDefaultContextualRules()
             .AddAccessControl();
 
         var app = builder.Build();

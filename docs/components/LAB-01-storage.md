@@ -115,6 +115,21 @@ flowchart LR
 - **Rekonstrukcija:** skladiste ne vraca sacuvani objekat nego novu instancu kroz `Rehydrate`, pa nesacuvana izmena ne zavrsava u skladistu.
 - **Osetljivi podaci:** skladiste ne cuva lozinke ni tokene; kredencijali baze su samo u lokalnom `.env` / konfiguraciji, nikad u Gitu. Testna baza ima nasumicnu lozinku i postoji samo dok traju testovi.
 
+## Pretnje, kontrole, testovi i dokaz
+
+Specifikacija 7.1: tabela pretnja–kontrola–test–dokaz za skladiste laboratorija i revizija.
+
+| Pretnja | Kontrola | Test | Dokaz |
+| --- | --- | --- | --- |
+| Postojeca laboratorija se pregazi novom sa istim ID-em | u memoriji `TryAdd`, u PostgreSQL-u primarni kljuc; vraca se `DuplicateId`, original ostaje | `Add_WithExistingId_ReturnsDuplicateIdAndKeepsOriginal` (jedinicni i ugovor) | test prolazi nad memorijom i PostgreSQL-om |
+| Izmena promeni ID, kurs, autora ili vreme kreiranja | izmena menja samo naslov i status; ID ostaje isti kroz revizije | `RevisionsAndRename_KeepTheSameLaboratoryId`, `Rename_KeepsIdAndChangesOnlyTitle`, `RenameAndUpdate_KeepsIdAndRevisions` | testovi prolaze nad memorijom i PostgreSQL-om |
+| Nesacuvana izmena objekta zavrsi u skladistu | cuva se kopija podataka; citanje vraca novu instancu kroz `Laboratory.Rehydrate` | `ChangeWithoutUpdate_IsNotStored` | test prolazi |
+| Dve istovremene revizije dobiju isti broj | memorija: zakljucavanje (`lock`); PostgreSQL: Serializable transakcija, jedinstveni indeks i do 20 ponovljenih pokusaja (Tim 20, #459) | `ConcurrentRevisions_GetUniqueConsecutiveNumbers` (50 zahteva, memorija), `ConcurrentRevisions_TenRequests_CreateNumbersOneToTen` (10 zahteva, PostgreSQL, Tim 20) | testovi prolaze; brojevi bez duplikata i rupa |
+| Revizija za nepostojecu laboratoriju | `NotFound`, nista se ne upisuje | `AddRevision_ForMissingLaboratory_ReturnsNotFound`, `AddRevision_ForNonExistingLaboratory_ReturnsNotFound` | testovi prolaze |
+| Neispravan ulaz (prazno, prazan ID, broj manji od 1) srusi zahtev | `InvalidInput` i `LabRevisionResult` sa razlogom, bez izuzetaka | `Add_WithNull_ReturnsInvalidInput`, `Update_WithNull_ReturnsInvalidInput`, `Create_WithEmptyLaboratoryId_IsRejected`, `Create_WithEmptyRevisionId_IsRejected`, `Create_WithNumberBelowOne_IsRejected` | testovi prolaze |
+| Bez baze van Development-a podaci se tiho cuvaju u memoriji i nestanu | `UnavailableLaboratoryRepository` (fail closed): upis vraca `Unavailable`, citanje ne nalazi nista, bez izuzetaka | `UnavailableLaboratoryRepositoryTests` (5 testova) | testovi prolaze |
+| Lozinka baze dospe u Git | samo lokalni `.env` (u `.gitignore`); testna baza ima nasumicnu lozinku i postoji samo dok traju testovi | pregled `.gitignore` i `PostgresLaboratoryRepositoryContractTests` | `.env` i `.env.*` su u `.gitignore` |
+
 ## Testovi ugovora (KT2)
 
 Jedan skup testova (`LaboratoryRepositoryContract`) zna samo za `ILaboratoryRepository`. Pokrece se dva puta:
@@ -151,7 +166,7 @@ Broj pokusaja je ogranicen na 20. Nakon iscrpljenih pokusaja skladiste vraca Con
 
 Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen proverava da deset istovremenih zahteva uspesno kreira revizije 1-10, bez duplikata i rupa, i proverava zapise u PostgreSQL bazi.
 
-Lokalna provera: LAB-01 testovi 29/29 uspesno.
+Lokalna provera Tima 20 u #459 (pre dodatnih testova ponovnih pokusaja): LAB-01 testovi 29/29 uspesno. Trenutni rezultat (33/33) je u odeljku "Dokaz rada".
 
 
 ## Dokaz rada
@@ -160,21 +175,21 @@ Lokalna provera: LAB-01 testovi 29/29 uspesno.
   - `backend/Platform.Api/Modules/Laboratories/Domain/LabRevision.cs`, `LabRevisionResult.cs`
   - `backend/Platform.Api/Modules/Laboratories/Application/ILaboratoryRepository.cs`, `RepositoryResult.cs`
   - `backend/Platform.Api/Modules/Laboratories/Infrastructure/InMemoryLaboratoryRepository.cs`
-  - `backend/Laboratories.Tests/LaboratoryRepositoryTests.cs`, `LabRevisionTests.cs`
+  - `backend/Laboratories.Tests/LaboratoryRepositoryTests.cs`, `LabRevisionTests.cs`, `UnavailableLaboratoryRepositoryTests.cs`
   - `backend/Platform.Laboratories.IntegrationTests/Lab01Storage/` (testovi ugovora, KT2)
 - **Pokretanje** (iz korena repozitorijuma, .NET SDK 10):
 
 ```powershell
-# Jedinicni testovi skladista (bez baze)
-dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj
+# Jedinicni testovi skladista, revizije i Unavailable (bez baze, bez Docker-a)
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~UnavailableLaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
 
 # Testovi ugovora nad memorijom i PostgreSQL-om (potreban pokrenut Docker Desktop)
-dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "TestCategory=LAB-01"
 ```
 
 Testovi ugovora sami podizu privremenu PostgreSQL bazu u Docker-u i brisu je na kraju, pa nije potreban `docker compose` ni `.env`. Za rucno pokretanje aplikacije sa bazom koristi se `docker compose up -d` iz korena, uz `POSTGRES_USER`, `POSTGRES_DB` i `POSTGRES_PASSWORD` u lokalnom `.env` (port samo na `127.0.0.1:5432`).
 
-- **Rezultati (lokalno, 30. novembar 2026):** `Laboratories.Tests` 388 ukupno, 0 neuspesnih; testovi ugovora 28 (14 memorija + 14 PostgreSQL), 0 neuspesnih. U CI-ju se testovi ugovora izvrsavaju u postojecoj proveri "REV-05 domain and persistence".
+- **Rezultati (lokalno, 5. decembar 2026, posle #459):** jedinicni testovi skladista, revizije i `Unavailable` 27, 0 neuspesnih; LAB-01 testovi u `Platform.Laboratories.IntegrationTests` 33 (14 ugovora nad memorijom + 14 nad PostgreSQL-om + 5 PostgreSQL testova Tima 20 iz #459), 0 neuspesnih. U CI-ju se testovi ugovora izvrsavaju u postojecoj proveri "REV-05 domain and persistence".
 
 - **Kljucni jedinicni testovi:**
 
@@ -187,3 +202,7 @@ Testovi ugovora sami podizu privremenu PostgreSQL bazu u Docker-u i brisu je na 
 | `Add_WithExistingId_ReturnsDuplicateIdAndKeepsOriginal` | postojeca laboratorija se ne pregazuje |
 | `ChangeWithoutUpdate_IsNotStored` | izmena vazi tek posle cuvanja |
 | `ConcurrentRevisions_GetUniqueConsecutiveNumbers` | istovremene revizije dobijaju jedinstvene brojeve |
+
+## Upotreba AI alata
+
+AI asistent mi je pomagao da razumem postojeci kod i ugovore drugih timova (adapter Tima 20, REV), da pripremim testove ugovora i dokumentaciju i da proverim uskladjenost sa `main` granom. Sve izmene sam pregledala, pokrenula testove lokalno i proverila da mogu da objasnim svaki deo koda.

@@ -76,6 +76,15 @@ powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
 
 It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
 
+### 6. Seed and demo for ACC-02/ACC-07 (Team 10)
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/team10/seed.ps1
+powershell -ExecutionPolicy Bypass -File scripts/team10/demo.ps1
+```
+
+The seed does not start the backend: it runs `scripts/team10/seed.sql` in the database and adds the demo courses, the teacher and the assistant. The demo signs in and checks enrollment, delegation, revocation and expiry. Before the first run, do the preparation steps in [docs/components/ACC-02-ACC-07-pokretanje.md](docs/components/ACC-02-ACC-07-pokretanje.md).
+
 ## LAB module – running and demo (LAB-01 / LAB-07)
 
 The laboratory routes (`/api/laboratories`) accept only a real login (IDN session). The `X-Test-User` header is used only by the automated tests.
@@ -140,6 +149,53 @@ CI builds and tests the whole backend through the solution file `backend/Securit
 
 If you add a backend module or a test project, add it to the solution so that CI picks it up: `dotnet sln backend/SecurityLab.slnx add backend/<Project>/<Project>.csproj`.
 
+## ACC-08 Development demo
+
+Prerequisites: .NET 10 SDK, PowerShell 7 (`pwsh`) for the demo script, `curl`
+for the Linux/macOS health check, and an available port 5080. Open both
+terminals from the repository root and ensure no local environment setup
+overrides the values below.
+
+Linux/macOS (Bash, Zsh, or fish):
+
+```sh
+env DOTNET_ENVIRONMENT=Development \
+    ASPNETCORE_ENVIRONMENT=Development \
+    Access__DevelopmentSources=true \
+    CourseworkAttempts__Enabled=false \
+    dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
+```
+
+Windows (PowerShell 7):
+
+```powershell
+$env:DOTNET_ENVIRONMENT = 'Development'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:Access__DevelopmentSources = 'true'
+$env:CourseworkAttempts__Enabled = 'false'
+dotnet run --no-launch-profile --project backend/Platform.Api/Platform.Api.csproj -- --urls http://localhost:5080
+```
+
+In another terminal, run the demo script with PowerShell 7 (`pwsh`), available
+on Windows, Linux, and macOS:
+
+Linux/macOS (Bash, Zsh, or fish):
+
+```sh
+pwsh -NoProfile -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
+```
+
+Windows (PowerShell 7):
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/acc08-demo.ps1 -BaseUrl http://localhost:5080
+```
+
+`-ExecutionPolicy Bypass` only affects this `pwsh` process and cannot override
+Group Policy. The demo seeds synthetic resources at startup. Its 40 requests
+check course roles, student-specific deadlines, attempt limits and archived
+resources. [ACC-08 guide](docs/components/ACC-05-ACC-08.md#demonstracija)
+
 ## Trying the authoring API
 
 The Development environment identifies the caller from the configuration key `Identity:DevSubjectId`. The account `11111111-1111-1111-1111-111111111111` is listed as an author in `backend/Platform.Api/appsettings.Development.json` (`Authoring:AuthorAccountIds`). In PowerShell:
@@ -200,6 +256,7 @@ The script runs the LAB-03 tests and the live flow against `http://localhost:508
 - `backend/Platform.Audit/` and `backend/Platform.Audit.Tests/` — audit module skeleton and its tests (AUD-01).
 - `backend/Platform.Authoring/` — authoring module: laboratory drafts and templates (AUT-01, AUT-06).
 - `backend/Platform.Authoring.Tests/` — NUnit tests for the authoring module.
+- `backend/Platform.Membership/` and `backend/Platform.Membership.Tests/` — course membership and temporary delegations (ACC-02, ACC-07) and their tests. Seed and check: [docs/components/ACC-02-ACC-07-pokretanje.md](docs/components/ACC-02-ACC-07-pokretanje.md).
 - `frontend/` — React application.
 - `docs/ARCHITECTURE.md` — conceptual architecture and module boundaries.
 - `docs/DATA_FLOW.md` — platform-level data flow example.

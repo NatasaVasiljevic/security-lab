@@ -441,7 +441,7 @@ internal sealed class FakeCredentialVerifier : ICredentialVerifier
     {
         Interlocked.Increment(ref _calls);
         var valid = CredentialVerifier.NormalizeEmail(email) == ValidEmail && password == ValidPassword;
-        return Task.FromResult(valid ? new CredentialResult(true, AccountRole.Student, AccountId, AccountStatus.Active) : CredentialResult.Invalid);
+        return Task.FromResult(valid ? new CredentialResult(true, AccountRole.Student, AccountId, AccountStatus.Active, CredentialStamp: VerifiedCredentialStamp.From(AccountId, "synthetic-password-hash")) : CredentialResult.Invalid);
     }
 }
 
@@ -450,6 +450,10 @@ internal sealed class FakeSessionCreator : ISessionCreator
     public Task<SessionCreationResult> CreateAsync(Guid userId, AuthLevel level, CancellationToken ct = default) =>
         Task.FromResult(SessionCreationResult.Issued(new IssuedSession(
             Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1))));
+
+    public Task<SessionCreationResult> CreateForVerifiedCredentialsAsync(
+        VerifiedCredentialStamp stamp, AuthLevel level, CancellationToken ct = default) =>
+        CreateAsync(stamp.AccountId, level, ct);
 }
 
 internal sealed class NoMfaCredentialsStore : IMfaCredentialsStore

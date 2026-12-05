@@ -104,6 +104,24 @@ public abstract class MfaIntegrationTestBase : IntegrationTestBase
         return cookie[(cookie.IndexOf('=') + 1)..];
     }
 
+    /// <summary>
+    /// IDN-07: the answer of the session check middleware to a session that is no longer valid: 401 with the code
+    /// <c>session_invalid</c> and the session cookie removed.
+    /// </summary>
+    protected static async Task AssertSessionInvalidAndCookieRemovedAsync(HttpResponseMessage response)
+    {
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("\"session_invalid\""));
+        Assert.That(SessionCookieRemoved(response), Is.True, "the session cookie is removed");
+    }
+
+    /// <summary>True when the response removes the session cookie (an expiry in 1970, as the middleware sets it).</summary>
+    protected static bool SessionCookieRemoved(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var cookies)
+        && cookies.Any(cookie =>
+            cookie.StartsWith(SessionCookie.Name + "=;", StringComparison.Ordinal)
+            && cookie.Contains("1970", StringComparison.Ordinal));
+
     protected static string SessionTokenFrom(HttpResponseMessage response)
     {
         var cookie = response.Headers.GetValues("Set-Cookie")

@@ -1,15 +1,22 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using NUnit.Framework;
 using Platform.Access.Middleware;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
+using Platform.Access.Infrastructure.Auditing;
 using Platform.Api.Security.AccessAudit;
 using Platform.Audit.Contracts;
 
@@ -88,14 +95,14 @@ public sealed class AccessAuditHostIntegrationTests
     }
 
     [Test]
-    public void PlatformApi_RegistersCentralAccessAuditWriter()
+    public void PlatformApi_RegistersTraceDecoratorAroundCentralAccessAuditWriter()
     {
         using var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder.UseEnvironment("Development"));
 
         Assert.That(
             factory.Services.GetRequiredService<IAccessAuditWriter>(),
-            Is.TypeOf<CentralAccessAuditWriter>());
+            Is.TypeOf<DecisionTraceAccessAuditWriter>());
     }
 
     [Test]
@@ -205,4 +212,108 @@ public sealed class AccessAuditHostIntegrationTests
             Assert.That(alert.Message, Does.Contain("EventType: access.denied"));
         });
     }
+
+    [Test]
+    [Property("RequirementId", "ACC-05")]
+    public async Task PlatformApi_HttpDeny_MatchesPersistentAuditCorrelationAndPolicyDetails()
+    {
+        var configuredConnection = Environment.GetEnvironmentVariable("AUDIT_TEST_RUNTIME_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(configuredConnection))
+        {
+            Assert.Ignore("Set AUDIT_TEST_RUNTIME_CONNECTION_STRING to run the persistent access denial test.");
+            return;
+        }
+
+        var connectionString = new NpgsqlConnectionStringBuilder(configuredConnection)
+        {
+            Pooling = false
+        }.ConnectionString;
+        var courseId = Guid.NewGuid();
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.UseSetting("ConnectionStrings:Audit", connectionString);
+                builder.ConfigureTestServices(services =>
+                {
+                    services.AddControllers().AddApplicationPart(typeof(AccessAuditProbeController).Assembly);
+                    services.RemoveAll<IAccessSubjectProvider>();
+                    services.AddSingleton<IAccessSubjectProvider>(new FixedSubjectProvider());
+                    services.RemoveAll<IAccessDecision>();
+                    services.AddSingleton<IAccessDecision>(provider =>
+                        new PersistentDenyDecision(provider.GetRequiredService<IAccessAuditWriter>()));
+                });
+            });
+        using var client = factory.CreateClient();
+
+        var httpStarted = Stopwatch.StartNew();
+        using var response = await client.PostAsync($"/__test/access-denials/courses/{courseId:D}", content: null);
+        httpStarted.Stop();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var correlationId = problem.RootElement.GetProperty("correlationId").GetString();
+        Assert.That(correlationId, Is.Not.Null.And.Not.Empty);
+
+        var persistenceReadStarted = Stopwatch.StartNew();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT event_type, outcome, correlation_id, details::text
+            FROM audit.audit_events
+            WHERE course_id = @courseId AND correlation_id = @correlationId
+            """,
+            connection);
+        command.Parameters.AddWithValue("courseId", courseId);
+        command.Parameters.AddWithValue("correlationId", correlationId!);
+        await using var row = await command.ExecuteReaderAsync();
+
+        Assert.That(await row.ReadAsync(), Is.True, "the denial must be persisted before the HTTP response");
+        Assert.Multiple(() =>
+        {
+            Assert.That(row.GetString(0), Is.EqualTo("access.denied"));
+            Assert.That(row.GetString(1), Is.EqualTo("Denied"));
+            Assert.That(row.GetString(2), Is.EqualTo(correlationId));
+        });
+
+        using var details = JsonDocument.Parse(row.GetString(3));
+        Assert.Multiple(() =>
+        {
+            Assert.That(details.RootElement.GetProperty("action").GetString(), Is.EqualTo("audit.events.read"));
+            Assert.That(details.RootElement.GetProperty("denialReason").GetString(), Is.EqualTo("policy_denied"));
+            Assert.That(details.RootElement.GetProperty("policyId").GetString(), Is.EqualTo("audit.course.read"));
+            Assert.That(details.RootElement.GetProperty("policyVersion").GetString(), Is.EqualTo("v1"));
+        });
+        Assert.That(await row.ReadAsync(), Is.False, "one HTTP denial must create one matching persistent row");
+        persistenceReadStarted.Stop();
+        TestContext.Progress.WriteLine(
+            $"Persistent Access denial measurement: auditRowsWritten=1, verificationReads=1, " +
+            $"httpMs={httpStarted.Elapsed.TotalMilliseconds:F3}, " +
+            $"verificationReadMs={persistenceReadStarted.Elapsed.TotalMilliseconds:F3}.");
+    }
+}
+
+internal sealed class PersistentDenyDecision(IAccessAuditWriter auditWriter) : IAccessDecision
+{
+    public async ValueTask<AccessDecision> DecideAsync(
+        AccessRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var decision = AccessDecision.Deny(
+            AccessDenialReason.PolicyDenied,
+            request.CorrelationId,
+            "v1",
+            "audit.course.read");
+        await auditWriter.WriteAsync(request, decision, cancellationToken);
+        return decision;
+    }
+}
+
+[ApiController]
+public sealed class AccessAuditProbeController : ControllerBase
+{
+    [AllowAnonymous]
+    [RequireAccess("audit.events.read", ResourceType = "course", IdRouteParam = "courseId")]
+    [HttpPost("/__test/access-denials/courses/{courseId:guid}")]
+    public IActionResult DeniedProbe() => Ok();
 }

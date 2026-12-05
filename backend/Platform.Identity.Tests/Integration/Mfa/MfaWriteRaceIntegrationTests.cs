@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Npgsql;
 using Platform.Identity.Entities;
+using Platform.Identity.Enums;
 using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence.Mfa;
@@ -18,7 +19,8 @@ namespace Platform.Identity.Tests.Integration.Mfa;
 /// IDN-06 with IDN-03 and IDN-07: MfaService reads the session and the account without a lock, then writes in a
 /// transaction. A block or a revocation in between must win. The interruption runs right before that transaction
 /// begins: a block that is still open when the write starts (the write waits for its lock), or a revocation already
-/// committed.
+/// committed. The session check middleware has already let the request through, so the answer comes from the
+/// controller and must be the middleware's own: 401 session_invalid and the session cookie removed.
 /// </summary>
 [NonParallelizable]
 public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
@@ -26,7 +28,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
     [Test]
     [Category("US-17")]
     [Category("IDN-03")]
-    public async Task EnrollConfirm_AccountBlockedBeforeTheWrite_ReturnsUnauthorized_AndMfaStaysDisabled()
+    public async Task EnrollConfirm_AccountBlockedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndMfaStaysDisabled()
     {
         // Arrange
         var secret = TotpHelpers.GenerateSecret();
@@ -43,7 +45,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
         await block.CommittedAfterTheWriteWaited;
 
         // Assert
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
         Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.False);
         // Only the transactional writer stores rows here (refusals go to the test's trusted writer).
         Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enabled"), Is.Empty);
@@ -52,7 +54,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
     [Test]
     [Category("US-17")]
     [Category("IDN-07")]
-    public async Task EnrollConfirm_SessionRevokedBeforeTheWrite_ReturnsUnauthorized_AndMfaStaysDisabled()
+    public async Task EnrollConfirm_SessionRevokedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndMfaStaysDisabled()
     {
         // Arrange
         var secret = TotpHelpers.GenerateSecret();
@@ -67,7 +69,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
             "/api/auth/mfa/enroll/confirm", session.RawToken, new { Code = MfaTestData.CurrentCode(secret) }, client);
 
         // Assert
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
         Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.False);
         // Only the transactional writer stores rows here (refusals go to the test's trusted writer).
         Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enabled"), Is.Empty);
@@ -76,7 +78,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
     [Test]
     [Category("US-17")]
     [Category("IDN-03")]
-    public async Task Enroll_AccountBlockedBeforeTheWrite_ReturnsUnauthorized_AndStoresNoEnrollment()
+    public async Task Enroll_AccountBlockedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndStoresNoEnrollment()
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-blocked@platform.com", Password);
@@ -90,7 +92,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
         await block.CommittedAfterTheWriteWaited;
 
         // Assert
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
         Assert.That(await GetCredentialsAsync(user.Id), Is.Null, "no pending enrollment is stored");
         Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enrollment.started"), Is.Empty);
     }
@@ -98,7 +100,7 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
     [Test]
     [Category("US-17")]
     [Category("IDN-07")]
-    public async Task Enroll_SessionRevokedBeforeTheWrite_ReturnsUnauthorized_AndStoresNoEnrollment()
+    public async Task Enroll_SessionRevokedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndStoresNoEnrollment()
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "mfa-enroll-revoked@platform.com", Password);
@@ -110,9 +112,79 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
         var response = await PostWithSessionAsync("/api/auth/mfa/enroll", session.RawToken, new { Password }, client);
 
         // Assert
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
         Assert.That(await GetCredentialsAsync(user.Id), Is.Null, "no pending enrollment is stored");
         Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enrollment.started"), Is.Empty);
+    }
+
+    [Test]
+    [Category("US-19")]
+    [Category("IDN-07")]
+    public async Task EnrollRequired_SessionRevokedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndStoresNoEnrollment()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-required-revoked@platform.com", Password, role: AccountRole.Teacher);
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        using var interrupted = WithInterruptionBeforeTheWrite(() => SessionTestData.RevokeAsync(session.Session.Id));
+        using var client = interrupted.CreateCsrfClient();
+
+        // Act
+        var response = await PostWithSessionAsync("/api/auth/mfa/enroll/required", session.RawToken, new { }, client);
+
+        // Assert
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
+        Assert.That(await GetCredentialsAsync(user.Id), Is.Null, "no pending enrollment is stored");
+        Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enrollment.started"), Is.Empty);
+    }
+
+    [Test]
+    [Category("US-19")]
+    [Category("IDN-07")]
+    public async Task EnrollRequiredConfirm_SessionRevokedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndMfaStaysDisabled()
+    {
+        // Arrange
+        var secret = TotpHelpers.GenerateSecret();
+        var user = await UserTestData.AddAsync(
+            Factory, "mfa-required-confirm-revoked@platform.com", Password, role: AccountRole.Teacher);
+        await MfaTestData.AddPendingAsync(Factory, user.Id, secret, DateTimeOffset.UtcNow.AddMinutes(5));
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        using var interrupted = WithInterruptionBeforeTheWrite(() => SessionTestData.RevokeAsync(session.Session.Id));
+        using var client = interrupted.CreateCsrfClient();
+
+        // Act
+        var response = await PostWithSessionAsync(
+            "/api/auth/mfa/enroll/required/confirm", session.RawToken, new { Code = MfaTestData.CurrentCode(secret) },
+            client);
+
+        // Assert
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
+        Assert.That((await GetCredentialsAsync(user.Id))!.MfaEnabled, Is.False);
+        Assert.That(await AuditTestData.RowsAsync(user.Id, "auth.mfa.enabled"), Is.Empty);
+    }
+
+    [Test]
+    [Category("US-18")]
+    [Category("IDN-07")]
+    public async Task Verify_SessionRevokedBeforeTheWrite_ReturnsSessionInvalid_AndRemovesCookie_AndIssuesNoSession()
+    {
+        // Arrange
+        var secret = TotpHelpers.GenerateSecret();
+        var user = await UserTestData.AddAsync(Factory, "mfa-verify-revoked@platform.com", Password);
+        await MfaTestData.AddEnabledAsync(Factory, user.Id, secret);
+        var session = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.MfaPending);
+        using var interrupted = WithInterruptionBeforeTheWrite(() => SessionTestData.RevokeAsync(session.Session.Id));
+        using var client = interrupted.CreateCsrfClient();
+
+        // Act
+        var response = await PostWithSessionAsync(
+            "/api/auth/mfa/verify", session.RawToken, new { Code = MfaTestData.CurrentCode(secret) }, client);
+
+        // Assert
+        await AssertSessionInvalidAndCookieRemovedAsync(response);
+        Assert.That(await SessionTestData.GetForUserAsync(Factory, user.Id),
+            Has.All.Property("RevokedAt").Not.Null, "no active session is issued");
+        Assert.That((await GetCredentialsAsync(user.Id))!.LastTotpTimeStep, Is.Null, "the step is not consumed");
     }
 
     // The real store, through a mock that runs the interruption once, before the writing transaction begins.
@@ -132,6 +204,8 @@ public sealed class MfaWriteRaceIntegrationTests : MfaIntegrationTestBase
             .Returns((Guid userId, CancellationToken ct) => inner.GetAsync(userId, ct));
         store.Setup(s => s.GetEmailAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns((Guid userId, CancellationToken ct) => inner.GetEmailAsync(userId, ct));
+        store.Setup(s => s.GetRoleAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid userId, CancellationToken ct) => inner.GetRoleAsync(userId, ct));
         store.Setup(s => s.RecordFailedAttemptAsync(
                 It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(),
                 It.IsAny<CancellationToken>()))

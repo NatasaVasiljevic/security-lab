@@ -100,7 +100,7 @@ const endpoints = [
 ]
 
 describe.each(endpoints)('$name', ({ load, wrap }) => {
-    it('prihvata javni zadatak i dodatna polja nepoznata klijentu', async () => {
+    it('prihvata javni zadatak i izostavlja dodatna polja nepoznata klijentu', async () => {
         const body = wrap({
             ...view,
             tasks: [{ ...task, futureField: true }],
@@ -108,7 +108,57 @@ describe.each(endpoints)('$name', ({ load, wrap }) => {
         })
         setFetcher(async () => jsonResponse(200, body))
 
-        expect(await load(LAB_ID, 'teacher')).toEqual({ ok: true, data: body })
+        expect(await load(LAB_ID, 'teacher')).toStrictEqual({
+            ok: true,
+            data: wrap({ ...view, tasks: [task] }),
+        })
+    })
+
+    it('kopira samo javna polja, bez evaluator podataka i deljenih referenci', async () => {
+        const sourceView = {
+            ...view,
+            expectedAnswer: TEST_ANSWER,
+            privateMetadata: { secret: TEST_ANSWER },
+            tasks: [{
+                ...task,
+                options: [...task.options],
+                expectedAnswer: TEST_ANSWER,
+                privateMetadata: { secret: TEST_ANSWER },
+            }],
+        }
+        const body = {
+            ...(wrap(sourceView) as Record<string, unknown>),
+            envelopeSecret: TEST_ANSWER,
+        }
+        const response = jsonResponse(200, body)
+        vi.spyOn(response, 'json').mockResolvedValue(body)
+        setFetcher(async () => response)
+
+        const result = await load(LAB_ID, 'teacher')
+        const expected = {
+            ok: true,
+            data: wrap({ ...view, tasks: [task] }),
+        }
+
+        expect(result).toStrictEqual(expected)
+        expect(JSON.stringify(result)).not.toContain(TEST_ANSWER)
+        expect(body.envelopeSecret).toBe(TEST_ANSWER)
+        expect(sourceView.tasks[0].expectedAnswer).toBe(TEST_ANSWER)
+
+        if (result.ok) {
+            const copiedView = 'view' in result.data ? result.data.view : result.data
+
+            expect(result.data).not.toBe(body)
+            expect(copiedView).not.toBe(sourceView)
+            expect(copiedView.tasks).not.toBe(sourceView.tasks)
+            expect(copiedView.tasks[0]).not.toBe(sourceView.tasks[0])
+            expect(copiedView.tasks[0].options).not.toBe(sourceView.tasks[0].options)
+
+            sourceView.tasks[0].prompt = 'Naknadno izmenjeno pitanje'
+            sourceView.tasks[0].options.push(TEST_ANSWER)
+
+            expect(result).toStrictEqual(expected)
+        }
     })
 
     it.each(invalidViews)(

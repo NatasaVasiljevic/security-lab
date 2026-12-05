@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import TeacherMetadataForm from './TeacherMetadataForm'
+import { courseService } from '../../services/courseService'
 
 vi.mock('../../services/courseService', () => ({
-    courseService: { listCourses: vi.fn().mockResolvedValue([{ id: 'course-456', code: 'SEC101', name: 'Bezbednost', status: 'Active' }]) },
+    courseService: { listCourses: vi.fn().mockResolvedValue({ ok: true, data: [{ id: 'course-456', code: 'SEC101', name: 'Bezbednost', status: 'Active' }] }) },
 }))
 
 const teacher = { id: 'teacher-1', role: 'Teacher' } as const
@@ -14,6 +15,13 @@ afterEach(() => {
 })
 
 describe('TeacherMetadataForm', () => {
+    it('prikazuje grešku kada učitavanje kurseva vrati neuspešan rezultat', async () => {
+      vi.mocked(courseService.listCourses).mockResolvedValueOnce({ ok: false, error: { kind: 'unavailable', message: 'Servis nije dostupan.', reason: null, status: 503 } })
+      render(<TeacherMetadataForm user={teacher} />)
+
+      expect(await screen.findByText('Nije moguće učitati kurseve. Osvežite stranicu i pokušajte ponovo.')).toBeTruthy()
+    })
+
     it('šalje prvo naziv, pa metapodatke laboratorije', async () => {
         const fetchMock = vi.fn()
         fetchMock

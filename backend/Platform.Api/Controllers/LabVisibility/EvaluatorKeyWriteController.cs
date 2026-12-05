@@ -19,46 +19,21 @@ public sealed class EvaluatorKeyWriteController(ISaveEvaluatorKey saveEvaluatorK
         var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)
-            return Unauthorized(new { code = "unauthenticated" });
+            return LabVisibilityHttpMapper.EvaluatorKeyWrite(
+                new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Unauthenticated));
 
         if (request?.Answers is null)
-            return BadRequest(new { code = SaveEvaluatorKeyErrors.MissingTask });
+            return LabVisibilityHttpMapper.EvaluatorKeyWrite(
+                new SaveEvaluatorKeyResult(
+                    SaveEvaluatorKeyOutcome.Invalid,
+                    SaveEvaluatorKeyErrors.MissingTask));
 
         var command = new SaveEvaluatorKeyCommand(id, request.Answers);
 
         var result = await saveEvaluatorKey.ExecuteAsync(command, subject, HttpContext.TraceIdentifier, cancellationToken);
 
-        return result.Outcome switch
-        {
-            SaveEvaluatorKeyOutcome.Saved =>
-                NoContent(),
-
-            SaveEvaluatorKeyOutcome.Unauthenticated =>
-                Unauthorized(new { code = "unauthenticated" }),
-
-            SaveEvaluatorKeyOutcome.NotFound =>
-                NotFound(new { code = "lab_not_available" }),
-
-            SaveEvaluatorKeyOutcome.Published =>
-                Conflict(new { code = "lab.published" }),
-
-            SaveEvaluatorKeyOutcome.Invalid =>
-                BadRequest(new { code = SafeErrorCode(result.ErrorCode) }),
-
-            _ => NotFound(new { code = "lab_not_available" })
-        };
+        return LabVisibilityHttpMapper.EvaluatorKeyWrite(result);
     }
-
-    private static string SafeErrorCode(string? code) =>
-        code switch
-        {
-            SaveEvaluatorKeyErrors.UnknownTask => code,
-            SaveEvaluatorKeyErrors.MissingTask => code,
-            SaveEvaluatorKeyErrors.DuplicateTask => code,
-            SaveEvaluatorKeyErrors.EmptyAnswer => code,
-            SaveEvaluatorKeyErrors.AnswerTooLong => code,
-            _ => SaveEvaluatorKeyErrors.MissingTask
-        };
 }
 
 public sealed class EvaluatorKeyWriteRequest

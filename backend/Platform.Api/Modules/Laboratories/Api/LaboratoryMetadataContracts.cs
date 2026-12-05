@@ -5,8 +5,8 @@ namespace Platform.Api.Modules.Laboratories.Api;
 
 public sealed record LaboratoryMetadataRequest(
     string? Objective,
-    LaboratoryDifficulty Difficulty,
-    LaboratoryType Type,
+    LaboratoryDifficulty? Difficulty,
+    LaboratoryType? Type,
     List<string>? Tags
 );
 
