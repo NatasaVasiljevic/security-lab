@@ -10,8 +10,12 @@ type Props = {
 
 export default function TemplateDetailPage({ template, onBack }: Props) {
   const [labs, setLabs] = useState<LabSummary[] | null>(null)
+  const [labsTruncated, setLabsTruncated] = useState(false)
+  const [labsLoading, setLabsLoading] = useState(true)
   const [labsError, setLabsError] = useState<string | null>(null)
+  const [labQuery, setLabQuery] = useState('')
   const [labId, setLabId] = useState('')
+  const [selectedLabTitle, setSelectedLabTitle] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<LabDraft | null>(null)
@@ -21,17 +25,38 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
   // Spisak laboratorija dolazi iz LAB-05 pretrage; server i dalje proverava pravo nad izabranom laboratorijom.
   useEffect(() => {
     let cancelled = false
-    searchLabs('', null).then(r => {
-      if (cancelled) return
-      if (r.kind === 'ok') setLabs(r.items)
-      else if (r.kind === 'unauthenticated') setLabsError('Niste prijavljeni.')
-      else if (r.kind === 'forbidden') setLabsError('Nemate pravo da vidite laboratorije.')
-      else setLabsError('Spisak laboratorija trenutno nije moguće učitati.')
-    })
-    return () => { cancelled = true }
-  }, [])
+    setLabsLoading(true)
+    setLabsError(null)
 
-  const selectedLab = labs?.find(l => l.id === labId) ?? null
+    const trimmedQuery = labQuery.trim()
+    const timer = setTimeout(() => {
+      searchLabs(trimmedQuery, null).then(r => {
+        if (cancelled) return
+        setLabsLoading(false)
+        if (r.kind === 'ok') {
+          setLabs(r.items)
+          setLabsTruncated(r.truncated)
+        } else if (r.kind === 'unauthenticated') {
+          setLabsError('Niste prijavljeni.')
+        } else if (r.kind === 'forbidden') {
+          setLabsError('Nemate pravo da vidite laboratorije.')
+        } else {
+          setLabsError('Spisak laboratorija trenutno nije moguće učitati.')
+        }
+      })
+    }, trimmedQuery === '' ? 0 : 250)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [labQuery])
+
+  function handleLabChange(nextId: string) {
+    setLabId(nextId)
+    const found = labs?.find(l => l.id === nextId)
+    setSelectedLabTitle(found ? found.title : null)
+  }
 
   async function create() {
     if (!labId) return
@@ -59,20 +84,39 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
 
       {!draft && (
         <>
+          <label htmlFor="draft-lab-search">Pretraga laboratorija</label>
+          <input
+            id="draft-lab-search"
+            type="search"
+            value={labQuery}
+            onChange={e => setLabQuery(e.target.value)}
+            placeholder="Unesite naziv laboratorije…"
+            disabled={creating}
+          />
+
           <label htmlFor="draft-lab">Laboratorija</label>
           <select
             id="draft-lab"
             value={labId}
-            onChange={e => setLabId(e.target.value)}
-            disabled={labs == null || creating}
+            onChange={e => handleLabChange(e.target.value)}
+            disabled={labs == null || labsLoading || creating}
           >
             <option value="">Izaberite laboratoriju</option>
             {labs?.map(l => <option key={l.id} value={l.id}>{l.title}</option>)}
           </select>
-          {labs == null && !labsError && <p className="muted">Učitavanje laboratorija…</p>}
+
+          {labsLoading && !labsError && <p className="muted">Učitavanje laboratorija…</p>}
           {labsError && <p className="alert alert-error" role="alert">{labsError}</p>}
-          {labs != null && labs.length === 0 && (
+          {!labsLoading && !labsError && labsTruncated && (
+            <p className="muted" role="note">
+              Prikazano je prvih 50 laboratorija. Koristite pretragu iznad da pronađete željenu laboratoriju.
+            </p>
+          )}
+          {!labsLoading && !labsError && labs != null && labs.length === 0 && labQuery.trim() === '' && (
             <p className="muted">Nema dostupnih laboratorija. Prvo napravite laboratoriju, pa se vratite ovde.</p>
+          )}
+          {!labsLoading && !labsError && labs != null && labs.length === 0 && labQuery.trim() !== '' && (
+            <p className="muted">Nema laboratorija koje odgovaraju unetoj pretrazi.</p>
           )}
 
           <button onClick={create} disabled={creating || !labId}>
@@ -92,7 +136,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
           <h3>Novi zadatak (nacrt)</h3>
           <p className="muted">Novi ID: {draft.id}</p>
           <p className="muted">Izvorni šablon: {draft.sourceTemplateId ?? template.id} (ID se nije promenio)</p>
-          {selectedLab && <p className="muted">Laboratorija: {selectedLab.title}</p>}
+          {selectedLabTitle && <p className="muted">Laboratorija: {selectedLabTitle}</p>}
           <p className="muted">Status: {draft.status} · Verzija: {draft.version}</p>
 
           <form onSubmit={e => e.preventDefault()}>
@@ -121,7 +165,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
 
           <button
             className="secondary"
-            onClick={() => { setDraft(null); setLabId('') }}
+            onClick={() => { setDraft(null); setLabId(''); setSelectedLabTitle(null); setLabQuery('') }}
           >
             Kreiraj još jedan
           </button>

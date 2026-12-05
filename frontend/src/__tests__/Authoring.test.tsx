@@ -317,3 +317,37 @@ describe('AuthoringSection', () => {
     expect(await screen.findByText('Šabloni laboratorija')).toBeTruthy()
   })
 })
+
+it('prikazuje obavestenje kada je spisak laboratorija skracen (truncated: true)', async () => {
+    searchLabsMock.mockResolvedValue({ kind: 'ok', items: [lab1, lab2], truncated: true })
+    server(() => json(200, {}))
+    render(<TemplateDetailPage template={sablon} onBack={() => {}} />)
+    await screen.findByRole('option', { name: 'Lab jedan' })
+    expect(screen.getByRole('note').textContent).toContain('Prikazano je prvih 50 laboratorija')
+  })
+
+  it('naknadna pretraga pronalazi laboratoriju van pocetnog spiska i salje njen labId', async () => {
+    const lab55: LabSummary = { id: 'l55', title: 'Mrežna bezbednost', status: 'Draft', createdAt: '2026-01-03T00:00:00Z' }
+    searchLabsMock
+      .mockResolvedValueOnce({ kind: 'ok', items: [lab1, lab2], truncated: true })
+      .mockResolvedValueOnce({ kind: 'ok', items: [lab55], truncated: false })
+
+    const calls = server(() => json(201, { ...nacrt, correlationId: 'c' }))
+    render(<TemplateDetailPage template={sablon} onBack={() => {}} />)
+    await screen.findByRole('option', { name: 'Lab jedan' })
+
+    fireEvent.change(screen.getByLabelText('Pretraga laboratorija'), { target: { value: 'Mrežna' } })
+
+    await waitFor(() => {
+      expect(searchLabsMock).toHaveBeenLastCalledWith('Mrežna', null)
+    })
+    await screen.findByRole('option', { name: 'Mrežna bezbednost' })
+    expect(screen.queryByRole('note')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Laboratorija'), { target: { value: 'l55' } })
+    await act(async () => { fireEvent.click(screen.getByText('Kreiraj zadatak iz šablona')) })
+    await screen.findByRole('status')
+
+    expect(bodyOf(calls[0])).toEqual({ labId: 'l55' })
+    expect(screen.getByText('Laboratorija: Mrežna bezbednost')).toBeTruthy()
+  })
