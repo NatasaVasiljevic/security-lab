@@ -49,7 +49,7 @@ public sealed class EngineDecisionTraceTests
             return ValueTask.CompletedTask;
         }
 
-        public async ValueTask WriteAsync(
+        public async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
             AccessRequest request,
             AccessDecision decision,
             DecisionTrace trace,
@@ -58,7 +58,7 @@ public sealed class EngineDecisionTraceTests
             Writes.Add((request, decision, trace, cancellationToken));
             if (!WaitForCancellation)
             {
-                return;
+                return AccessAuditWriteOutcome.Recorded;
             }
 
             try
@@ -70,6 +70,8 @@ public sealed class EngineDecisionTraceTests
                 CancellationObserved.TrySetResult();
                 await ValueTask.FromCanceled(cancellationToken);
             }
+
+            return AccessAuditWriteOutcome.Recorded;
         }
     }
 

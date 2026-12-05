@@ -115,8 +115,13 @@ dati `503`. Interna odluka i Access audit prethode premapiranju.
 Access šalje pojedinačne `access.denied` zapise za odbijanja koja obradi.
 Upis koristi nezavisan rok. Neuspeh ili izostanak potvrde daje alarm
 `access.audit.lost` uz očuvanu odluku. Potvrđeni zapis i dijagnostički
-trag privilegovanog `Allow` su odvojeni izlazi. Interni razlog i
+trag privilegovanog `Allow` su odvojeni izlazi. Izuzetak pri formatiranju
+ili logovanju traga ne prekida poziv audit writeru. Formatter označava
+`null` korak kao `invalid=invalid` i obrađuje preostale korake.
+Podrazumevani `WriteResultAsync` sa tragom vraća stvarni ishod overload-a
+bez traga, uključujući `Unavailable` i `Rejected`. Interni razlog i
 `GrantId` ne ulaze u Access HTTP odgovor.
+[Greška formattera](../../backend/Platform.Access.Tests/Auditing/DecisionTraceAccessAuditWriterTests.cs#L131) · [Null korak](../../backend/Platform.Access.Tests/Auditing/DecisionTraceFormatterTests.cs#L71) · [Prenos ishoda writera](../../backend/Platform.Access.Tests/Auditing/DecisionTraceAccessAuditWriterTests.cs#L149)
 [Centralni adapter](../../backend/Platform.Api/Security/AccessAudit/CentralAccessAuditWriter.cs) · [Audit ugovor](audit/CONTRACTS.md)
 
 </details>
@@ -196,6 +201,11 @@ PASS Owner submits an in-progress attempt : HTTP 200
 PASS Owner cannot resubmit a submitted attempt : HTTP 403
 PASS Unknown persona denied : HTTP 401
 ```
+
+Dostavljeni izlaz živog demoa beleži **40/40 uspešnih HTTP provera za 11
+akcija** na `http://localhost:5085`. API je pokrenut u režimu
+`Development` sa `Access__DevelopmentSources=true` i
+`CourseworkAttempts__Enabled=false`. SHA revizije nije naveden u izlazu.
 
 HTTP regresioni test pokreće Development kompoziciju bez sesije i proverava dozvolu predaje sopstvenog pokušaja i odbijanje čitanja tuđeg pokušaja. [ACC-08 skripta](../../scripts/acc08-demo.ps1) · [Demo HTTP test](../../backend/Platform.Access.Tests/Acc08DevelopmentEndpointTests.cs#L248) · [G8 testovi](../../backend/Platform.Access.Tests/Composition/ContextualRulesCompositionTests.cs#L62)
 

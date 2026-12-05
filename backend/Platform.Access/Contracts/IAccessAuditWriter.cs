@@ -34,13 +34,10 @@ public interface IAccessAuditWriter
         return AccessAuditWriteOutcome.Recorded;
     }
 
-    async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+    ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
         AccessRequest request,
         AccessDecision decision,
         DecisionTrace trace,
-        CancellationToken cancellationToken = default)
-    {
-        await WriteAsync(request, decision, trace, cancellationToken).ConfigureAwait(false);
-        return AccessAuditWriteOutcome.Recorded;
-    }
+        CancellationToken cancellationToken = default) =>
+        WriteResultAsync(request, decision, cancellationToken);
 }

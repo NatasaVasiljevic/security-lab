@@ -34,8 +34,13 @@ public sealed partial class DecisionTraceFormatter : IDecisionTraceFormatter
         return string.Join(',', parts);
     }
 
-    private static string FormatStep(TraceStep step)
+    private static string FormatStep(TraceStep? step)
     {
+        if (step is null)
+        {
+            return $"{Invalid}={Invalid}";
+        }
+
         var id = step.Id is not null && StepIdPattern().IsMatch(step.Id) ? step.Id : Invalid;
         return $"{id}={ResultName(step.Result)}";
     }

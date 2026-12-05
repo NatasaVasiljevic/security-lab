@@ -29,7 +29,7 @@ public sealed partial class DecisionTraceAccessAuditWriter(
         AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
-        LogPrivilegedAllow(request, decision, trace: null);
+        TryLogDiagnostics(request, decision, trace: null);
         return inner.WriteAsync(request, decision, cancellationToken);
     }
 
@@ -39,7 +39,7 @@ public sealed partial class DecisionTraceAccessAuditWriter(
         DecisionTrace trace,
         CancellationToken cancellationToken = default)
     {
-        LogTrace(request, decision, trace);
+        TryLogDiagnostics(request, decision, trace);
         return inner.WriteAsync(request, decision, trace, cancellationToken);
     }
 
@@ -48,7 +48,7 @@ public sealed partial class DecisionTraceAccessAuditWriter(
         AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
-        LogPrivilegedAllow(request, decision, trace: null);
+        TryLogDiagnostics(request, decision, trace: null);
         return inner.WriteResultAsync(request, decision, cancellationToken);
     }
 
@@ -58,24 +58,31 @@ public sealed partial class DecisionTraceAccessAuditWriter(
         DecisionTrace trace,
         CancellationToken cancellationToken = default)
     {
-        LogTrace(request, decision, trace);
+        TryLogDiagnostics(request, decision, trace);
         return inner.WriteResultAsync(request, decision, trace, cancellationToken);
     }
 
-    private void LogTrace(AccessRequest request, AccessDecision decision, DecisionTrace trace)
+    private void TryLogDiagnostics(AccessRequest request, AccessDecision decision, DecisionTrace? trace)
     {
-        if (decision.Outcome == AccessOutcome.Allow)
+        try
         {
-            LogPrivilegedAllow(request, decision, trace);
+            if (decision.Outcome == AccessOutcome.Allow)
+            {
+                LogPrivilegedAllow(request, decision, trace);
+            }
+            else if (trace is not null)
+            {
+                LogDeniedTrace(
+                    logger,
+                    SafeAction(request.Action),
+                    decision.Outcome,
+                    SafeCorrelationId(decision.CorrelationId),
+                    formatter.Format(trace));
+            }
         }
-        else
+        catch (Exception)
         {
-            LogDeniedTrace(
-                logger,
-                SafeAction(request.Action),
-                decision.Outcome,
-                SafeCorrelationId(decision.CorrelationId),
-                formatter.Format(trace));
+            // The formatter or logging provider can throw. The audit writer still handles the decision.
         }
     }
 

@@ -65,11 +65,29 @@ public sealed class DecisionTraceAccessAuditWriterTests
         }
     }
 
-    private static (DecisionTraceAccessAuditWriter Writer, RecordingInner Inner, RecordingLogger Logger) Create()
+    private sealed class FailingFormatter : IDecisionTraceFormatter
+    {
+        public string Format(DecisionTrace? trace) =>
+            throw new InvalidOperationException("Diagnostic formatter failure.");
+    }
+
+    private sealed class WriterWithoutTraceResult(AccessAuditWriteOutcome outcome) : IAccessAuditWriter
+    {
+        public ValueTask WriteAsync(
+            AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+            AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(outcome);
+    }
+
+    private static (DecisionTraceAccessAuditWriter Writer, RecordingInner Inner, RecordingLogger Logger) Create(
+        IDecisionTraceFormatter? formatter = null)
     {
         var inner = new RecordingInner();
         var logger = new RecordingLogger();
-        return (new DecisionTraceAccessAuditWriter(inner, new InMemoryActionCatalog(), new DecisionTraceFormatter(), logger), inner, logger);
+        return (new DecisionTraceAccessAuditWriter(inner, new InMemoryActionCatalog(), formatter ?? new DecisionTraceFormatter(), logger), inner, logger);
     }
 
     private static AccessRequest Request(string action, string subjectId = SubjectId, string correlationId = "corr-1") =>
@@ -107,6 +125,34 @@ public sealed class DecisionTraceAccessAuditWriterTests
         Assert.That(outcome, Is.EqualTo(AccessAuditWriteOutcome.Unavailable));
         Assert.That(inner.Writes.Single().Trace, Is.SameAs(Trace));
         Assert.That(logger.Entries.Single().EventId, Is.EqualTo(TraceEvent));
+    }
+
+    [Test]
+    public async Task FormatterFailure_ForwardsDenialOnceAndPreservesAuditOutcome()
+    {
+        var (writer, inner, _) = Create(new FailingFormatter());
+        inner.Outcome = AccessAuditWriteOutcome.Unavailable;
+        var decision = Denied("corr-formatter");
+        var request = Request("results.sensitive.read", correlationId: decision.CorrelationId);
+
+        var outcome = await writer.WriteResultAsync(request, decision, Trace);
+
+        var recorded = inner.Writes.Single();
+        Assert.That(recorded.Decision, Is.SameAs(decision));
+        Assert.That(recorded.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(recorded.Decision.CorrelationId, Is.EqualTo(request.CorrelationId));
+        Assert.That(outcome, Is.EqualTo(AccessAuditWriteOutcome.Unavailable));
+    }
+
+    [TestCase(AccessAuditWriteOutcome.Unavailable)]
+    [TestCase(AccessAuditWriteOutcome.Rejected)]
+    public async Task DefaultTraceOverload_PreservesOutcomeOfWriterWithoutTraceResult(AccessAuditWriteOutcome expected)
+    {
+        IAccessAuditWriter writer = new WriterWithoutTraceResult(expected);
+
+        var outcome = await writer.WriteResultAsync(Request("results.sensitive.read"), Denied(), Trace);
+
+        Assert.That(outcome, Is.EqualTo(expected));
     }
 
     [Test]

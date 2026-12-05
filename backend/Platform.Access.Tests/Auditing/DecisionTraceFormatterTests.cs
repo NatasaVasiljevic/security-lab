@@ -68,6 +68,12 @@ public sealed class DecisionTraceFormatterTests
             Is.EqualTo("invalid=failed"));
 
     [Test]
+    public void NullStep_IsReportedAsInvalidAndFollowingStepsAreKept() =>
+        Assert.That(
+            formatter.Format(Trace(null!, new TraceStep("gate.one", TraceResult.Passed))),
+            Is.EqualTo("invalid=invalid,gate.one=passed"));
+
+    [Test]
     public void LongTrace_IsCutAtSixteenStepsAndMarkedTruncated()
     {
         var steps = Enumerable.Range(0, 17)
