@@ -122,6 +122,7 @@ internal static class AuditDraftExamples
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (Locked(), ServiceContext);
         yield return (AccountCreated(), UserContext);
 
         yield return (Rotation(), UserContext);
@@ -212,6 +213,13 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("lockoutEnd", "2026-11-23T10:15:00Z")));
+
+    public static AuditEventDraft Locked() =>
+        new(AuditEventTypes.AccountLocked, AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(("lockoutKind", "password"),
+                ("lockoutStartedAt", "2026-12-04T10:00:00Z"), ("lockoutEnd", "2026-12-04T10:15:00Z")),
+            EventId: Guid.Parse("77777777-7777-7777-7777-777777777777"));
 
     public static AuditEventDraft Rotation(
         AuditOutcome outcome = AuditOutcome.Success,
