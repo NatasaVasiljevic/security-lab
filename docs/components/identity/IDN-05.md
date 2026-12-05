@@ -135,7 +135,7 @@ Bitne odluke na granicama poverenja:
 | Zaobilaženje limita lažnim `X-Forwarded-For` | Obrada headera isključena; ključ je IP konekcije | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, `ForwardedForFromUnlistedProxyIsIgnored`, `RotatingForwardedForHeader_DoesNotBypassTheLimit` (login i MFA) |
 | Rotacija IPv6 adresa unutar bloka | Grupisanje po /64 | `Ipv6AddressesInSameSlash64ShareLimit` |
 | Blokada drugih korisnika (pogrešna particija) | Odvojeni brojači po IP-u i politici | `DifferentClientsHaveSeparateLimits`, `Throttling_IsPerClient_*`, `LoginAndPasswordResetHaveSeparateCounters`, `LoginAndMfaHaveSeparateCounters`, `LoginAttempts_DoNotUseUpTheMfaLimit` |
-| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationStopsStartup` (i za MFA), `ApiRefusesToStartWithInvalidLimit` |
+| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationFailsValidation` (i za MFA), `ValidationRunsAtStartup`, `ApiValidatesRateLimitOptionsAtStartup` |
 | Email, lozinka ili TOTP kod u logu ili auditu (AUD-03) | Log i audit bez tela zahteva | `RejectionIsLoggedWithCorrelationIdButWithoutCredentials`, `ThrottledAttempt_IsLoggedWithCorrelationId_ButWithoutCredentials`, `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | MFA odbijanje zabeleženo kao odbijena prijava | Politika bira svoj audit događaj | `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | Nedostupan ili spor Audit propusti zahtev ili zadrži odgovor | Audit ne menja `429`; rok 1 s | `ThrottledAuditFailure_Keeps429AndDoesNotCheckPassword`, `ThrottledAuditFailure_Keeps429AndDoesNotCheckTheCode`, `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response` (login i MFA) |
@@ -152,7 +152,7 @@ Bitne odluke na granicama poverenja:
 | IDN-05 | Podrazumevana konfiguracija (`KnownProxies` prazno); limit 2. | 3 zahteva, svaki sa drugom lažnom adresom u `X-Forwarded-For`. | Header se ignoriše; treći dobija `429`. | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, prošao |
 | IDN-05 | Limit potrošen za postojeći i za nepostojeći email. | Po jedna prijava za svaki. | Oba odgovora `429` sa identičnim telom. | `Throttle429_IsIdenticalForExistingAndNonExistingEmail`, prošao |
 | IDN-05 | Audit writer ne odgovara (ignoriše otkazivanje). | Zahtev preko limita. | `429` stiže za manje od 5 s; u logu `Throttled mfa audit timed out`. | `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response`, prošao |
-| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Pokretanje aplikacije. | Aplikacija se ne pokreće (`OptionsValidationException`). | `InvalidConfigurationStopsStartup`, prošao |
+| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Validacija opcija pri pokretanju aplikacije. | Validator vraća grešku, pa se aplikacija ne pokreće. | `InvalidConfigurationFailsValidation`, `ValidationRunsAtStartup` |
 
 **Poznata ograničenja:**
 
