@@ -167,7 +167,7 @@ builder.Services.AddRevisionReviews();
 builder.Services.AddAssignments(builder.Environment);
 // ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
 // fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
-builder.Services.AddAssignmentCommands();
+builder.Services.AddAssignmentCommands(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
