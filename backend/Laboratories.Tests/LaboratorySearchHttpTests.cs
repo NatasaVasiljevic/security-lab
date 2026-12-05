@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -187,9 +188,9 @@ public sealed class LaboratorySearchHttpTests
 
         var content = factory.Services.GetRequiredService<InMemoryLabPublicContentReader>();
         content.Save(LabPublicContent.Create(own.Id, own.CourseId, own.CreatedBy,
-            LabVisibilityState.Published, publicTitle, "Cilj vežbe", []));
+            LabVisibilityState.Published, publicTitle, "Cilj vežbe", []).RequireSuccess());
         content.Save(LabPublicContent.Create(foreign.Id, foreign.CourseId, foreign.CreatedBy,
-            LabVisibilityState.Published, "Objavljena RBAC vežba drugog kursa", "Cilj vežbe", []));
+            LabVisibilityState.Published, "Objavljena RBAC vežba drugog kursa", "Cilj vežbe", []).RequireSuccess());
 
         LaboratorySearchResponse result = await SearchAsync(client, Student, "rbac", $"{route}/search");
         LaboratorySearchResponse workingTitleResult = await SearchAsync(client, Student, "izmenjeni", $"{route}/search");
@@ -254,6 +255,19 @@ public sealed class LaboratorySearchHttpTests
             Assert.That(body, Does.Not.Contain("Exception"));
             Assert.That(body, Does.Not.Contain(" at "));
         });
+    }
+
+    [Test]
+    public async Task Search_FindsMaximumLengthTitleWithOuterSpaces()
+    {
+        using var factory = new SearchHostFactory("Development");
+        using var client = factory.CreateClient();
+        string title = new('a', Laboratory.MaxTitleLength);
+        var lab = await CreateLabAsync(client, Teacher, title);
+
+        var result = await SearchAsync(client, Teacher, $"  {title}  ");
+
+        Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { lab.Id }));
     }
 
     [Test]

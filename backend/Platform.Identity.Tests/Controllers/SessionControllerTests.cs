@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Platform.Audit.Contracts;
 using Platform.Api.Controllers.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;

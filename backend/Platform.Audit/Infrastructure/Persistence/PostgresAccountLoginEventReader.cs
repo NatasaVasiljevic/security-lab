@@ -38,7 +38,10 @@ internal sealed class PostgresAccountLoginEventReader(AuditDbContext context) : 
     }
 
     private static bool IsValidRead(Guid accountId, DateTimeOffset fromUtc, DateTimeOffset toUtc, int skip, int take) =>
-        accountId != Guid.Empty && take > 0 && skip >= 0 && fromUtc <= toUtc;
+        accountId != Guid.Empty
+        && take is > 0 and <= IAccountLoginEventReader.MaxTake
+        && skip >= 0
+        && fromUtc <= toUtc;
 
     /// <summary>
     /// #323: maps the selected rows in order. A row whose details are not a JSON object is left out instead of

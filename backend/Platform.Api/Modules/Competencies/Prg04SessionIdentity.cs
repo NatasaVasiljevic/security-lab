@@ -1,5 +1,4 @@
 using Platform.Api.Middleware;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;

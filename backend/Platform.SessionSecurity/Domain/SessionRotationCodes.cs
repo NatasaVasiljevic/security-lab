@@ -15,4 +15,5 @@ public static class SessionRotationCodes
     public const string SubjectMismatch = "SubjectMismatch";
     public const string RotationConflict = "RotationConflict";
     public const string AuditFailed = "AuditFailed";
+    public const string Cancelled = "Cancelled";
 }

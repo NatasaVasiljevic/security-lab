@@ -13,25 +13,63 @@ public sealed class PersistentMetadataRepository(
     public Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         store.GetAsync(id, cancellationToken);
 
-    public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default) =>
+    public Task<MetadataReadResult> ReadMetadataAsync(
+        Guid id,
+        CancellationToken cancellationToken = default) =>
+        store.ReadMetadataAsync(id, cancellationToken);
+
+    public Task<MetadataWriteResult> SaveAsync(
+        LaboratoryMetadata metadata,
+        CancellationToken cancellationToken = default) =>
         store.SaveAsync(metadata, cancellationToken);
 
-    public async Task<bool> TryAddAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
+    public async Task<MetadataWriteResult> TryAddAsync(
+    LaboratoryMetadata metadata,
+    CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(metadata);
+        if (cancellationToken.IsCancellationRequested)
+            return new(MetadataWriteStatus.Cancelled);
+
+        if (metadata is null)
+            return new(MetadataWriteStatus.InvalidMetadata);
+
         var difficulty = metadata.Difficulty.ToString();
         var type = metadata.Type.ToString();
         var tags = metadata.Tags.ToList();
-        // One conditional UPDATE is atomic across requests and app instances.
-        // Metadata is absent under the same rule used by PostgresLaboratoryStore.GetAsync.
-        var affected = await context.Laboratories
-            .Where(row => row.Id == metadata.LaboratoryId &&
-                (row.Goal == null || row.Difficulty == null || row.Type == null))
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(row => row.Goal, metadata.Objective)
-                .SetProperty(row => row.Difficulty, difficulty)
-                .SetProperty(row => row.Type, type)
-                .SetProperty(row => row.Tags, tags), cancellationToken);
-        return affected == 1;
+
+        try
+        {
+            var affected = await context.Laboratories
+                .Where(row => row.Id == metadata.LaboratoryId &&
+                    (row.Goal == null &&
+                     row.Difficulty == null &&
+                     row.Type == null))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(row => row.Goal, metadata.Objective)
+                    .SetProperty(row => row.Difficulty, difficulty)
+                    .SetProperty(row => row.Type, type)
+                    .SetProperty(row => row.Tags, tags),
+                    cancellationToken);
+
+            if (affected == 1)
+                return new(MetadataWriteStatus.Success);
+
+            var exists = await context.Laboratories
+                .AnyAsync(row => row.Id == metadata.LaboratoryId,
+                    cancellationToken);
+
+            return new(exists
+                ? MetadataWriteStatus.AlreadyExists
+                : MetadataWriteStatus.LaboratoryNotFound);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            return new(MetadataWriteStatus.Cancelled);
+        }
+        catch (Npgsql.NpgsqlException)
+        {
+            return new(MetadataWriteStatus.StorageUnavailable);
+        }
     }
 }

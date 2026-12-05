@@ -100,10 +100,13 @@ public sealed class LaboratoryMetadataIntegrationTests
             await _bothArrived.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
         }
 
-        public async Task<bool> TryAddAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
+        public async Task<MetadataWriteResult> TryAddAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken cancellationToken = default)
         {
             await Rendezvous(cancellationToken);
-            return await Inner.TryAddAsync(metadata, cancellationToken);
+            return await Inner.TryAddAsync(
+                metadata, cancellationToken);
         }
 
         public async Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(Guid id, CancellationToken cancellationToken = default)
@@ -113,7 +116,9 @@ public sealed class LaboratoryMetadataIntegrationTests
             return snapshot;
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default) =>
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken cancellationToken = default) =>
             Inner.SaveAsync(metadata, cancellationToken);
     }
 }

@@ -6,8 +6,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -218,7 +216,7 @@ public partial class CoursePostgreSqlTests
 
     private static async Task<string> IssueTokenAsync(ISessionCreator sessions, Guid userId, CancellationToken ct)
     {
-        var session = await sessions.CreateAsync(userId, AuthLevel.Active, ct);
+        var session = (await sessions.CreateAsync(userId, AuthLevel.Active, ct)).Session;
         Assert.That(session, Is.Not.Null);
         return session!.Token;
     }

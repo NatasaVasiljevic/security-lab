@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -135,9 +136,9 @@ public sealed class LaboratoryFilterServiceTests
         Laboratory foreign = await AddAsync("Foreign working title", LaboratoryDifficulty.Easy,
             tags: ["other-course"], courseId: Guid.NewGuid());
         _publicContent.Save(LabPublicContent.Create(published.Id, published.CourseId, published.CreatedBy,
-            LabVisibilityState.Published, publishedTitle, "Objective", []));
+            LabVisibilityState.Published, publishedTitle, "Objective", []).RequireSuccess());
         _publicContent.Save(LabPublicContent.Create(foreign.Id, foreign.CourseId, foreign.CreatedBy,
-            LabVisibilityState.Published, "Published laboratory on another course", "Objective", []));
+            LabVisibilityState.Published, "Published laboratory on another course", "Objective", []).RequireSuccess());
         var student = new Caller("ana", platformRole);
 
         LabSearchResult result = await _service.SearchAsync("published", student, CancellationToken.None,
@@ -288,10 +289,19 @@ public sealed class LaboratoryFilterServiceTests
     {
         var legacy = Laboratory.Rehydrate(Guid.NewGuid(), "Lab legacy", LabStatus.Draft,
             CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow).Laboratory!;
+
         var service = new LaboratorySearchService(new LegacyRepository(legacy), _membership,
-            new FakeAccessDecision(), NullLogger<LaboratorySearchService>.Instance, _publicContent, _metadata);
-        _metadata.Items[legacy.Id] = new(legacy.Id, "Legacy objective", LaboratoryDifficulty.Easy,
-            LaboratoryType.LogAnalysis, ["legacy-secret"]);
+            new FakeAccessDecision(),
+            NullLogger<LaboratorySearchService>.Instance,
+            _publicContent,
+            _metadata);
+
+        _metadata.Items[legacy.Id] = LaboratoryMetadata.Create(
+            legacy.Id,
+            "Legacy objective",
+            LaboratoryDifficulty.Easy,
+            LaboratoryType.LogAnalysis,
+            ["legacy-secret"]).Value!;
 
         Assert.That((await service.SearchAsync("lab", Teacher, CancellationToken.None, new(LaboratoryDifficulty.Easy))).Items, Is.Empty);
         Assert.That((await service.GetFilterOptionsAsync(Teacher, CancellationToken.None)).Tags, Is.Empty);
@@ -323,6 +333,35 @@ public sealed class LaboratoryFilterServiceTests
         Assert.That(_metadata.Reads, Is.Empty);
     }
 
+    [TestCase(LabStatus.Archived, true)]
+    [TestCase(LabStatus.Draft, false)]
+    public async Task SearchAndOptions_ExcludeUnusablePublication(LabStatus status, bool matchingCourse)
+    {
+        var course = LabSearchTestContext.CourseId;
+        var lab = Laboratory.Rehydrate(Guid.NewGuid(), course, "Working title", status,
+            CallerId.From(Teacher)!.Value, DateTimeOffset.UtcNow).Laboratory!;
+        await _repository.AddAsync(lab);
+        var metadataResult = LaboratoryMetadata.Create(lab.Id, "Objective", LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis,["private"]);
+
+        Assert.That(metadataResult.IsSuccess, Is.True);
+        _metadata.Items[lab.Id] = metadataResult.Value!;
+        _publicContent.Save(LabPublicContent.Create(lab.Id, matchingCourse ? course : Guid.NewGuid(), lab.CreatedBy,
+            LabVisibilityState.Published, "Published title", "Objective", []).RequireSuccess());
+        var student = new Caller("ana", PlatformRole.Student);
+
+        var results = await _service.SearchAsync("Published", student, CancellationToken.None);
+        var options = await _service.GetFilterOptionsAsync(student, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(results.Items, Is.Empty);
+            Assert.That(options.Status, Is.EqualTo(LabSearchStatus.Ok));
+            Assert.That(options.Tags, Is.Empty);
+            Assert.That(_metadata.Reads, Is.Empty);
+        });
+    }
+
     private sealed class UnavailableMembership : ICourseMembership
     {
         public ValueTask<CourseRole> GetRoleAsync(Guid courseId, Guid userId, CancellationToken cancellationToken = default) =>
@@ -332,13 +371,34 @@ public sealed class LaboratoryFilterServiceTests
     private Task<LabSearchResult> SearchAsync(string? query, LabSearchFilters filters) =>
         _service.SearchAsync(query, Teacher, CancellationToken.None, filters);
 
-    private async Task<Laboratory> AddAsync(string title, LaboratoryDifficulty? difficulty = null,
-        LaboratoryType type = LaboratoryType.LogAnalysis, string[]? tags = null, Caller? owner = null, Guid? courseId = null)
+    private async Task<Laboratory> AddAsync(
+        string title,
+        LaboratoryDifficulty? difficulty = null,
+        LaboratoryType type = LaboratoryType.LogAnalysis,
+        string[]? tags = null,
+        Caller? owner = null,
+        Guid? courseId = null)
     {
-        var lab = Laboratory.Create(courseId ?? LabSearchTestContext.CourseId, title, CallerId.From(owner ?? Teacher)!.Value).Laboratory!;
-        await _repository.AddAsync(lab);
+        var lab = Laboratory.Create(
+            courseId ?? LabSearchTestContext.CourseId,
+            title,
+            CallerId.From(owner ?? Teacher)!.Value).Laboratory!;
+    await _repository.AddAsync(lab);
+
         if (difficulty is not null)
-            _metadata.Items[lab.Id] = new(lab.Id, "Existing LAB-02 objective", difficulty.Value, type, tags ?? []);
+        {
+            var result = LaboratoryMetadata.Restore(
+                lab.Id,
+                "Existing LAB-02 objective",
+                difficulty.Value,
+                type,
+                tags ?? []);
+
+            Assert.That(result.IsSuccess, Is.True);
+
+            _metadata.Items[lab.Id] = result.Value!;
+        }
+
         return lab;
     }
 
@@ -361,7 +421,15 @@ public sealed class LaboratoryFilterServiceTests
             return Task.FromResult(Items.GetValueOrDefault(laboratoryId));
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) =>
-            throw new NotSupportedException("Laboratory search must never write metadata.");
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken ct = default)
+        {
+            Assert.Fail("Laboratory search must never write metadata.");
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.StorageUnavailable));
+        }
     }
 }

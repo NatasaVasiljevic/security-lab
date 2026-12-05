@@ -1,0 +1,203 @@
+[
+  {
+    "id": "T01",
+    "requirement": "OPS-01/OPS-02: startup and DI scope regression",
+    "methods": [
+      "Platform.Audit.Tests.CompositionScopeTests.AccessAndAuditRegistrations_PassScopeAndBuildValidation",
+      "Platform.Audit.Tests.CompositionScopeTests.CaptiveDependency_IsRejectedByValidation",
+      "Platform.Audit.Tests.HostStartupScopeTests.Host_StartsWithScopeValidation_AndHealthResponds",
+      "Platform.Audit.Tests.HostStartupScopeTests.Host_WithCaptiveDependency_FailsToStart",
+      "Platform.Audit.Tests.AuditRegressionPostgresTests.ConcurrentScopes_PersistOnlyTheirOwnActorAndCorrelation"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T02",
+    "requirement": "AUD-01: trusted actor and server time",
+    "methods": [
+      "Platform.Audit.Tests.AuditWriterTests.WriteAsync_WhenDraftIsValid_WritesTrustedImmutableEventWithServerUtcTime",
+      "Platform.Audit.Tests.AuditWriterTests.TrustedWriteAsync_WhenAnonymousContextIsValid_RecordsWithoutActorId",
+      "Platform.Audit.Tests.AuditHostPostgresTests.Write_PersistsTrustedContextThroughHostAndRestrictedStore",
+      "Platform.Identity.Tests.Services.Audit.AccountLockoutAuditMapperTests.Create_ConfirmedFacts_MapsStableServiceEventAndUtcTimes",
+      "Platform.Identity.Tests.Integration.Audit.AccountLockoutAuditIntegrationTests.Deliver_PreparedTransition_RecordsServiceContextAndSeparateServerTime",
+      "Platform.Identity.Tests.Services.Audit.IdentityAuditProducerTests.InvalidCredentials_UsesAnonymousActorAndStableReasonCode",
+      "Platform.Identity.Tests.Services.Audit.IdentityAuditProducerTests.Logout_ContainsNoSessionIdentifier",
+      "Platform.Identity.Tests.Integration.Audit.IdentityAuditIntegrationTests.LoginAndLogout_ValidAccount_ShouldPersistAuditEventsAndRevokeSession",
+      "Platform.Audit.Tests.LabVisibilityAuditPostgresTests.KeyReads_AreStoredWithActorActionAndCorrelation_WithoutKeyContent"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T03",
+    "requirement": "AUD-03: catalog, secrets and payload limits",
+    "methods": [
+      "Platform.Audit.Tests.AuditEventCatalogTests.EveryEventTypeConstant_HasExactlyOneSchema",
+      "Platform.Audit.Tests.AccountLockedAuditContractTests.Catalog_AccountLocked_DeclaresOnlyTheAgreedShape",
+      "Platform.Audit.Tests.AccountLockedAuditContractTests.Validate_RequiredDetailMissing_Rejects",
+      "Platform.Audit.Tests.AccountLockedAuditContractTests.Validate_MissingPersistedEventId_Rejects",
+      "Platform.Audit.Tests.AccountLockedAuditContractTests.Validate_ExtraOrSensitiveDetail_Rejects",
+      "Platform.Audit.Tests.AuditEventCatalogTests.NoSchema_AllowsADetailKeyThatLooksLikeASecret",
+      "Platform.Audit.Tests.AuditDraftValidatorTests.Validate_WhenDraftMatchesCatalog_AcceptsIt",
+      "Platform.Audit.Tests.AuditDraftValidatorTests.Validate_WhenEventTypeIsNotInCatalog_RejectsUnknownEventType",
+      "Platform.Audit.Tests.AuditDraftValidatorTests.Validate_WhenOutcomeIsNotAllowedForType_RejectsOutcome",
+      "Platform.Audit.Tests.AuditDraftValidatorTests.Validate_WhenDetailKeyLooksLikeASecret_RejectsForbiddenKey",
+      "Platform.Audit.Tests.AuditWriterTests.WriteAsync_EnforcesTwentyDetailKeySizeGate",
+      "Platform.Audit.Tests.AuditWriterTests.WriteAsync_EnforcesExactUtf8JsonSizeGate"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T04",
+    "requirement": "SEC-02: safe logs and rejected values",
+    "methods": [
+      "Platform.Audit.Tests.AuditHostPostgresTests.Write_RejectsForbiddenDetailWithoutEchoingOrPersistingIt",
+      "Platform.Audit.Tests.AccessDenialAuditFailureTests.AuditStoreDown_EveryDenialIsStill403_AndRaisesExactlyOneLostAlarm",
+      "Platform.Audit.Tests.CorrelationContextTests.Request_LogsWrittenDuringRequestCarryCorrelationScope",
+      "Platform.Audit.Tests.LabVisibilityAuditPostgresTests.KeyReads_AreStoredWithActorActionAndCorrelation_WithoutKeyContent"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T05",
+    "requirement": "AUD-01: append-only permissions and history trigger",
+    "methods": [
+      "Platform.Audit.Tests.AuditRuntimePermissionsTests.Runtime_UsesUnprivilegedLoginWithoutRoleMemberships",
+      "Platform.Audit.Tests.AuditRuntimePermissionsTests.Runtime_CanReadPersistedEventAcrossConnections",
+      "Platform.Audit.Tests.AuditRuntimePermissionsTests.Runtime_RejectsForbiddenSqlWithoutChangingEvent",
+      "Platform.Audit.Tests.PostgresAuditEventStoreTests.Trigger_RejectsHistoryChangesEvenForTableOwner"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T06",
+    "requirement": "AUD-01: failure, rollback, retries and cancellation",
+    "methods": [
+      "Platform.Audit.Tests.AuditRegressionPostgresTests.CancelBeforeWrite_DoesNotPersistAnEvent",
+      "Platform.Audit.Tests.AuditRegressionPostgresTests.RetryAfterRecorded_InNewScope_PreservesOneOriginalEvent",
+      "Platform.Audit.Tests.AuditRegressionPostgresTests.RetryWithDifferentActorOrCorrelation_IsRejectedWithoutChangingHistory",
+      "Platform.Audit.Tests.PostgresAuditEventStoreTests.Rollback_RemovesUncommittedAuditInsert",
+      "Platform.Audit.Tests.PostgresAuditEventStoreTests.ConcurrentRetries_InsertExactlyOneEvent",
+      "Platform.Identity.Tests.Integration.Audit.AccountLockoutAuditIntegrationTests.Deliver_SameMessageAgain_ReturnsRecordedWithoutChangingOriginalRow",
+      "Platform.Identity.Tests.Integration.Audit.AccountLockoutAuditIntegrationTests.Deliver_ReusedIdWithChangedContent_RejectsWithoutOverwriting",
+      "Platform.Identity.Tests.Integration.Audit.AccountLockoutAuditIntegrationTests.Deliver_ConcurrentCopies_RecordsOneEvent",
+      "Platform.Identity.Tests.Integration.Audit.AccountLockoutAuditIntegrationTests.Deliver_InsertUnavailable_AllowsRetryWithTheSamePreparedMessage",
+      "Platform.Identity.Tests.Integration.Accounts.AccountStatusChangeIntegrationTests.ChangeStatus_BlockActiveStudent_ShouldRevokeSessionAndRefuseLogin_AndRecordAudit",
+      "Platform.Identity.Tests.Integration.Accounts.AccountStatusChangeIntegrationTests.ChangeStatus_AuditWriterFails_ShouldReturn503_AndRollBackStatusSessionsAndAuditRow",
+      "Platform.Identity.Tests.Integration.Audit.IdentityAuditIntegrationTests.Login_WhenAuditWriteFails_PersistsOnlyARevokedSession",
+      "Platform.Audit.Tests.AuditStoreFailureTests.Store_InvalidConnectionString_ReturnsUnavailable",
+      "Platform.Audit.Tests.AuditStoreFailureTests.Store_UnreachableDatabase_ReturnsUnavailable",
+      "Platform.Audit.Tests.AuditStoreFailureTests.Store_CancelledCaller_PropagatesCancellation",
+      "Platform.Audit.Tests.AuditStoreFailureTests.Append_NullRecord_ReturnsInvalidBeforeDatabaseAccess",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WhenViewWriterThrows_WithholdsAlreadyReadPageAndTechnicalText",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WithoutConfirmedRecordedEvent_WithholdsThePage"
+    ],
+    "namedCases": [
+      {
+        "method": "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewQueryServiceTests.Query_WithoutConfirmedRecordedEvent_WithholdsThePage",
+        "names": [
+          "Query_WhenWriterRejects_WithholdsPage",
+          "Query_WhenWriterIsUnavailableEvenWithEventId_WithholdsPage",
+          "Query_WhenWriterReportsRecordedWithEmptyEventId_WithholdsPage",
+          "Query_WhenWriterReportsRecordedWithoutEventId_WithholdsPage",
+          "Query_WhenWriterReturnsNull_WithholdsPage"
+        ]
+      }
+    ],
+    "pending": ["The IDN-03 transaction proof does not establish atomicity for every other privileged producer."]
+  },
+  {
+    "id": "T07",
+    "requirement": "AUD-06/IDN-22: course/account isolation and minimal DTO",
+    "methods": [
+      "Platform.Audit.Tests.PostgresCourseAuditQueryTests.Query_CourseK_ReturnsOnlyEventsOfK",
+      "Platform.Audit.Tests.PostgresCourseAuditQueryTests.Query_CourseL_DoesNotSeeKAndCountsOnlyL",
+      "Platform.Audit.Tests.PostgresCourseAuditQueryTests.Query_DtoContainsNoDetailsAndKeepsUtc",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.ActiveTeacher_SeesTheirCourse",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.TeacherInK_StudentInL_DoesNotInheritTeacherPermissionInL",
+      "Platform.Audit.Tests.PostgresAccountLoginEventReaderTests.ReadAsync_AccountA_ReturnsOnlyLoginEventsOfA",
+      "Platform.Audit.Tests.PostgresAccountLoginEventReaderTests.ReadAsync_AccountB_DoesNotSeeEventsOfAAtTheSameTime",
+      "Platform.Audit.Tests.CourseView.CourseAuditRoutePostgresTests.TeacherOfK_SeesOnlyKInStableOrder_AndTheViewIsStoredOnce",
+      "Platform.Audit.Tests.CourseView.CourseAuditRoutePostgresTests.TeacherOfK_Gets403ForL_AndNoViewOfLIsStored",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewAccessIntegrationTests.TeacherInKAndStudentInL_ReadsOnlyK_ThroughRealPublicAccessComposition"
+    ],
+    "pending": ["Teacher/assistant assignment (ACC-03) remains an external demonstration prerequisite; test memberships are not proof of deployed enrollment."]
+  },
+  {
+    "id": "T08",
+    "requirement": "ACC-03/ACC-07: current membership and delegation",
+    "methods": [
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.ActiveAssistant_WithCurrentExactActionDelegation_IsAllowed",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.AssistantWithoutDelegatedAction_IsDenied",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.MembershipRevokedBetweenRequests_IsDeniedWithoutRestart",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.DelegatedActionRevokedByProvider_IsDeniedOnNextEvaluation",
+      "Platform.Audit.Tests.Authorization.CourseAuditReadPolicyTests.CurrentRightsProviderFiltersValidity_AndPolicyDoesNotCacheItsResult",
+      "Platform.Audit.Tests.Authorization.CourseAuditAccessDecisionTests.ProductionDefaultMembershipFallback_KeepsRegisteredAuditActionDenied",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewAccessIntegrationTests.MembershipRevoked_AfterSuccessfulView_IsDeniedOnNextCallInSameScope",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewAccessIntegrationTests.DelegationRevoked_AfterSuccessfulView_IsDeniedOnNextCallInSameScope",
+      "Platform.Audit.Tests.CourseViewQueries.CourseAuditViewAccessIntegrationTests.DelegationExpiresAtServerClockBoundary_NextCallIsDeniedWithoutRebuildingService"
+    ],
+    "pending": ["Acceptance of real role assignment/effective delegation remains with the owning teams; controlled membership inputs do not populate deployed course roles."]
+  },
+  {
+    "id": "T09",
+    "requirement": "AUD-04: correlation propagation and parallel isolation",
+    "methods": [
+      "Platform.Audit.Tests.CorrelationContextTests.Request_GetsServerIdInContextTraceIdentifierAndHeader",
+      "Platform.Audit.Tests.CorrelationContextTests.Request_WithClientCorrelationHeader_IgnoresClientValue",
+      "Platform.Audit.Tests.AccessDenialAuditPostgresTests.Denial_ResponseCorrelationMatchesStoredEvent_AndIgnoresClientHeader",
+      "Platform.Audit.Tests.AuditRegressionPostgresTests.ConcurrentScopes_PersistOnlyTheirOwnActorAndCorrelation"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T10",
+    "requirement": "AUD-01/ACC-05: one denial record, no recursion, fail closed",
+    "methods": [
+      "Platform.Audit.Tests.AccessDenialAuditPostgresTests.ManyIdenticalDenials_AreEachStoredAsOwnRecord_AndNoneIsLostWhenTheHostStops",
+      "Platform.Audit.Tests.AccessDenialAuditPostgresTests.EachDenial_IsStoredBeforeItsResponseIsReturned",
+      "Platform.Audit.Tests.AccessDenialAuditFailureTests.AuditStoreDown_EveryDenialIsStill403_AndRaisesExactlyOneLostAlarm",
+      "Platform.Audit.Tests.Authorization.CourseAuditAccessDecisionTests.PublicComposition_UsesRealAccessDecision_AndAuditsEachDecisionOnce",
+      "Platform.Audit.Tests.LabVisibilityAuditPostgresTests.UnknownAction_NeverReachesTheDatabase"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T11",
+    "requirement": "AUD-06/IDN-22/SEC-04/OPS-06: bounded filters, stable paging and login index",
+    "methods": [
+      "Platform.Audit.Tests.CourseAuditQueryNormalizerTests.Normalize_WithPageSizeInRange_Accepts",
+      "Platform.Audit.Tests.CourseAuditQueryNormalizerTests.Normalize_WithInvalidPageSize_IsRefused",
+      "Platform.Audit.Tests.CourseAuditQueryNormalizerTests.Normalize_WithExactly31Days_Accepts",
+      "Platform.Audit.Tests.CourseAuditQueryServiceTests.Query_WhenStorageFails_ReturnsUnavailableWithoutDetails",
+      "Platform.Audit.Tests.PostgresCourseAuditQueryTests.Query_WithEqualTimes_SortsByIdDescending",
+      "Platform.Audit.Tests.PostgresCourseAuditQueryTests.Query_PagesHaveNoGapOrOverlapAndLastPageHasNoNext",
+      "Platform.Audit.Tests.PostgresAccountLoginEventReaderTests.ReadAsync_PagesHaveNoGapOrOverlap",
+      "Platform.Audit.Tests.PostgresAccountLoginEventReaderTests.ReadAsync_SameTime_PagesByIdDescending",
+      "Platform.Audit.Tests.PostgresAccountLoginEventReaderTests.Sql_AlwaysFiltersByAccountTypeAndTimeBeforePaging",
+      "Platform.Audit.Tests.AuditLoginIndexTests.Migrate_ExistingLoginHistory_AddsUsableIndexAndPreservesDataAcrossDowngrade"
+    ],
+    "pending": ["The synthetic index plan is not a production load/timeout measurement."]
+  },
+  {
+    "id": "T12",
+    "requirement": "SEC-01: production excludes test identity and probes",
+    "methods": [
+      "Platform.Audit.Tests.AuditProductionIsolationTests.Production_DoesNotExposeAuditProbeOrAccessDemo",
+      "Platform.Audit.Tests.AuditProductionIsolationTests.Production_RejectsDevIdentityHeaderOnProtectedRoute",
+      "Platform.Audit.Tests.HostStartupScopeTests.Host_StartsWithScopeValidation_AndHealthResponds"
+    ],
+    "pending": []
+  },
+  {
+    "id": "T13",
+    "requirement": "OPS-01/OPS-04/OPS-10: migrations, process health and restore",
+    "methods": [
+      "Platform.Audit.Tests.PostgresAuditEventStoreTests.MigrateAgain_PreservesExistingEvent",
+      "Platform.Audit.Tests.PostgresAuditEventStoreTests.UpgradeFromInitialSchema_PreservesHistoryAndEnablesTrigger",
+      "Platform.Audit.Tests.HostStartupScopeTests.Host_StartsWithScopeValidation_AndHealthResponds",
+      "Platform.Audit.Tests.AuditBackupRestoreTests.Restore_FullDatabaseArchive_PreservesAuditAndBusinessStateOrRejectsCorruption",
+      "Platform.Audit.Tests.AuditLoginIndexTests.Migrate_ExistingLoginHistory_AddsUsableIndexAndPreservesDataAcrossDowngrade"
+    ],
+    "pending": []
+  }
+]

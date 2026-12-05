@@ -1,13 +1,15 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthContext'
 import { MFA_MESSAGES } from '../components/mfa/mfaMessages'
+import { OIDC_FAILED_MESSAGE } from '../components/OidcLogin'
 import LoginPage from './page'
 
 const START = '/api/auth/mfa/enroll/required'
 const CONFIRM = '/api/auth/mfa/enroll/required/confirm'
+const VERIFY = '/api/auth/mfa/verify'
 const URI = 'otpauth://totp/Security%20Lab:a%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Security%20Lab'
 const SECRET = 'JBSWY3DPEHPK3PXP'
 const KEY = 'JBSW Y3DP EHPK 3PXP'
@@ -20,7 +22,7 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-function fakeApi(confirmResponse = json(200), startResponse = json(200, { uri: URI })) {
+function fakeApi(confirmResponse = json(200), startResponse = json(200, { uri: URI }), verifyResponse = json(200)) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const path = String(input)
     if (path === '/api/auth/me') return json(401, { code: 'session_invalid' })
@@ -28,14 +30,20 @@ function fakeApi(confirmResponse = json(200), startResponse = json(200, { uri: U
     if (path === '/api/auth/login') return json(200, { userId: 'user-id', mfaRequired: false, mfaEnrollmentRequired: true })
     if (path === START) return startResponse
     if (path === CONFIRM) return confirmResponse
+    if (path === VERIFY) return verifyResponse
     return json(404)
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
 
-function RequiredEnrollmentFlow() {
-  const [step, setStep] = useState<'enrollment' | 'verification' | 'credentials'>('enrollment')
+type FlowStep = 'enrollment' | 'verification' | 'credentials'
+
+function RequiredEnrollmentFlow({
+  initialStep = 'enrollment',
+  onMfaSuccess = async () => {}
+}: { initialStep?: FlowStep; onMfaSuccess?: () => Promise<void> }) {
+  const [step, setStep] = useState<FlowStep>(initialStep)
   const [enrolled, setEnrolled] = useState(false)
   const [signInError, setSignInError] = useState('')
 
@@ -56,7 +64,7 @@ function RequiredEnrollmentFlow() {
     onVerifyingChange={vi.fn()}
     mfaError=""
     onMfaErrorChange={vi.fn()}
-    onMfaSuccess={async () => {}}
+    onMfaSuccess={onMfaSuccess}
     onMfaRequired={(wasEnrolled = false) => {
       setStep('verification')
       setEnrolled(wasEnrolled)
@@ -82,7 +90,7 @@ async function beginPendingEnrollment() {
 describe('LoginPage MFA transition', () => {
   it('displays the MFA step instead of the password form when MFA is pending', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(401, { code: 'session_invalid' })))
-    render(<AuthProvider>
+    render(<MemoryRouter><AuthProvider>
       <LoginPage
         mfaPending
         mfaEnrollmentRequired={false}
@@ -102,7 +110,7 @@ describe('LoginPage MFA transition', () => {
         onMfaEnrollmentRequired={vi.fn()}
         onSuccess={() => true}
       />
-    </AuthProvider>)
+    </AuthProvider></MemoryRouter>)
 
     expect(screen.getByRole('group', { name: 'Additional verification required' })).not.toBeNull()
     expect(screen.getByRole('status').textContent).toContain('Enter the code from your authenticator app')
@@ -138,7 +146,7 @@ describe('LoginPage MFA transition', () => {
       />
     }
 
-    render(<AuthProvider><LoginPageWithError /></AuthProvider>)
+    render(<MemoryRouter><AuthProvider><LoginPageWithError /></AuthProvider></MemoryRouter>)
     fireEvent.change(screen.getByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
     fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
 
@@ -356,5 +364,164 @@ describe('LoginPage MFA transition', () => {
 
     expect(screen.getByRole('alert').textContent).toBe('<img src=x onerror="alert(1)">')
     expect(screen.queryByRole('img')).toBeNull()
+  })
+})
+
+type Seen = { search: string; navigation: string; state: unknown }
+
+/** Records the router location without rendering it: nothing from the URL may reach the page. */
+function LocationProbe({ seen }: { seen: Seen }) {
+  const location = useLocation()
+  seen.search = location.search
+  seen.state = location.state
+  seen.navigation = useNavigationType()
+  return null
+}
+
+function renderOidcRedirect(url: string, state?: unknown) {
+  const seen: Seen = { search: '', navigation: '', state: undefined }
+  const onMfaSuccess = vi.fn(async () => {})
+  const [pathname, search = ''] = url.split('?')
+  render(<MemoryRouter initialEntries={[{ pathname, search: search && `?${search}`, state }]}>
+    <AuthProvider>
+      <RequiredEnrollmentFlow initialStep="credentials" onMfaSuccess={onMfaSuccess} />
+      <LocationProbe seen={seen} />
+    </AuthProvider>
+  </MemoryRouter>)
+  return { seen, onMfaSuccess }
+}
+
+async function submitVerificationCode() {
+  fireEvent.change(await screen.findByLabelText('Authenticator code digit 1 of 6'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Verify code' }))
+}
+
+const calls = (fetchMock: ReturnType<typeof fakeApi>, path: string) =>
+  fetchMock.mock.calls.filter(([input]) => String(input) === path)
+
+describe('LoginPage MFA step after an OIDC login (#435)', () => {
+  it('shows code verification for ?mfa=verify and removes the parameter with replace after success', async () => {
+    const fetchMock = fakeApi()
+    const { seen, onMfaSuccess } = renderOidcRedirect('/login?mfa=verify', { from: '/catalog' })
+
+    expect(await screen.findByRole('group', { name: 'Additional verification required' })).not.toBeNull()
+    expect(screen.queryByLabelText('Password:')).toBeNull()
+    expect(screen.queryByText(MFA_MESSAGES.verificationAfterEnrollment)).toBeNull()
+
+    await submitVerificationCode()
+
+    await vi.waitFor(() => expect(onMfaSuccess).toHaveBeenCalledTimes(1))
+    expect(calls(fetchMock, VERIFY)).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(seen.search).toBe('')
+      expect(seen.navigation).toBe('REPLACE')
+      expect(seen.state).toEqual({ from: '/catalog' })
+    })
+    // Only AuthProvider's start-up check: the MFA step is never detected through /api/auth/me.
+    expect(calls(fetchMock, '/api/auth/me')).toHaveLength(1)
+  })
+
+  it('runs required enrollment for ?mfa=enroll, then verification, then sign-in', async () => {
+    const fetchMock = fakeApi()
+    const { seen, onMfaSuccess } = renderOidcRedirect('/login?mfa=enroll')
+
+    expect(await screen.findByRole('heading', { name: 'MFA setup required' })).not.toBeNull()
+    expect(screen.queryByLabelText('Password:')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up authenticator' }))
+    await screen.findByText(KEY)
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+
+    expect(await screen.findByText(MFA_MESSAGES.verificationAfterEnrollment)).not.toBeNull()
+    expect(seen.search).toBe('?mfa=enroll')
+    await submitVerificationCode()
+
+    await vi.waitFor(() => expect(onMfaSuccess).toHaveBeenCalledTimes(1))
+    expect(calls(fetchMock, START)).toHaveLength(1)
+    expect(calls(fetchMock, CONFIRM)).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(seen.search).toBe('')
+      expect(seen.navigation).toBe('REPLACE')
+    })
+    expect(document.body.textContent).not.toContain(SECRET)
+  })
+
+  it('prefers enrollment when the URL carries both values', async () => {
+    fakeApi()
+    renderOidcRedirect('/login?mfa=verify&mfa=enroll')
+
+    expect(await screen.findByRole('heading', { name: 'MFA setup required' })).not.toBeNull()
+    expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+  })
+
+  it('returns to the password form when ?mfa=verify is forged without a MfaPending session', async () => {
+    fakeApi(json(200), json(200, { uri: URI }), json(401, { code: 'session_invalid' }))
+    const { seen, onMfaSuccess } = renderOidcRedirect('/login?mfa=verify')
+
+    await submitVerificationCode()
+
+    expect(await screen.findByLabelText('E-mail:')).not.toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Your sign-in has expired')
+    expect(onMfaSuccess).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(seen.search).toBe('')
+      expect(seen.navigation).toBe('REPLACE')
+    })
+    // The parameter is gone, so the MFA step does not come back.
+    expect(screen.getByLabelText('E-mail:')).not.toBeNull()
+    expect(screen.queryByLabelText('Authenticator code digit 1 of 6')).toBeNull()
+  })
+
+  it('returns to the password form when ?mfa=enroll is forged without a MfaPending session', async () => {
+    fakeApi(json(200), json(401, { code: 'session_invalid' }))
+    const { seen, onMfaSuccess } = renderOidcRedirect('/login?mfa=enroll')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator' }))
+
+    expect(await screen.findByLabelText('E-mail:')).not.toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Your sign-in has expired')
+    expect(onMfaSuccess).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(seen.search).toBe('')
+    })
+  })
+
+  it('removes ?mfa= when sign-in is restarted from the MFA step', async () => {
+    fakeApi()
+    const { seen } = renderOidcRedirect('/login?mfa=verify')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Start sign-in again' }))
+
+    expect(await screen.findByLabelText('E-mail:')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(seen.search).toBe('')
+      expect(seen.navigation).toBe('REPLACE')
+    })
+  })
+
+  it.each([
+    '/login?mfa=xyz',
+    '/login?mfa=',
+    '/login?mfa=VERIFY',
+    '/login?mfa=%3Cscript%3Ealert(1)%3C%2Fscript%3E',
+  ])('ignores an unknown value and shows the password form for %s', async url => {
+    const fetchMock = fakeApi()
+    const { seen } = renderOidcRedirect(url)
+
+    expect(await screen.findByLabelText('Password:')).not.toBeNull()
+    expect(screen.queryByRole('group', { name: 'Additional verification required' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'MFA setup required' })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/xyz|script|VERIFY/)
+    expect(seen.navigation).toBe('POP')
+    expect(calls(fetchMock, START)).toHaveLength(0)
+    expect(calls(fetchMock, VERIFY)).toHaveLength(0)
+  })
+
+  it('still shows the generic OIDC failure message for ?oidc=failed', async () => {
+    fakeApi()
+    renderOidcRedirect('/login?oidc=failed')
+
+    expect((await screen.findByRole('alert')).textContent).toBe(OIDC_FAILED_MESSAGE)
+    expect(screen.getByLabelText('Password:')).not.toBeNull()
   })
 })

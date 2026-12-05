@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Testing;

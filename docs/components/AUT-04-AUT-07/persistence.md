@@ -19,6 +19,7 @@ Ovaj deo čuva laboratorije u PostgreSQL-u tako da tačan odgovor fizički ne po
 - `EfLabPublicContentReader` implementira `ILabPublicContentReader` i čita samo dve javne tabele.
 - `EfEvaluatorKeyStore` implementira `IEvaluatorKeyStore` i jedina je klasa koja čita `lab_evaluator_key`. Koristi ga samo `EvaluatorKeyReader` (kartica 5).
 - Redovi iz baze prolaze kroz `LabPublicContent.Create` i `EvaluatorKey.Create`, pa podatak iz baze prolazi istu validaciju kao novi unos. Nepotpun ključ u bazi se odbija.
+- #323 (AUT-04-15): u perzistenciji nema `throw`. Neispravan red iz baze daje `null` (reader: kao nepostojeća laboratorija, pa `404`; store: nema ključa, pa ocenjivanje ne može da oceni pogrešno) i alarm u logu (`LabVisibilityStoredContentInvalid` 6211, `LabVisibilityStoredKeyInvalid` 6212) sa samo ID-jem laboratorije i kodom greške, bez sadržaja i odgovora. Neispravna demo laboratorija se u seed-u preskače uz upozorenje, a ostale se upisuju.
 - Sa `ConnectionStrings:LabVisibility` modul koristi PostgreSQL; bez njega (CI, testovi, članovi tima bez Dockera) koristi InMemory implementacije iz kostura. Ugovori i potpis `AddLabVisibility()` se ne menjaju.
 
 Ugovori `ILabPublicContentReader` i `IEvaluatorKeyStore` (Kovačević) i domenski tipovi (Gajić) su nepromenjeni. API, politike i frontend pripadaju drugim članovima tima.
@@ -129,7 +130,7 @@ flowchart TD
 ## Bezbednosni zahtevi
 
 - **Odvajanje po konstrukciji:** odgovor ne postoji u javnim tabelama, pa ga nijedan upit nad njima ne može vratiti, čak ni sa `Include`.
-- **Validacija podataka iz baze:** ručno pokvareni podaci (prazan naslov, dupli `task_id`, nepotpun ključ) bacaju grešku umesto da se tiho prikažu ili pogrešno ocene.
+- **Validacija podataka iz baze:** ručno pokvareni podaci (prazan naslov, dupli `task_id`, nepotpun ključ) se ne prikazuju i ne koriste za ocenu: čitanje vraća `null` i diže alarm (AUT-04-15), umesto da se tiho prikažu ili pogrešno ocene.
 - **Bez odgovora u logu (AUD-03):** EF ne ispisuje vrednosti parametara (`@p2='?'`), jer je *sensitive data logging* isključen. `EvaluatorKeyRow.ToString()` vraća `[REDACTED]`. Poruka greške seed-a sadrži samo razlog greške baze.
 - **Atomična izmena ključa:** `SaveAsync` briše stari i upisuje novi ključ u jednoj transakciji.
 - **Baza samo lokalno:** `docker-compose.yml` vezuje port na `127.0.0.1`.
@@ -147,7 +148,8 @@ Fajl: `backend/Platform.Tests/LabVisibility/LabVisibilityPersistenceTests.cs`
 | `PublicContentReaderContract_CannotCarryKey` | Iz `LabPublicContent` se ne stiže ni do jednog tipa ključa ni svojstva sa „Answer“/„Key“. |
 | `EfReader_ReturnsPublicContent_WithoutAnswer` | Reader vraća laboratoriju, a u njenom JSON-u nema teksta odgovora koji jeste u bazi. |
 | `EfKeyStore_ReadsAnswerFromSeparateTable` | Kontrola: odgovor zaista jeste u bazi i čita ga samo store; `ToString()` ga ne otkriva. |
-| `EfKeyStore_RejectsIncompleteKeyFromDatabase` | Nepotpun ključ iz baze se odbija. |
+| `EfKeyStore_RejectsIncompleteKeyFromDatabase` | Nepotpun ključ iz baze se ne vraća (`null`) i diže se alarm bez odgovora. |
+| `EfReader_InvalidContentInDatabase_ReturnsNullAndRaisesAlarm` | Pokvaren red sadržaja (nepoznato stanje) daje `null` i alarm bez sadržaja. |
 | `EfReaderAndStore_UnknownLab_ReturnNull` | Nepoznata laboratorija vraća `null`. |
 | `WithoutConnectionString_UsesInMemory` | Bez connection string-a modul radi kao pre (CI, kolege). |
 | `WithConnectionString_UsesEf_AndSingletonsResolveWithScopeValidation` | EF reader i store su singletoni; `EvaluatorKeyReader` se pravi bez greške uz `ValidateScopes`. |
@@ -223,7 +225,7 @@ Na KT1 su testovi ponašanja radili nad EF InMemory provider-om, koji ne pokazuj
 | `Reader_ReadsLabFromPostgres_WithoutAnswer` | Reader čita iz baze, `text[]` opcije se vraćaju cele i u redu, JSON nema odgovor. | T3, T4 |
 | `Store_FailedSave_RollsBackAndKeepsOldKey` | **Negativni test.** Upis novog ključa pada na stranom ključu posle brisanja starog; transakcija se poništava i stari ključ ostaje ceo. | T30 |
 | `Store_SaveThenGet_RoundTripsKey`, `Store_Save_ReplacesWholeKey` | Upis i zamena celog ključa. | T30 |
-| `Store_IncompleteKeyInDatabase_IsRejected` | Nepotpun ključ iz baze se odbija. | T30 |
+| `Store_IncompleteKeyInDatabase_IsRejected` | Nepotpun ključ iz baze se ne vraća (`null`), uz alarm bez odgovora. | T30 |
 | `NewLab_KeyFails_NothingIsSaved` | **Negativni test.** Sadržaj i ključ nove laboratorije idu u isti `SaveChanges`; kad ključ padne na stranom ključu, ne ostaje ni sadržaj (nema laboratorije bez ključa). | T30 |
 | `NewLab_ContentAndKeyAreSavedTogether` | Isti put upisa za uspešan slučaj: 1 laboratorija i svi redovi ključa. Ovako upisuje i demo seed. | T30 |
 | `DemoSeed_IsInPostgres_WithKeyInSeparateTable` | Demo seed iz `Program.cs` upisuje 2 laboratorije i 3 reda ključa u bazu. | — |

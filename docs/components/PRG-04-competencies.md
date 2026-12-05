@@ -32,6 +32,47 @@ Jedna laboratorija ima 0..N kompetencija, a ista kompetencija može biti povezan
 | `ILaboratoryCompetencyStore` | Čitanje, dodavanje i uklanjanje veza |
 | `PostgresLaboratoryCompetencyStore` | EF Core / Npgsql adapter za oba PRG ugovora |
 
+## DFD: granica odgovornosti PRG-04
+
+Gornji i donji klijentski čvor predstavljaju isti React ekran. Katalog je dostupan
+uz aktivnu sesiju i nalog. Čitanje veza zahteva LAB vidljivost, a izmena zasebno
+ACC pravo `prg04.competency.links.manage`.
+
+```mermaid
+flowchart TB
+  C["React LaboratoryCompetencies<br/>Zahtev klijenta"]
+  R["React LaboratoryCompetencies<br/>Odgovor klijentu"]
+
+  subgraph SERVER["Serverska granica poverenja · PRG-04"]
+    P1(["P1 · Proveri sesiju i nalog"])
+    P2(["P2 · Proveri pristup laboratoriji<br/>LAB čitanje ili ACC izmena"])
+    P3(["P3 · Čitaj katalog ili obradi veze"])
+    P4(["P4 · Pripremi HTTP odgovor"])
+    D1[("D1 · prg04.competencies")]
+    D2[("D2 · prg04.laboratory_competencies")]
+
+    P1 -->|"Potvrđen identitet i zahtev za katalog"| P3
+    P1 -->|"UserId, operacija i ID-evi za veze"| P2
+    P2 -->|"ID laboratorije za čitanje<br/>ili par ID-eva za izmenu"| P3
+    P2 -->|"Naslov i canManage<br/>ili odbijanje pristupa"| P4
+    P3 -->|"Katalog, detalji veza ili provera kompetencije"| D1
+    D1 -->|"Zapisi kompetencija"| P3
+    P3 -->|"ID laboratorije ili par ID-eva veze"| D2
+    D2 -->|"Veze ili ishod izmene"| P3
+    P3 -->|"Rezultat čitanja, izmene ili bezbedna greška"| P4
+  end
+
+  C -->|"Sesijski cookie, metod i ID-evi iz putanje"| P1
+  P1 -->|"401 · odgovor o identitetu"| R
+  P4 -->|"Katalog, veze sa canManage,<br/>ishod izmene ili bezbedna greška"| R
+
+  style SERVER fill:none,stroke:#64748b,stroke-dasharray:6 4
+```
+
+P2 koristi `ILaboratoryRepository` i `ICourseMembership`, a za studentsko čitanje
+i `ILabPublicContentReader`. Odluka o izmeni i vrednost `canManage` dolaze iz
+`IAccessDecision`. Podaci kataloga i veza pripadaju PRG-04.
+
 ## Arhitektura
 
 ```mermaid

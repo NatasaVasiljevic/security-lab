@@ -19,8 +19,8 @@ using Platform.Api.Endpoints;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
-using Platform.Api.Services.Identity;
 using Platform.Competencies.Contracts;
+using Platform.Competencies.Composition;
 using Platform.Competencies.Domain;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
@@ -34,6 +34,7 @@ using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Competencies.Tests;
 
@@ -348,16 +349,23 @@ public sealed class CompetencyEndpointsTests
     }
 
     [Test]
-    public async Task TwoCompetencies_CanBeAddedReadAndRemovedIndependentlyThroughHttp()
+    public Task TwoCompetencies_CanBeAddedReadAndRemovedIndependentlyThroughHttp() =>
+        VerifyMappingWorkflowAsync();
+
+    internal static async Task VerifyMappingWorkflowAsync(string? connectionString = null)
     {
-        using var factory = new Prg04Factory();
-        using var client = factory.CreateCsrfClient();
+        using var factory = new Prg04Factory(includeCompetencyStores: connectionString is null);
+        using var postgresHost = connectionString is null ? null : factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddCompetencyPersistence(connectionString)));
+        using var client = (postgresHost ?? factory).CreateCsrfClient();
         using var first = await Send(client, "PUT", Link(LabId), "teacher");
         using var second = await Send(client, "PUT", Link(LabId, SecondCompetencyId), "teacher");
+        using var denied = await Send(client, "DELETE", Link(LabId), "student");
         using var read = await Send(client, "GET", Links(LabId), "student");
 
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(read.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var links = await read.Content.ReadFromJsonAsync<LaboratoryCompetenciesResponse>();
         Assert.That(links!.Competencies.Select(x => x.Id),
@@ -381,7 +389,7 @@ public sealed class CompetencyEndpointsTests
     {
         using var factory = new Prg04Factory();
         factory.Store.Seed(LabId, CompetencyId);
-        factory.PublicContent.Content = scenario == "missing" ? null : LabPublicContent.Create(
+        factory.PublicContent.Content = scenario == "missing" ? null : TestLabs.NewLab(
             scenario == "wrong-laboratory" ? OtherLabId : LabId,
             scenario == "foreign-course" ? ForeignCourse : Course, Teacher,
             scenario == "draft" ? LabVisibilityState.Draft :
@@ -557,6 +565,48 @@ public sealed class CompetencyEndpointsTests
         Assert.That(factory.Store.MutationCalls, Is.Zero);
     }
 
+    [Test]
+    public async Task ActiveStudent_CanReadCompetencyCatalog()
+    {
+        using var factory = new Prg04Factory();
+        using var client = factory.CreateCsrfClient();
+        using var response = await Send(client, "GET", CompetencyEndpoints.CatalogPath, "student");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var catalog = await response.Content.ReadFromJsonAsync<CompetencyCatalogResponse>();
+        Assert.That(catalog!.Competencies.Select(c => c.Id), Is.EquivalentTo(BuiltInCompetencies.All.Select(c => c.Id)));
+    }
+
+    [TestCase("PUT")]
+    [TestCase("DELETE")]
+    public async Task EmptyLaboratoryId_ReturnsValidationErrorWithoutMutation(string method)
+    {
+        using var factory = new Prg04Factory();
+        using var client = factory.CreateCsrfClient();
+        using var response = await Send(client, method, Link(Guid.Empty), "teacher");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await response.Content.ReadFromJsonAsync<CompetencyErrorResponse>())!.Error, Is.EqualTo("invalid_laboratory_id"));
+        Assert.That(factory.Store.MutationCalls, Is.Zero);
+    }
+
+    [TestCase("GET")]
+    [TestCase("PUT")]
+    [TestCase("DELETE")]
+    public async Task MissingStore_OnlyReturnsUnavailableForAccessibleLaboratory(string method)
+    {
+        using var factory = new Prg04Factory(includeCompetencyStores: false);
+        using var client = factory.CreateCsrfClient();
+        foreach (Guid id in new[] { LabId, ForeignLabId, MissingLabId })
+        {
+            using var response = await Send(client, method, method == "GET" ? Links(id) : Link(id), "teacher");
+            var expected = id == LabId ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.NotFound;
+            Assert.That(response.StatusCode, Is.EqualTo(expected), $"Laboratory {id}");
+            var error = await response.Content.ReadFromJsonAsync<CompetencyErrorResponse>();
+            Assert.That(error!.Error, Is.EqualTo(id == LabId ? "competency_storage_unavailable" : "laboratory_not_found"));
+        }
+    }
+
     private static string Links(Guid laboratoryId) => $"/api/laboratories/{laboratoryId:D}/competencies";
     private static string Link(Guid laboratoryId) => Link(laboratoryId, CompetencyId);
     private static string Link(Guid laboratoryId, Guid competencyId) => $"{Links(laboratoryId)}/{competencyId:D}";
@@ -726,7 +776,7 @@ public sealed class CompetencyEndpointsTests
     private sealed class TestPublicContentReader : ILabPublicContentReader
     {
         public int ReadCalls { get; private set; }
-        public LabPublicContent? Content { get; set; } = LabPublicContent.Create(
+        public LabPublicContent? Content { get; set; } = TestLabs.NewLab(
             LabId, Course, Teacher, LabVisibilityState.Published, "Published lab", "Goal", []);
 
         public ValueTask<LabPublicContent?> GetAsync(Guid labId, CancellationToken cancellationToken = default)
