@@ -9,4 +9,11 @@ public interface IPasswordChangeService
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default);
+
+    Task<PasswordChangeResult> ChangePasswordForSessionAsync(
+        Guid authenticatedUserId,
+        Guid sessionHandle,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default);
 }

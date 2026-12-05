@@ -21,4 +21,15 @@ public interface IPasswordChangeStore
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Performs an atomic password change after revalidating
+    /// the initiating session inside the database transaction.
+    /// </summary>
+    Task<PasswordChangeOutcome> TryChangeForSessionAsync(
+        Guid authenticatedUserId,
+        Guid sessionHandle,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default);
 }

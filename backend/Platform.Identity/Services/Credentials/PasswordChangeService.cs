@@ -14,11 +14,59 @@ public sealed class PasswordChangeService(
     ILogger<PasswordChangeService> logger)
     : IPasswordChangeService
 {
-    public async Task<PasswordChangeResult> ChangePasswordAsync(
+    public Task<PasswordChangeResult> ChangePasswordAsync(
         Guid authenticatedUserId,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(
+            authenticatedUserId,
+            currentPassword,
+            newPassword,
+            () => passwordChangeStore.TryChangeAsync(
+                authenticatedUserId,
+                currentPassword,
+                newPassword,
+                cancellationToken),
+            cancellationToken);
+    }
+
+    public Task<PasswordChangeResult> ChangePasswordForSessionAsync(
+        Guid authenticatedUserId,
+        Guid sessionHandle,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (sessionHandle == Guid.Empty)
+        {
+            return Task.FromResult(
+                new PasswordChangeResult(
+                    PasswordChangeOutcome.NotAuthenticated));
+        }
+
+        return ExecuteAsync(
+            authenticatedUserId,
+            currentPassword,
+            newPassword,
+            () => passwordChangeStore.TryChangeForSessionAsync(
+                authenticatedUserId,
+                sessionHandle,
+                currentPassword,
+                newPassword,
+                cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<PasswordChangeResult> ExecuteAsync(
+        Guid authenticatedUserId,
+        string currentPassword,
+        string newPassword,
+        Func<Task<PasswordChangeOutcome>> operation,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -50,11 +98,7 @@ public sealed class PasswordChangeService(
             }
 
             PasswordChangeOutcome outcome =
-                await passwordChangeStore.TryChangeAsync(
-                    authenticatedUserId,
-                    currentPassword,
-                    newPassword,
-                    cancellationToken);
+                await operation();
 
             return new PasswordChangeResult(
                 NormalizeOutcome(outcome));
