@@ -19,9 +19,12 @@ namespace Platform.Api.Modules.SessionSecurity.LoginHistory;
 /// #326: a database error of the reader (Team 12's module, not changed here) is caught here, as
 /// RESULT-PATTERN.md allows for technical errors of a dependency, and gives
 /// <see cref="LoginHistoryCodes.Unavailable"/> (503 without detail), never an empty history. Only database errors
-/// are caught (<see cref="DbException"/>, which includes Npgsql's, and <see cref="TimeoutException"/>); the
-/// cancellation of the caller propagates, and any other error still reaches the host (500). Only the error type is
-/// logged, never its message, which could contain SQL or connection details.
+/// are caught: <see cref="DbException"/> (which includes Npgsql's), <see cref="TimeoutException"/>, and the
+/// <see cref="InvalidOperationException"/> in which the EF Core execution strategy wraps either of them (a closed
+/// connection or a command timeout arrives that way). The cancellation of the caller propagates, also when the
+/// database reports it as an error, and any other error, including an unrelated
+/// <see cref="InvalidOperationException"/>, still reaches the host (500). Only the error type is logged, never its
+/// message or the error object, which could contain SQL or connection details.
 /// </summary>
 internal sealed class AuditLoginHistorySource(
     IAccountLoginEventReader reader,
@@ -87,17 +90,22 @@ internal sealed class AuditLoginHistorySource(
         {
             return await reader.ReadAsync(accountId, fromUtc, toUtc, outcome, skip, take, cancellationToken);
         }
-        catch (DbException error)
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested
+            && DatabaseFailureType(error) is { } errorType)
         {
-            LogUnavailable(error.GetType().Name);
-            return null;
-        }
-        catch (TimeoutException error)
-        {
-            LogUnavailable(error.GetType().Name);
+            LogUnavailable(errorType);
             return null;
         }
     }
+
+    // The type name of the database failure behind an error, or null when the error is not one.
+    private static string? DatabaseFailureType(Exception error) => error switch
+    {
+        DbException or TimeoutException => error.GetType().Name,
+        InvalidOperationException { InnerException: DbException or TimeoutException } =>
+            error.InnerException.GetType().Name,
+        _ => null,
+    };
 
     private void LogUnavailable(string errorType) =>
         logger.LogError("Login history read failed with a database error of type {ErrorType}", errorType);

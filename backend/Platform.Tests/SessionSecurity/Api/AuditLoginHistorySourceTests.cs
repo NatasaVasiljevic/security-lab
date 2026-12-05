@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
@@ -173,13 +174,102 @@ public sealed class AuditLoginHistorySourceTests
         Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Unavailable));
     }
 
+    // EF Core's execution strategy wraps a closed connection or a command timeout in InvalidOperationException.
     [Test]
-    public void FindAsync_WhenTheReadIsCancelled_PropagatesTheCancellation()
+    public async Task FindAsync_WhenTheDatabaseErrorIsWrappedByTheExecutionStrategy_ReturnsUnavailable()
     {
-        var source = Source(FailingReader(new OperationCanceledException()));
+        var wrapped = new InvalidOperationException(
+            "An exception has been raised that is likely due to a transient failure.",
+            new NpgsqlException("synthetic connection failure"));
+        var source = Source(FailingReader(wrapped));
 
-        Assert.ThrowsAsync<OperationCanceledException>(
-            async () => await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20));
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Unavailable));
+    }
+
+    [Test]
+    public async Task FindAsync_WhenATimeoutIsWrappedByTheExecutionStrategy_ReturnsUnavailable()
+    {
+        var wrapped = new InvalidOperationException("synthetic wrapper", new TimeoutException("synthetic timeout"));
+        var source = Source(FailingReader(wrapped));
+
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Unavailable));
+    }
+
+    [Test]
+    public async Task FindAsync_WhenTheCallerCancelsDuringTheRead_PropagatesTheCancellationOfThatToken()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var readStarted = new TaskCompletionSource();
+        CancellationToken received = default;
+        var reader = new Mock<IAccountLoginEventReader>(MockBehavior.Strict);
+        reader
+            .Setup(r => r.ReadAsync(
+                It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<AuditOutcome?>(),
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, DateTimeOffset _, DateTimeOffset _, AuditOutcome? _, int _, int _,
+                CancellationToken token) =>
+            {
+                received = token;
+                readStarted.SetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return AccountLoginEventReadResult.Ok([]);
+            });
+        var source = Source(reader.Object);
+
+        var find = source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20, cancellation.Token).AsTask();
+        await readStarted.Task;
+        await cancellation.CancelAsync();
+
+        Assert.CatchAsync<OperationCanceledException>(async () => await find);
+        Assert.That(received, Is.EqualTo(cancellation.Token));
+    }
+
+    [Test]
+    public async Task FindAsync_WhenTheDatabaseReportsTheCancellationAsAnError_PropagatesIt()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var reader = new Mock<IAccountLoginEventReader>(MockBehavior.Strict);
+        reader
+            .Setup(r => r.ReadAsync(
+                It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<AuditOutcome?>(),
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await cancellation.CancelAsync();
+                throw new NpgsqlException("synthetic error after cancellation");
+            });
+        var source = Source(reader.Object);
+
+        Assert.ThrowsAsync<NpgsqlException>(
+            async () => await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20, cancellation.Token));
+    }
+
+    [Test]
+    public async Task FindAsync_WhenTheDatabaseFails_LogsOnlyTheErrorType()
+    {
+        const string SyntheticSql = "SELECT details FROM audit.audit_events WHERE resource_id = 'a1a1'";
+        const string SyntheticConnection = "Host=audit-db;Username=audit_runtime;Password=synthetic-secret";
+        var wrapped = new InvalidOperationException(
+            "transient failure: " + SyntheticConnection,
+            new NpgsqlException(SyntheticSql + "; " + SyntheticConnection));
+        var logger = new EntryRecordingLogger<AuditLoginHistorySource>();
+        var source = new AuditLoginHistorySource(FailingReader(wrapped), logger);
+
+        await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+
+        var (level, message, error) = logger.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(level, Is.EqualTo(LogLevel.Error));
+            Assert.That(message, Does.Contain(nameof(NpgsqlException)));
+            Assert.That(message, Does.Not.Contain("SELECT").And.Not.Contain("audit-db"));
+            Assert.That(message, Does.Not.Contain("synthetic-secret").And.Not.Contain("transient failure"));
+            Assert.That(error, Is.Null, "the error object is never passed to the logger");
+        });
     }
 
     [Test]
