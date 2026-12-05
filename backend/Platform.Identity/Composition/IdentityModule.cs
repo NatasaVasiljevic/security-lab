@@ -107,6 +107,8 @@ public static class IdentityModule
         services.TryAddScoped<IPasswordResetRecipientReader, EfPasswordResetRecipientReader>();
         services.TryAddScoped<IPasswordResetMailTransport, SmtpPasswordResetMailTransport>();
         services.TryAddScoped<IPasswordResetLinkSender, SmtpPasswordResetLinkSender>();
+        services.TryAddScoped<IPasswordResetTokenStore, EfPasswordResetTokenStore>();
+        services.TryAddScoped<IPasswordResetTokenIssuer, PasswordResetTokenIssuer>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<IAccountEmailReader, EfAccountEmailReader>();
