@@ -79,70 +79,70 @@ public class ArchitectureTests
         InnerNamespaces.Any(ns => (type.Namespace ?? string.Empty).StartsWith(ns, StringComparison.Ordinal));
 
     private static IEnumerable<Type> UsedTypes(Type type)
-{
-    const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic |
-                             BindingFlags.Instance | BindingFlags.Static |
-                             BindingFlags.DeclaredOnly;
-
-    var candidates = new List<Type>();
-
-    if (type.BaseType is not null)
-        candidates.Add(type.BaseType);
-
-    candidates.AddRange(type.GetInterfaces());
-    candidates.AddRange(type.GetFields(all).Select(f => f.FieldType));
-    candidates.AddRange(type.GetProperties(all).Select(p => p.PropertyType));
-
-    foreach (var constructor in type.GetConstructors(all))
-        candidates.AddRange(constructor.GetParameters().Select(p => p.ParameterType));
-
-    foreach (var method in type.GetMethods(all))
     {
-        candidates.Add(method.ReturnType);
-        candidates.AddRange(method.GetParameters().Select(p => p.ParameterType));
-        candidates.AddRange(method.GetGenericArguments());
-    }
+        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic |
+                                 BindingFlags.Instance | BindingFlags.Static |
+                                 BindingFlags.DeclaredOnly;
 
-    candidates.AddRange(type.GetGenericArguments());
+        var candidates = new List<Type>();
 
-    var visited = new HashSet<Type>();
+        if (type.BaseType is not null)
+            candidates.Add(type.BaseType);
 
-    IEnumerable<Type> Expand(Type candidate)
-    {
-        if (!visited.Add(candidate))
-            yield break;
+        candidates.AddRange(type.GetInterfaces());
+        candidates.AddRange(type.GetFields(all).Select(f => f.FieldType));
+        candidates.AddRange(type.GetProperties(all).Select(p => p.PropertyType));
 
-        yield return candidate;
+        foreach (var constructor in type.GetConstructors(all))
+            candidates.AddRange(constructor.GetParameters().Select(p => p.ParameterType));
 
-        if (candidate.HasElementType && candidate.GetElementType() is { } elementType)
+        foreach (var method in type.GetMethods(all))
         {
-            foreach (var nested in Expand(elementType))
+            candidates.Add(method.ReturnType);
+            candidates.AddRange(method.GetParameters().Select(p => p.ParameterType));
+            candidates.AddRange(method.GetGenericArguments());
+        }
+
+        candidates.AddRange(type.GetGenericArguments());
+
+        var visited = new HashSet<Type>();
+
+        IEnumerable<Type> Expand(Type candidate)
+        {
+            if (!visited.Add(candidate))
+                yield break;
+
+            yield return candidate;
+
+            if (candidate.HasElementType && candidate.GetElementType() is { } elementType)
+            {
+                foreach (var nested in Expand(elementType))
+                    yield return nested;
+            }
+
+            if (candidate.IsGenericType)
+            {
+                foreach (var argument in candidate.GetGenericArguments())
+                {
+                    foreach (var nested in Expand(argument))
+                        yield return nested;
+                }
+            }
+
+            if (candidate.IsGenericParameter)
+            {
+                foreach (var constraint in candidate.GetGenericParameterConstraints())
+                {
+                    foreach (var nested in Expand(constraint))
+                        yield return nested;
+                }
+            }
+        }
+
+        foreach (var candidate in candidates)
+        {
+            foreach (var nested in Expand(candidate))
                 yield return nested;
         }
-
-        if (candidate.IsGenericType)
-        {
-            foreach (var argument in candidate.GetGenericArguments())
-            {
-                foreach (var nested in Expand(argument))
-                    yield return nested;
-            }
-        }
-
-        if (candidate.IsGenericParameter)
-        {
-            foreach (var constraint in candidate.GetGenericParameterConstraints())
-            {
-                foreach (var nested in Expand(constraint))
-                    yield return nested;
-            }
-        }
     }
-
-    foreach (var candidate in candidates)
-    {
-        foreach (var nested in Expand(candidate))
-            yield return nested;
-    }
-}
 }

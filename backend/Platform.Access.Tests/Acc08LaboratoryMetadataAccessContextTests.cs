@@ -23,6 +23,7 @@ using Platform.LabMetadata;
 using Platform.Membership.Application;
 using Platform.Membership.Contracts;
 using Platform.Membership.Domain;
+using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests;
 
@@ -55,7 +56,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         membershipStore.Seed(CourseId, TeacherId);
         var laboratories = new InMemoryLaboratoryRepository();
         await laboratories.AddAsync(CreateLaboratory(CourseId));
-        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var metadata = new TrackingMetadataRepository();
         var audit = new RecordingAccessAuditWriter();
 
         using var factory = CreateHost(membershipStore, laboratories, metadata, audit);
@@ -64,6 +65,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         using var response = await client.PostAsJsonAsync(MetadataPath, Payload());
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(metadata.WriteCalls, Is.EqualTo(1));
         Assert.That(membershipStore.ReadCount, Is.GreaterThan(0),
             "The production ACC-02 membership reader should query its membership store.");
         Assert.That(
@@ -90,7 +92,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         var laboratories = new InMemoryLaboratoryRepository();
         await laboratories.AddAsync(CreateLaboratory(CourseId));
 
-        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var metadata = new TrackingMetadataRepository();
         var audit = new RecordingAccessAuditWriter();
 
         using var factory = CreateHost(membershipStore, laboratories, metadata, audit);
@@ -112,7 +114,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         membershipStore.Seed(OtherCourseId, TeacherId);
         var laboratories = new InMemoryLaboratoryRepository();
         await laboratories.AddAsync(CreateLaboratory(CourseId));
-        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var metadata = new TrackingMetadataRepository();
         var audit = new RecordingAccessAuditWriter();
 
         using var factory = CreateHost(membershipStore, laboratories, metadata, audit);
@@ -129,7 +131,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
     {
         var membershipStore = new TestMembershipStore();
         membershipStore.Seed(CourseId, TeacherId);
-        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var metadata = new TrackingMetadataRepository();
         var audit = new RecordingAccessAuditWriter();
 
         using var factory = CreateHost(
@@ -142,6 +144,29 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         using var response = await client.PostAsJsonAsync(MetadataPath, Payload());
 
         await AssertDeniedWithoutWriteAsync(response, metadata, audit);
+        Assert.That(membershipStore.ReadCount, Is.Zero,
+            "The missing laboratory descriptor should stop G6 before consulting membership.");
+    }
+
+    [Test]
+    public async Task ACC08_LaboratoryMetadata_MissingSnapshotDescriptor_IsDeniedWithoutWrite()
+    {
+        var membershipStore = new TestMembershipStore();
+        membershipStore.Seed(CourseId, TeacherId);
+        var laboratories = new InMemoryLaboratoryRepository();
+        await laboratories.AddAsync(CreateLaboratory(CourseId));
+        var metadata = new TrackingMetadataRepository();
+        var audit = new RecordingAccessAuditWriter();
+        var attributes = new FakeResourceResolver("laboratory");
+
+        using var factory = CreateHost(membershipStore, laboratories, metadata, audit, attributes);
+        using var client = CreateAuthenticatedClient(factory);
+
+        using var response = await client.PostAsJsonAsync(MetadataPath, Payload());
+
+        await AssertDeniedWithoutWriteAsync(response, metadata, audit, AccessDenialReason.MissingAttribute);
+        Assert.That(membershipStore.ReadCount, Is.GreaterThan(0));
+        Assert.That(attributes.Calls, Is.EqualTo(1));
     }
 
     [Test]
@@ -150,7 +175,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
         var membershipStore = new TestMembershipStore { IsUnavailable = true };
         var laboratories = new InMemoryLaboratoryRepository();
         await laboratories.AddAsync(CreateLaboratory(CourseId));
-        var metadata = new InMemoryLaboratoryMetadataRepository();
+        var metadata = new TrackingMetadataRepository();
         var audit = new RecordingAccessAuditWriter();
 
         using var factory = CreateHost(membershipStore, laboratories, metadata, audit);
@@ -198,8 +223,9 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
     private static WebApplicationFactory<Program> CreateHost(
         TestMembershipStore membershipStore,
         InMemoryLaboratoryRepository laboratories,
-        InMemoryLaboratoryMetadataRepository metadata,
-        RecordingAccessAuditWriter audit)
+        TrackingMetadataRepository metadata,
+        RecordingAccessAuditWriter audit,
+        IResourceAttributeResolver? attributes = null)
     {
         return new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
@@ -224,16 +250,23 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
 
                     services.RemoveAll<IAccessAuditWriter>();
                     services.AddSingleton<IAccessAuditWriter>(audit);
+                    if (attributes is not null)
+                    {
+                        services.RemoveAll<IResourceAttributeResolver>();
+                        services.AddSingleton<IResourceAttributeResolver>(attributes);
+                    }
                 });
             });
     }
 
     private static async Task AssertDeniedWithoutWriteAsync(
         HttpResponseMessage response,
-        InMemoryLaboratoryMetadataRepository metadata,
-        RecordingAccessAuditWriter audit)
+        TrackingMetadataRepository metadata,
+        RecordingAccessAuditWriter audit,
+        AccessDenialReason reason = AccessDenialReason.NotPermitted)
     {
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(metadata.WriteCalls, Is.Zero);
         Assert.That(await metadata.GetByLaboratoryIdAsync(LaboratoryId), Is.Null);
 
         var correlationId = response.Headers.GetValues("X-Correlation-ID").Single();
@@ -243,8 +276,34 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             Assert.That(write.Request.Action, Is.EqualTo(AccessActions.LabDraftManage.Id));
             Assert.That(write.Request.CorrelationId, Is.EqualTo(correlationId));
             Assert.That(write.Decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(write.Decision.DenialReason, Is.EqualTo(reason));
             Assert.That(write.Decision.CorrelationId, Is.EqualTo(correlationId));
         });
+    }
+
+    private sealed class TrackingMetadataRepository : ILaboratoryMetadataRepository
+    {
+        private readonly InMemoryLaboratoryMetadataRepository repository = new();
+        private int writeCalls;
+
+        public int WriteCalls => Volatile.Read(ref writeCalls);
+
+        public Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(
+            Guid laboratoryId, CancellationToken cancellationToken = default) =>
+            repository.GetByLaboratoryIdAsync(laboratoryId, cancellationToken);
+
+        public Task<bool> TryAddAsync(
+            LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref writeCalls);
+            return repository.TryAddAsync(metadata, cancellationToken);
+        }
+
+        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref writeCalls);
+            return repository.SaveAsync(metadata, cancellationToken);
+        }
     }
 
     private sealed class TestMembershipStore : IMembershipStore
@@ -272,7 +331,9 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             Guid accountId,
             CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return ValueTask.FromCanceled<ReadResult<CourseMember>>(cancellationToken);
+
             Interlocked.Increment(ref readCount);
             if (IsUnavailable)
                 return ValueTask.FromResult(ReadResult<CourseMember>.Unavailable);
@@ -290,7 +351,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             CourseMember member,
             AuditContext auditContext,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("The test does not write course memberships.");
+            ValueTask.FromResult(AddMemberResult.Failed);
     }
 
     private sealed class EmptyDelegationStore : IDelegationStore
@@ -299,12 +360,12 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             Guid courseId,
             Guid delegationId,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(ReadResult<CourseDelegation>.NotFound);
 
         public ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ListForCourseAsync(
             Guid courseId,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(ReadResult<IReadOnlyList<CourseDelegation>>.Found(Array.Empty<CourseDelegation>()));
 
         public ValueTask<ReadResult<IReadOnlySet<string>>> ActiveActionsAsync(
             Guid courseId,
@@ -317,7 +378,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             CourseDelegation delegation,
             AuditContext auditContext,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(AddDelegationResult.Failed);
 
         public ValueTask<RevokeDelegationResult> RevokeAsync(
             Guid courseId,
@@ -326,7 +387,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             DateTimeOffset now,
             AuditContext auditContext,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(RevokeDelegationResult.Failed);
 
         public ValueTask<ReadResult<IReadOnlyList<CourseDelegation>>> ExpiredWithoutRecordAsync(
             DateTimeOffset now,
@@ -339,7 +400,7 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             DateTimeOffset now,
             AuditContext auditContext,
             CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            ValueTask.FromResult(RecordExpiryResult.Failed);
     }
 
     private sealed class ValidSessionManager : ISessionManager

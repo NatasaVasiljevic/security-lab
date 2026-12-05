@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access;
@@ -23,6 +24,7 @@ using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using IdentityAccountSnapshot = Platform.Identity.Models.Accounts.AccountSnapshot;
 using AccessMembershipReader = Platform.Access.Contracts.IMembershipReader;
+using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 
 namespace Platform.Access.Tests.Middleware;
 
@@ -100,6 +102,44 @@ public sealed class Acc08RealAttemptHttpRouteTests
             Assert.That(provider.LastWrite?.ActorId, Is.EqualTo(AccountId));
             Assert.That(provider.LastWrite?.Snapshot.Id, Is.EqualTo(OwnerAttemptId));
             Assert.That(provider.LastWrite?.CorrelationId, Is.EqualTo(allowedCorrelation));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    [Property("RequirementId", "ACC-08")]
+    public async Task ACC08_RealAttemptReview_AllowsCourseTeacherAndDeniesDelegatedAssistant(bool assistantOwnsAttempt)
+    {
+        var provider = new AttemptProviderDouble();
+        var owner = assistantOwnsAttempt ? AccountId : OtherOwnerId;
+        provider.Add(ForeignAttemptId, owner, AttemptState.AwaitingManualReview);
+        var audit = new RecordingAuditWriter();
+        using var teacherFactory = new AttemptApiFactory(provider, audit, AccessCourseRole.Teacher);
+        using var assistantFactory = new AttemptApiFactory(provider, audit, AccessCourseRole.Assistant);
+        using var teacher = teacherFactory.CreateClient();
+        using var assistant = assistantFactory.CreateClient();
+        var route = $"/api/resource-attempts/{ForeignAttemptId:D}/review";
+        teacher.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={SessionToken}");
+        assistant.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={SessionToken}");
+
+        using var allowed = await teacher.GetAsync(route);
+        var answer = await allowed.Content.ReadFromJsonAsync<AttemptView>();
+        using var denied = await assistant.GetAsync(route);
+        var correlationId = denied.Headers.GetValues("X-Correlation-ID").Single();
+        var decisions = audit.Writes.Where(write => write.Request.CorrelationId == correlationId).ToArray();
+        var deniedBody = await denied.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(answer?.Id, Is.EqualTo(ForeignAttemptId));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(deniedBody, Is.EqualTo(PublicDenial));
+            Assert.That(decisions, Has.Length.EqualTo(2));
+            Assert.That(decisions.All(write => write.Request.Action == AccessActions.AttemptReadCourse.Id &&
+                write.Decision.Outcome == AccessOutcome.Allow), Is.True, "The ACC-04 boundary denies after central approval.");
+            Assert.That(provider.AnswerReads, Is.EqualTo(1));
+            Assert.That(provider.DraftWrites, Is.Zero);
         });
     }
 
@@ -193,7 +233,8 @@ public sealed class Acc08RealAttemptHttpRouteTests
 
     private sealed class AttemptApiFactory(
         AttemptProviderDouble provider,
-        RecordingAuditWriter? audit = null) : WebApplicationFactory<Program>
+        RecordingAuditWriter? audit = null,
+        AccessCourseRole role = AccessCourseRole.Student) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -212,7 +253,7 @@ public sealed class Acc08RealAttemptHttpRouteTests
                 services.RemoveAll<IAccountStatusReader>();
                 services.AddSingleton<IAccountStatusReader, FixedAccountStatusReader>();
                 services.RemoveAll<AccessMembershipReader>();
-                services.AddSingleton<AccessMembershipReader, FixedMembershipReader>();
+                services.AddSingleton<AccessMembershipReader>(new FixedMembershipReader(role));
                 if (audit is not null)
                 {
                     services.RemoveAll<IAccessAuditWriter>();
@@ -249,7 +290,7 @@ public sealed class Acc08RealAttemptHttpRouteTests
                 : null);
     }
 
-    private sealed class FixedMembershipReader : AccessMembershipReader
+    private sealed class FixedMembershipReader(AccessCourseRole role) : AccessMembershipReader
     {
         public ValueTask<CourseMembership?> GetAsync(
             Guid accountId,
@@ -260,9 +301,11 @@ public sealed class Acc08RealAttemptHttpRouteTests
                     ? new CourseMembership(
                         AccountId,
                         CourseId,
-                        Platform.Access.Domain.Enums.CourseRole.Student,
+                        role,
                         MembershipStatus.Active,
-                        new HashSet<string>(StringComparer.Ordinal))
+                        role == AccessCourseRole.Assistant
+                            ? new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReadCourse.Id }
+                            : new HashSet<string>(StringComparer.Ordinal))
                     : null);
     }
 
@@ -321,8 +364,8 @@ public sealed class Acc08RealAttemptHttpRouteTests
         public int DraftWrites { get; private set; }
         public AuthorizedDraftWrite? LastWrite { get; private set; }
 
-        public void Add(Guid id, Guid ownerId) =>
-            attempts[id] = new AttemptSnapshot(id, ownerId, CourseId, AttemptState.InProgress, 1);
+        public void Add(Guid id, Guid ownerId, AttemptState state = AttemptState.InProgress) =>
+            attempts[id] = new AttemptSnapshot(id, ownerId, CourseId, state, 1);
 
         public async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -352,7 +395,11 @@ public sealed class Acc08RealAttemptHttpRouteTests
             if (request.Method == HttpMethod.Post && parts[3] == "authorized-read")
             {
                 AnswerReads++;
-                return new HttpResponseMessage(HttpStatusCode.NotFound);
+                var expected = await request.Content!.ReadFromJsonAsync<AuthorizedAnswerRead>(
+                    cancellationToken: cancellationToken);
+                return expected?.Snapshot == snapshot
+                    ? Success(new AttemptView(id, "review answer", snapshot.Version))
+                    : new HttpResponseMessage(HttpStatusCode.Conflict);
             }
 
             if (request.Method == HttpMethod.Post && parts[3] == "authorized-draft")

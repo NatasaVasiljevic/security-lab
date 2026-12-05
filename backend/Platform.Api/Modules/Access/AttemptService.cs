@@ -43,21 +43,45 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
             before = a.Version;
             var request = new AccessRequest(new(actor.ToString()!, AccountState.Active), authorizationAction ?? action,
                 new("attempt", id.ToString()), correlation);
-            if (request.Action == AccessActions.AttemptReadCourse.Id)
+            var isReview = request.Action == AccessActions.AttemptReadCourse.Id;
+            if (isReview && update is not null) return await Finish(404, "ACCESS_DENIED");
+
+            AttemptSnapshot? approved = null;
+            bool allowed;
+            try
             {
-                var approved = reviewAuthorization is null
-                    ? null
-                    : await reviewAuthorization.AuthorizeAsync(decisions, request, ct);
-                if (approved is null) return await Finish(404, "ACCESS_DENIED");
+                if (isReview)
+                {
+                    approved = reviewAuthorization is null
+                        ? null
+                        : await reviewAuthorization.AuthorizeAsync(decisions, request, ct);
+                    allowed = approved is not null;
+                }
+                else
+                {
+                    allowed = (await decisions.DecideAsync(request, ct)).Outcome == AccessOutcome.Allow;
+                }
+            }
+            catch (Exception)
+            {
+                // A host-provided decision can fail by throwing across the authorization boundary.
+                ct.ThrowIfCancellationRequested();
+                return await Finish(404, "AUTHORIZATION_UNAVAILABLE");
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (!allowed) return await Finish(404, "ACCESS_DENIED");
+            if (approved is not null)
+            {
                 if (approved != a || approved.State != AttemptState.AwaitingManualReview)
                     return await Finish(404, "AUTHORIZATION_SNAPSHOT_CHANGED");
                 a = approved;
             }
-            else if ((await decisions.DecideAsync(request, ct)).Outcome != AccessOutcome.Allow)
-                return await Finish(404, "ACCESS_DENIED");
+
+            var boundaryAction = isReview ? request.Action : action;
             if (boundary is not null)
             {
-                if (!await boundary.CheckSnapshotAsync(actor.Value, a, action, ct)) return await Finish(404, "AUTHORIZATION_CHANGED");
+                if (!await boundary.CheckSnapshotAsync(actor.Value, a, boundaryAction, ct)) return await Finish(404, "AUTHORIZATION_CHANGED");
                 var current = await store.FindAttemptAsync(id, ct);
                 if (current.Value != a)
                 {
@@ -69,12 +93,14 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
                 }
             }
             if (validateSession is not null && !await validateSession(ct)) return await Finish(401, "SESSION_INVALIDATED");
+            ct.ThrowIfCancellationRequested();
             if (update is null)
             {
                 var read = await store.ReadAnswerAsync(a, ct);
-                if (boundary is not null && !await boundary.CheckSnapshotAsync(actor.Value, a, action, ct))
+                if (boundary is not null && !await boundary.CheckSnapshotAsync(actor.Value, a, boundaryAction, ct))
                     return await Finish(404, "AUTHORIZATION_CHANGED");
                 if (validateSession is not null && !await validateSession(ct)) return await Finish(401, "SESSION_INVALIDATED");
+                ct.ThrowIfCancellationRequested();
                 return read.Status == PortStatus.Ok && read.Value is not null && read.Value.Id == id && read.Value.Version == a.Version
                     ? await Finish(200, "AUTHORIZED_READ", read.Value) : await Finish(404, "SNAPSHOT_UNAVAILABLE");
             }
@@ -89,7 +115,7 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
                 _ => await Finish(404, "DRAFT_STORE_UNAVAILABLE")
             };
         }
-        catch (TimeoutException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
-        catch (IOException) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
+        catch (TimeoutException) when (!ct.IsCancellationRequested) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
+        catch (IOException) when (!ct.IsCancellationRequested) { return await Finish(404, "DEPENDENCY_UNAVAILABLE"); }
     }
 }

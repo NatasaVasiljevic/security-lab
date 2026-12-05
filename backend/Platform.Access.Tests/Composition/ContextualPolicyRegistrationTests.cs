@@ -14,6 +14,7 @@ using Platform.Access.Infrastructure.Guards;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Policies;
 using Platform.Access.Infrastructure.Resources;
+using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests.Composition;
 
@@ -122,6 +123,19 @@ public sealed class ContextualPolicyRegistrationTests
     }
 
     [Test]
+    public async Task ACC08_ThrowingG8Condition_CentralDecisionDeniesWithPolicyError()
+    {
+        var condition = new ThrowingCondition<EvaluationSnapshot>();
+        using var provider = BuildProvider(submitCondition: condition);
+        var decision = await provider.GetRequiredService<IAccessDecision>().DecideAsync(
+            Request(AccessActions.AttemptSubmit.Id));
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+        Assert.That(condition.Calls, Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task ACC08_ComposedPolicy_DeniesWhenSnapshotSourceFails()
     {
         using var provider = BuildProvider(snapshotSourceFails: true);
@@ -140,6 +154,21 @@ public sealed class ContextualPolicyRegistrationTests
             Request(AccessActions.AttemptRead.Id));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+    }
+
+    [Test]
+    public async Task ACC08_ComposedPolicy_RequiresCanonicalSubjectId()
+    {
+        using var provider = BuildProvider();
+        var decisions = provider.GetRequiredService<IAccessDecision>();
+        var request = Request(AccessActions.AttemptRead.Id);
+        var allowed = await decisions.DecideAsync(request);
+        var nonCanonical = request with { Subject = request.Subject! with { Id = AccountId.ToString("N") } };
+        var denied = await decisions.DecideAsync(nonCanonical);
+
+        Assert.That(allowed.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        Assert.That(denied.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(denied.DenialReason, Is.EqualTo(AccessDenialReason.MissingAttribute));
     }
 
     [Test]
@@ -179,7 +208,10 @@ public sealed class ContextualPolicyRegistrationTests
             () => startupCheck.StartingAsync(CancellationToken.None));
     }
 
-    private static ServiceProvider BuildProvider(string? omitRequiredAction = null, bool snapshotSourceFails = false)
+    private static ServiceProvider BuildProvider(
+        string? omitRequiredAction = null,
+        bool snapshotSourceFails = false,
+        ICondition<EvaluationSnapshot>? submitCondition = null)
     {
         var memberships = new InMemoryMembershipReader();
         memberships.Set(new CourseMembership(
@@ -217,7 +249,15 @@ public sealed class ContextualPolicyRegistrationTests
         {
             if (!string.Equals(action, omitRequiredAction, StringComparison.Ordinal))
             {
-                services.AddContextualRules(action, rules);
+                var selectedRules = rules;
+                if (submitCondition is not null && action == AccessActions.AttemptSubmit.Id)
+                {
+                    var rule = Rule<EvaluationSnapshot>.Create("rule.attempt.submit.throwing-condition", submitCondition)
+                        .RequireValue();
+                    selectedRules = RuleSet<EvaluationSnapshot>.Create([rule]).RequireValue();
+                }
+
+                Assert.That(services.TryAddContextualRules(action, selectedRules).Error, Is.Null);
             }
         }
 

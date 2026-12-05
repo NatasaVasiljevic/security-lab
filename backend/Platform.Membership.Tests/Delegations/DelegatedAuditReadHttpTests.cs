@@ -153,9 +153,16 @@ public sealed class DelegatedAuditReadHttpTests
             HandleCookies = false
         });
         using var teacher = await ClientAsync(api, TeacherToken, withCsrf: false);
+        using var invalidSession = await ClientAsync(api, "invalid-aud06-session", withCsrf: false);
 
         // Bez sesije: generički 401 iz Access-a, bez ikakvih podataka.
         using (var response = await anonymous.GetAsync(CourseAuditEventsEndpoint.For(Course)))
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain("items"));
+        }
+
+        using (var response = await invalidSession.GetAsync(CourseAuditEventsEndpoint.For(Course)))
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain("items"));

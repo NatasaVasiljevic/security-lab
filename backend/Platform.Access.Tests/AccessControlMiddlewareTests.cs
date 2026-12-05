@@ -53,7 +53,7 @@ public class AccessControlMiddlewareTests
         public async ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
         {
             Calls.Add(request);
-            return (await Handler(request, cancellationToken))!;   
+            return (await Handler(request, cancellationToken))!;
         }
     }
 
@@ -98,7 +98,7 @@ public class AccessControlMiddlewareTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                await ValueTask.FromCanceled(cancellationToken);
             }
         }
     }

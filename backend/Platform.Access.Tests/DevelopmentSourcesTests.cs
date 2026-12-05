@@ -72,10 +72,10 @@ public sealed class DevelopmentSourcesRegistrationTests
         Assert.That(memberships, Is.InstanceOf<InMemoryMembershipReader>());
         Assert.That(descriptors, Is.InstanceOf<InMemoryResourceDescriptorResolver>());
 
-       
+
         Assert.That(owners, Is.SameAs(descriptors));
 
-        
+
         var attributeTypes = provider.GetServices<IResourceAttributeResolver>()
             .Select(resolver => resolver.ResourceType)
             .ToArray();
@@ -102,7 +102,7 @@ public sealed class DevelopmentSourcesRegistrationTests
     [Test]
     public void ACC08_AlreadyRegisteredMembershipReader_IsNotReplaced()
     {
-        
+
         var real = new InMemoryMembershipReader();
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(real);
@@ -341,7 +341,7 @@ public sealed class DevelopmentSeedDecisionTests
     [Test]
     public async Task ACC08_StudentReadsAttemptOfClassmateInSameCourse_Deny()
     {
-        
+
         var decision = await Decide(
             AccessDevelopmentSeed.StudentA,
             "attempt.read",
@@ -465,10 +465,13 @@ public sealed class DevelopmentSeedDecisionTests
                 AccessActions.AttemptReview.Id
             }));
 
-        var otherCourseAttempt = new ResourceRef(
-            "attempt",
-            "20000000-0000-0000-0000-0000000000d1");
-        Assert.That(resources.SetCourse(otherCourseAttempt, AccessDevelopmentSeed.CourseB).Error, Is.Null);
+        var assistantInOtherCourse = new CourseMembership(
+            AccessDevelopmentSeed.AssistantA,
+            AccessDevelopmentSeed.CourseB,
+            CourseRole.Assistant,
+            MembershipStatus.Active,
+            new HashSet<string>(StringComparer.Ordinal));
+        Assert.That(memberships.Set(assistantInOtherCourse).Error, Is.Null);
 
         var allowed = await Decide(
             AccessDevelopmentSeed.AssistantA,
@@ -481,13 +484,23 @@ public sealed class DevelopmentSeedDecisionTests
         var wrongCourse = await Decide(
             AccessDevelopmentSeed.AssistantA,
             AccessActions.AttemptReview.Id,
-            otherCourseAttempt);
+            AccessDevelopmentSeed.AttemptB);
+        Assert.That(memberships.Set(assistantInOtherCourse with
+        {
+            DelegatedActions = new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReview.Id }
+        }).Error, Is.Null);
+        var allowedInOtherCourse = await Decide(
+            AccessDevelopmentSeed.AssistantA,
+            AccessActions.AttemptReview.Id,
+            AccessDevelopmentSeed.AttemptB);
 
         Assert.Multiple(() =>
         {
             Assert.That(allowed.Outcome, Is.EqualTo(AccessOutcome.Allow));
-            Assert.That(wrongAction.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(wrongAction.DenialReason, Is.EqualTo(AccessDenialReason.PolicyDenied));
             Assert.That(wrongCourse.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(wrongCourse.DenialReason, Is.EqualTo(AccessDenialReason.PolicyDenied));
+            Assert.That(allowedInOtherCourse.Outcome, Is.EqualTo(AccessOutcome.Allow));
         });
     }
 

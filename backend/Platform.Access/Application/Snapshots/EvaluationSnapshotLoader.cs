@@ -86,7 +86,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "A snapshot requires an authenticated subject.");
         }
 
-        
+
         var result = await AccessOperation.RunAsync(
             token => LoadCoreAsync(request, subject, token), Timeout.InfiniteTimeSpan, cancellationToken)
             .ConfigureAwait(false);
@@ -103,7 +103,7 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
         var resourceTask = ResolveResourceAsync(request.Resource, subject, request.Action, cancellationToken);
         var grantsTask = LoadGrantsAsync(accountId, request.Action, cancellationToken);
 
-        
+
         await Task.WhenAll(resourceTask, grantsTask).ConfigureAwait(false);
         var resource = await resourceTask.ConfigureAwait(false);
         if (resource.Error is { } resourceError)
@@ -148,7 +148,8 @@ public sealed class EvaluationSnapshotLoader : IEvaluationSnapshotLoader
                 "Resolver returned a descriptor for a different resource.");
         }
 
-        if (action == AccessActions.AttemptCreate.Id && courseStatusAttributeReader is not null)
+        if (courseStatusAttributeReader is not null &&
+            (action == AccessActions.AttemptCreate.Id || action == AccessActions.AssignmentManage.Id))
         {
             var status = descriptor.CourseId is { } courseId && courseId != Guid.Empty
                 ? await courseStatusAttributeReader.GetStatusAttributeAsync(courseId, cancellationToken)

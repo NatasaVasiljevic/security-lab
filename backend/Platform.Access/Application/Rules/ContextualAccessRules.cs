@@ -11,6 +11,7 @@ public static class ContextualAccessRules
     public static IReadOnlySet<string> RequiredActions { get; } =
         new[]
         {
+            AccessActions.AssignmentManage.Id,
             AccessActions.AttemptCreate.Id,
             AccessActions.AttemptSubmit.Id,
             AccessActions.AttemptReadCourse.Id,
@@ -21,8 +22,17 @@ public static class ContextualAccessRules
     {
         var definitions = new Dictionary<string, AccessResult<RuleSet<EvaluationSnapshot>>>(StringComparer.Ordinal)
         {
+            [AccessActions.AssignmentManage.Id] = CreateSet(
+                [
+                    CreateRule(
+                        "rule.assignment.manage.course-active",
+                        SnapshotConditions.AttrEquals(
+                            ResourceAttributeKeys.CourseStatus,
+                            ResourceAttributeKeys.CourseStatuses.Active))
+                ]),
+
             // attempt.create:
-            // Aktivna dodela, rok nije istekao, ima preostalih pokušaja.
+            // Dostupna dodela, efektivni rok, preostali pokušaji i stanje kursa i laboratorije.
             [AccessActions.AttemptCreate.Id] = CreateSet(
                 [
                     CreateRule(
@@ -38,19 +48,23 @@ public static class ContextualAccessRules
 
                     CreateRule(
                         "rule.attempt.create.deadline",
-                        SnapshotConditions.NowAtOrBefore(ResourceAttributeKeys.DueAtUtc)),
+                        SnapshotConditions.CanStartWithinAssignmentDeadline()),
 
                     CreateRule(
                         "rule.attempt.create.attempts-remaining",
-                        SnapshotConditions.LessThan(
-                            ResourceAttributeKeys.AttemptsUsed,
-                            ResourceAttributeKeys.MaxAttempts)),
+                        SnapshotConditions.AssignmentHasAttemptsRemaining()),
 
                     CreateRule(
                         "rule.attempt.create.course-active",
                         SnapshotConditions.AttrEquals(
                             ResourceAttributeKeys.CourseStatus,
-                            ResourceAttributeKeys.CourseStatuses.Active))
+                            ResourceAttributeKeys.CourseStatuses.Active)),
+
+                    CreateRule(
+                        "rule.attempt.create.laboratory-not-archived",
+                        SnapshotConditions.AttrEquals(
+                            ResourceAttributeKeys.LaboratoryStatus,
+                            ResourceAttributeKeys.LaboratoryStatuses.Draft))
                 ]),
 
             // attempt.submit:

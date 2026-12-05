@@ -30,13 +30,13 @@ public sealed class FakePolicy(
         await Task.Yield();
         throw new InvalidOperationException("async boom");
     });
-    
+
     public static FakePolicy Cooperative() => new(async (_, ct) =>
     {
         await Task.Delay(Timeout.Infinite, ct);
         return true;
     });
-    
+
     public static FakePolicy NeverCompletes() => new((_, _) =>
         new ValueTask<bool>(new TaskCompletionSource<bool>().Task));
 }

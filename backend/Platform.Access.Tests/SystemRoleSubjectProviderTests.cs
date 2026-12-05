@@ -87,12 +87,14 @@ public sealed class SystemRoleSubjectProviderTests
 
     [Test]
     [Property("RequirementId", "ACC-08")]
-    public void ACC08_RegistrationWithoutUnkeyedProvider_Throws()
+    public void ACC08_RegistrationWithoutUnkeyedProvider_ReturnsConfigurationError()
     {
         var services = new ServiceCollection();
 
-        Assert.Throws<InvalidOperationException>(() =>
-            services.AddSystemRoleSubjectProvider());
+        var result = services.AddSystemRoleSubjectProvider();
+
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(services, Is.Empty);
     }
 
     [Test]
@@ -102,8 +104,10 @@ public sealed class SystemRoleSubjectProviderTests
         var services = new ServiceCollection();
         services.AddKeyedScoped<IAccessSubjectProvider, KeyedSubjectProvider>("keyed");
 
-        Assert.Throws<InvalidOperationException>(() =>
-            services.AddSystemRoleSubjectProvider());
+        var result = services.AddSystemRoleSubjectProvider();
+
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(services.Single().IsKeyedService, Is.True);
     }
 
     [Test]
@@ -119,7 +123,7 @@ public sealed class SystemRoleSubjectProviderTests
             new OutermostSubjectProvider(
                 new FixedSubjectProvider(new SubjectRef(innerId.ToString("D"), AccountState.Active)),
                 new SubjectRef(adminId.ToString("D"), AccountState.Blocked)));
-        services.AddSystemRoleSubjectProvider();
+        Assert.That(services.AddSystemRoleSubjectProvider().Error, Is.Null);
 
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();

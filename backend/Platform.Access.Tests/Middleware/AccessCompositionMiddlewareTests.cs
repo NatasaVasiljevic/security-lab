@@ -86,6 +86,8 @@ public sealed class AccessCompositionMiddlewareTests
             {
                 [ResourceAttributeKeys.CourseStatus] = AttributeValue.Of(
                     ResourceAttributeKeys.CourseStatuses.Active),
+                [ResourceAttributeKeys.LaboratoryStatus] = AttributeValue.Of(
+                    ResourceAttributeKeys.LaboratoryStatuses.Draft),
                 [ResourceAttributeKeys.Availability] = AttributeValue.Of(
                     ResourceAttributeKeys.AssignmentAvailabilities.Available),
                 [ResourceAttributeKeys.DueAtUtc] = AttributeValue.Of(Now.AddHours(1)),
@@ -183,6 +185,49 @@ public sealed class AccessCompositionMiddlewareTests
             Assert.That(ownerAudit.Request.CorrelationId, Does.Not.Contain("client"));
             Assert.That(assignmentAudit.Request.Action, Is.EqualTo(AccessActions.AttemptCreate.Id));
             Assert.That(assignmentAudit.Decision.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        });
+    }
+
+    [Test]
+    public async Task ACC08_LabRead_UsesCourseMembershipAndSkipsDeniedHandler()
+    {
+        var memberships = new InMemoryMembershipReader();
+        Assert.That(memberships.Set(new CourseMembership(AccountId, CourseId, CourseRole.Teacher,
+            MembershipStatus.Active, new HashSet<string>(StringComparer.Ordinal))).Error, Is.Null);
+        var resources = new InMemoryResourceDescriptorResolver();
+        var attributes = InMemoryResourceAttributeResolver.Create("laboratory").RequireValue();
+        var ownLab = new ResourceRef("laboratory", Guid.NewGuid().ToString("D"));
+        var otherLab = new ResourceRef("laboratory", Guid.NewGuid().ToString("D"));
+        foreach (var (lab, course) in new[] { (ownLab, CourseId), (otherLab, OtherOwnerId) })
+        {
+            Assert.That(resources.SetCourse(lab, course).Error, Is.Null);
+            Assert.That(attributes.Set(new ResourceDescriptor(lab.Type, lab.Id, course, null, null,
+                new Dictionary<string, AttributeValue>(StringComparer.Ordinal))).Error, Is.Null);
+        }
+
+        var audit = new RecordingAuditWriter();
+        await using var app = CreateHost(memberships, resources, audit, attributes);
+        var handledLabs = new List<string>();
+        app.MapGet("/labs/{id}", (string id) =>
+        {
+            handledLabs.Add(id);
+            return Results.Ok();
+        }).RequireAccess(AccessActions.LabRead.Id, "laboratory", "id");
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var allowed = await client.GetAsync($"/labs/{ownLab.Id}");
+        using var denied = await client.GetAsync($"/labs/{otherLab.Id}");
+        var denial = AuditFor(audit, denied);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(denial.Request.Action, Is.EqualTo(AccessActions.LabRead.Id));
+            Assert.That(denial.Request.Resource, Is.EqualTo(otherLab));
+            Assert.That(denial.Decision.DenialReason, Is.EqualTo(AccessDenialReason.NotPermitted));
+            Assert.That(handledLabs, Is.EqualTo(new[] { ownLab.Id }));
         });
     }
 

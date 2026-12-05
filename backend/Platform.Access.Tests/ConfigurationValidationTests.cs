@@ -270,7 +270,7 @@ public class ConfigurationValidationTests
         Assert.That(app.ValidateAccessEndpoints().Error?.Code, Is.EqualTo(AccessErrorCode.InvalidEndpoint));
     }
 
-    
+
     [Test]
     public void ACC05_Registry_RejectsDuplicatePolicy()
     {
@@ -305,7 +305,7 @@ public class ConfigurationValidationTests
             Is.EqualTo(AccessErrorCode.InvalidPolicy));
     }
 
-    
+
 
     [Test]
     public void ACC05_Validator_PolicyForUnregisteredAction_Rejected()
@@ -383,7 +383,7 @@ public class ConfigurationValidationTests
         Assert.That(uncovered.Value!.Count, Is.EqualTo(0));
     }
 
-    
+
     [Test]
     public async Task ACC05_Startup_WithExplicitPolicyExemptions_Succeeds()
     {
@@ -484,7 +484,7 @@ public class ConfigurationValidationTests
     [Test]
     public async Task ACC05_Composition_CourseActionWithoutMembershipData_NeverAllowed()
     {
-       
+
         await using var provider = BuildProvider(_ => { });
 
         var decision = await provider.GetRequiredService<IAccessDecision>().DecideAsync(
@@ -532,7 +532,7 @@ public class ConfigurationValidationTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        configure(services); 
+        configure(services);
         services.AddAccessControl();
         return services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
@@ -576,7 +576,8 @@ public class ConfigurationValidationTests
             ResourceRef resource,
             CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
 
             if (!string.Equals(
                     resource.Type,

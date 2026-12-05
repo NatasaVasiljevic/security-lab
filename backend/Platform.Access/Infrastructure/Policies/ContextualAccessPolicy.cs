@@ -1,5 +1,6 @@
 using Platform.Access.Application.Rules;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Domain.ValueObjects;
@@ -54,7 +55,9 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
 
     public string Id => $"contextual.{rolePolicy.Id}";
 
-    public string Version => "v1";
+    public string Version => action == AccessActions.AttemptCreate.Id || action == AccessActions.AssignmentManage.Id
+        ? "v2"
+        : "v1";
 
     internal bool HasContextualRules => rules is not null;
 
@@ -112,7 +115,7 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         {
             return guardResult;
         }
-        
+
         if (rules is null)
         {
             return requiresRules

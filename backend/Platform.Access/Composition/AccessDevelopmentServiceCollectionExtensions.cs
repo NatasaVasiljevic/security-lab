@@ -12,10 +12,10 @@ namespace Platform.Access.Composition;
 
 public static class AccessDevelopmentServiceCollectionExtensions
 {
-    
+
     public const string DevelopmentSourcesKey = "Access:DevelopmentSources";
 
-    
+
     public static IServiceCollection AddAccessDevelopmentSources(
         this IServiceCollection services, IHostEnvironment environment, IConfiguration configuration) =>
         AccessServiceCollectionExtensions.RecordFailure(services,
@@ -62,7 +62,9 @@ public static class AccessDevelopmentServiceCollectionExtensions
 
         foreach (var resolver in resolvers.Value!)
         {
-            services.AddSingleton<IResourceAttributeResolver>(resolver);
+            services.AddSingleton<IResourceAttributeResolver>(resolver.ResourceType == "assignment"
+                ? new DevelopmentAssignmentAttributeResolver(resolver)
+                : resolver);
         }
 
         return AccessResult.Success;

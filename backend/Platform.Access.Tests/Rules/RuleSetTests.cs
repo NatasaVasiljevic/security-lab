@@ -95,9 +95,9 @@ public class RuleSetTests
     }
 
     [Test]
-    public void ACC08_ThrowingCondition_PropagatesToEngineBoundary()
+    public void ACC08_ThrowingCondition_PropagatesFromRuleSet()
     {
-        var set = RuleSet<int>.Create([Rule<int>.Create("r1", new ThrowingCondition()).RequireValue()]).RequireValue();
+        var set = RuleSet<int>.Create([Rule<int>.Create("r1", new ThrowingCondition<int>()).RequireValue()]).RequireValue();
 
         Assert.That(() => set.Evaluate(0), Throws.InstanceOf<InvalidOperationException>());
     }

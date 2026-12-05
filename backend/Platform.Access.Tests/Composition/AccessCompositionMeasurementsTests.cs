@@ -37,7 +37,8 @@ public sealed class AccessCompositionMeasurementsTests
             Tokens.Add(cancellationToken);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                if (cancellationToken.IsCancellationRequested)
+                    return ValueTask.FromCanceled<CourseMembership?>(cancellationToken);
                 return ValueTask.FromResult<CourseMembership?>(new CourseMembership(
                     accountId,
                     courseId,
@@ -69,8 +70,9 @@ public sealed class AccessCompositionMeasurementsTests
             Tokens.Add(cancellationToken);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult<Guid?>(CourseId);
+                return cancellationToken.IsCancellationRequested
+                    ? ValueTask.FromCanceled<Guid?>(cancellationToken)
+                    : ValueTask.FromResult<Guid?>(CourseId);
             }
             finally
             {
@@ -87,8 +89,9 @@ public sealed class AccessCompositionMeasurementsTests
             Tokens.Add(cancellationToken);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult<Guid?>(AccountId);
+                return cancellationToken.IsCancellationRequested
+                    ? ValueTask.FromCanceled<Guid?>(cancellationToken)
+                    : ValueTask.FromResult<Guid?>(AccountId);
             }
             finally
             {
@@ -120,7 +123,8 @@ public sealed class AccessCompositionMeasurementsTests
                     await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
+                if (cancellationToken.IsCancellationRequested)
+                    return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
                 return new ResourceDescriptor(
                     resource.Type,
                     resource.Id,
@@ -132,7 +136,7 @@ public sealed class AccessCompositionMeasurementsTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
             }
             finally
             {
@@ -157,8 +161,9 @@ public sealed class AccessCompositionMeasurementsTests
             Tokens.Add(cancellationToken);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(Array.Empty<ElevatedGrant>());
+                return cancellationToken.IsCancellationRequested
+                    ? ValueTask.FromCanceled<IReadOnlyList<ElevatedGrant>>(cancellationToken)
+                    : ValueTask.FromResult<IReadOnlyList<ElevatedGrant>>(Array.Empty<ElevatedGrant>());
             }
             finally
             {

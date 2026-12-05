@@ -78,14 +78,22 @@ public sealed class ResultsSensitiveReadProductionHostTests
         });
     }
 
-    [Test]
-    public async Task ACC08_UnknownAction_ProductionHost_DeniesUnknownActionNotNoPolicy()
+    [TestCase("results.sensitive.export")]
+    [TestCase("evaluation.task.process")]
+    public async Task ACC08_UnknownAction_ProductionHost_DeniesUnknownActionNotNoPolicy(string action)
     {
         using var factory = ProductionHost();
         var decision = await factory.Services.GetRequiredService<IAccessDecision>()
-            .DecideAsync(Request("results.sensitive.export", "acc08-results-unknown"));
+            .DecideAsync(Request(action, "acc08-catalog-unknown"));
 
-        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
+        var entry = audit.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
+            Assert.That(grants.Calls, Is.Empty);
+            Assert.That(entry.Request.Action, Is.EqualTo(action));
+            Assert.That(entry.Decision, Is.EqualTo(decision));
+        });
     }
 }

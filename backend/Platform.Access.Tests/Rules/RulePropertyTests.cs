@@ -140,14 +140,19 @@ public class RulePropertyTests
         };
     }
 
-    private static ICondition<int> Build(Spec spec) => spec switch
+    private static ICondition<int> Build(Spec spec)
     {
-        Leaf leaf => Of(leaf.Value),
-        NotSpec not => Conditions.Not(Build(not.Inner)).RequireValue(),
-        AllSpec all => AllOfCondition<int>.Create(all.Items.Select(Build)).RequireValue(),
-        AnySpec any => AnyOfCondition<int>.Create(any.Items.Select(Build)).RequireValue(),
-        _ => throw new InvalidOperationException()
-    };
+        var condition = spec switch
+        {
+            Leaf leaf => Of(leaf.Value),
+            NotSpec not => Conditions.Not(Build(not.Inner)).RequireValue(),
+            AllSpec all => AllOfCondition<int>.Create(all.Items.Select(Build)).RequireValue(),
+            AnySpec any => AnyOfCondition<int>.Create(any.Items.Select(Build)).RequireValue(),
+            _ => null
+        };
+        Assert.That(condition, Is.Not.Null, $"Unsupported rule test node: {spec}");
+        return condition!;
+    }
 
     // Tumačenje bez TriLogic klase: tabele su ispisane po definiciji (Kleene).
     private static Tri Interpret(Spec spec)
@@ -168,7 +173,8 @@ public class RulePropertyTests
                 return anyValues.Contains(Tri.True) ? Tri.True
                     : anyValues.Contains(Tri.Unknown) ? Tri.Unknown : Tri.False;
             default:
-                throw new InvalidOperationException();
+                Assert.Fail($"Unsupported rule test node: {spec}");
+                return Tri.Unknown;
         }
     }
 

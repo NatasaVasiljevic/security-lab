@@ -312,7 +312,10 @@ public static class AuditEventCatalog
                 ("grantId", new AuditDetailField(AuditDetailFormat.Uuid)),
                 ("policyId", new AuditDetailField(AuditDetailFormat.PolicyId)),
                 ("policyVersion", new AuditDetailField(AuditDetailFormat.PolicyVersion))),
-            new[] { "grantId", "policyId", "policyVersion" }.ToFrozenSet(StringComparer.Ordinal)),
+            new[] { "grantId", "policyId", "policyVersion" }.ToFrozenSet(StringComparer.Ordinal))
+        {
+            ResourceIdFormat = AuditDetailFormat.Uuid
+        },
 
         LaboratoryMutation(AuditEventTypes.LaboratoryCreated),
         LaboratoryMutation(AuditEventTypes.LaboratoryRenamed),

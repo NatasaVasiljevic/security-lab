@@ -21,6 +21,7 @@ public sealed class ContextualAccessRulesTests
     {
         Assert.That(rules.Keys, Is.EquivalentTo(new[]
         {
+            AccessActions.AssignmentManage.Id,
             AccessActions.AttemptCreate.Id,
             AccessActions.AttemptSubmit.Id,
             AccessActions.AttemptReadCourse.Id,
@@ -72,5 +73,6 @@ public sealed class ContextualAccessRulesTests
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.deadline"));
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.attempts-remaining"));
         Assert.That(ruleIds, Does.Contain("rule.attempt.create.course-active"));
+        Assert.That(ruleIds, Does.Contain("rule.attempt.create.laboratory-not-archived"));
     }
 }

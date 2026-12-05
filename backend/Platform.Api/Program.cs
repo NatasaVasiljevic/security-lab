@@ -353,10 +353,16 @@ if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministr
     return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
 // ACC-08: decorate only after all identity provider decorators have selected the final subject.
-builder.Services.AddSystemRoleSubjectProvider();
-if (Acc08DevelopmentEndpoints.Enabled(builder.Environment, builder.Configuration))
+var subjectRegistration = builder.Services.AddSystemRoleSubjectProvider();
+if (subjectRegistration.Error is null &&
+    Acc08DevelopmentEndpoints.Enabled(builder.Environment, builder.Configuration))
 {
-    builder.Services.AddAcc08DevelopmentEndpoints();
+    subjectRegistration = builder.Services.AddAcc08DevelopmentEndpoints();
+}
+if (subjectRegistration.Error is { } subjectRegistrationError)
+{
+    Console.Error.WriteLine($"Access startup validation failed ({subjectRegistrationError.Code}). {subjectRegistrationError.Message}");
+    return 1;
 }
 
 var app = builder.Build();
