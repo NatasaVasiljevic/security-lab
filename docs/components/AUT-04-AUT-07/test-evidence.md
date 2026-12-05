@@ -7,7 +7,7 @@ Struktura prati spec, poglavlje 8.1: zahtev, preduslov i akcija, očekivano, dok
 | Stavka | Vrednost |
 |---|---|
 | Datum | 2026-12-05 |
-| Verzija koda | `main` `56772165` sa spojenim #487 (`c49b009b`) |
+| Verzija koda | `main` `56772165` sa spojenim #487 (`c49b009b`); #487 je u međuvremenu spojen na `main` (`2a154e36`) |
 | Okruženje | .NET 10, PostgreSQL 16 (lokalno), Docker za Testcontainers, Node 20 |
 | Backend, LabVisibility | **314 / 314 prošlo, 0 preskočeno** (uključujući testove nad PostgreSQL-om i T27) |
 | Audit, LabVisibility nad PostgreSQL-om | **2 / 2 prošlo** (tri ponovljena pokretanja; prvo pokretanje na hladnoj bazi imalo je jedan pad zbog roka od 1 s, vidi [Poznata ograničenja](../AUT-04-AUT-07.md#poznata-ograničenja)) |
@@ -50,5 +50,11 @@ Testovi nad PostgreSQL-om se preskaču bez promenljive `LABVISIBILITY_TEST_POSTG
 | ACC-05 | Nepoznata laboratorija ili neregistrovana radnja; dvostruka registracija | Uvek odbijeno; dvostruka registracija ruši pokretanje | `LabVisibilitySkeletonTests` (7), `LabVisibilityEndpointMetadataTests` (4) | 11 prošlo |
 | #323 | Očekivana greška u domenu, skladištu, auditu ili objavi | Rezultat sa kodom iz `LabVisibilityErrorCodes`, bez izuzetka; neuspeh prekida sledeće korake; HTTP odgovor isti kao pre refaktora, nepoznat kod se ne šalje klijentu | `LabVisibilityResultTests` (14), `LabVisibilityHttpMapperTests` (17), `LabVisibilityDomainTests`: `CreateLab_*`, `CreateKey_*` | 31 + 19 prošlo |
 | AUT-04, AUT-07 (frontend) | Prikaz, pregled i forma za ključ u browseru | Ekran ne prikazuje `expectedAnswer`; isto prikazuje zabranjeno i nepostojeće; forma ključ samo šalje (`PUT`), nikad ga ne čita i prazni polja; greške ne ponavljaju odgovore; bez razvojnog identiteta u produkciji | `src/labs/*.test.ts(x)` (4 fajla) | 81 prošlo |
+
+## Otvorene provere
+
+| Provera | Stanje |
+|---|---|
+| Ključ unet kroz ekran (`teacher@example.com`) čuva se u `lab_evaluator_key` nad PostgreSQL-om, a audit zapis postoji bez odgovora | otvoreno; ručna provera ekrana urađena je nad skladištem u memoriji (`frontend.md`), backend testovi nad PostgreSQL-om prolaze |
 
 Veza sa pretnjama (T1–T31) je u koloni „Automatski test“ [modela pretnji](threat-model.md).

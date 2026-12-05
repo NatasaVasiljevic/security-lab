@@ -1,6 +1,6 @@
 # ADR-001: Evaluator ključ je poseban tip i posebna tabela
 
-Datum: 2026-11-03, dopunjeno 2026-12-01. Status: prihvaćeno, na `main` (#44, #60, #75, persistence, #235).
+Datum: 2026-11-03, dopunjeno 2026-12-01. Status: prihvaćeno, na `main` (#44, #60, #75, #102, #235).
 
 ## Kontekst
 

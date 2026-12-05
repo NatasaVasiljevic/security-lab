@@ -10,7 +10,7 @@
 
 ## Odgovornost i granice
 
-- **AUT-04:** javni sadržaj laboratorije i evaluator ključ su dva odvojena tipa (`LabPublicContent`, `EvaluatorKey`) i dve odvojene tabele (`lab_public_content`/`lab_public_task` i `lab_evaluator_key`), bez veze između njih. Ključ izlazi samo kroz `EvaluatorKeyReader`, u procesu, posle odluke o pristupu. Ne postoji HTTP endpoint koji vraća ključ; nastavnik ga samo upisuje.
+- **AUT-04:** javni sadržaj laboratorije i evaluator ključ su dva odvojena tipa (`LabPublicContent`, `EvaluatorKey`) i dve odvojene tabele (`lab_public_content`/`lab_public_task` i `lab_evaluator_key`). Javni redovi nemaju navigaciju ni strani ključ ka ključu; jedina veza je strani ključ iz `lab_evaluator_key` ka zadatku (`lab_public_task`), koji drži ključ i zadatke usklađenim. Ključ izlazi samo kroz `EvaluatorKeyReader`, u procesu, posle odluke o pristupu. Ne postoji HTTP endpoint koji vraća ključ; nastavnik ga samo upisuje.
 - **AUT-07:** pregled i studentski prikaz pravi isti `StudentViewProjector`, koji ključ nikad ne dobija. Nastavnik kursa vidi tačno ono što bi student video posle objave.
 - **Povezanost celina:** objava (nacrt → objavljena) je dozvoljena samo kad ključ pokriva tačno sve zadatke, a posle objave se ključ više ne menja (`409`), ni kada se objava i upis dese istovremeno (T27).
 - **Van naše odgovornosti:** pravljenje i izmena nacrta (AUT-01/AUT-06, tim 11), objava revizije (REV), ocenjivanje (EVAL), skladište audita (AUD, tim 12), članstvo na kursu (ACC-02), odluka o pristupu (tim 3), dodele zadataka (ASN).
@@ -180,6 +180,7 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 ## Poznata ograničenja
 
 - **Stanje objave i EVAL:** vidi [Granice integracije](#granice-integracije).
+- **Ključ unet kroz ekran nad PostgreSQL-om nije još ručno potvrđen:** backend testovi pokrivaju upis i audit nad PostgreSQL-om, a ručna provera ekrana urađena je nad skladištem u memoriji. Zajednička provera (ključ kroz ekran → red u `lab_evaluator_key` i audit zapis bez odgovora) je otvorena stavka; rezultat se upisuje u [dokaz testova](AUT-04-AUT-07/test-evidence.md).
 - **Audit i upis ključa nisu atomski:** ključ se sačuva i kada audit nije dostupan; gubitak zapisa otkriva alarm (ADR-002, T9). Prvi upis posle pokretanja, dok se veza ka bazi audita tek otvara, može da pređe rok od 1 s i završi kao alarm.
 - **InMemory skladište nema T27 zaključavanje:** služi za testove i lokalni rad bez baze. Dokaz zaključavanja je PostgreSQL test (`LabVisibilityPostgresConcurrencyTests`).
 - **`IEvaluatorKeyStore` ima i čitanje i upis:** čitač koristi samo čitanje, a upis samo upis. Podela na dva interfejsa bi bila čistija (ISP), ali bi pred rok dirala mnogo testova bez promene ponašanja.
@@ -193,8 +194,8 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 |---|---|---|---|
 | Kovačević | kostur i ugovori modula, pristup ključu, KT2 ugovori, trajni audit, model pretnji, članstvo nad ACC-02, test najmanjih privilegija evaluatora, tip rezultata (#323), audit i članstvo bez izuzetaka, koordinacija sa REV i Access timom (#307, #418), završna dokumentacija | #44, #75, #127, #225, #226, #246, #318, #355, #417, #464 | [evaluator-key-access.md](AUT-04-AUT-07/evaluator-key-access.md), [threat-model.md](AUT-04-AUT-07/threat-model.md) |
 | Gajić | domen i `StudentViewProjector`, upis ključa (use case i politika), domen bez izuzetaka | #60, #235, #457 | [domain-split.md](AUT-04-AUT-07/domain-split.md), [evaluator-key-write.md](AUT-04-AUT-07/evaluator-key-write.md) |
-| Antonić | EF Core, migracija, odvojene tabele, testovi nad PostgreSQL-om, reset skripta, demo nastavnik, T27 zaključavanje, skladišta bez izuzetaka | `feature/AUT-04-persistence`, #245, #428, #443, #486 | [persistence.md](AUT-04-AUT-07/persistence.md) |
-| Stojanović | API za studentski prikaz, HTTP upis ključa, mapiranje rezultata u HTTP | `feature/AUT-04-student-view-api`, #346, #487 | [student-view-api.md](AUT-04-AUT-07/student-view-api.md) |
+| Antonić | EF Core, migracija, odvojene tabele, testovi nad PostgreSQL-om, reset skripta, demo nastavnik, T27 zaključavanje, skladišta bez izuzetaka | #102, #245, #428, #443, #486 | [persistence.md](AUT-04-AUT-07/persistence.md) |
+| Stojanović | API za studentski prikaz, HTTP upis ključa, mapiranje rezultata u HTTP | #153, #346, #487 | [student-view-api.md](AUT-04-AUT-07/student-view-api.md) |
 | Cvetojević | pregled pre objave, objava i arhiviranje, objava bez izuzetaka | #125, #274, #473 | [preview.md](AUT-04-AUT-07/preview.md) |
 | Ferjuc | ekrani za prikaz i pregled, forma za ključ | #164, #358, #470 | [frontend.md](AUT-04-AUT-07/frontend.md) |
 
