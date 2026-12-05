@@ -171,12 +171,66 @@ The author and committer e-mail addresses in the commit metadata were not scanne
 - One run on one Windows machine. Linux and macOS were not tried.
 - `main` moved on after this commit. The result applies to `01e6df69` only.
 
+## Additional check: S-19 demo and a local `.env` (2026-12-05)
+
+Member 4 (Konstantin Ristivojević, `cvetko1e`) repeated the README start-up on `main` at `a535bc43`
+(merge of PR #575), in a separate working copy with its own Compose project, on Windows 10 with .NET SDK
+10.0.403, Docker 28.5.1 and Windows PowerShell 5.1. Member 1 agreed that this section is added here.
+
+| Step | Result |
+|-|-|
+| `.env` from `.env.example`, `docker compose up -d db` | `.env` ignored by Git (`git check-ignore`); container `healthy` |
+| API in Development, `GET /api/health` | migrations applied from an empty database, demo laboratory ready, `{"status":"ok", ...}` |
+| `scripts/audit/bootstrap-runtime.ps1` | `Audit runtime role configured; credentials remain in the ignored local .env.` |
+| `scripts/audit/demo-audit.ps1`, first run | `INSERT 0 10`; the summary lists six event type and outcome groups |
+| `scripts/audit/demo-audit.ps1`, second run | `INSERT 0 0`: running it again adds nothing |
+| `scripts/audit/demo-audit-live.ps1` (S-19, PR #538) | `Checks: 29, passed: 29, failed: 0` and `S-19 audit demo PASS` |
+| `docker compose down -v` | container, volume and network removed |
+
+The live demo covers the whole AUD-01 to AUD-06 flow: the route and correlation tests (37 and 18 passed),
+401 without a session, 403 for the student, a refusal for the teacher before MFA, exactly the three demo
+events of course `aaaa` after MFA without `details`, the `outcome` and `correlationId` filters, 403 for
+course `bbbb`, and an `access.denied` or `audit.events.viewed` record with the response correlation ID for
+every request.
+
+The whole solution was then tested against a disposable PostgreSQL container, with the same environment
+variables as `scripts/audit/test-postgres.ps1` (Bash runner, because PowerShell 7 was not installed):
+18 TRX files, 7490 tests, 7210 passed, 11 failed, 269 skipped. `Platform.Audit.Tests` had 841 passed, 0
+failed and 2 skipped. The two skipped tests are `AuditBackupRestoreTests`, which need
+`AUDIT_TEST_CONTAINER_ID`; the runner did not set it at first. With it, on `main` at `c9c47dba`, both
+passed.
+
+### Finding: a local `.env` changes the results of other modules' tests
+
+All 11 failures came from the `.env` that README step 4 tells the developer to create:
+
+| Test project | Failed | Tests |
+|-|-|-|
+| `Laboratories.Tests` | 3 | `LaboratorySearchHttpTests` (2), `LaboratoriesHttpTests` (1) |
+| `Platform.Prerequisites.Tests` | 3 | `LabAccessHttpTests` |
+| `Platform.Identity.Tests` | 4 | `PasswordResetTokenIssuerIntegrationTests` |
+| `Platform.Access.Tests` | 1 | `Acc08RealAttemptHttpRouteTests.ACC08_RealAttemptAnswer_ForeignDenialPersistsWithoutSuccessOrWrite` |
+
+The same five test classes were run twice against a fresh test database: with `.env` in the repository
+root, the same 11 tests failed; without it, all 139 passed. CI has no `.env`, so it does not see this.
+
+In Development, `Program.cs` adds the values of `.env` to the configuration (`AddLocalEnvFile` from
+`Platform.Identity`) after the settings that a test passes with `UseSetting`, so the values from `.env`
+win. The test host then uses the local development database instead of the test database. For example,
+the ACC-08 test sets `ConnectionStrings:Audit` to its own database, the denial is stored in the database
+named in `.env`, and the test does not find it. No Audit test failed: `Platform.Audit.Tests` passed with
+`.env` present.
+
+Until the owners of these tests or of `AddLocalEnvFile` change this, run the tests without a `.env` in the
+repository root (rename it for the test run), or in a separate clone. Starting the API and the demo
+scripts need the `.env`.
+
 ## Open items
 
-- The regression tests and evidence for T01 to T13 are in PR #221, which is not merged into `main` at
-  `01e6df69`.
-- There is no script in `scripts/audit/` that demonstrates reading Audit events. The README describes the
-  start-up, and the API creates the development accounts and a demo laboratory on start.
+- The regression tests and evidence for T01 to T13 were in PR #221; it was merged on 2026-12-04
+  (`91cb7df3`), after `01e6df69`.
+- S-19 (PR #538, merged on 2026-12-05) added `scripts/audit/demo-audit.ps1` and
+  `scripts/audit/demo-audit-live.ps1`, which demonstrate reading Audit events (see the section above).
 - The release check is repeated on the final `main` before the last commit, by Bogdan Pećanac, and the
   result is added here.
 - `AUD-01-AUD-06.md` and `DECISIONS.md` still list this check as planned or not started. They are updated
