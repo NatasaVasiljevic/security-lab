@@ -160,6 +160,42 @@ public sealed class MyAssignmentsServiceTests
         Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
     }
 
+    // ASN-10 granica (pravilo tima 15 u Assignment.GetAvailability): rok važi zaključno,
+    // u tačnom trenutku roka dodela je još dostupna. Promena granice obara ovaj test.
+    [Test]
+    public async Task Availability_AtExactDeadlineMoment_IsStillAvailable()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now, 3, AssignmentScope.Course);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
+    }
+
+    // ASN-10 granica: u tačnom trenutku početka dostupnosti dodela je već dostupna.
+    [Test]
+    public async Task Availability_AtExactAvailableFromMoment_IsAvailable()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", Now, Now.AddDays(1), 3, AssignmentScope.Course);
+
+        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
+    }
+
+    // ASN-06 granica: i individualni rok važi zaključno sa svojim tačnim trenutkom.
+    [Test]
+    public async Task Availability_AtExactIndividualDeadline_IsStillAvailable()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddMinutes(-1), 3, AssignmentScope.Course);
+        var deadlines = new FakeDeadlineExtensionStore();
+        deadlines.Extend(a, "ana", Now);
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(a);
+        var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now), deadlines);
+
+        var view = (await service.GetForStudentAsync("ana")).Value!.Single();
+
+        Assert.That(view.Availability, Is.EqualTo(AssignmentAvailability.Available));
+        Assert.That(view.DueAtUtc, Is.EqualTo(Now));
+    }
+
         // ASN-02 i ASN-10 (dogovor sa Strahinjom): arhivirana dodela se ne prikazuje,
     // pa student nikad ne dobija status Archived.
     [Test]
