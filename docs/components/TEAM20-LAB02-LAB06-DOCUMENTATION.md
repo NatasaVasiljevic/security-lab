@@ -38,7 +38,7 @@ Ovaj dokument objedinjuje:
 - uputstvo za pokretanje i demonstraciju;
 - poznata ograničenja implementacije.
 
-Dokument opisuje stanje implementacije na glavnoj grani `main`. Funkcionalnosti koje se nalaze samo u otvorenim pull request-ovima nisu predstavljene kao deo spojene implementacije.
+Dokument prvenstveno opisuje stanje integrisane implementacije na glavnoj grani `main`. Zasebni Team 20 demo seed alat koji je dodat u ovom PR-u opisan je posebno kao pomoćni alat; on nije deo produkcionog API-ja niti menja integrisani tok aplikacije. Ostale funkcionalnosti koje se nalaze samo u otvorenim pull request-ovima nisu predstavljene kao deo spojene implementacije.
 
 # 2. Opseg projektnih celina
 
@@ -560,14 +560,15 @@ U prethodno dokumentovanim lokalnim proverama zabeleženi su sledeći rezultati:
 | Backend solution build | Uspešan, uz upozorenja |
 | `Platform.Prerequisites.Tests` – lokalni run bez `LAB06_TEST_POSTGRES` | 92 uspešna, 0 neuspešnih, 5 preskočenih |
 | `Platform.LabMetadata.Tests` | 27 uspešnih, 0 neuspešnih |
-| Team 20 demo seed | Uspešan na lokalnom testiranju izolovanog seed alata; alat je u PR-u #545 i još nije deo `main` |
-| Ponovljena provera demo seed-a | Uspešna na lokalnom testiranju izolovanog seed alata |
+| Team 20 demo seed | Prethodno lokalno provereni izolovani seed alat (iz PR-a #545); skripta i .NET alat su sada uključeni i u ovaj PR #573, ali još nisu deo `main` |
+| Ponovljena provera demo seed-a | Uspešna u prethodnoj lokalnoj proveri seed alata iz PR-a #545 |
 
 Pet testova je bilo preskočeno u navedenom lokalnom pokretanju zato što `LAB06_TEST_POSTGRES` nije bio podešen. To nije rezultat kompletnog PostgreSQL testa.
 
-**CI rezultat prijavljen u pregledu PR-a:** `scripts/test-prerequisites-postgres.ps1` pokrenuo je LAB-06 testove uz izolovanu PostgreSQL bazu: 31/31 uspešnih, uključujući 5 DB testova; skripta pada ako ijedan test bude preskočen. Ovaj broj je prenet iz pregleda CI-ja i nije novo lokalno pokretanje u okviru ovog dokumentacionog PR-a.
+**GitHub Actions rezultat za LAB-06 na commit-u PR-a #545:** `scripts/test-prerequisites-postgres.ps1` pokrenuo je `Platform.Prerequisites.Tests` uz izolovanu PostgreSQL bazu: 97/97 uspešnih, 0 neuspešnih, 0 preskočenih, uključujući 5 PostgreSQL DB testova. U logu je zabeleženo `LAB-06 PostgreSQL PASS: 97/97, database tests: 5`. Ovo je rezultat CI izvršavanja na commit-u PR-a #545, a ne novo pokretanje u okviru PR-a #573. CI skripta pada ako bilo koji test bude preskočen.
 
 Backend build je završen uspešno, ali je prijavio upozorenja. Ovi rezultati predstavljaju evidentirane lokalne i prijavljene CI provere, a ne potvrdu da je kompletna testna kolekcija celog projekta prošla.
+
 # 9. Baza podataka i perzistencija
 
 LAB-02 i LAB-06 koriste definisane skladišne ugovore i odgovarajuće adaptere.
@@ -600,14 +601,14 @@ Sledeća tabela objedinjuje doprinose sa KT1 i KT2. U tabeli su navedeni članov
 | 2 | Dušan Bračika | `dbracika29` | Implementacija trajnog čuvanja podataka za LAB-02 i LAB-06, PostgreSQL integracija, `AuthoringDbContext`, migracije i repozitorijumi. Doprinos testiranju DI opsega, izolaciji integracionih testova i obradi konkurentnih izmena revizija laboratorija. | [#56](https://github.com/owlCoder/security-lab/pull/56), [#360](https://github.com/owlCoder/security-lab/pull/360), [#459](https://github.com/owlCoder/security-lab/pull/459) |
 | 3 | Danijela Savić | `danijelasavic1802` | Serverska validacija metapodataka laboratorije, validacija obaveznih polja, ograničenja dužine i vraćanje grešaka po poljima. Proširenje testova za granične vrednosti i neispravne ulaze. | [#77](https://github.com/owlCoder/security-lab/pull/77), [#389](https://github.com/owlCoder/security-lab/pull/389) |
 | 4 | Anastasija Andrić | `andricanastasija` | Implementacija nastavničkog API-ja za kreiranje, čitanje i izmenu metapodataka. Provere prava pristupa, GET testovi, API dokumentacija i zabrana izmene metapodataka arhiviranih laboratorija. | [#130](https://github.com/owlCoder/security-lab/pull/130), [#392](https://github.com/owlCoder/security-lab/pull/392), [#393](https://github.com/owlCoder/security-lab/pull/393), [#416](https://github.com/owlCoder/security-lab/pull/416) |
-| 5 | Sara Radojičić | `radojicicsara` | Implementacija kataloga laboratorija i API-ja za pregled liste i detalja. Filtriranje, pravila vidljivosti, testovi metapodataka i PostgreSQL integracija. Doprinos obradi grešaka i regresionim testovima. PR #545 sadrži dodatak za izbor preduslova po nazivu i demo pripremu, ali nije spojen u `main`. | [#139](https://github.com/owlCoder/security-lab/pull/139), [#385](https://github.com/owlCoder/security-lab/pull/385), [#519](https://github.com/owlCoder/security-lab/pull/519), [#536](https://github.com/owlCoder/security-lab/pull/536), [#545 – otvoren](https://github.com/owlCoder/security-lab/pull/545) |
+| 5 | Sara Radojičić | `radojicicsara` | Implementacija kataloga laboratorija i API-ja za pregled liste i detalja. Filtriranje, pravila vidljivosti, testovi metapodataka i PostgreSQL integracija. Doprinos obradi grešaka i regresionim testovima. PR #545 sadrži dodatak za izbor preduslova po nazivu; zasebni demo seed fajlovi iz tog PR-a preneti su u ovaj PR #573. Nijedna od tih izmena još nije integrisana u `main`. | [#139](https://github.com/owlCoder/security-lab/pull/139), [#385](https://github.com/owlCoder/security-lab/pull/385), [#519](https://github.com/owlCoder/security-lab/pull/519), [#536](https://github.com/owlCoder/security-lab/pull/536), [#545 – otvoren](https://github.com/owlCoder/security-lab/pull/545) |
 | 6 | Teodora Vasiljević | `teodorav79` | Implementacija nastavničke forme za unos i izmenu metapodataka laboratorije. Povezivanje forme sa API-jem, izbor kursa, prikaz serverskih grešaka, učitavanje nacrta i izmena podataka. Doprinos povezivanju laboratorijskih resursa sa centralnom proverom pristupa. | [#145](https://github.com/owlCoder/security-lab/pull/145), [#356](https://github.com/owlCoder/security-lab/pull/356) |
 | 7 | Sara Marković | `msara24` | Implementacija studentskog kataloga laboratorija, kartica sa metapodacima, pretrage i filtera. Prikaz zaključanih laboratorija i uslova otključavanja. Testovi prikaza otključanih i zaključanih laboratorija i dokumentovanje ograničenja. | [#159](https://github.com/owlCoder/security-lab/pull/159), [#388](https://github.com/owlCoder/security-lab/pull/388) |
 | 8 | Danijela Lučić | `danijela76` | Implementacija modela preduslova i pravila protiv samoreferenciranja, dupliranja i ciklusa. Bezbedan konkurentni upis u PostgreSQL: uzimanje advisory lock-a u postojećoj transakciji, uz izolovanu test bazu i CI skriptu `scripts/test-prerequisites-postgres.ps1` koja prosleđuje `LAB06_TEST_POSTGRES`. | [#41](https://github.com/owlCoder/security-lab/pull/41) (zatvoren bez spajanja; commitovi uključeni kroz [#79](https://github.com/owlCoder/security-lab/pull/79)), [#79](https://github.com/owlCoder/security-lab/pull/79) (koautor), [#213](https://github.com/owlCoder/security-lab/pull/213) |
 | 9 | Anđela Nosović | `nosa-18` | Implementacija serverske provere preduslova i dostupnosti laboratorije, servisa za procenu pristupa, API integracije i provere autentifikovane sesije. Testiranje odluka o pristupu. Integracija sa stvarnim podacima o završenim laboratorijama i tokom pokretanja pokušaja nije deo završene implementacije. | [#79](https://github.com/owlCoder/security-lab/pull/79), [#152](https://github.com/owlCoder/security-lab/pull/152), [#273](https://github.com/owlCoder/security-lab/pull/273), [#295](https://github.com/owlCoder/security-lab/pull/295) |
 | 10 | Emilija Rikić | `emilijarikic10` | Implementacija nastavničkog interfejsa za pregled, dodavanje i uklanjanje preduslova. API klijent i mapiranje grešaka. Studentski prikaz preduslova na stranici detalja laboratorije, validacija odgovora i frontend testovi. | [#155](https://github.com/owlCoder/security-lab/pull/155), [#381](https://github.com/owlCoder/security-lab/pull/381) |
 
-Pull request #545 je naveden kao dodatni doprinos, ali je otvoren i nije spojen u `main`. Njegove izmene zato nisu predstavljene kao deo implementacije glavne grane.
+Pull request #545 je izvorni PR za izbor preduslova po nazivu i demo seed pripremu. U ovaj PR #573 preneti su samo seed skripta i samostalni .NET seed alat; UI izbor preduslova po nazivu nije prenet i nije deo `main`.
 
 Individualni doprinosi vrednuju se na osnovu koda, istorije Git izmena, testova, dokumentacije i sposobnosti člana tima da objasni svoj deo sistema.
 
@@ -745,6 +746,20 @@ Demonstracija treba da pokaže stvarne funkcionalnosti koje su dostupne u integr
 
 Pri demonstraciji treba jasno navesti da stvarni podaci o završenim laboratorijama nisu povezani i da je za njih registrovan privremeni provider.
 
+## 13.3. Team 20 demo seed – izolovana PostgreSQL baza
+
+Uz ovaj PR uključeni su `scripts/seed-team20-demo.ps1` i samostalni .NET alat `tools/Team20.DemoSeed`. Skripta pokreće novu, nasumično imenovanu PostgreSQL 17 bazu u Docker kontejneru, vezanu samo za loopback interfejs, i prosleđuje konekciju alatu kroz privremenu promenljivu `TEAM20_DEMO_POSTGRES`.
+
+Pokretanje iz korena repozitorijuma:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/seed-team20-demo.ps1 -VerifyRepeat -CleanUp
+```
+
+Seed priprema tri sintetičke laboratorije i jednu vezu preduslova. `-VerifyRepeat` proverava da ponovljeno izvršavanje ne pravi duplikate, a `-CleanUp` uklanja namenski kontejner po uspešnom završetku. Bez `-CleanUp`, kontejner ostaje pokrenut radi pregleda i može se ukloniti komandom koju skripta ispiše. Manifest ne sadrži konekcioni string, lozinke, sesije ili stvarne studentske podatke.
+
+Seed alat odbija nenamensku bazu i ne prepisuje izmenjene ili strane zapise. Ne popunjava Identity naloge, članstva na kursu, objave LAB-04/REV, završene laboratorije niti pokušaje. Zbog toga uspešan seed nije sam po sebi kompletna browser demonstracija. Ovo je pomoćni demo alat, a ne migracija ili deo produkcionog API-ja.
+
 # 14. Poznata ograničenja trenutne implementacije
 
 Ovaj odeljak je važan jer dokumentacija treba da odgovara stvarnom stanju sistema.
@@ -787,7 +802,7 @@ Ovakav pristup je funkcionalan za manji broj laboratorija, ali bi za veći broj 
 
 Trenutna implementacija koristi ručni unos ID-ja laboratorije i prikazuje identifikatore umesto naziva.
 
-Izbor preduslova po nazivu iz kataloga nalazi se u otvorenom PR-u #545 i nije deo spojene implementacije `main`.
+Izbor preduslova po nazivu iz kataloga bio je predložen u PR-u #545, ali nije prenet u ovaj PR #573 i nije deo spojene implementacije `main`.
 
 # 15. Korišćenje alata veštačke inteligencije
 
