@@ -115,18 +115,21 @@ flowchart LR
   UI -->|"HTTP zahtev + session cookie; kriterijumi samo za spisak"| AUTH
   AUTH -->|"401/403: odbijen pristup"| UI
   LABS -->|"PostgresLaboratoryRepository → ILaboratoryStore"| DB
-  META -->|"PostgresLaboratoryStore.GetAsync"| DB
+  META -->|"PostgresLaboratoryStore.ReadMetadataAsync"| DB
   REPO -->|"PersistentMetadataRepository → isti store"| DB
   LABS -->|"InMemoryLaboratoryRepository"| MEMORY
   REPO -->|"InMemoryLaboratoryMetadataRepository"| MEMORY
   META -->|"MetadataCatalogStore → isti metadata repozitorijum"| MEMORY
   RESULT -->|"200: spisak ili detalji, bez nedozvoljenih zapisa"| UI
   DETAIL -->|"404: nepostojeća ili nedozvoljena laboratorija / bez metapodataka"| UI
+  SERVICE -->|"neispravni podaci / nedostupno skladište: generički 503"| UI
 ```
 
 **Pravila toka:** naziv dolazi iz LAB-01 laboratorije, a ostala četiri polja iz metapodataka vezanih za isti ID. Podaci javnog sadržaja služe za proveru vidljivosti, ne kao zamena za sačuvane metapodatke. Nastavnik kursa može videti i nacrt; student kursa vidi samo objavljene laboratorije. Postojeće politike se ne menjaju. Pri spisku `CatalogService` prvo čita kandidate, a endpoint ih proverava pre slanja klijentu; kod detalja vidljivost se proverava pre čitanja kataloških metapodataka. Nepostojeći i nedozvoljeni detalji daju 404. Katalog ne vraća evaluatorski ključ niti studentske odgovore.
 
 U PostgreSQL režimu API za izmenu i katalog koriste isti `PostgresLaboratoryStore`. U razvojnom memorijskom režimu `MetadataCatalogStore` čita isti repozitorijum u koji nastavnički API upisuje. Bez registrovanog metadata skladišta rute kataloga se ne uključuju. DFD ne tvrdi da je baza proverena samo zato što postoji njen kod; izvršavanje integracionih testova je poseban dokaz.
+
+Dopuna toka čitanja: detalji posle provere vidljivosti koriste `GetLaboratoryAsync(id)`, bez učitavanja celog kataloga. `CatalogReadResult<T>` razlikuje odsustvo metapodataka od neispravnih sačuvanih podataka i nedostupnosti skladišta. Očekivane infrastrukturne greške kataloških zavisnosti takođe se prevode u generički 503; odgovor ne sadrži detalje baze. Pravila vidljivosti i uspešni odgovori nisu promenjeni.
 
 ## Stanje i preostalo usaglašavanje
 

@@ -102,6 +102,21 @@ describe('LAB-06 - nastavnicki ekran za preduslove', () => {
     expect(mockGet).toHaveBeenCalledTimes(2)
   })
 
+  it('prikazuje odbijen ciklus i zadržava postojeći spisak', async () => {
+    mockGet.mockResolvedValue({ ok: true, data: [requiredId] })
+    mockAdd.mockResolvedValue({ ok: false, error: {
+      status: 409, code: 'prerequisite_cycle',
+      message: 'Ovaj preduslov bi napravio ciklus u putu učenja.',
+    } })
+    render(<PrerequisitesEditor laboratoryId={laboratoryId} />)
+    await screen.findByText(requiredId)
+    fireEvent.change(screen.getByLabelText('ID laboratorije koja je preduslov'), { target: { value: 'lab-3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Dodaj preduslov' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('napravio ciklus')
+    expect(screen.getByText(requiredId)).toBeTruthy()
+    expect(mockGet).toHaveBeenCalledTimes(1)
+  })
+
   // TEST 3: Odbijena izmena prikazuje gresku.
   it('prikazuje gresku kada server odbije dodavanje', async () => {
     mockGet.mockResolvedValue({

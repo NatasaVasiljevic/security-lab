@@ -17,11 +17,40 @@ public static class CatalogEndpoints
         var group = app.MapGroup("/api/catalog")
             .WithTags("Laboratory catalog");
 
-        group.MapGet("/", ListAsync).RequireAccess(CatalogReadPolicy.ActionId);
-        group.MapGet("/{id:guid}", DetailAsync).RequireAccess(CatalogReadPolicy.ActionId);
+        group.MapGet("/", ListSafelyAsync).RequireAccess(CatalogReadPolicy.ActionId);
+        group.MapGet("/{id:guid}", DetailSafelyAsync).RequireAccess(CatalogReadPolicy.ActionId);
 
         return app;
     }
+
+    private static Task<IResult> ListSafelyAsync(
+        string? search, string? difficulty, string? type, string? tag,
+        HttpContext http, CatalogService catalog, ILabPublicContentReader contentReader,
+        ICourseMembership membership, IAccountStatusReader accounts, CancellationToken ct)
+        => ExecuteReadAsync(() => ListAsync(search, difficulty, type, tag,
+            http, catalog, contentReader, membership, accounts, ct), ct);
+
+    private static Task<IResult> DetailSafelyAsync(
+        Guid id, HttpContext http, CatalogService catalog, ILabPublicContentReader contentReader,
+        ICourseMembership membership, IAccountStatusReader accounts, CancellationToken ct)
+        => ExecuteReadAsync(() => DetailAsync(id, http, catalog, contentReader, membership, accounts, ct), ct);
+
+    private static async Task<IResult> ExecuteReadAsync(Func<Task<IResult>> read, CancellationToken ct)
+    {
+        var result = await CatalogReadOperation.RunAsync(async () =>
+            CatalogReadResult<IResult>.Success(await read()), ct);
+        return result.IsSuccess ? result.Value : MapFailure(result.Status);
+    }
+
+    private static IResult MapFailure(CatalogReadStatus status) => status switch
+    {
+        CatalogReadStatus.NotFound => Results.NotFound(),
+        CatalogReadStatus.InvalidInput => Results.BadRequest(),
+        CatalogReadStatus.Cancelled => Results.StatusCode(499),
+        _ => Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "Laboratory catalog is temporarily unavailable.")
+    };
 
     private static async Task<IResult> ListAsync(
         string? search,
@@ -56,7 +85,11 @@ public static class CatalogEndpoints
         var filter = new CatalogLaboratoryFilter(
             search, difficulty, type, tag);
 
-        var laboratories = await catalog.GetCatalogAsync(filter, ct);
+        var result = await catalog.GetCatalogAsync(filter, ct);
+        if (!result.IsSuccess)
+            return MapFailure(result.Status);
+
+        var laboratories = result.Value;
         var visible = new List<CatalogLaboratoryResponse>();
 
         foreach (var lab in laboratories)
@@ -120,14 +153,7 @@ public static class CatalogEndpoints
             return Results.NotFound();
         }
 
-        var laboratories = await catalog.GetCatalogAsync(
-            new CatalogLaboratoryFilter(null, null, null, null),
-            ct);
-
-        var lab = laboratories.FirstOrDefault(x => x.Id == id);
-
-        return lab is null
-            ? Results.NotFound()
-            : Results.Ok(lab);
+        var result = await catalog.GetLaboratoryAsync(id, ct);
+        return result.IsSuccess ? Results.Ok(result.Value) : MapFailure(result.Status);
     }
 }

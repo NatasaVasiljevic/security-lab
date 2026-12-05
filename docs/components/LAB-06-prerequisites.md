@@ -96,14 +96,14 @@ Everything sent by a client is untrusted. The prerequisite decision must be made
 | A circular chain locks laboratories forever | Chain traversal and `WouldCreateCycle` | `AddAsync_TwoLaboratoryCycle_IsRejected`, `AddAsync_ThreeLaboratoryCycle_IsRejected` | Result is `WouldCreateCycle` and no relation is written |
 | Two teachers add opposite prerequisites at the same time | Cycle check and write run in one PostgreSQL transaction under `pg_advisory_xact_lock` | `AddAsync_TwoTeachersAtSameTime_OnlyOneDirectionIsSaved`, `AddAsync_CycleInDatabase_IsRejected` | One request is `Added`, the other is `WouldCreateCycle`; exactly one row is stored |
 | A student has not completed a required laboratory | `PrerequisiteAccessService` checks completed laboratories | `CheckAccessAsync_PrerequisiteNotCompleted_ReturnsLocked` | `IsUnlocked` is false and the missing prerequisite is returned |
-| An invalid identifier is used | Domain and service ID validation | `CheckAccessAsync_EmptyStudentId_ThrowsArgumentException`, `CheckAccessAsync_EmptyLaboratoryId_ThrowsArgumentException` | `ArgumentException` is thrown |
+| An invalid identifier is used | Domain and service ID validation | `CheckAccessAsync_EmptyStudentId_ReturnsFailure`, `CheckAccessAsync_EmptyLaboratoryId_ReturnsFailure` | A failure result is returned; access remains locked |
 | A client attempts to bypass the prerequisite decision | Server-side access decision through the API; attempt-start enforcement remains pending ASN-04 integration | API access and prerequisite service tests | API does not rely on client-provided completion claims; full attempt-start enforcement is pending Team 15 integration |
 
 ## Requirement to code to test
 
 | Requirement | Code | Tests |
 |---|---|---|
-| LAB-06: no laboratory is its own prerequisite | `LabPrerequisite` | `Constructor_SameLaboratory_IsRejected` |
+| LAB-06: no laboratory is its own prerequisite | `LabPrerequisite` | `Create_SameLaboratory_IsRejected` |
 | LAB-06: no duplicate prerequisites | `PrerequisiteRules.IsDuplicate`, `LabPrerequisiteStoreAdapter` | `IsDuplicate_SamePairExists_ReturnsTrue`, `AddAsync_Duplicate_IsRejected` |
 | LAB-06: no direct or indirect cycles | `PrerequisiteRules.WouldCreateCycle`, `LabPrerequisiteStoreAdapter` | `AddAsync_TwoLaboratoryCycle_IsRejected`, `AddAsync_ThreeLaboratoryCycle_IsRejected`, `AddAsync_CycleInDatabase_IsRejected` |
 | LAB-06: concurrent additions cannot create a cycle | `PostgresLaboratoryStore.RunInPrerequisiteLockAsync` | `AddAsync_TwoTeachersAtSameTime_OnlyOneDirectionIsSaved` |
@@ -121,17 +121,18 @@ Everything sent by a client is untrusted. The prerequisite decision must be made
 
 ## Running the PostgreSQL tests
 
-The PostgreSQL integration tests are skipped unless `ConnectionStrings__Authoring` is set. Use a local test database only, never shared credentials.
+Run from the repository root with Docker Desktop running. The script creates and
+removes its own disposable loopback PostgreSQL container and verifies that every
+LAB-06 test executes without skips. It does not use the development database.
 
 ```powershell
-docker run -d --name lab06-postgres -e POSTGRES_USER=lab06 -e POSTGRES_PASSWORD=<local-test-password> -e POSTGRES_DB=lab06 -p 127.0.0.1:5433:5432 postgres:17-alpine
-
-$env:ConnectionStrings__Authoring = "Host=127.0.0.1;Port=5433;Database=lab06;Username=lab06;Password=<local-test-password>"
-
-dotnet test backend/Platform.Prerequisites.Tests
+./scripts/test-prerequisites-postgres.ps1
 ```
 
-To run the complete solution test suite:
+For manual isolated test setup, the prerequisite database tests read
+`LAB06_TEST_POSTGRES`; setting only `ConnectionStrings__Authoring` does not enable
+them. Never supply shared database credentials. To run the complete solution
+test suite (other modules can have additional configuration requirements):
 
 ```powershell
 dotnet test backend/SecurityLab.slnx
@@ -142,7 +143,7 @@ dotnet test backend/SecurityLab.slnx
 - Pull requests: #79 (merged). Earlier work: #41.
 - Concurrency-safe writes: branch `feature/LAB-06-bezbedan-upis-preduslova`.
 - Relevant test command: `dotnet test backend/SecurityLab.slnx`.
-- **Latest reported local result:** Build succeeded. Test summary: 68 total, 63 succeeded, 0 failed, 5 skipped.
+- **Historical reported local result:** Build succeeded. Test summary: 68 total, 63 succeeded, 0 failed, 5 skipped.
 - The five skipped tests should not be reported as passed. Their skip reason depends on the test-run configuration and should be verified separately.
 - Historical PostgreSQL test result: `Platform.Prerequisites.Tests` â€” 28 passed, 0 skipped. This is a previous result and should not be presented as the latest run unless reproduced.
 
@@ -151,5 +152,24 @@ dotnet test backend/SecurityLab.slnx
 1. Agree the `IPrerequisiteAccessService` integration contract and call point with Team 15.
 2. Connect `ICompletedLaboratories` to real student completion data.
 3. Complete and verify prerequisite enforcement in the attempt-start flow as part of ASN-04.
-4. Verify the PostgreSQL test configuration and investigate the five skipped tests in the latest full test run.
+4. Run the disposable PostgreSQL script and report actual executed/passed counts; historical skipped tests are not current evidence.
 5. Keep this document updated when the cross-team integration is completed.
+
+## Controlled dependency failures and frontend responses
+
+The prerequisite and access controllers translate expected database failures and
+timeouts encountered inside their actions into 503 with
+`prerequisite_storage_unavailable`. Requested cancellation returns 499. Existing
+authorization, cycle/duplicate decisions and success payloads remain unchanged.
+Unexpected programming exceptions are not converted into a successful response.
+
+The frontend validates prerequisite lists, catalogue titles and access responses
+at runtime. An unlocked response must have no missing prerequisites; a locked
+response must name at least one missing prerequisite. Malformed or contradictory
+responses produce an unavailable/error state instead of an apparent unlock or
+an empty successful prerequisite list. A rejected cycle retains the current
+teacher list and displays the server error.
+
+These corrections do not connect real completion data or change the attempt-start
+flow. Both integrations remain pending Team 15; the temporary fail-closed provider
+has not been replaced with invented completion data.
