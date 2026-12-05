@@ -77,6 +77,40 @@ public sealed class MyAssignmentsServiceTests
         Assert.That(result.Value, Is.Null);
     }
 
+    
+    // Negativan (sprint 2): arhivirana (i otkazana) dodela se ne vidi.
+    [Test]
+    public async Task ArchivedAssignment_IsNotShown()
+    {
+        var active = NewAssignment("oib");
+        var archived = new Assignment(
+            Guid.NewGuid(), "oib", "rev-1",
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(7), 3,
+            AssignmentScope.Course,
+            status: AssignmentStatus.Archived);
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(active, archived);
+
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
+
+        Assert.That(
+            result.Select(v => v.AssignmentId),
+            Is.EqualTo(new[] { active.Id }));
+    }
+
+    // Negativan (sprint 2, ASN-20): ista dodela se prikazuje samo jednom.
+    [Test]
+    public async Task DuplicateAssignment_IsShownOnlyOnce()
+    {
+        var assignment = NewAssignment("oib");
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(assignment, assignment);
+
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
+
+        Assert.That(result, Has.Count.EqualTo(1));
+    }
+
     // ASN-10: dostupnost računa server po pravilu tima 15, u jednom serverskom trenutku.
     private static readonly DateTimeOffset Now = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
 

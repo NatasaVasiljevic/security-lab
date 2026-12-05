@@ -2,6 +2,7 @@ using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Enums;
 
 namespace Platform.AssignmentOverview.Application;
 
@@ -47,6 +48,9 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
 
         var allowedCourses = new HashSet<string>(courseIds);
 
+        // Pravilo protiv duplikata (ASN-20): pamtimo ID-jeve vec dodatih dodela.
+        var seen = new HashSet<Guid>();
+
         // 4. Dodele za te kurseve (modul tima 15).
         IReadOnlyList<Assignment> assignments =
             await _assignments.GetForCoursesAsync(allowedCourses, cancellationToken);
@@ -60,6 +64,19 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
         {
             // 5. Odbrana u dubinu: dodela sa tudjeg kursa se odbacuje.
             if (!allowedCourses.Contains(assignment.CourseId))
+            {
+                continue;
+            }
+            // 5a. Samo aktivne dodele. Arhivirane se ne prikazuju;
+            // otkazana dodela je takodje Archived (ASN-09 ne radi nijedan tim).
+            if (assignment.Status != AssignmentStatus.Active)
+            {
+                continue;
+            }
+
+            
+            // 5b. Ista dodela se prikazuje samo jednom.
+            if (!seen.Add(assignment.Id))
             {
                 continue;
             }
