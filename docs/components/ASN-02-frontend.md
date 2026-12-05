@@ -8,12 +8,13 @@
 
 ## Responsibilities and boundaries
 
-- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: naziv kursa, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status sa osnovnim razlogom (ASN-10): „Dostupno", „Još nije dostupno", „Rok je istekao", „Zaključano" ili „Arhivirano". Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
+- Processes and user scenarios: prijavljen student otvara stranicu „Moji zadaci" (`/my-assignments`) i vidi laboratorije dodeljene na kursevima na koje je upisan: naziv kursa, revizija laboratorije, „dostupno od", rok, najveći broj pokušaja i status sa osnovnim razlogom (ASN-10): „Dostupno", „Još nije dostupno", „Rok je istekao", „Zaključano" ili „Arhivirano". Za zaključan zadatak stranica navodi koje zadatke iz iste liste student prvo mora da uradi. Za dostupan zadatak student može da klikne „Započni pokušaj"; server ponovo proverava sve uslove, a stranica prikazuje ishod. Stranica prikazuje tačno ono što vrati server i ne donosi bezbednosne odluke.
 - Contracts with other modules:
   - `GET /api/me/assignments` (koristimo): endpoint (Lazar, tim 16), koji poziva `IMyAssignmentsService` (Danica, tim 16) i `AssignmentLockService` (Tamara, tim 16, ASN-07). Endpoint je zaštićen sa `RequireAccess("assignment.list.visible")`. Polje `availability` (ASN-10) računa `MyAssignmentsService` pravilom tima 15 (`Assignment.GetAvailability`), a endpoint ga spaja sa `isLocked` u `MyAssignmentAvailability.From`.
+  - `POST /api/assignments/{id}/attempts` (koristimo): start pokušaja, tim 15 (ASN-04, Milan Bubulj, PR #482). Bez tela, sa headerom `Idempotency-Key` (GUID, nov za svaki klik). Odgovori: 201 `{attemptId, assignmentId}`; 409 `attempt_limit_reached`, `assignment_unavailable` ili `prerequisite_not_met` (ASN-07, Kristina, dogovoreno); 403 `access_denied`; 401; 503 `assignments_unavailable`.
   - Provera prijave (koristimo): `ProtectedRoute` i `AuthContext` preko `GET /api/auth/me` i sesijskog kolačića `SecurityLab.Session`, tim 1 (IDN-02).
   - `apiRequest` iz `frontend/src/api/http.ts` (koristimo): zajednički HTTP klijent frontenda.
-- Implementation status: API klijent `frontend/src/api/myAssignments.ts`, stranica `frontend/src/pages/MyAssignmentsPage.tsx`, ruta `/my-assignments` iza `ProtectedRoute`, link „Moji zadaci" u navigaciji, kolona „Status" za ASN-07 i ASN-10 i 19 Vitest testova su implementirani. Na serveru: polje `availability` u odgovoru i backend testovi (dogovoreno sa Lazarom). Nazivi kursa i laboratorije, vremenska zona kursa, individualni rok u statusu (ASN-06) i dugme za početak pokušaja su planirani i zavise od drugih modula.
+- Implementation status: API klijent `frontend/src/api/myAssignments.ts`, stranica `frontend/src/pages/MyAssignmentsPage.tsx`, ruta `/my-assignments` iza `ProtectedRoute`, link „Moji zadaci" u navigaciji, kolona „Status" za ASN-07 i ASN-10, naziv kursa, dugme „Započni pokušaj" i 30 Vitest testova su implementirani. Na serveru: polje `availability` u odgovoru i backend testovi (dogovoreno sa Lazarom). Vremenska zona kursa i individualni rok u statusu (ASN-06) su planirani i zavise od drugih modula. Start na serveru zavisi od tima 15 (Development adapter za `IStartAttemptAuthorization`, sada `DenyAll`) i od uvezivanja provere preduslova (Kristina i tim 15); dok se to ne uradi, start vraća 403, a stranica to prikazuje kao odbijanje.
 
 ## Component architecture
 
@@ -33,6 +34,8 @@ flowchart LR
   API["GET /api/me/assignments<br/>(Lazar)"]
   SVC["MyAssignmentsService<br/>(Danica)<br/>+ availability, ASN-10"]
   LOCK["AssignmentLockService<br/>ASN-07 (Tamara)"]
+  START["POST /api/assignments/{id}/attempts<br/>ASN-04 (tim 15)"]
+  GATE["Provera preduslova<br/>ASN-07 (Kristina)"]
 
   GUARD -->|prijavljen| PAGE
   GUARD -->|GET /api/auth/me| SES
@@ -43,6 +46,8 @@ flowchart LR
   API -->|student iz sesije| SES
   API -->|IMyAssignmentsService| SVC
   API -->|zaključanost za listu| LOCK
+  HTTP -->|POST + Idempotency-Key + CSRF| START
+  START -.->|preduslovi, uvezivanje u toku| GATE
 
   style FE fill:#0f172a,stroke:#60a5fa,stroke-width:3px,color:#f8fafc
   style PAGE fill:#1e3a8a,stroke:#93c5fd,color:#ffffff
@@ -70,6 +75,7 @@ flowchart LR
     D2[("D2 Upisi na kurseve<br/>tim 10")]
     D3[("D3 Dodele<br/>tim 15")]
     D4[("D4 Preduslovi i ishodi pokušaja<br/>ASN-07, ATT/EVAL")]
+    P5["P5 Start pokušaja<br/>tim 15 + ASN-07"]
   end
 
   S -->|"(1) otvara Moji zadaci"| P1
@@ -84,6 +90,10 @@ flowchart LR
   P4 -->|"(10) isLocked, vidljivi preduslovi"| P2
   P2 -->|"(11) JSON lista sa availability, 401, 403 ili 503"| P1
   P1 -->|"(12) tabela sa statusom ili poruka"| S
+  S -->|"(13) klik Započni pokušaj"| P1
+  P1 -->|"(14) POST bez tela + kolačić + Idempotency-Key"| P5
+  P5 -->|"(15) pristup, dostupnost, limit, preduslovi"| D4
+  P5 -->|"(16) 201 ili 409/403/401/503 sa kodom"| P1
 
   style CLIENT fill:#2a0f12,stroke:#f87171,stroke-width:2px,stroke-dasharray:6 4,color:#fecaca
   style SERVER fill:#0b2414,stroke:#4ade80,stroke-width:2px,color:#bbf7d0
@@ -104,7 +114,7 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | Sesija | Tim 1 (IDN-02): `GET /api/auth/me` i kolačić `SecurityLab.Session`, koristi se postojeći `ProtectedRoute`. |
 | Nazivi kursa i laboratorije | Naziv kursa: `courseName` u odgovoru (Lazar, PR #494, preko modula kurseva tima 21; `null` kad nije dostupan). Naziv laboratorije ne postoji, jer dodela (tim 15) čuva samo ID revizije, pa se prikazuje ID revizije. |
 | Vremenska zona kursa (ASN-15) | API je ne vraća; do tada lokalna zona sa oznakom. |
-| Početak pokušaja | Javni endpoint za start ne postoji (tim 15, ASN-04; provera preduslova pri startu: Kristina, ASN-07). Dugme se dodaje kad endpoint bude dostupan. |
+| Početak pokušaja | Dugme „Započni pokušaj" se prikazuje samo kad server kaže `available`, ali je samo prečica: server ponovo proverava pristup, dostupnost, limit (ASN-04) i preduslove (ASN-07). Za vreme slanja dugme je onemogućeno, a dupli klik šalje jedan zahtev. Poruke zavise samo od koda; tekst sa servera se ne prikazuje, a nepoznat kod nikad nije uspeh. Posle odgovora lista se osvežava. Endpoint je u `main` (PR #482); provera preduslova još nije uvezana u njega (Kristina i tim 15), a Development adapter za autorizaciju je `DenyAll` (tim 15). |
 | Mock režim (`npm run dev:mock`) | Ne koristi se: provera prijave (`AuthContext`) ne prolazi kroz mock, pa zaštićene stranice tamo nisu dostupne. Demo ide na pravom API-ju. |
 
 ## Security requirements
@@ -131,6 +141,13 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | Polje `availability` nestane iz odgovora | ugovor odgovora i tačne vrednosti su zaključani testovima | backend `ResponseContainsOnlyStudentVisibleFields`, `Availability_IsMappedToStableValues` |
 | Otkrivanje skrivenog zadatka kroz razlog zaključavanja | prikazuju se samo preduslovi iz studentove liste, bez ID-jeva | `never shows a prerequisite that is not in the student list` |
 | Interni ID kursa prikazan studentu | kad naziv nije dostupan, prikazuje se neutralan tekst | `shows a neutral text instead of the course ID when the name is not available` |
+| Klijent bira studenta pri startu | POST nema telo ni ID studenta; student iz sesije | `sends POST without a body or a student ID and with a new Idempotency-Key each time` |
+| Preusmeravanje zahteva kroz ID dodele | ID se kodira u putanji | `cannot be pointed at another route through the assignment ID` |
+| Dvostruki start (dupli klik, ponovljen zahtev) | jedan zahtev dok traje slanje; nov `Idempotency-Key` po startu, server za isti ključ vraća isti pokušaj | `a double click sends only one start request` |
+| Start zaključanog, isteklog ili nedostupnog zadatka iz interfejsa | dugme samo za `available`; server svejedno proverava | `offers the button only when the server says the assignment is available` |
+| Start preko limita ili bez preduslova | odbija server (409), stranica prikazuje razlog | `shows the attempt limit refusal (ASN-04)`, `shows the server refusal for unmet prerequisites (ASN-07)` |
+| Nepoznat ili zlonameran kod greške | opšta poruka, nikad uspeh, bez teksta sa servera | `never reports success for an unknown refusal and never shows the server text`, `maps every agreed refusal to its own text and anything unknown to a generic one` |
+| Uspeh za pogrešnu dodelu | odgovor mora da sadrži istu dodelu | `rejects a success response for a different assignment` |
 | Istekla ili nepostojeća sesija | 401: poruka i link za prijavu, bez podataka | `401 asks the user to log in again and shows no data` |
 | Pristup odbijen | 403: poruka o zabrani, bez podataka | `403 shows a denial and no data` |
 | Servis nedostupan na serveru | 503: opšta poruka, bez podataka | `503 shows an error and no data` |
@@ -138,7 +155,7 @@ Browser je izvan granice poverenja: korisnik može da menja kod stranice i zahte
 | XSS kroz podatke iz API-ja | prikaz kao tekst, i u tabeli i u razlogu zaključavanja | `renders server text as plain text, never as HTML (SEC-05)`, `renders prerequisite names as plain text, never as HTML (SEC-05)` |
 | Rok pogrešno protumačen zbog vremenske zone | prikaz sa oznakom zone | `shows the deadline with a time zone label` |
 
-Pozitivni scenariji: `shows every assignment returned by the server`, `shows a message when the student has no assignments`, `shows the lock status computed by the server (ASN-07)`, `shows the basic reason computed by the server (ASN-10)`. Backend: `Availability_IsAvailable_BetweenStartAndDeadline`, `Availability_IsNotStarted_BeforeAvailableFrom`, `Availability_IsExpired_AfterDeadline`, `Availability_FollowsAllowStartAfterDeadline`, `Availability_IsArchived_ForArchivedAssignment` (fiksni serverski sat).
+Pozitivni scenariji: `shows every assignment returned by the server`, `shows a message when the student has no assignments`, `shows the lock status computed by the server (ASN-07)`, `shows the basic reason computed by the server (ASN-10)`, `starts the attempt, reports success and reloads the list`. Backend: `Availability_IsAvailable_BetweenStartAndDeadline`, `Availability_IsNotStarted_BeforeAvailableFrom`, `Availability_IsExpired_AfterDeadline`, `Availability_FollowsAllowStartAfterDeadline`, `Availability_IsArchived_ForArchivedAssignment` (fiksni serverski sat).
 
 ## Evidence of work
 
@@ -148,7 +165,7 @@ Pozitivni scenariji: `shows every assignment returned by the server`, `shows a m
   2. `cd frontend`, `npm ci`, `npm run dev`, pa <http://localhost:5173>.
   3. Prijava kao `student@example.com` (lozinka iz `.env`), link „Moji zadaci". Očekivano u Development podacima: četiri dodele sa kurseva „Osnove informacione bezbednosti" i „Bezbednost veb aplikacija", bez dodele sa kursa „OIB — prethodna generacija"; `rev-sql-injection-2` je „Zaključano" uz „Prvo uradite: rev-sql-injection-1", a `rev-xss-2` je „Dostupno".
 - Tests and results:
-  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 20 za ASN-02 frontend); `npm run build` prolazi.
+  - `cd frontend`, `npm test`: svi testovi prolaze (od toga 30 za ASN-02 frontend); `npm run build` prolazi.
   - Backend za isti tok: `Platform.MyAssignments.Tests` 22/22 i `Platform.AssignmentOverview.Tests` 17/17.
   - Ručno (KT1), na pokrenutom API-ju sa PostgreSQL-om, kroz frontend proxy: bez prijave `/my-assignments` preusmerava na prijavu, a `GET /api/me/assignments` vraća 401. Kao `student@example.com` lista ne sadrži dodelu sa `course-other` i ima `Cache-Control: no-store`. Dodat `?studentId=` drugog korisnika ne menja rezultat.
-- Next steps: vremenska zona kursa kad je API doda (ASN-15); individualni rok (ASN-06) i otkazana dodela (ASN-09) u `availability`; dugme za početak pokušaja kad tim 15 izloži endpoint.
+- Next steps: vremenska zona kursa kad je API doda (ASN-15); individualni rok (ASN-06) i otkazana dodela (ASN-09) u `availability`; demo starta kad tim 15 doda Development adapter za autorizaciju i kad se uveže provera preduslova (tada start za `rev-sql-injection-2` vraća 409 `prerequisite_not_met`); preusmerenje na stranicu pokušaja kad ona postoji.
