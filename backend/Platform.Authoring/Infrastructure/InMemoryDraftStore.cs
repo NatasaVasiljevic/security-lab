@@ -33,8 +33,12 @@ public sealed class InMemoryDraftStore : IDraftRepository
         if (Copy(draft) is not AuthoringResult<LabDraft>.Success { value: var copy })
             return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.InvalidId));
 
-        if (!_store.TryAdd(draft.Id, copy))
-            return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.Conflict));
+        //one draft per laboratory: the lab id is unique, like the unique index in PostgreSQL
+        lock (_writeLock)
+        {
+            if (_store.Values.Any(stored => stored.LabId == draft.LabId) || !_store.TryAdd(draft.Id, copy))
+                return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.Conflict));
+        }
 
         return Task.FromResult<AuthoringResult>(new AuthoringResult.Success());
     }

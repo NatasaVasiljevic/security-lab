@@ -1,3 +1,4 @@
+using Platform.Authoring.Tests.Fakes;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.Authoring.Application;
@@ -182,8 +183,8 @@ public sealed class PostgresDraftRepositoryTests
         LabDraft copy;
         await using (var db = OpenContext())
         {
-            var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone());
-            copy = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.AccessControlId)).Value();
+            var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone(), FakeLaboratoryDirectory.AllowAll());
+            copy = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.AccessControlId, Guid.NewGuid())).Value();
         }
 
         var read = (await ReadAsync(copy.Id))!;
@@ -205,8 +206,8 @@ public sealed class PostgresDraftRepositoryTests
 
         await using (var db = OpenContext())
         {
-            var service = new DraftService(new PostgresDraftRepository(db), new BuiltInTemplateRepository(), new DenyEveryone());
-            var result = await service.CreateDraftFromTemplateAsync(Guid.NewGuid(), BuiltInTemplates.AccessControlId);
+            var service = new DraftService(new PostgresDraftRepository(db), new BuiltInTemplateRepository(), new DenyEveryone(), FakeLaboratoryDirectory.AllowAll());
+            var result = await service.CreateDraftFromTemplateAsync(Guid.NewGuid(), BuiltInTemplates.AccessControlId, Guid.NewGuid());
             Assert.That(result.Code(), Is.EqualTo(AuthoringErrorCodes.Forbidden));
         }
 
@@ -262,9 +263,9 @@ public sealed class PostgresDraftRepositoryTests
         LabDraft first, second;
         await using (var db = OpenContext())
         {
-            var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone());
-            first = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId)).Value();
-            second = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId)).Value();
+            var service = new DraftService(new PostgresDraftRepository(db), templates, new AllowEveryone(), FakeLaboratoryDirectory.AllowAll());
+            first = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId, Guid.NewGuid())).Value();
+            second = (await service.CreateDraftFromTemplateAsync(_owner, BuiltInTemplates.SecureConfigurationId, Guid.NewGuid())).Value();
         }
 
         Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));

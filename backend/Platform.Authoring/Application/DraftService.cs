@@ -11,20 +11,31 @@ public sealed class DraftService(
     IDraftRepository drafts,
     ITemplateRepository templates,
     IAuthoringAccess access,
+    ILaboratoryDirectory laboratories,
     Func<Guid>? newId = null)
 {
     private readonly Func<Guid> _newId = newId ?? (() => Guid.NewGuid());
 
+    /// <summary>
+    /// Creates a draft for the laboratory <paramref name="labId"/>, which must already exist in LAB and be one the actor
+    /// may author. Fails with FORBIDDEN, INVALID_ID, LABORATORY_NOT_FOUND or CONFLICT (the laboratory already has a draft).
+    /// </summary>
     public async Task<AuthoringResult<LabDraft>> CreateDraftAsync(
-        Guid actorId, LabContent content, CancellationToken ct = default)
+        Guid actorId, Guid labId, LabContent content, CancellationToken ct = default)
     {
         if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.CreateDraft, null))
         {
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.Forbidden);
         }
 
-        //the server assigns the draft identity and authenticated owner
-        var created = LabDraft.Create(_newId(), actorId, content);
+        var known = await CheckLaboratoryAsync(actorId, labId, ct);
+        if (known is AuthoringResult.Failure knownFailure)
+        {
+            return new AuthoringResult<LabDraft>.Failure(knownFailure.code);
+        }
+
+        //the server assigns the draft identity and authenticated owner; the lab id is the laboratory's own id
+        var created = LabDraft.Create(_newId(), actorId, content, labId: labId);
         return await StoreNewAsync(created, ct);
     }
 
@@ -101,8 +112,11 @@ public sealed class DraftService(
         return found;
     }
 
-    /// <summary>Creates an independent draft from a template. The template is never modified. Fails with FORBIDDEN or NOT_FOUND.</summary>
-    public async Task<AuthoringResult<LabDraft>> CreateDraftFromTemplateAsync(Guid actorId, Guid templateId, CancellationToken ct = default)
+    /// <summary>
+    /// Creates an independent draft from a template for the laboratory <paramref name="labId"/>. The template is never modified.
+    /// Fails with FORBIDDEN, NOT_FOUND (template), INVALID_ID, LABORATORY_NOT_FOUND or CONFLICT.
+    /// </summary>
+    public async Task<AuthoringResult<LabDraft>> CreateDraftFromTemplateAsync(Guid actorId, Guid templateId, Guid labId, CancellationToken ct = default)
     {
         if (actorId == Guid.Empty || !access.IsAllowed(actorId, AuthoringAction.CreateDraftFromTemplate, templateId))
         {
@@ -115,8 +129,24 @@ public sealed class DraftService(
             return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.NotFound);
         }
 
-        var created = template.CreateDraft(_newId(), actorId);
+        var known = await CheckLaboratoryAsync(actorId, labId, ct);
+        if (known is AuthoringResult.Failure knownFailure)
+        {
+            return new AuthoringResult<LabDraft>.Failure(knownFailure.code);
+        }
+
+        var created = template.CreateDraft(_newId(), actorId, labId);
         return await StoreNewAsync(created, ct);
+    }
+
+    //the lab id must be a real id of a laboratory the actor may author; anything else is the same LABORATORY_NOT_FOUND
+    private async Task<AuthoringResult> CheckLaboratoryAsync(Guid actorId, Guid labId, CancellationToken ct)
+    {
+        if (labId == Guid.Empty) return new AuthoringResult.Failure(AuthoringErrorCodes.InvalidId);
+
+        return await laboratories.CanAuthorAsync(actorId, labId, ct)
+            ? new AuthoringResult.Success()
+            : new AuthoringResult.Failure(AuthoringErrorCodes.LaboratoryNotFound);
     }
 
     //stores a freshly created draft; a failed creation or a failed store is returned as it is
