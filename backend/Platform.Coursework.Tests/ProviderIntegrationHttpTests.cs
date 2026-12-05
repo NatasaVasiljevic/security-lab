@@ -1,15 +1,16 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
+using Platform.Access.Domain.Constants;
 using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.Administration;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Administration.Integration;
 using Platform.Api.Modules.Kt1;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using SharedMembership = Platform.Access.Domain.Models.CourseMembership;
@@ -48,7 +49,13 @@ public sealed partial class AdministrationHttpTests
     public async Task BootstrapRejectsUntrustedOrInactiveProviderRecords(string mode)
     {
         await RemoveFirstRoot();
-        if(mode=="archived-course") { await using var c=CoursesDb(); var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); }
+        if (mode == "archived-course")
+        {
+            await using var catalog = CoursesDb();
+            var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+            await catalog.SaveChangesAsync();
+        }
         if(mode=="blocked-account") { await using var db=IdentityDb(); await db.Accounts.Where(a=>a.Id==DemoStore.Admin).ExecuteUpdateAsync(s=>s.SetProperty(a=>a.Status,AccountStatus.Blocked)); }
         var result = await Provisioner().BootstrapAsync(
             mode == "missing-course" ? Guid.NewGuid() : DemoStore.Course,
@@ -70,9 +77,8 @@ public sealed partial class AdministrationHttpTests
     {
         await RemoveFirstRoot();
         await Sql("""
-            CREATE FUNCTION coursework_admin.reject_audit() RETURNS trigger LANGUAGE plpgsql AS
-              $$ BEGIN RAISE EXCEPTION 'injected producer audit failure'; END $$;
-            CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
+            ALTER TABLE coursework_admin.outbox
+            ADD CONSTRAINT reject_test_audit CHECK (false) NOT VALID;
             """);
         var result = await Provisioner().BootstrapAsync(DemoStore.Course, DemoStore.Admin);
         Assert.That(result.Status, Is.EqualTo(RootProvisionStatus.Unavailable));
@@ -99,7 +105,15 @@ public sealed partial class AdministrationHttpTests
         await using(var c=CoursesDb())
         {
             if(mode=="outage") await c.Database.ExecuteSqlRawAsync("ALTER TABLE courses.\"Courses\" RENAME TO unavailable_courses");
-            else { var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); if(mode=="deleted")row.IsDeleted=true; else row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); }
+            else
+            {
+                var course = await c.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+                if (mode == "deleted")
+                    course.IsDeleted = true;
+                else
+                    Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+                await c.SaveChangesAsync();
+            }
         }
         var replay=Client(cookie);
         var present=await replay.GetAsync(Path()); var missing=await replay.GetAsync(Path(Guid.NewGuid()));
@@ -125,7 +139,7 @@ public sealed partial class AdministrationHttpTests
             }
             await using var catalog = CoursesDb();
             var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
-            course.Archive(DemoStore.Admin);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
             await catalog.SaveChangesAsync();
         };
 
@@ -154,8 +168,14 @@ public sealed partial class AdministrationHttpTests
     public async Task CourseArchivedDuringMutationRollsBackBeforeCommit()
     {
         var(root,_)=await Login(DemoStore.Admin); int n=0;
-        factory.AfterAllow=async r=> { if(r.Action!=AdministrationPolicy.Rename || ++n!=2)return;
-            await using var c=CoursesDb(); var row=await c.Courses.SingleAsync(c=>c.Id==DemoStore.Course); row.Archive(DemoStore.Admin); await c.SaveChangesAsync(); };
+        factory.AfterAllow = async request =>
+        {
+            if (request.Action != AdministrationPolicy.Rename || ++n != 2) return;
+            await using var catalog = CoursesDb();
+            var course = await catalog.Courses.SingleAsync(c => c.Id == DemoStore.Course);
+            Assert.That(course.Archive(DemoStore.Admin).IsSuccess, Is.True);
+            await catalog.SaveChangesAsync();
+        };
         Assert.That((await root.PutAsJsonAsync(Path()+"/settings",new RenameCourseRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id=@id",("id",DemoStore.Course)),Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='ALLOW'"),Is.Zero);
@@ -167,6 +187,18 @@ public sealed partial class AdministrationHttpTests
         await using var scope=factory.Services.CreateAsyncScope();
         return await new AdministrationAuditRelay(connection,scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>()).RunOnceAsync();
     }
+
+    [Test]
+    public async Task AuditRelayReportsUnavailableWhenTheBatchCannotStart()
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var relay = new AdministrationAuditRelay("not a connection string",
+            scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>());
+        var result = await relay.RunOnceAsync();
+        Assert.That(result.Status, Is.EqualTo(AuditRelayStatus.Unavailable));
+        Assert.That(result.Acknowledged, Is.Zero);
+    }
+
     [Test]
     public async Task RealCentralAuditAcknowledgesDelegationAndRevocationAndDeduplicatesCrashRetry()
     {
@@ -225,22 +257,27 @@ public sealed partial class AdministrationHttpTests
         foreach(var id in new[]{DemoStore.ForeignTeacher,DemoStore.Admin})
         {
             var(client,_)=await Login(id);
-            Assert.That((await client.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await client.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That((await client.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         }
+        Assert.That(factory.Attempts.Reads,Is.Zero);
     }
 
-    [Test]
-    public async Task Acc04RevokedSessionDuringDecisionDoesNotDispatchAProviderWrite()
+    [TestCase(false), TestCase(true)]
+    public async Task Acc04FinalSessionFailureDoesNotDispatchAProviderWrite(bool offline)
     {
         await EnableAttemptBoundary(); var(owner,_)=await Login(DemoStore.Ana); int n=0;
         factory.AfterAllow=async request=>
         {
             if(request.Action!=AttemptPolicy.Update || ++n!=2)return;
+            if (offline) { await Sql("ALTER TABLE identity.sessions RENAME TO unavailable_sessions"); return; }
             await using var db=IdentityDb();
             await db.Sessions.Where(s=>s.UserId==DemoStore.Ana).ExecuteUpdateAsync(s=>s.SetProperty(v=>v.RevokedAt,DateTimeOffset.UtcNow));
         };
-        Assert.That((await owner.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.Unauthorized));
+        using var rejected = await owner.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1));
+        Assert.That(rejected.StatusCode, Is.EqualTo(offline ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Unauthorized));
+        Assert.That(await rejected.Content.ReadAsStringAsync(), Does.Contain(offline ? "DEPENDENCY_UNAVAILABLE" : "AUTHENTICATION_REQUIRED"));
+        Assert.That(factory.Attempts.DraftWriteRequests, Is.Zero);
         Assert.That(factory.Attempts.Writes,Is.Zero);
     }
     [Test]
@@ -310,20 +347,109 @@ public sealed partial class AdministrationHttpTests
     {
         await EnableAttemptBoundary(); var(owner,cookie)=await Login(DemoStore.Ana);
         Assert.That((await owner.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.OK));
-        factory.Members.Offline=outage; factory.Members.Left=true;
+        var reads = factory.Attempts.Reads;
+        factory.Members.Offline = outage;
+        factory.Members.Left = !outage;
+        var membership = await factory.Services.GetRequiredService<SharedMembershipAdapter>()
+            .FindMembershipAsync(DemoStore.Ana, DemoStore.Course);
+        Assert.That(membership.Status, Is.EqualTo(outage ? PortStatus.Unavailable : PortStatus.Ok));
+        Assert.That(membership.Value?.IsActive, Is.EqualTo(outage ? (bool?)null : false));
         var replay=Client(cookie);
         Assert.That((await replay.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That((await replay.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.Reads, Is.EqualTo(reads));
+        Assert.That(factory.Attempts.DraftWriteRequests, Is.Zero);
     }
     [Test]
-    public async Task Acc04CourseTeacherCanReviewSubmittedButCannotReadOrWritePrivateDraft()
+    public async Task Acc04CourseTeacherCanReviewOnlyAnAttemptAwaitingManualReview()
     {
         await EnableAttemptBoundary(); var(teacher,_)=await Login(DemoStore.Teacher);
-        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await teacher.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await teacher.GetAsync(AttemptPath()+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await teacher.GetAsync(AttemptPath(DemoStore.CompletedAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That((await teacher.PutAsJsonAsync(AttemptPath()+"/answer",new UpdateDraftRequest("no",1))).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.Reads,Is.EqualTo(1));
         Assert.That(factory.Attempts.Writes,Is.Zero);
     }
+
+    [Test]
+    public async Task DelegatedAssistantCannotReviewAndTeacherLosesAccessOnNextRequest()
+    {
+        await EnableAttemptBoundary();
+        var path = AttemptPath(AttemptProviderDouble.ReviewAttempt) + "/review";
+        factory.Members.DelegatedAssistant = true;
+        var (assistant, _) = await Login(DemoStore.Marko);
+        Assert.That((await assistant.GetAsync(path)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.AnswerReadRequests, Is.Zero);
+        var (teacher, cookie) = await Login(DemoStore.Teacher);
+        Assert.That((await teacher.GetAsync(path)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await teacher.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt))).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        factory.Members.Left = true;
+        Assert.That((await Client(cookie).GetAsync(path)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(factory.Attempts.AnswerReadRequests, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task CourseReviewRecordsItsOwnActionAndVersionWithoutTheAnswer()
+    {
+        await EnableAttemptBoundary();
+        var (teacher, _) = await Login(DemoStore.Teacher);
+        var attemptId = AttemptProviderDouble.ReviewAttempt;
+        using var response = await teacher.GetAsync(AttemptPath(attemptId) + "/review");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+        var records = factory.AttemptAudit.Collector.GetSnapshot()
+            .Select(log => log.GetStructuredStateValue("Audit"))
+            .OfType<string>()
+            .Select(json => (Raw: json, Entry: JsonSerializer.Deserialize<SecurityEvent>(json)))
+            .Where(log => log.Entry?.CorrelationId == correlation)
+            .ToArray();
+        Assert.That(records, Has.Length.EqualTo(1));
+        var record = records.Single();
+        Assert.That(record.Entry, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(record.Entry!.Action, Is.EqualTo("attempt.read.course"));
+            Assert.That(record.Entry.PolicyVersion, Is.EqualTo(AttemptPolicy.PolicyVersion));
+            Assert.That(record.Entry.TargetId, Is.EqualTo(attemptId));
+            Assert.That(record.Entry.Outcome, Is.EqualTo("ALLOW"));
+            Assert.That(record.Raw, Does.Not.Contain("answer awaiting manual review"));
+        });
+    }
+
+    [Test]
+    public async Task Acc04CourseReviewRejectsAnAnswerWhenAccessApprovedADifferentVersion()
+    {
+        await EnableAttemptBoundary();
+        var (teacher, _) = await Login(DemoStore.Teacher);
+        var reviewDecisions = 0;
+        var reviewApprovals = 0;
+        factory.BeforeDecision = request =>
+        {
+            // Keep the service's metadata reads consistent; only the contextual decision sees version 2.
+            if (request.Action == AccessActions.AttemptReadCourse.Id && ++reviewDecisions == 2)
+                factory.Attempts.ReviewMetadataVersion = 2;
+        };
+        factory.AfterAllow = request =>
+        {
+            if (request.Action == AccessActions.AttemptReadCourse.Id && ++reviewApprovals == 2)
+                factory.Attempts.ReviewMetadataVersion = null;
+            return Task.CompletedTask;
+        };
+
+        using var response = await teacher.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt) + "/review");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reviewApprovals, Is.EqualTo(2), "Both the route and service decisions must reach Allow.");
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(body, Is.EqualTo("""{"code":"RESOURCE_UNAVAILABLE"}"""));
+            Assert.That(factory.Attempts.AnswerReadRequests, Is.Zero);
+        });
+    }
+
     [TestCase(false),TestCase(true)]
     public async Task Acc04SubmittedAndCompletedAnswersRemainImmutable(bool completed)
     {
@@ -355,12 +481,17 @@ public sealed partial class AdministrationHttpTests
 // Explicit neighboring-provider test doubles. These are never registered by production composition.
 internal sealed class MembershipProviderDouble : Platform.Access.Contracts.IMembershipReader
 {
+    public bool DelegatedAssistant { get; set; }
     public bool Left { get; set; } public bool Offline { get; set; }
     public ValueTask<SharedMembership?> GetAsync(Guid account,Guid course,CancellationToken ct=default)
     {
-        ct.ThrowIfCancellationRequested(); if(Offline)throw new IOException("test provider unavailable");
+        if (ct.IsCancellationRequested) return ValueTask.FromCanceled<SharedMembership?>(ct);
+        if (Offline) return ValueTask.FromCanceled<SharedMembership?>(new CancellationToken(canceled: true));
         if(course!=DemoStore.Course || account==DemoStore.Admin || account==DemoStore.DelegateUser || account==DemoStore.ForeignTeacher)
             return ValueTask.FromResult<SharedMembership?>(null);
+        if (account == DemoStore.Marko && DelegatedAssistant)
+            return ValueTask.FromResult<SharedMembership?>(new(account,course,SharedRole.Assistant,MembershipStatus.Active,
+                new HashSet<string> { AttemptPolicy.Review }));
         return ValueTask.FromResult<SharedMembership?>(new(account,course,account==DemoStore.Teacher?SharedRole.Teacher:SharedRole.Student,
             Left?MembershipStatus.Left:MembershipStatus.Active,new HashSet<string>()));
     }
@@ -372,7 +503,10 @@ internal sealed class AttemptProviderHandler(AttemptProviderDouble provider) : H
 internal sealed class AttemptProviderDouble
 {
     public const string TestToken="fictional-service-token-for-isolated-tests-only";
+    public static readonly Guid ReviewAttempt = new("d4000000-0000-4000-8000-000000000004");
     public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
+    public int? ReviewMetadataVersion { get; set; }
+    public int AnswerReadRequests { get; private set; }
     public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
     private readonly object gate=new();
@@ -380,7 +514,8 @@ internal sealed class AttemptProviderDouble
     {
         [DemoStore.DraftAttempt]=(new(DemoStore.DraftAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.InProgress,1),"private draft"),
         [DemoStore.AnaAttempt]=(new(DemoStore.AnaAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Submitted,1),"submitted answer"),
-        [DemoStore.CompletedAttempt]=(new(DemoStore.CompletedAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Completed,1),"completed answer")
+        [DemoStore.CompletedAttempt]=(new(DemoStore.CompletedAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.Completed,1),"completed answer"),
+        [ReviewAttempt]=(new(ReviewAttempt,DemoStore.Ana,DemoStore.Course,AttemptState.AwaitingManualReview,1),"answer awaiting manual review")
     };
     public void ChangeOwner(Guid owner) { lock(gate) { var d=data[DemoStore.DraftAttempt]; data[DemoStore.DraftAttempt]=(d.Snapshot with{OwnerId=owner,Version=d.Snapshot.Version+1},d.Answer); } }
     public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
@@ -396,9 +531,13 @@ internal sealed class AttemptProviderDouble
         object value;
         lock(gate)
         {
+            if(parts[3]=="authorized-read")AnswerReadRequests++;
             if(parts[3]=="authorized-draft")DraftWriteRequests++;
             if(!data.TryGetValue(id,out var d))return new(HttpStatusCode.NotFound);
-            if(parts[3]=="metadata")value=d.Snapshot;
+            if(parts[3]=="metadata")
+                value = id == ReviewAttempt && ReviewMetadataVersion is { } version
+                    ? d.Snapshot with { Version = version }
+                    : d.Snapshot;
             else if(read is not null && read.Snapshot==d.Snapshot){Reads++;value=new AttemptView(id,d.Answer,d.Snapshot.Version);}
             else if(write is not null && write.Snapshot==d.Snapshot && write.ExpectedVersion==d.Snapshot.Version &&
                 write.ActorId==d.Snapshot.OwnerId && d.Snapshot.State==AttemptState.InProgress)

@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -10,6 +11,9 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
+using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -167,6 +171,41 @@ public sealed class LaboratorySearchHttpTests
         });
     }
 
+    [TestCase("/api/laboratories")]
+    [TestCase("/api/labs")]
+    public async Task Search_WhenStudentIsEnrolled_ReturnsOnlyPublishedCourseLabWithPublicTitle(string route)
+    {
+        const string publicTitle = "Objavljena RBAC vežba";
+        using var factory = new SearchHostFactory("Development");
+        using var client = factory.CreateClient();
+        LaboratoryResponse own = await CreateLabAsync(client, Teacher, "Izmenjeni radni naslov");
+        await CreateLabAsync(client, Teacher, "RBAC nacrt");
+
+        var otherCourseId = Guid.NewGuid();
+        var membership = (InMemoryCourseMembership)factory.Services.GetRequiredService<ICourseMembership>();
+        membership.Set(otherCourseId, own.CreatedBy, CourseRole.Teacher);
+        LaboratoryResponse foreign = await CreateLabAsync(client, Teacher, "RBAC drugog kursa", otherCourseId);
+
+        var content = factory.Services.GetRequiredService<InMemoryLabPublicContentReader>();
+        content.Save(LabPublicContent.Create(own.Id, own.CourseId, own.CreatedBy,
+            LabVisibilityState.Published, publicTitle, "Cilj vežbe", []).RequireSuccess());
+        content.Save(LabPublicContent.Create(foreign.Id, foreign.CourseId, foreign.CreatedBy,
+            LabVisibilityState.Published, "Objavljena RBAC vežba drugog kursa", "Cilj vežbe", []).RequireSuccess());
+
+        LaboratorySearchResponse result = await SearchAsync(client, Student, "rbac", $"{route}/search");
+        LaboratorySearchResponse workingTitleResult = await SearchAsync(client, Student, "izmenjeni", $"{route}/search");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Items, Is.EqualTo(new[] { new LaboratorySearchItem(own.Id, publicTitle, "Published", own.CreatedAt) }));
+            Assert.That(workingTitleResult.Items, Is.Empty);
+        });
+
+        using var opened = await client.SendAsync(Get($"{route}/{result.Items.Single().Id}", Student));
+        Assert.That(opened.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await opened.Content.ReadFromJsonAsync<LaboratoryResponse>())!.Id, Is.EqualTo(own.Id));
+    }
+
     [TestCase(Teacher)]
     [TestCase(OtherTeacher)]
     [TestCase(Student)]
@@ -216,6 +255,19 @@ public sealed class LaboratorySearchHttpTests
             Assert.That(body, Does.Not.Contain("Exception"));
             Assert.That(body, Does.Not.Contain(" at "));
         });
+    }
+
+    [Test]
+    public async Task Search_FindsMaximumLengthTitleWithOuterSpaces()
+    {
+        using var factory = new SearchHostFactory("Development");
+        using var client = factory.CreateClient();
+        string title = new('a', Laboratory.MaxTitleLength);
+        var lab = await CreateLabAsync(client, Teacher, title);
+
+        var result = await SearchAsync(client, Teacher, $"  {title}  ");
+
+        Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { lab.Id }));
     }
 
     [Test]
@@ -355,11 +407,12 @@ public sealed class LaboratorySearchHttpTests
     private static LaboratorySearchItem AsSearchItem(LaboratoryResponse lab) =>
         new(lab.Id, lab.Title, lab.Status, lab.CreatedAt);
 
-    private static async Task<LaboratoryResponse> CreateLabAsync(HttpClient client, string user, string title)
+    private static async Task<LaboratoryResponse> CreateLabAsync(
+        HttpClient client, string user, string title, Guid? courseId = null)
     {
         using var request = Get(LabsRoute, user);
         request.Method = HttpMethod.Post;
-        request.Content = JsonContent.Create(new { title, courseId = LabSearchTestContext.CourseId });
+        request.Content = JsonContent.Create(new { title, courseId = courseId ?? LabSearchTestContext.CourseId });
         using var response = await client.SendAsync(request);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         var created = await response.Content.ReadFromJsonAsync<LaboratoryResponse>();
@@ -367,9 +420,10 @@ public sealed class LaboratorySearchHttpTests
         return created!;
     }
 
-    private static async Task<LaboratorySearchResponse> SearchAsync(HttpClient client, string user, string query)
+    private static async Task<LaboratorySearchResponse> SearchAsync(
+        HttpClient client, string user, string query, string route = SearchRoute)
     {
-        using var response = await client.SendAsync(Get($"{SearchRoute}?q={Uri.EscapeDataString(query)}", user));
+        using var response = await client.SendAsync(Get($"{route}?q={Uri.EscapeDataString(query)}", user));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var result = await response.Content.ReadFromJsonAsync<LaboratorySearchResponse>();
         Assert.That(result, Is.Not.Null);

@@ -58,14 +58,14 @@ public sealed class MfaLockoutAuditContractTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public async Task MfaThrottled_AuditUnavailable_ReturnsUnavailableWithoutProviderException(bool throws)
+    public async Task MfaThrottled_AuditUnavailable_ReturnsUnavailableWithoutProviderDiagnostic(bool faulted)
     {
         // Arrange
         var writer = new Mock<ITrustedAuditWriter>();
         var setup = writer.Setup(w => w.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(),
             It.IsAny<CancellationToken>()));
-        if (throws)
-            setup.Throws(new InvalidOperationException("provider-sensitive-content"));
+        if (faulted)
+            setup.Returns(() => new ValueTask<AuditWriteResult>(FaultedWriteAsync()));
         else
             setup.Returns(new ValueTask<AuditWriteResult>(AuditWriteResult.Unavailable()));
         var records = new List<string>();
@@ -74,8 +74,8 @@ public sealed class MfaLockoutAuditContractTests
                 It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
             .Callback(new InvocationAction(call =>
             {
-                if (call.Arguments[4] is not Delegate formatter)
-                    throw new InvalidOperationException("The log formatter is required.");
+                Assert.That(call.Arguments[4], Is.AssignableTo<Delegate>());
+                var formatter = (Delegate)call.Arguments[4]!;
                 records.Add($"{call.Arguments[2]} {formatter.DynamicInvoke(call.Arguments[2], call.Arguments[3])} {call.Arguments[3]}");
             }));
         var producer = new IdentityAuditProducer(writer.Object, Mock.Of<ITransactionalAuditWriter>(),
@@ -92,6 +92,13 @@ public sealed class MfaLockoutAuditContractTests
             Assert.That(records[0], Does.Contain(AuditEventTypes.AuthMfaThrottled).And.Contain("server-mfa-270"));
             Assert.That(records, Has.None.Contains("provider-sensitive-content"));
         });
+    }
+
+    private static async Task<AuditWriteResult> FaultedWriteAsync()
+    {
+        await Task.Yield();
+        _ = int.Parse("provider-sensitive-content");
+        return AuditWriteResult.Unavailable();
     }
 
     [TestCase("password", 0, null, "2026-11-28T11:15:00Z")]

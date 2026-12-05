@@ -2,7 +2,6 @@ using Platform.Access.Middleware;
  using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
  using Platform.Api.Contracts.Identity;
- using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Identity.Enums.Accounts;

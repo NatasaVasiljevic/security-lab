@@ -87,11 +87,17 @@ Successful responses must echo that contract header. DTOs are defined in
 | POST `attempts/{id}/authorized-read` | `{ snapshot }`, exactly the authorized metadata | AttemptView: id, answer, same version, only if **all** snapshot fields still match |
 | POST `attempts/{id}/authorized-draft` | snapshot, expectedVersion, answer, validated actorId, server correlationId, operationId | `{ resource: AttemptView, auditEventId: nonempty UUID }` after atomic snapshot/state/version compare, answer write and durable audit |
 
-States are InProgress=0, Submitted=1, Completed=2. A metadata snapshot contains no
-content; unknown extra fields (including an answer) are rejected. Version starts
-at 1. Answer length is at most 4000 characters. Stale authorized writes use 409;
+States are InProgress=0, Submitted=1, Completed=2 and AwaitingManualReview=3. ACC-04
+supplies the ATT snapshot's course, owner and status to central Access. The ACC-08
+course review policy requires the explicit AwaitingManualReview state; Submitted
+and Completed do not satisfy that rule. The HTTP review route requires an active
+same-course teacher and does not accept assistant delegation. In tests, the ATT
+double provides this state.
+A metadata snapshot contains no content; unknown extra fields (including an answer)
+are rejected. Version starts at 1. Answer length is at most 4000 characters.
+Stale authorized writes use 409;
 missing or changed scope/state/ownership denies, and provider failure never becomes
-Allow. Public forbidden/missing resources use the same 404. Provider exceptions,
+Allow. Public forbidden/missing resources use the same 404. Provider failures,
 credentials and internal failure bodies are not returned to a client.
 
 The provider must bind Id, OwnerId, CourseId, State **and** Version atomically for

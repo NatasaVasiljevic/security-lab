@@ -14,7 +14,7 @@
   - Part of UC-03 (teacher publishes a laboratory): this component owns the editable working copy that later validation and publication read.
 - **Contracts with other modules:**
   - `IAccessDecision`, `IActionCatalog`, `IAccessPolicyRegistry` (Platform.Access): every endpoint asks the platform for a decision first. The actions `authoring.template.list`, `authoring.template.copy`, `authoring.draft.create`, `authoring.draft.read`, `authoring.draft.list` and `authoring.draft.edit` are registered at start-up with one policy; anything unregistered is denied by default.
-  - `IRequestSubjectResolver` (Platform.Api): who the caller is. The owner of a new draft always comes from here, never from the request.
+  - `IRequestSubjectResolver` (Platform.Identity): who the caller is. The owner of a new draft always comes from here, never from the request.
   - `IAuthorDirectory` (this module's port): "may this account author?". Temporary configuration-backed implementation until the ACC modules publish course roles.
   - Attempts never reference a draft; they are bound to an immutable published revision (REV-03), so draft edits cannot change a started attempt.
   - Publication (REV-01/REV-02) will read draft content through this module. Not implemented here.

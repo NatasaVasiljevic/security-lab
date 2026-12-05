@@ -1,8 +1,8 @@
 using Platform.Access.Middleware;
+using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
@@ -24,24 +24,28 @@ public static class RevisionRequestIdentity
             ? new SubjectRef(session.UserId.ToString("D"), AccountState.Active) : null;
 
     /// <summary>Call after all Identity/Access registrations, before building the host.</summary>
-    public static IServiceCollection AddRevisionRequestIdentity(this IServiceCollection services)
+    public static AccessResult AddRevisionRequestIdentity(this IServiceCollection services)
     {
         if (services.Any(descriptor => descriptor.ServiceType == typeof(RevisionIdentityMarker)))
-            return services;
+            return AccessResult.Success;
+        // Validate both inputs before changing either registration.
+        if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAccessSubjectProvider)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IRequestSubjectResolver)))
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
+                "Register IAccessSubjectProvider and IRequestSubjectResolver before REV-05 request identity.");
         Decorate<IAccessSubjectProvider>(services, (provider, original) =>
             new RevisionSessionSubjectProvider(original, provider.GetRequiredService<ISessionManager>(),
                 provider.GetRequiredService<IAccountStatusReader>()));
         Decorate<IRequestSubjectResolver>(services, (_, original) => new RevisionSubjectResolver(original));
         services.AddSingleton<RevisionIdentityMarker>();
-        return services;
+        return AccessResult.Success;
     }
 
     private sealed class RevisionIdentityMarker;
 
     private static void Decorate<T>(IServiceCollection services, Func<IServiceProvider, T, T> decorate) where T : class
     {
-        var original = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(T))
-            ?? throw new InvalidOperationException($"Register {typeof(T).Name} before REV-05 request identity.");
+        var original = services.Last(descriptor => descriptor.ServiceType == typeof(T));
         services.Remove(original);
         services.Add(new ServiceDescriptor(typeof(Original<T>), provider =>
             new Original<T>((T)(original.ImplementationInstance ?? original.ImplementationFactory?.Invoke(provider) ??

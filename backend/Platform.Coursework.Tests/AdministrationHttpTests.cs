@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using Platform.Api.Modules.Access.Api;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NUnit.Framework;
@@ -23,7 +25,6 @@ using Platform.Api.Modules.Administration.Integration;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
 using Platform.Api.Modules.Kt1;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -31,6 +32,7 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Testing;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Tests;
@@ -62,8 +64,15 @@ public sealed partial class AdministrationHttpTests
         await using (var catalog = CoursesDb())
         {
             await catalog.Database.MigrateAsync();
-            catalog.Courses.Add(new Course("COURSE-A", "Catalog name A", "", DemoStore.Admin) { Id=DemoStore.Course });
-            catalog.Courses.Add(new Course("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin) { Id=DemoStore.OtherCourse });
+            var first = Course.Create("COURSE-A", "Catalog name A", "", DemoStore.Admin);
+            var second = Course.Create("COURSE-B", "Catalog name B", "", DemoStore.OtherAdmin);
+            Assert.That(first.IsSuccess, Is.True, first.Error?.Message);
+            Assert.That(second.IsSuccess, Is.True, second.Error?.Message);
+            var courseA = first.Value!;
+            var courseB = second.Value!;
+            courseA.Id = DemoStore.Course;
+            courseB.Id = DemoStore.OtherCourse;
+            catalog.Courses.AddRange(courseA, courseB);
             await catalog.SaveChangesAsync();
         }
         Assert.That(await AdministrationSchema.MigrateAsync(connection), Is.EqualTo(AdministrationMaintenanceStatus.Completed));
@@ -360,10 +369,8 @@ public sealed partial class AdministrationHttpTests
     {
         var (root, _) = await Login(DemoStore.Admin);
         await Sql("""
-            CREATE FUNCTION coursework_admin.reject_audit() RETURNS trigger LANGUAGE plpgsql AS
-              $$ BEGIN RAISE EXCEPTION 'injected producer audit failure'; END $$;
-            CREATE TRIGGER reject_audit BEFORE INSERT ON coursework_admin.outbox
-              FOR EACH ROW EXECUTE FUNCTION coursework_admin.reject_audit();
+            ALTER TABLE coursework_admin.outbox
+            ADD CONSTRAINT reject_test_audit CHECK (false) NOT VALID;
             """);
         Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("rolled back", 1))).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
@@ -382,22 +389,23 @@ public sealed partial class AdministrationHttpTests
         Assert.That(await missing.Content.ReadAsStringAsync(), Is.EqualTo(await present.Content.ReadAsStringAsync()));
     }
 
-    [Test]
-    public async Task SessionRevokedDuringOperationRollsBackBeforeCommit()
+    [TestCase(false), TestCase(true)]
+    public async Task FinalSessionFailureRollsBackAndRecordsOnlyADenial(bool offline)
     {
         var (root, _) = await Login(DemoStore.Admin);
         var decisions = 0;
         factory.AfterAllow = async request =>
         {
             if (request.Action != AdministrationPolicy.Rename || Interlocked.Increment(ref decisions) != 2) return;
+            if (offline) { await Sql("ALTER TABLE identity.sessions RENAME TO unavailable_sessions"); return; }
             await using var db = IdentityDb();
             await db.Sessions.Where(s => s.UserId == DemoStore.Admin).ExecuteUpdateAsync(s => s.SetProperty(v => v.RevokedAt, DateTimeOffset.UtcNow));
         };
-        Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("must roll back", 1))).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That((await root.PutAsJsonAsync(Path() + "/settings", new RenameCourseRequest("must roll back", 1))).StatusCode, Is.EqualTo(offline ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Unauthorized));
         Assert.That(decisions, Is.EqualTo(2));
         Assert.That(await Sql("SELECT version FROM coursework_admin.course_settings WHERE course_id = @id", ("id", DemoStore.Course)), Is.EqualTo(1));
         Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='ALLOW'"), Is.EqualTo(0L));
-        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='DENY' AND reason='SESSION_INVALIDATED'"), Is.EqualTo(1L));
+        Assert.That(await Sql("SELECT count(*) FROM coursework_admin.outbox WHERE outcome='DENY' AND reason=@r", ("r", offline ? "DEPENDENCY_UNAVAILABLE" : "SESSION_INVALIDATED")), Is.EqualTo(1L));
     }
 
     [Test]
@@ -433,7 +441,9 @@ public sealed partial class AdministrationHttpTests
         bool attempts = false, bool membershipProvider = true, bool persistentMembership = false)
         : WebApplicationFactory<Program>
     {
+        public Action<AccessRequest>? BeforeDecision { get; set; }
         public Func<AccessRequest, Task>? AfterAllow { get; set; }
+        public FakeLogger<AttemptRequestAudit> AttemptAudit { get; } = new();
         public AttemptProviderDouble Attempts { get; } = new();
         public MembershipProviderDouble Members { get; } = new();
         /// <summary>While set, every request body is wrapped first in the pipeline, and <see cref="BodyRead"/> records a read.</summary>
@@ -458,6 +468,7 @@ public sealed partial class AdministrationHttpTests
             {
                 if (attempts)
                 {
+                    services.AddSingleton<ILogger<AttemptRequestAudit>>(AttemptAudit);
                     services.AddHttpClient<Platform.Api.Modules.Access.Integration.HttpAttemptStore>()
                         .ConfigurePrimaryHttpMessageHandler(() => new AttemptProviderHandler(Attempts));
                     if (membershipProvider) services.AddSingleton<Platform.Access.Contracts.IMembershipReader>(Members);
@@ -486,10 +497,10 @@ public sealed partial class AdministrationHttpTests
         private sealed class ReadProbeStream(Stream inner, Action onRead) : Stream
         {
             public override bool CanRead => inner.CanRead;
-            public override bool CanSeek => false;
-            public override bool CanWrite => false;
-            public override long Length => throw new NotSupportedException();
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override bool CanSeek => inner.CanSeek;
+            public override bool CanWrite => inner.CanWrite;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => inner.Position = value; }
             public override int Read(byte[] buffer, int offset, int count) { onRead(); return inner.Read(buffer, offset, count); }
             public override int Read(Span<byte> buffer) { onRead(); return inner.Read(buffer); }
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -498,15 +509,16 @@ public sealed partial class AdministrationHttpTests
             { onRead(); return inner.ReadAsync(buffer, cancellationToken); }
             public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
             { onRead(); return inner.CopyToAsync(destination, bufferSize, cancellationToken); }
-            public override void Flush() { }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush() => inner.Flush();
+            public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+            public override void SetLength(long value) => inner.SetLength(value);
+            public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
         }
         private sealed class ObservedDecision(IAccessDecision inner, AdministrationFactory owner) : IAccessDecision
         {
             public async ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
             {
+                owner.BeforeDecision?.Invoke(request);
                 var decision = await inner.DecideAsync(request, cancellationToken);
                 if (decision.Outcome == AccessOutcome.Allow && owner.AfterAllow is { } hook) await hook(request);
                 return decision;

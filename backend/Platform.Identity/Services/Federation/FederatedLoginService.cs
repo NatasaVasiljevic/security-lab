@@ -1,12 +1,11 @@
-using System.Data.Common;
 using System.Security.Claims;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.Identity.Enums.Login;
 using Platform.Identity.Models.Login;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
-using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Enums.Sessions;
+using Platform.Identity.Interfaces.Failures;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
@@ -28,6 +27,7 @@ internal sealed class FederatedLoginService(
     ISessionManager sessionManager,
     IdentityAuditProducer audit,
     IMfaPolicy mfa,
+    IDatabaseFailureDetector failures,
     ILogger<FederatedLoginService> logger) : IFederatedLoginService
 {
     public async Task<LoginResult> ExecuteAsync(
@@ -52,7 +52,7 @@ internal sealed class FederatedLoginService(
         {
             link = await linker.ResolveAsync(identity, ct);
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 "identity_linking",
@@ -101,7 +101,7 @@ internal sealed class FederatedLoginService(
                 (await mfaCredentials.GetAsync(accountId, ct))
                 ?.MfaEnabled == true;
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 "mfa_state",
@@ -126,27 +126,16 @@ internal sealed class FederatedLoginService(
             ? AuthLevel.MfaPending
             : AuthLevel.Active;
 
-        IssuedSession? session;
+        SessionCreationResult creation;
 
         try
         {
-            session = await sessions.CreateAsync(
+            creation = await sessions.CreateAsync(
                 accountId,
                 authLevel,
                 ct);
         }
-        catch (AccountNotActiveException)
-        {
-            // IDN-03: blocked or archived accounts cannot receive sessions.
-            // This exception belongs to the existing Sessions contract.
-            return await FailAsync(
-                "account_inactive",
-                correlationId,
-                accountId,
-                ct,
-                actorConfirmed: true);
-        }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 "session_creation",
@@ -162,7 +151,18 @@ internal sealed class FederatedLoginService(
                 outcome: LoginOutcome.Unavailable);
         }
 
-        if (session is null)
+        if (creation.Outcome == SessionCreationOutcome.AccountNotActive)
+        {
+            // IDN-03: blocked or archived accounts cannot receive sessions.
+            return await FailAsync(
+                "account_inactive",
+                correlationId,
+                accountId,
+                ct,
+                actorConfirmed: true);
+        }
+
+        if (creation.Session is not { } session)
         {
             return await FailAsync(
                 "session_unavailable",
@@ -192,7 +192,7 @@ internal sealed class FederatedLoginService(
                 return new LoginResult(LoginOutcome.Unavailable);
             }
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 "success_audit",
@@ -239,7 +239,7 @@ internal sealed class FederatedLoginService(
                     correlationId);
             }
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             logger.LogCritical(
                 "OIDC session revocation failed. Failure type: {FailureType}; correlation: {CorrelationId}",
@@ -302,8 +302,11 @@ internal sealed class FederatedLoginService(
         FederatedLoginOutcome.AccountAlreadyLinked =>
             "oidc_account_already_linked",
 
-        FederatedLoginOutcome.AccountInactive =>
+                FederatedLoginOutcome.AccountInactive =>
             "oidc_account_inactive",
+
+        FederatedLoginOutcome.PrivilegedLinkRequiresApproval =>
+            "oidc_privileged_link",
 
         _ => "oidc_refused"
     };
@@ -325,7 +328,7 @@ internal sealed class FederatedLoginService(
                 cancellationToken: ct,
                 actorConfirmed: actorConfirmed);
         }
-        catch (Exception ex) when (IsDatabaseFailure(ex))
+        catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
             LogDatabaseFailure(
                 "failure_audit",
@@ -337,19 +340,7 @@ internal sealed class FederatedLoginService(
 
         return new LoginResult(outcome);
     }
-
-    /// <summary>
-    /// Recognizes database exceptions, including database failures
-    /// wrapped by EF Core in InvalidOperationException.
-    /// Unrelated programming errors and cancellation are not suppressed.
-    /// </summary>
-    private static bool IsDatabaseFailure(Exception exception) =>
-        exception is DbException
-            or DbUpdateException
-            or InvalidOperationException
-            {
-                InnerException: DbException or DbUpdateException
-            };
+    
 
     /// <summary>
     /// Logs infrastructure failures without exposing exception messages,

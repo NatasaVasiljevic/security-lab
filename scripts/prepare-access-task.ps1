@@ -3,10 +3,10 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $data = Get-Content -LiteralPath (Join-Path $root "docs/components/coursework/backlog.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($List) { $data.tasks | Select-Object id, phase, implementation, title | Format-Table -AutoSize; return }
-if (-not $TaskId) { throw "Use -List or -TaskId ACC04-01." }
+if (-not $TaskId) { [Console]::Error.WriteLine("Use -List or -TaskId ACC04-01."); exit 1 }
 $task = @($data.tasks | Where-Object { $_.id -eq $TaskId })
-if ($task.Count -ne 1) { throw "Unknown task ID. Use -List." }
-if ($PrUrl -and $PrUrl -notmatch '^https://github\.com/owlCoder/security-lab/pull/[1-9][0-9]*$') { throw "Use the actual new security-lab PR URL." }
+if ($task.Count -ne 1) { [Console]::Error.WriteLine("Unknown task ID. Use -List."); exit 1 }
+if ($PrUrl -and $PrUrl -notmatch '^https://github\.com/owlCoder/security-lab/pull/[1-9][0-9]*$') { [Console]::Error.WriteLine("Use the actual new security-lab PR URL."); exit 1 }
 $task = $task[0]
 $title = "$($task.id) - $($task.title)"
 $branch = "feature/acc04-adm08-kt1"

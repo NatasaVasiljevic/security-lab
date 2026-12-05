@@ -13,6 +13,8 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.LabVisibility.Infrastructure.Membership;
+using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -63,17 +65,17 @@ public class PrerequisitesPostgresHttpTests
                 });
             });
 
-        var laboratory = new Laboratory(
+        var laboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Laboratory A",
             authorId,
-            TimeProvider.System);
+            TimeProvider.System).Laboratory!;
 
-        var requiredLaboratory = new Laboratory(
+        var requiredLaboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Required Laboratory",
             authorId,
-            TimeProvider.System);
+            TimeProvider.System).Laboratory!;
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -87,6 +89,14 @@ public class PrerequisitesPostgresHttpTests
 
             await laboratories.AddAsync(laboratory);
             await laboratories.AddAsync(requiredLaboratory);
+
+            var memberships = scope.ServiceProvider
+                .GetRequiredService<InMemoryCourseMembership>();
+
+            memberships.Set(
+                laboratory.CourseId,
+                authorId,
+                LabVisibilityCourseRole.Teacher);
         }
 
         using var client = factory.CreateCsrfClient();

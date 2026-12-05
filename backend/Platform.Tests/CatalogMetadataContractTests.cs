@@ -25,6 +25,7 @@ using System.Threading.Tasks;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests;
 
@@ -90,7 +91,7 @@ public sealed class CatalogMetadataContractTests
                 });
             });
 
-        var lab = new Laboratory(CourseId, "Contract test lab", TeacherId);
+        var lab = Laboratory.Create(CourseId, "Contract test lab", TeacherId).Laboratory!;
 
         await factory.Services
             .GetRequiredService<ILaboratoryRepository>()
@@ -99,17 +100,18 @@ public sealed class CatalogMetadataContractTests
         await factory.Services
             .GetRequiredService<ILaboratoryMetadataStore>()
             .SaveAsync(
-                new LaboratoryMetadata(
+                LaboratoryMetadata.Create(
                     lab.Id,
                     "Provera API ugovora",
                     LaboratoryDifficulty.Hard,
                     LaboratoryType.MfaAndSessions,
-                    new[] { "contract-test", "mfa" }));
+
+                new[] { "contract-test", "mfa" }).Value!);
 
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()
             .Save(
-                LabPublicContent.Create(
+                TestLabs.NewLab(
                     lab.Id,
                     CourseId,
                     TeacherId,
@@ -182,12 +184,15 @@ public sealed class CatalogMetadataContractTests
             return Task.FromResult(value);
         }
 
-        public Task SaveAsync(
+        public Task<MetadataWriteResult> SaveAsync(
             LaboratoryMetadata value,
             CancellationToken ct = default)
         {
             metadata[value.LaboratoryId] = value;
-            return Task.CompletedTask;
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.Success));
         }
     }
 

@@ -24,7 +24,7 @@ internal sealed class RecordingLoginHistorySource(ILoginHistorySource inner) : I
 
     public int? LastTake { get; private set; }
 
-    public ValueTask<IReadOnlyList<LoginEvent>> FindAsync(
+    public ValueTask<Result<IReadOnlyList<LoginEvent>>> FindAsync(
         string subjectId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,

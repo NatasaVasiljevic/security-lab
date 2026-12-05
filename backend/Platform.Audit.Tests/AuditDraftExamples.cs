@@ -24,6 +24,20 @@ internal static class AuditDraftExamples
     public static AuditResourceRef Course { get; } =
         new(AuditResourceTypes.Course, CourseId.ToString());
 
+    public static AuditResourceRef Group { get; } =
+        new(AuditResourceTypes.Group, "77777777-7777-7777-7777-777777777777");
+
+    public static IEnumerable<AuditEventDraft> Team21CourseChanges()
+    {
+        yield return new(AuditEventTypes.CourseCreated, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseArchived, AuditOutcome.Success, CourseId, Course);
+        yield return new(AuditEventTypes.CourseGroupCreated, AuditOutcome.Success, CourseId, Group);
+        yield return new(AuditEventTypes.CourseGroupMemberAdded, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+        yield return new(AuditEventTypes.CourseGroupMemberRemoved, AuditOutcome.Success, CourseId, TargetAccount,
+            Details(("groupId", Group.Id)));
+    }
+
     public static IEnumerable<(AuditEventDraft Draft, AuditContext Context)> ValidPerEventType()
     {
         yield return (
@@ -108,6 +122,7 @@ internal static class AuditDraftExamples
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (Locked(), ServiceContext);
         yield return (AccountCreated(), UserContext);
 
         yield return (Rotation(), UserContext);
@@ -119,6 +134,9 @@ internal static class AuditDraftExamples
                 Details(("authorId", UserId.ToString()), ("operationId", DelegationId.ToString()),
                     ("contentHash", new string('a', 64)), ("laboratoryId", TargetAccountId.ToString()),
                     ("revisionNumber", "1"))), UserContext);
+
+        foreach (var draft in Team21CourseChanges())
+            yield return (draft, UserContext);
 
         yield return (
             new AuditEventDraft(
@@ -150,6 +168,8 @@ internal static class AuditDraftExamples
                 Details: Details(("action", "lab.key.read"), ("laboratoryId", TargetAccountId.ToString()))),
             ServiceContext);
 
+        yield return (ResultsSensitiveAccessed(), UserContext);
+
         yield return (
             new AuditEventDraft(
                 AuditEventTypes.AuditEventsViewed,
@@ -163,7 +183,21 @@ internal static class AuditDraftExamples
                     ("filterTo", "2026-11-08T00:00:00Z"),
                     ("resultCount", "3"))),
             UserContext);
+        foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
+            yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
+                Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
     }
+
+    public static AuditEventDraft ResultsSensitiveAccessed() =>
+        new(
+            AuditEventTypes.ResultsSensitiveAccessed,
+            AuditOutcome.Success,
+            CourseId,
+            new AuditResourceRef(AuditResourceTypes.Attempt, TargetAccountId.ToString("D")),
+            Details(
+                ("grantId", DelegationId.ToString("D")),
+                ("policyId", "elevated-grant.results.sensitive.read"),
+                ("policyVersion", "v1")));
 
     public static AuditEventDraft StatusChange(
         AuditOutcome outcome = AuditOutcome.Success,
@@ -192,6 +226,13 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("lockoutEnd", "2026-11-23T10:15:00Z")));
+
+    public static AuditEventDraft Locked() =>
+        new(AuditEventTypes.AccountLocked, AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(("lockoutKind", "password"),
+                ("lockoutStartedAt", "2026-12-04T10:00:00Z"), ("lockoutEnd", "2026-12-04T10:15:00Z")),
+            EventId: Guid.Parse("77777777-7777-7777-7777-777777777777"));
 
     public static AuditEventDraft Rotation(
         AuditOutcome outcome = AuditOutcome.Success,

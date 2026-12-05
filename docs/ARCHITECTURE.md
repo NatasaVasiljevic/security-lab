@@ -24,6 +24,13 @@ flowchart TB
 
 Reference contracts include `IIdentityContext`, `IAccessDecision`, `ILabDefinitionReader`, `IAttemptStore`, `ILabEvaluator`, `IAuditWriter`, and optionally `IExecutionGateway`.
 
+For ACC-08, Identity supplies the validated subject, ACC-02/07 supplies membership and delegation,
+and Access evaluates the action and resource. The API connects Team 21 course state, LAB and
+revision data and the optional ACC-04 attempt adapter. Owning operations recheck the facts needed
+for writes. Assignment sources are still pending, so the Development demo supplies sample
+resources. Sensitive Results remains unavailable until the owning service and grant source are
+connected. Audit owns persistent denial records. [ACC-08 data flow and contracts](components/ACC-05-ACC-08.md#dijagrami-toka-podataka)
+
 The identity login flow (`AuthController` and `LoginService`) checks credentials
 through `ICredentialVerifier`, which also returns the account's current
 `AccountStatus`, and creates a session through `ISessionCreator` only for `ACTIVE`
@@ -40,8 +47,9 @@ The React frontend does not persist session tokens. The API owns the session in 
 source of truth after an application load.
 
 - `AuthProvider` owns the current user, loading state, login, and logout actions.
-- `apiFetch` is the single client boundary for authenticated requests and clears
-  the local user state when the API returns `401 Unauthorized`.
+- `apiFetch` sends raw authenticated requests and clears the local user state
+  when the API returns `401 Unauthorized`; `apiRequest` returns structured
+  results and is used by `authApi` and other API modules.
 - `ProtectedApp` is rendered only after the initial `/api/auth/me` check succeeds.
 - The server remains the security boundary: hiding the frontend is not an
   authorization check, and every protected API request is validated by the

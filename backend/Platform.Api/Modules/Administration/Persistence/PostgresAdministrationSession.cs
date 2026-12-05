@@ -27,9 +27,9 @@ public sealed class PostgresAdministrationSession : ICourseAdministrationStore, 
         string connectionString, IAccountReader accounts, CancellationToken ct = default)
         => PostgresOutcome.TranslateAsync(async () =>
         {
-            NpgsqlConnectionStringBuilder options;
-            try { options = new(connectionString); }
-            catch (ArgumentException) { return PortResult<PostgresAdministrationSession>.Offline(); }
+            if (ct.IsCancellationRequested ||
+                CourseworkDependency.Read(() => new NpgsqlConnectionStringBuilder(connectionString)).ValueOrDefault is not { } options)
+                return PortResult<PostgresAdministrationSession>.Offline();
             options.Timeout = options.Timeout == 0 ? 5 : Math.Min(options.Timeout, 5);
             options.CommandTimeout = options.CommandTimeout == 0 ? 5 : Math.Min(options.CommandTimeout, 5);
             var connection = new NpgsqlConnection(options.ConnectionString);
@@ -46,6 +46,9 @@ public sealed class PostgresAdministrationSession : ICourseAdministrationStore, 
                 if (!opened) await connection.DisposeAsync();
             }
         }, PortResult<PostgresAdministrationSession>.Offline);
+
+    // Set at the storage boundary only when SQL or transport failed, never on a missing grant.
+    internal bool HasStorageFailure => failed;
 
     private bool CanExecute => !completed && !disposed && !failed;
 
@@ -213,7 +216,7 @@ public sealed class PostgresAdministrationSession : ICourseAdministrationStore, 
         => ExecuteAsync(async () =>
         {
             if (pendingChanges.Count != 0) return AdministrationCommitStatus.AuditRequired;
-            if (ct.IsCancellationRequested) return await ValueTask.FromCanceled<AdministrationCommitStatus>(ct);
+            if (ct.IsCancellationRequested) return AdministrationCommitStatus.Unavailable;
             await transaction.CommitAsync(ct);
             completed = true;
             return AdministrationCommitStatus.Committed;

@@ -31,10 +31,16 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
                 .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
         }
 
-        return await ExecuteStorageOperationAsync(
-            () => store.RunInPrerequisiteLockAsync(
+        return await ExecuteStorageOperationAsync(async () =>
+        {
+            var locked = await store.RunInPrerequisiteLockAsync(
                 ct => AddInsideLockAsync(store, prerequisite, ct),
-                cancellationToken));
+                cancellationToken);
+            return locked.IsSuccess
+                ? locked.Value!
+                : PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                    .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
+        });
     }
 
     private static async Task<PrerequisiteRepositoryResult<AddPrerequisiteResult>>
@@ -72,10 +78,14 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
                 .Success(AddPrerequisiteResult.WouldCreateCycle);
         }
 
-        await store.AddAsync(
+        var added = await store.AddAsync(
             prerequisite.LaboratoryId,
             prerequisite.RequiredLaboratoryId,
             cancellationToken);
+
+        if (!added.IsSuccess || !added.Value)
+            return PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite);
 
         return PrerequisiteRepositoryResult<AddPrerequisiteResult>
             .Success(AddPrerequisiteResult.Added);
@@ -231,7 +241,7 @@ public sealed class LabPrerequisiteStoreAdapter : IPrerequisiteRepository
                 .Failure(PrerequisiteRepositoryError.StorageUnavailable);
         }
         catch (InvalidOperationException ex)
-            when (ex.InnerException is DbException or TimeoutException)
+            when (ex.InnerException is DbException or DbUpdateException or TimeoutException)
         {
             return PrerequisiteRepositoryResult<T>
                 .Failure(PrerequisiteRepositoryError.StorageUnavailable);

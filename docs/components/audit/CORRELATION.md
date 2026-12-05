@@ -17,7 +17,7 @@ be followed from the HTTP call to the decision, the log line and the audit recor
 | Part | Location | Responsibility |
 |-|-|-|
 | `ICorrelationContext` | `Platform.Audit/Contracts` | Public, read-only. Any module reads the current request's correlation ID. |
-| `CorrelationContext` | `Platform.Audit/Correlation` | Internal, scoped (one per request). The ID can be assigned once; a second assignment throws. |
+| `CorrelationContext` | `Platform.Audit/Correlation` | Internal, scoped (one per request). The ID can be assigned once: `TryAssign` returns `false` for a blank value or a second assignment and keeps the first ID (Result pattern, #323). |
 | `CorrelationMiddleware` | `Platform.Audit/Correlation` | Internal. First in the pipeline, before routing and `UseAccessControl()`. Generates the ID, stores it, sets `TraceIdentifier`, a `CorrelationId` log scope and the `X-Correlation-ID` response header. The header is written in `Response.OnStarting`, so it survives a later `Response.Clear()` (for example in the Access problem-details writer). |
 | `AddAudit()` | `Platform.Audit/Composition` | Registers the context as scoped, following [DI-GUIDELINES.md](DI-GUIDELINES.md). |
 | `UseCorrelationContext()` | `Platform.Audit/Composition` | The only public way for the host to add the middleware. |
@@ -29,6 +29,8 @@ Rules:
   characters, valid for `AuditContext.CorrelationId`.
 - An incoming `X-Correlation-ID` request header is ignored and overwritten in the response
   (S11-09) until its format and trust are agreed with the AUD-04 owner.
+- If the request already has an ID, the middleware keeps it, logs a warning and uses the same value
+  for `TraceIdentifier`, the log scope and the response header, so one request keeps one ID (AUD-04).
 - The correlation ID is not a secret, not an authorization token and not a deduplication key.
 - Because `TraceIdentifier` now carries the same value, existing code in Identity, rate limiting,
   KT1 coursework and Laboratories uses the shared ID without any change to those modules.
@@ -100,7 +102,7 @@ All tests are in `backend/Platform.Audit.Tests/CorrelationContextTests.cs`.
 | Threat / misuse | Control | Test (evidence) |
 |-|-|-|
 | Client injects its own correlation ID to hide in or pollute another request's audit trail | Header ignored; server ID always generated and returned | `Request_WithClientCorrelationHeader_IgnoresClientValue` (3 cases, including a valid-looking ID and an existing audit ID) |
-| Server code replaces the ID in the middle of a request | Assign once; second assignment throws | `Context_AssignedTwice_RejectsSecondValue`, `Context_AssignBlank_IsRejected` |
+| Server code replaces the ID in the middle of a request | Assign once; a second assignment returns `false` and the first ID stays | `Context_AssignedTwice_RejectsSecondValue`, `Context_AssignBlank_IsRejected`, `Middleware_ScopeAlreadyAssigned_KeepsExistingIdentifier` |
 | One request reads another request's ID (captive or global state) | Scoped registration; resolving from the root provider fails under scope validation | `AddAudit_RegistersOneCorrelationContextPerScope`, `AddAudit_CorrelationContextFromRootProvider_IsRejected` |
 | Correlation ID rejected by the audit contract | Generated format is 32 hex characters | `NewId_MatchesAuditContractFormat`, `Request_CorrelationIdIsAcceptedByAuditValidator` |
 | HTTP response, log and module see different IDs | One value for context, `TraceIdentifier`, header and log scope | `Request_GetsServerIdInContextTraceIdentifierAndHeader`, `Request_LogsWrittenDuringRequestCarryCorrelationScope`, `Health_ResponseCarriesGeneratedCorrelationHeader`, `TwoRequests_GetDifferentCorrelationIds` |
@@ -163,3 +165,4 @@ dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj --filter "F
 |-|-|
 | 2026-11-05 | Correlation context, middleware, tests and documentation (S-10) |
 | 2026-11-05 | Merged main with ACC-05: correlation runs before `UseAccessControl()`, header in `OnStarting`, probe marked `[DelegatedAuthorization]`, denied-request test |
+| 2026-12-03 | `Assign` replaced by `TryAssign`; a repeated assignment is a result, not an exception (#323, #336) |

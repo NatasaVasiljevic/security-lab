@@ -182,10 +182,10 @@ public class PrerequisitesControllerTests
     {
         var laboratories = new InMemoryLaboratoryRepository();
 
-        var requiredLaboratory = new Laboratory(
+        var requiredLaboratory = Laboratory.Create(
             Guid.NewGuid(),
             "Required Laboratory",
-            Guid.NewGuid());
+            Guid.NewGuid()).Laboratory!;
 
         await laboratories.AddAsync(requiredLaboratory);
 

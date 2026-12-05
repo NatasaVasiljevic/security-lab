@@ -13,8 +13,11 @@ namespace Platform.Kt1.Tests;
 
 public sealed class Kt1Factory(string environment = "Development", bool enabled = true) : WebApplicationFactory<Program>
 {
+    // LAB rute u ovim testovima zadrzavaju X-Test-User identitet.
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
-        builder.UseEnvironment(environment).UseSetting("Kt1Demo:Enabled", enabled.ToString());
+        builder.UseEnvironment(environment)
+            .UseSetting("Kt1Demo:Enabled", enabled.ToString())
+            .UseSetting("Laboratories:UseTestIdentity", "true");
 }
 [TestFixture]
 public class Kt1HttpTests

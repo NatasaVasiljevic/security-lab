@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using NUnit.Framework;
 using Platform.Access.Application.Services;
 using Platform.Access.Middleware;
@@ -50,36 +52,49 @@ public class AccessIntegrationTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public async Task GlobalCentralDenialOrFailureStopsHttpAndDirectServiceDraftWrites(bool throwDecision)
+    public async Task GlobalCentralDenialOrFailureStopsHttpAndDirectServiceDraftWrites(bool providerUnavailable)
     {
         var calls = new ConcurrentQueue<AccessRequest>();
+        var warnings = FakeLogCollector.Create(new FakeLogCollectorOptions());
+        var audit = new RecordingCentralAudit();
         using var baseline = new Kt1Factory();
         using var factory = baseline.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IAccessDecision>();
             services.AddSingleton<IAccessDecision>(sp => new ObservedDecision(
-                ActivatorUtilities.CreateInstance<DefaultDenyAccessDecision>(sp), calls, throwDecision));
+                ActivatorUtilities.CreateInstance<DefaultDenyAccessDecision>(sp), calls, providerUnavailable));
+            services.AddSingleton<ILogger<Kt1AccessContractMiddleware>>(new FakeLogger<Kt1AccessContractMiddleware>(warnings));
+            services.RemoveAll<IAccessAuditWriter>();
+            services.AddSingleton<IAccessAuditWriter>(audit);
         }));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Kt1-Demo", "1");
         Assert.That((await client.PostAsync("/api/kt1/session/ana", null)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var path = $"/api/kt1/attempts/{DemoStore.DraftAttempt}/answer";
-        Assert.That((await client.PutAsJsonAsync(path, new UpdateDraftRequest("must not persist", 1))).StatusCode,
-            Is.EqualTo(HttpStatusCode.NotFound));
+        using var response = await client.PutAsJsonAsync(path, new UpdateDraftRequest("must not persist", 1));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<AttemptService>();
-        if (throwDecision)
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await service.Execute(DemoStore.Ana,
-                DemoStore.DraftAttempt, new("also denied", 1), "direct-service"));
-        else
-            Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
-                new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
+        Assert.That((await service.Execute(DemoStore.Ana, DemoStore.DraftAttempt,
+            new("also denied", 1), "direct-service")).Status, Is.EqualTo(404));
         var writes = calls.Where(c => c.Action == Kt1AccessActions.Central(AttemptPolicy.Update)).ToArray();
         Assert.That(writes, Has.Length.EqualTo(2));
         Assert.That(writes.All(c => c.Subject?.Id == DemoStore.Ana.ToString("D") &&
             c.Resource == new ResourceRef("attempt", DemoStore.DraftAttempt.ToString("D"))), Is.True);
-        Assert.That(factory.Services.GetRequiredService<DemoStore>().FindAttempt(DemoStore.DraftAttempt).Value!.Version,
-            Is.EqualTo(1));
+        var store = factory.Services.GetRequiredService<DemoStore>();
+        Assert.That(store.FindAttempt(DemoStore.DraftAttempt).Value!.Version, Is.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(warnings.GetSnapshot().Any(entry => entry.Level == LogLevel.Warning &&
+                entry.Message.StartsWith("KT1 central decision failed", StringComparison.Ordinal) &&
+                entry.GetStructuredStateValue("CorrelationId") == correlation), Is.EqualTo(providerUnavailable));
+            Assert.That(audit.Entries.Count(entry => entry.Request.CorrelationId == correlation &&
+                entry.Request.Action == Kt1AccessActions.Central(AttemptPolicy.Update) &&
+                entry.Decision.DenialReason == AccessDenialReason.PolicyError), Is.EqualTo(providerUnavailable ? 1 : 0));
+            Assert.That(store.Events.Where(entry => entry.CorrelationId == "direct-service").Select(entry => entry.Reason),
+                Is.EqualTo(new[] { providerUnavailable ? "DECISION_UNAVAILABLE" : "ACCESS_DENIED" }));
+        });
     }
 
     [TestCase(false)]
@@ -102,6 +117,26 @@ public class AccessIntegrationTests
     }
 
     [Test]
+    public async Task CancellationDuringCentralDecisionStopsDirectServiceDraftWrite()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var baseline = new Kt1Factory();
+        using var factory = baseline.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IAccessDecision>();
+            services.AddSingleton<IAccessDecision>(new DecisionThatCancelsRequest(cancellation));
+        }));
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<AttemptService>();
+
+        var result = await service.Execute(
+            DemoStore.Ana, DemoStore.DraftAttempt, new("must not persist", 1), "cancelled-service", cancellation.Token);
+        Assert.That(result.Status, Is.EqualTo(404));
+        Assert.That(factory.Services.GetRequiredService<DemoStore>().FindAttempt(DemoStore.DraftAttempt).Value!.Version,
+            Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task LogoutRemovesKt1IdentityAndUnknownSyntheticActionsStayDenied()
     {
         using var factory = new Kt1Factory();
@@ -117,6 +152,44 @@ public class AccessIntegrationTests
         Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
     }
 
+    [TestCase("ana", HttpStatusCode.OK, AuditWriteStatus.Recorded)]
+    [TestCase(null, HttpStatusCode.Unauthorized)]
+    [TestCase("marko", HttpStatusCode.NotFound)]
+    [TestCase("ana", HttpStatusCode.OK)]
+    public async Task DiagnosticAuditStatusDoesNotChangeKt1AccessResponse(string? persona, HttpStatusCode expectedStatus,
+        AuditWriteStatus status = AuditWriteStatus.Unavailable)
+    {
+        var warnings = FakeLogCollector.Create(new FakeLogCollectorOptions());
+        using var baseline = new Kt1Factory();
+        using var factory = baseline.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<ILogger<Kt1AccessContractMiddleware>>(new FakeLogger<Kt1AccessContractMiddleware>(warnings));
+                services.AddSingleton<ILogger<AttemptService>>(new FakeLogger<AttemptService>(warnings));
+                services.RemoveAll<ISecurityAudit>();
+                services.AddSingleton<ISecurityAudit>(new FixedSecurityAudit(status));
+            });
+        });
+        using var client = factory.CreateClient();
+        if (persona is not null)
+        {
+            client.DefaultRequestHeaders.Add("X-Kt1-Demo", "1");
+            using var login = await client.PostAsync($"/api/kt1/session/{persona}", null);
+            Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        using var response = await client.GetAsync($"/api/kt1/attempts/{DemoStore.AnaAttempt}");
+
+        Assert.That(response.StatusCode, Is.EqualTo(expectedStatus));
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+        var recorded = warnings.GetSnapshot().Any(entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.GetStructuredStateValue("AuditStatus") == status.ToString() &&
+            entry.GetStructuredStateValue("CorrelationId") == correlation);
+        Assert.That(recorded, Is.EqualTo(status != AuditWriteStatus.Recorded));
+    }
+
     [Test]
     public void Kt1RegistrationMustPrecedeCentralCatalogFreeze()
     {
@@ -128,15 +201,42 @@ public class AccessIntegrationTests
         Assert.That(provider.ValidateAccessConfiguration().Error?.Code, Is.EqualTo(AccessErrorCode.RegistrationClosed));
     }
 
-    private sealed class ObservedDecision(IAccessDecision inner, ConcurrentQueue<AccessRequest> calls, bool throwDecision) : IAccessDecision
+    private sealed class FixedSecurityAudit(AuditWriteStatus status) : ISecurityAudit
+    {
+        public ValueTask<AuditWriteStatus> WriteAsync(SecurityEvent entry, CancellationToken ct = default) =>
+            ValueTask.FromResult(status);
+    }
+
+    private sealed class RecordingCentralAudit : IAccessAuditWriter
+    {
+        public ConcurrentQueue<(AccessRequest Request, AccessDecision Decision)> Entries { get; } = new();
+
+        public ValueTask WriteAsync(AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default)
+        {
+            Entries.Enqueue((request, decision));
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ObservedDecision(IAccessDecision inner, ConcurrentQueue<AccessRequest> calls, bool providerUnavailable) : IAccessDecision
     {
         public ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
         {
             calls.Enqueue(request);
             if (request.Action != Kt1AccessActions.Central(AttemptPolicy.Update))
                 return inner.DecideAsync(request, cancellationToken);
-            if (throwDecision) throw new InvalidOperationException("Synthetic central decision failure");
-            return ValueTask.FromResult(AccessDecision.Deny(AccessDenialReason.PolicyDenied, request.CorrelationId));
+            return providerUnavailable
+                ? ValueTask.FromCanceled<AccessDecision>(new CancellationToken(canceled: true))
+                : ValueTask.FromResult(AccessDecision.Deny(AccessDenialReason.PolicyDenied, request.CorrelationId));
+        }
+    }
+
+    private sealed class DecisionThatCancelsRequest(CancellationTokenSource cancellation) : IAccessDecision
+    {
+        public ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            return ValueTask.FromResult(AccessDecision.Allow("test-policy", request.CorrelationId));
         }
     }
 }

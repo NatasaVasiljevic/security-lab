@@ -60,6 +60,7 @@ Features:
 | `Credentials` | password, hashing, credential check, password change |
 | `Csrf` | CSRF token and its binding to the session |
 | `Development` | dev accounts and dev subject resolver (`Models/Development/`, `Services/Development/`) |
+| `Failures` | recognizing expected database failures; shared by several features (Accounts, Federation) |
 | `Federation` | OIDC and external logins |
 | `Login` | login, logout, lockout after failed attempts |
 | `Mfa` | TOTP, backup codes, MFA lockout |
@@ -86,7 +87,7 @@ A feature folder that does not exist yet is created by the first file that needs
 | a model, result or command | `Models/<Feature>/` | `Models/Login/LoginResult.cs` |
 | a feature enum | `Enums/<Feature>/` | `Enums/Login/LoginOutcome.cs` |
 | an enum every feature uses | `Enums/` | `Enums/AuthLevel.cs` |
-| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | `Exceptions/Sessions/AccountNotActiveException.cs` (legacy, do not copy) |
+| an exception (only for a case allowed in section 7) | `Exceptions/<Feature>/` | none at the moment; an expected failure is a result (section 7) |
 | options | `Options/<Feature>/` | `Options/Login/IdentityLockoutOptions.cs` |
 | a helper | `Helpers/<Feature>/` | `Helpers/Mfa/TotpHelpers.cs` |
 | an entity | `Entities/` | `Entities/MfaCredentials.cs` |
@@ -101,20 +102,20 @@ A feature folder that does not exist yet is created by the first file that needs
 Every Identity service, store and option is registered in `IdentityModule.AddIdentityModule(configuration)`.
 **Never in `Platform.Api/Program.cs`.** `Program.cs` only calls `builder.Services.AddIdentityModule(builder.Configuration);`.
 
-Today `Program.cs` still has Identity registrations and calls two `AddIdentityModule` overloads
-(`IdentityModule.cs` and `IdentityServiceCollectionExtensions.cs`). Both are being merged into
-`Composition/IdentityModule.cs` through #261. When you move a service from Api, move its `AddScoped<...>` line from
-`Program.cs` into `IdentityModule` in the same PR.
+`IdentityModule` is in `Composition/IdentityModule.cs` (namespace `Platform.Identity.Composition`), and there is one
+`AddIdentityModule(configuration)` (#261): the former `IdentityServiceCollectionExtensions` overload, which registers
+the ASP.NET Identity store of IDN-04, was merged into it. `Program.cs` may still have some Identity registrations. When
+you move a service from Api, move its `AddScoped<...>` line from `Program.cs` into `IdentityModule` in the same PR.
 
 What stays in `Program.cs`: Api glue such as the keyed `AuthoringSessionSubjectResolver`, rate limiting, OIDC and
 the middleware pipeline.
 
 ## 5. Transition: files are being moved (#261)
 
-The project is in the middle of a reorganisation. Many files are still flat (`Services/PasswordChangeService.cs`,
-`Interfaces/IPasswordChangeService.cs`, `Models/PasswordChangeResult.cs`) or still in `Platform.Api`
-(`Platform.Api/Services/Identity/`, `Platform.Api/Interfaces/Identity/`, `Platform.Api/Models/Identity/`,
-`Platform.Api/Enums/Identity/`). Issue #261 moves them, and each team member moves their own files.
+The project is in the middle of a reorganisation. The Identity services are no longer in `Platform.Api`
+(`Platform.Api/{Services,Interfaces,Models,Enums}/Identity` are gone), but a few files are still flat
+(`Services/BackupCodeGenerator.cs`, `Interfaces/IBackupCodeGenerator.cs`, `Models/BackupCodeRecord.cs`).
+Issue #261 moves them, and each team member moves their own files.
 
 - **A new file goes straight to its target folder**, even if its neighbours are still flat or in Api.
 - Do not copy a file you are not moving into its target folder. A move is never "create the new one, delete the
@@ -163,8 +164,8 @@ Only these are allowed:
 | `throw` in tests | `Platform.Identity.Tests` |
 | `catch` of an exception thrown by a library | `DbUpdateException`, `CryptographicException` |
 
-Some older code still throws outside these cases, for example `AccountNotActiveException` in the table of
-section 3. Do not copy it.
+Session creation used to throw `AccountNotActiveException` (IDN-03). It now returns a `SessionCreationResult`
+(`Models/Sessions/`, outcome in `Enums/Sessions/SessionCreationOutcome.cs`). Do not bring the exception back.
 
 ## 8. Tests
 

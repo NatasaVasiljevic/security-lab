@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../auth/apiClient'
-import { NetworkError } from '../models/ApiErrors'
 import {
   addLaboratoryCompetency,
-  CompetencyApiError,
   loadCompetencyCatalog,
   loadLaboratoryCompetencies,
   removeLaboratoryCompetency,
@@ -34,7 +32,7 @@ describe('PRG-04 competency API', () => {
     const signal = new AbortController().signal
     const request = vi.fn().mockResolvedValue(jsonResponse(laboratory))
 
-    expect(await loadLaboratoryCompetencies(request, laboratoryId, signal)).toEqual(laboratory)
+    expect(await loadLaboratoryCompetencies(request, laboratoryId, signal)).toEqual({ ok: true, data: laboratory })
     expect(request).toHaveBeenCalledExactlyOnceWith(`/api/laboratories/${laboratoryId}/competencies`, {
       method: 'GET', cache: 'no-store', signal,
     })
@@ -47,7 +45,7 @@ describe('PRG-04 competency API', () => {
     const signal = new AbortController().signal
     const request = vi.fn().mockResolvedValue(jsonResponse({ competencies: [competency] }))
 
-    expect(await loadCompetencyCatalog(request, signal)).toEqual([competency])
+    expect(await loadCompetencyCatalog(request, signal)).toEqual({ ok: true, data: [competency] })
     expect(request).toHaveBeenCalledExactlyOnceWith('/api/competencies', {
       method: 'GET', cache: 'no-store', signal,
     })
@@ -59,7 +57,9 @@ describe('PRG-04 competency API', () => {
     const request = vi.fn().mockResolvedValue(response)
     const signal = new AbortController().signal
 
-    await expect(addLaboratoryCompetency(request, 'lab/a?x=1#part', 'skill/b?x=2#part', signal)).resolves.toBeUndefined()
+    await expect(addLaboratoryCompetency(request, 'lab/a?x=1#part', 'skill/b?x=2#part', signal)).resolves.toEqual({
+      ok: true, data: undefined,
+    })
     expect(request).toHaveBeenCalledExactlyOnceWith(
       '/api/laboratories/lab%2Fa%3Fx%3D1%23part/competencies/skill%2Fb%3Fx%3D2%23part',
       { method: 'PUT', cache: 'no-store', signal },
@@ -72,7 +72,7 @@ describe('PRG-04 competency API', () => {
     const readJson = vi.spyOn(response, 'json')
     const request = vi.fn().mockResolvedValue(response)
 
-    await expect(removeLaboratoryCompetency(request, 'lab/a', 'skill/b')).resolves.toBeUndefined()
+    await expect(removeLaboratoryCompetency(request, 'lab/a', 'skill/b')).resolves.toEqual({ ok: true, data: undefined })
     expect(request).toHaveBeenCalledExactlyOnceWith('/api/laboratories/lab%2Fa/competencies/skill%2Fb', {
       method: 'DELETE', cache: 'no-store', signal: undefined,
     })
@@ -85,8 +85,8 @@ describe('PRG-04 competency API', () => {
     const onUnauthorized = vi.fn()
     const request = vi.fn((input: RequestInfo | URL, init?: RequestInit) => apiFetch(input, init, onUnauthorized))
 
-    await expect(loadLaboratoryCompetencies(request, laboratoryId)).rejects.toMatchObject({
-      name: 'CompetencyApiError', status: 401, message: 'Sesija je istekla. Prijavite se ponovo.',
+    await expect(loadLaboratoryCompetencies(request, laboratoryId)).resolves.toMatchObject({
+      ok: false, error: { status: 401, message: 'Sesija je istekla. Prijavite se ponovo.' },
     })
     expect(onUnauthorized).toHaveBeenCalledOnce()
     expect(fetchMock.mock.calls[0][1].credentials).toBe('same-origin')
@@ -98,27 +98,39 @@ describe('PRG-04 competency API', () => {
     const readJson = vi.spyOn(response, 'json')
     const request = vi.fn().mockResolvedValue(response)
 
-    const error = await loadLaboratoryCompetencies(request, laboratoryId).catch(caught => caught)
-    expect(error).toBeInstanceOf(CompetencyApiError)
-    expect(error.status).toBe(status)
-    expect(error.message).not.toMatch(/private|secret|exception/)
+    const result = await loadLaboratoryCompetencies(request, laboratoryId)
+    expect(result).toMatchObject({ ok: false, error: { status, code: 'http_error' } })
+    expect(JSON.stringify(result)).not.toMatch(/private|secret|exception/)
     expect(readJson).not.toHaveBeenCalled()
   })
 
   it('does not distinguish missing laboratories from denied access in its displayed message', async () => {
     const denied = vi.fn().mockResolvedValue(jsonResponse({}, 403))
     const missing = vi.fn().mockResolvedValue(jsonResponse({}, 404))
-    const deniedError = await loadLaboratoryCompetencies(denied, laboratoryId).catch(error => error)
-    const missingError = await loadLaboratoryCompetencies(missing, laboratoryId).catch(error => error)
+    const error = { ok: false, error: { message: 'Laboratorija nije dostupna ili nemate pravo pristupa.' } }
+    await expect(loadLaboratoryCompetencies(denied, laboratoryId)).resolves.toMatchObject(error)
+    await expect(loadLaboratoryCompetencies(missing, laboratoryId)).resolves.toMatchObject(error)
+  })
 
-    expect(deniedError.message).toBe(missingError.message)
+  it.each([addLaboratoryCompetency, removeLaboratoryCompetency])('maps an unavailable competency on %s', async changeLink => {
+    const request = vi.fn().mockResolvedValue(jsonResponse({ error: 'competency_not_found', detail: 'private exception' }, 404))
+
+    await expect(changeLink(request, laboratoryId, competency.id)).resolves.toEqual({
+      ok: false,
+      error: {
+        status: 404,
+        code: 'competency_not_found',
+        message: 'Izabrana kompetencija više nije dostupna. Učitajte prikaz ponovo.',
+      },
+    })
   })
 
   it('replaces network exception text with a safe message', async () => {
     const request = vi.fn().mockRejectedValue(new TypeError('private network exception'))
 
-    await expect(loadCompetencyCatalog(request)).rejects.toMatchObject({
-      name: 'CompetencyApiError', status: 0, message: 'Server nije dostupan. Proverite vezu i pokušajte ponovo.',
+    await expect(loadCompetencyCatalog(request)).resolves.toMatchObject({
+      ok: false,
+      error: { status: 0, code: 'network_error', message: 'Server nije dostupan. Proverite vezu i pokušajte ponovo.' },
     })
   })
 
@@ -130,16 +142,16 @@ describe('PRG-04 competency API', () => {
   ])('rejects malformed laboratory data without using its contents', async body => {
     const request = vi.fn().mockResolvedValue(jsonResponse(body))
 
-    await expect(loadLaboratoryCompetencies(request, laboratoryId)).rejects.toMatchObject({
-      name: 'CompetencyApiError', message: 'Server je vratio neočekivan odgovor za kompetencije.',
+    await expect(loadLaboratoryCompetencies(request, laboratoryId)).resolves.toMatchObject({
+      ok: false, error: { code: 'invalid_response', message: 'Server je vratio neočekivan odgovor za kompetencije.' },
     })
   })
 
   it('rejects malformed catalog JSON safely', async () => {
     const request = vi.fn().mockResolvedValue(new Response('private invalid response', { status: 200 }))
 
-    await expect(loadCompetencyCatalog(request)).rejects.toMatchObject({
-      name: 'CompetencyApiError', message: 'Server je vratio neočekivan odgovor za kompetencije.',
+    await expect(loadCompetencyCatalog(request)).resolves.toMatchObject({
+      ok: false, error: { code: 'invalid_response', message: 'Server je vratio neočekivan odgovor za kompetencije.' },
     })
   })
 
@@ -148,25 +160,29 @@ describe('PRG-04 competency API', () => {
     controller.abort()
     const request = vi.fn()
 
-    await expect(loadCompetencyCatalog(request, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(loadCompetencyCatalog(request, controller.signal)).resolves.toMatchObject({
+      ok: false, error: { code: 'aborted' },
+    })
     expect(request).not.toHaveBeenCalled()
   })
 
-  it('preserves cancellation when AuthContext wraps a fetch abort as NetworkError', async () => {
+  it('preserves cancellation when the request aborts', async () => {
     const controller = new AbortController()
-    const request = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+    const request = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => {
       controller.abort()
-      throw new NetworkError(controller.signal.reason)
+      return Promise.reject(new TypeError('Request aborted'))
     })
 
-    await expect(loadCompetencyCatalog(request, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(loadCompetencyCatalog(request, controller.signal)).resolves.toMatchObject({
+      ok: false, error: { code: 'aborted' },
+    })
     expect(request).toHaveBeenCalledWith('/api/competencies', expect.objectContaining({ signal: controller.signal }))
   })
 
-  it('preserves a direct AbortError from the request', async () => {
+  it('reports a direct AbortError from the request as cancellation', async () => {
     const aborted = new DOMException('Aborted', 'AbortError')
     const request = vi.fn().mockRejectedValue(aborted)
 
-    await expect(loadCompetencyCatalog(request)).rejects.toBe(aborted)
+    await expect(loadCompetencyCatalog(request)).resolves.toMatchObject({ ok: false, error: { code: 'aborted' } })
   })
 })

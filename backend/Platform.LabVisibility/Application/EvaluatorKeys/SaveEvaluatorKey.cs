@@ -128,22 +128,31 @@ public sealed class SaveEvaluatorKey(
             if (!remainingTasks.Remove(taskId))
                 return Invalid(SaveEvaluatorKeyErrors.UnknownTask);
 
-            if (string.IsNullOrWhiteSpace(input.ExpectedAnswer))
-                return Invalid(SaveEvaluatorKeyErrors.EmptyAnswer);
+            var answerResult = TaskAnswerKey.Create(taskId, input.ExpectedAnswer ?? string.Empty);
+            if (answerResult is LabVisibilityResult<TaskAnswerKey>.Failure answerFailure)
+                return Invalid(answerFailure.Code);
 
-            if (input.ExpectedAnswer.Length > TaskAnswerKey.MaxExpectedAnswerLength)
-                return Invalid(SaveEvaluatorKeyErrors.AnswerTooLong);
-
-            answers.Add(new TaskAnswerKey(taskId, input.ExpectedAnswer));
+            var answer = (LabVisibilityResult<TaskAnswerKey>.Success)answerResult;
+            answers.Add(answer.Value);
         }
 
         if (remainingTasks.Count > 0)
             return Invalid(SaveEvaluatorKeyErrors.MissingTask);
 
-        var key = EvaluatorKey.Create(lab, answers);
-        await keys.SaveAsync(key, cancellationToken);
+        var keyResult = EvaluatorKey.Create(lab, answers);
+        if (keyResult is LabVisibilityResult<EvaluatorKey>.Failure keyFailure)
+            return Invalid(keyFailure.Code);
 
-        return new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Saved);
+        var key = ((LabVisibilityResult<EvaluatorKey>.Success)keyResult).Value;
+        var saved = await keys.SaveAsync(key, cancellationToken);
+
+        // T27: skladište ponovo proverava stanje pod lock-om. Ako je laboratorija objavljena između
+        // provere iznad i upisa, ključ se ne menja i odgovor je isti kao za objavljenu (409).
+        return saved.Match(
+            () => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Saved),
+            code => code == LabVisibilityErrorCodes.LabNotFound
+                ? new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.NotFound)
+                : new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Published));
     }
 
     private static SaveEvaluatorKeyResult Invalid(string code) =>

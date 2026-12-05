@@ -1,9 +1,11 @@
 import type { TestUser } from '../../api/labs'
 
-// FAKE – zameniće se pravom prijavom (IDN modul). Bira identitet koji se šalje
-// u zaglavlju X-Test-User; server ga prihvata samo u Development režimu.
+// Pomoćni alat za razvoj i testove. Podrazumevano ("Bez test korisnika") ništa ne šalje, pa svi
+// LAB pozivi koriste pravu prijavu (kolačić sesije, IDN). Izabran test korisnik šalje X-Test-User,
+// koji server prihvata samo u razvoju kad ga izričito uključi (posle prave sesije za LAB-01:
+// Laboratories:UseTestIdentity=true). Pravo i identitet uvek određuje server.
 export const TEST_USERS: { value: string; label: string; user: TestUser }[] = [
-  { value: 'none', label: 'Bez korisnika (anonimno)', user: null },
+  { value: 'none', label: 'Bez test korisnika (prava prijava)', user: null },
   { value: 'student', label: 'ana – Student', user: { id: '22222222-2222-2222-2222-222222222222', role: 'Student' } },
   { value: 'teacher', label: 'marko – Nastavnik', user: { id: '11111111-1111-1111-1111-111111111111', role: 'Teacher' } },
 ]
@@ -17,7 +19,7 @@ export default function TestUserPicker({ value, onChange }: Props) {
   const current = TEST_USERS.find(u => u.value === value)
   return (
     <fieldset className="labs-session">
-      <legend>Razvojna sesija <span className="badge-fake">FAKE</span></legend>
+      <legend>Test korisnik za razvoj <span className="badge-fake">FAKE</span></legend>
       <div className="labs-session-row">
         <div className="labs-field">
           <label htmlFor="labs-test-user">Test korisnik</label>
@@ -31,11 +33,11 @@ export default function TestUserPicker({ value, onChange }: Props) {
           </select>
         </div>
         <p className="labs-session-current">
-          Trenutno: <strong>{current?.user ? current.label : 'anonimno'}</strong>
+          Trenutno: <strong>{current?.user ? current.label : 'prava prijava'}</strong>
         </p>
       </div>
       <p id="labs-test-user-hint" className="hint">
-        Važi samo za LAB-01 (kreiranje i promena naslova) u razvojnom režimu: šalje X-Test-User dok se LAB-01 rute ne povežu sa pravom sesijom. Prikaz po jeziku i prevod koriste pravu prijavu.
+        Pomoćni alat samo za razvoj. Podrazumevano se koristi prava prijava. Izabran test korisnik šalje X-Test-User, koji server uzima u obzir samo kad je to u razvoju izričito uključeno (automatski testovi); inače se prijavite. U FAKE režimu možete pregledati probni sadržaj bez prijave. Za dodavanje prevoda uvek su potrebni prijava i veza sa serverom.
       </p>
     </fieldset>
   )

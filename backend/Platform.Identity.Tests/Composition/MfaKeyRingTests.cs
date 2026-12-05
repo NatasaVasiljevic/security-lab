@@ -15,6 +15,7 @@ using Moq;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Tests.Helpers;
+using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Composition;
 

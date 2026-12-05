@@ -8,6 +8,9 @@ using Platform.Api.Authorization;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Authoring.Infrastructure;
+using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Infrastructure.Membership;
+using CourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -18,8 +21,36 @@ public class PrerequisiteModificationPolicyTests
     public async Task Author_CanModifyOwnLaboratory()
     {
         var authorId = Guid.NewGuid();
-        var laboratory = new Laboratory(
-            Guid.NewGuid(), "Laboratorija A", authorId, TimeProvider.System);
+        var courseId = Guid.NewGuid();
+
+        var laboratory = Laboratory.Create(
+            courseId, "Laboratorija A", authorId,
+            TimeProvider.System).Laboratory!;
+
+        var repository = new InMemoryLaboratoryRepository();
+        await repository.AddAsync(laboratory);
+
+        var memberships = new InMemoryCourseMembership();
+        memberships.Set(courseId, authorId, CourseRole.Teacher);
+
+        var policy = CreatePolicy(
+            repository, memberships, authorId);
+
+        var request = CreateRequest(authorId, laboratory.Id);
+
+        var allowed = await policy.EvaluateAsync(request);
+
+        Assert.That(allowed, Is.True);
+    }
+    [Test]
+    public async Task Author_WithoutCourseMembership_CannotModifyOwnLaboratory()
+    {
+        var authorId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+
+        var laboratory = Laboratory.Create(
+            courseId, "Laboratorija A", authorId,
+            TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratory);
@@ -30,7 +61,7 @@ public class PrerequisiteModificationPolicyTests
 
         var allowed = await policy.EvaluateAsync(request);
 
-        Assert.That(allowed, Is.True);
+        Assert.That(allowed, Is.False);
     }
 
     [Test]
@@ -39,8 +70,8 @@ public class PrerequisiteModificationPolicyTests
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
 
-        var laboratoryB = new Laboratory(
-            Guid.NewGuid(), "Laboratorija B", authorB, TimeProvider.System);
+        var laboratoryB = Laboratory.Create(
+            Guid.NewGuid(), "Laboratorija B", authorB, TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratoryB);
@@ -58,8 +89,8 @@ public class PrerequisiteModificationPolicyTests
     public async Task Student_CannotModifyLaboratory()
     {
         var studentId = Guid.NewGuid();
-        var laboratory = new Laboratory(
-            Guid.NewGuid(), "Laboratorija A", studentId, TimeProvider.System);
+        var laboratory = Laboratory.Create(
+            Guid.NewGuid(), "Laboratorija A", studentId, TimeProvider.System).Laboratory!;
 
         var repository = new InMemoryLaboratoryRepository();
         await repository.AddAsync(laboratory);
@@ -107,7 +138,18 @@ public class PrerequisiteModificationPolicyTests
     }
 
     private static PrerequisiteModificationPolicy CreatePolicy(
+    InMemoryLaboratoryRepository repository,
+    params Guid[] authorIds)
+    {
+        return CreatePolicy(
+            repository,
+            new InMemoryCourseMembership(),
+            authorIds);
+    }
+
+    private static PrerequisiteModificationPolicy CreatePolicy(
         InMemoryLaboratoryRepository repository,
+        InMemoryCourseMembership memberships,
         params Guid[] authorIds)
     {
         var values = new Dictionary<string, string?>();
@@ -126,6 +168,8 @@ public class PrerequisiteModificationPolicyTests
 
 
         var services = new ServiceCollection();
+
+        services.AddSingleton<ICourseMembership>(memberships);
 
         services.AddSingleton<
             Platform.Api.Modules.Laboratories.Application.ILaboratoryRepository>(

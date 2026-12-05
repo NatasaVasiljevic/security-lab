@@ -26,6 +26,7 @@ function Assert-AuditPostgresResults($resultsDirectory) {
         'Platform.Audit.Tests.AccessDenialAuditPostgresTests'
         'Platform.Audit.Tests.LabVisibilityAuditPostgresTests'
         'Platform.Audit.Tests.AuditLoginIndexTests'
+        'Platform.Audit.Tests.AuditRegressionPostgresTests'
     )
     $required = $remaining
     foreach ($file in Get-ChildItem -LiteralPath $resultsDirectory -Filter '*.trx' -Recurse) {
@@ -64,6 +65,7 @@ foreach ($name in 'POSTGRES_PASSWORD', 'AUDIT_RUNTIME_PASSWORD', 'AUDIT_MIGRATIO
 
 Push-Location $repositoryRoot
 try {
+    & (Join-Path $PSScriptRoot 'test-s17-evidence.ps1')
     Get-Command docker -ErrorAction Stop | Out-Null
     if (-not $NoBuild) {
         dotnet build backend/SecurityLab.slnx --configuration Release
@@ -113,8 +115,22 @@ try {
     $env:POSTGRES_PASSWORD = $null
     $env:AUDIT_RUNTIME_PASSWORD = $null
 
-    dotnet test backend/SecurityLab.slnx --configuration Release --no-build `
-        --logger trx --results-directory $resultsDirectory
+    $null = New-Item -ItemType Directory -Path $resultsDirectory
+    $commit = git rev-parse HEAD
+    $changes = @(git status --porcelain)
+    @{
+        commit = $commit
+        dirtyWorkingTree = $changes.Count -gt 0
+        startedAtUtc = [DateTime]::UtcNow.ToString('O')
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $resultsDirectory 'run-context.json') -Encoding utf8
+    try {
+        dotnet test backend/SecurityLab.slnx --configuration Release --no-build `
+            --logger trx --results-directory $resultsDirectory
+    } finally {
+        if (Test-Path -LiteralPath $resultsDirectory) {
+            & (Join-Path $PSScriptRoot 'write-s17-evidence.ps1') -ResultsDirectory $resultsDirectory
+        }
+    }
     Assert-AuditPostgresResults $resultsDirectory
     Write-Output "Audit PostgreSQL fixtures passed. TRX: $resultsDirectory"
 } finally {

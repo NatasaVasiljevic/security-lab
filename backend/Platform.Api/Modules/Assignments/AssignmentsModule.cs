@@ -8,6 +8,7 @@ using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Infrastructure;
 using Platform.Identity.Interfaces.Sessions;
+using Team21.Acc.Api.Groups;
 
 namespace Platform.Api.Modules.Assignments;
 
@@ -34,6 +35,9 @@ public static class AssignmentsModule
         services.AddAccessAction<AssignmentListPolicy>(
             new ActionDefinition(AssignmentActions.ListVisible, ActionScope.Authenticated, null, false));
 
+        services.AddAccessAction<AssignmentReadPolicy>(
+            new ActionDefinition(AssignmentActions.ReadVisible, ActionScope.Authenticated, null, false));
+
         // Decorator around the currently registered subject provider (anonymous if there is none yet).
         var original = services.LastOrDefault(d => d.ServiceType == typeof(IAccessSubjectProvider));
         if (original is not null)
@@ -47,8 +51,15 @@ public static class AssignmentsModule
                 sp.GetRequiredService<ISessionManager>()));
 
         services.AddScoped<VisibleAssignmentsService>();
+        services.AddScoped<AssignmentLookupService>();
         services.AddScoped<ICourseEnrollmentCheck, CourseMembershipEnrollmentCheck>();
-        services.TryAddSingleton<IAssignmentVisibilityLog, LoggingAssignmentVisibilityLog>();
+        services.TryAddSingleton<LoggingAssignmentVisibilityLog>();
+        // Server log plus central audit (access.denied); IAuditWriter is registered by AddAudit in Program.cs.
+        services.TryAddScoped<IAssignmentVisibilityLog>(sp => new AuditAssignmentVisibilityLog(
+            sp.GetRequiredService<LoggingAssignmentVisibilityLog>(),
+            sp.GetRequiredService<IAssignmentRepository>(),
+            sp.GetRequiredService<Platform.Audit.Contracts.IAuditWriter>(),
+            sp.GetRequiredService<ILogger<AuditAssignmentVisibilityLog>>()));
 
         if (environment.IsDevelopment())
         {
@@ -59,9 +70,11 @@ public static class AssignmentsModule
         }
         else
         {
-            // No persistent source yet: nothing is read from or kept in memory, group assignments stay hidden.
+            // No persistent assignment source yet: nothing is read from or kept in memory.
             services.TryAddSingleton<IAssignmentRepository, UnavailableAssignmentRepository>();
-            services.TryAddSingleton<IGroupMembership, DenyAllGroupMembership>();
+            // Group membership comes from ACC-06. Scoped, because its reader (registered by AddTeam21Acc)
+            // uses a database context; a failed read hides the group assignment.
+            services.TryAddScoped<IGroupMembership, AssignmentGroupMembershipAdapter>();
         }
 
         return services;
@@ -69,12 +82,52 @@ public static class AssignmentsModule
 
     public static IEndpointRouteBuilder MapAssignments(this IEndpointRouteBuilder app)
     {
-        app.MapGroup(BasePath)
-            .WithTags("Assignments")
-            .MapGet("/", ListVisibleAsync)
-            .RequireAccess(AssignmentActions.ListVisible);
+        var group = app.MapGroup(BasePath).WithTags("Assignments");
+
+        group.MapGet("/", ListVisibleAsync).RequireAccess(AssignmentActions.ListVisible);
+        group.MapGet("/{id}", GetVisibleAsync).RequireAccess(AssignmentActions.ReadVisible);
 
         return app;
+    }
+
+    // One assignment by ID. A malformed ID, a missing assignment and a hidden one (another group, not enrolled)
+    // all answer the same 404, so a guessed ID reveals nothing (ASN-05, SEC-01).
+    private static async Task<IResult> GetVisibleAsync(
+        string id,
+        HttpContext http,
+        IAccessSubjectProvider subjects,
+        AssignmentLookupService service,
+        CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+
+        var subject = await subjects.GetSubjectAsync(http, cancellationToken);
+        if (subject is not { State: AccountState.Active } || !Guid.TryParse(subject.Id, out var studentGuid) ||
+            studentGuid == Guid.Empty)
+        {
+            return Results.Json(new AssignmentError("unauthenticated"), statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var notFound = Results.Json(new AssignmentError("not_found"), statusCode: StatusCodes.Status404NotFound);
+
+        if (!Guid.TryParse(id, out var assignmentId) || assignmentId == Guid.Empty)
+        {
+            return notFound;
+        }
+
+        try
+        {
+            var assignment = await service.GetVisibleByIdAsync(
+                assignmentId, studentGuid.ToString("D"), cancellationToken);
+
+            return assignment is null ? notFound : Results.Ok(AssignmentResponse.From(assignment));
+        }
+        catch (AssignmentStorageUnavailableException)
+        {
+            return Results.Json(
+                new AssignmentError("assignments_unavailable"),
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static async Task<IResult> ListVisibleAsync(

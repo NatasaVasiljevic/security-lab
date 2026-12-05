@@ -1,7 +1,9 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.LabLocalization;
+using Platform.Membership.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Access.Domain.Constants;
 
 using Platform.Prerequisites.Application;
 using Platform.Identity.Services.Access;
@@ -77,6 +79,11 @@ public static class IdentityAccessActions
             AccountStatusChange,
             AccountUnlock,
             CreateAccountPolicy.ActionId,
+            MembershipActions.EnrollMember,
+            // ACC-07: dodela, opoziv i pregled delegacija (Tim 3, review #441, tačka 1).
+            DelegationActions.Grant,
+            DelegationActions.Revoke,
+            DelegationActions.Read,
             SessionRead,
             SessionList,
             SessionRevoke,
@@ -90,6 +97,25 @@ public static class IdentityAccessActions
             PrerequisiteActions.Add,
             PrerequisiteActions.Remove,
             PrerequisiteActions.Read,
+            AccessActions.LabDraftManage.Id,
             Platform.Api.Modules.SessionSecurity.LoginHistory.LoginHistoryAccessActions.Read,
+            // AUD-06 (S-14): GET /api/courses/{courseId}/audit-events; subjekat je nalog iz prave sesije.
+            Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
+        };
+
+    /// <summary>
+    /// ACC-02 / ACC-07: radnje čiji handler čita pozivaoca iz iste sesije koju je proverio Access
+    /// (IIdentityContext), pa middleware i handler ne mogu da vide dva različita identiteta.
+    /// Podskup <see cref="SessionBound"/>.
+    /// </summary>
+    public static IReadOnlySet<string> HandlerReadsSession { get; } =
+        new HashSet<string>(StringComparer.Ordinal)
+        {
+            MembershipActions.EnrollMember,
+            DelegationActions.Grant,
+            DelegationActions.Revoke,
+            DelegationActions.Read,
+            // AUD-06 (S-14): S-15 i SEC-04 limit čitaju pozivaoca iz iste sesije koju je Access potvrdio.
+            Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
         };
 }

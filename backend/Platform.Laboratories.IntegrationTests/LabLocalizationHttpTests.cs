@@ -15,7 +15,6 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
@@ -428,7 +427,7 @@ public sealed class LabLocalizationHttpTests
     private async Task<Guid> AddLaboratory()
     {
         using var scope = host.Services.CreateScope();
-        var laboratory = new Laboratory(course, "Localized laboratory", teacher);
+        var laboratory = Laboratory.Create(course, "Localized laboratory", teacher).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         return laboratory.Id;
     }

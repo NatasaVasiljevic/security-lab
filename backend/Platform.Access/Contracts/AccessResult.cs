@@ -25,5 +25,7 @@ public sealed class AccessResult<T>
 
     public static AccessResult<T> Success(T? value) => new(value, null);
 
+    public static AccessResult<T> Failure(AccessErrorCode code, string message) => Failure(new AccessError(code, message));
+
     public static AccessResult<T> Failure(AccessError error) => new(default, error);
 }

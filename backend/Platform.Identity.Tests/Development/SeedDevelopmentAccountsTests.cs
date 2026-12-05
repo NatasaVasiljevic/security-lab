@@ -8,8 +8,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
-using Platform.Api.Development;
-using Platform.Identity;
+using Platform.Identity.Composition;
+using Platform.Identity.Development;
 using Platform.Identity.Enums.Development;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services;
@@ -18,6 +18,10 @@ using Platform.Identity.Tests.Helpers;
 
 namespace Platform.Identity.Tests.Development;
 
+/// <summary>
+/// OPS-01: verifies the startup seeding entry point skips outside Development without connecting to an unreachable database,
+/// and logs an invalid-password warning instead of reporting success.
+/// </summary>
 [TestFixture]
 [Category("OPS-01")]
 public sealed class SeedDevelopmentAccountsTests

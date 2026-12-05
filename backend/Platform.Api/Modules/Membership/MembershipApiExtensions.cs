@@ -33,20 +33,52 @@ public static class MembershipApiExtensions
                 MembershipActions.CourseResourceType,
                 IsPrivileged: true));
 
+
+        // ACC-07-3: radnje za delegacije i njihova politika (nastavnik kursa ili administrator),
+        // takođe pre AddAccessControl() (strogi ACC-05).
+        services.AddAccessAction<ManageCourseDelegationsPolicy>(
+            new ActionDefinition(
+                DelegationActions.Grant,
+                ActionScope.Course,
+                DelegationActions.CourseResourceType,
+                IsPrivileged: true));
+
+        services.AddAccessAction<ManageCourseDelegationsPolicy>(
+            new ActionDefinition(
+                DelegationActions.Revoke,
+                ActionScope.Course,
+                DelegationActions.CourseResourceType,
+                IsPrivileged: true));
+
+        services.AddAccessAction<ManageCourseDelegationsPolicy>(
+            new ActionDefinition(
+                DelegationActions.Read,
+                ActionScope.Course,
+                DelegationActions.CourseResourceType,
+                IsPrivileged: false));
+
+        // ACC-07, samo Development i samo uz Membership__Development__SeedDelegationDemo=true: probni nastavnik
+        // i saradnik na kursu WEB-2026 dok ACC-03 nema vlasnika. AddMembership() se u Program.cs poziva posle
+        // AddTeam21Acc(), pa ovaj seed radi posle seed-a kurseva Tima 21.
+        if (environment is not null && environment.IsDevelopment())
+        {
+            services.AddHostedService<DelegationDevelopmentDemoSeed>();
+        }
+
         return services;
     }
 
     public static async Task MapMembershipAsync(this WebApplication app)
     {
-        ArgumentNullException.ThrowIfNull(app);
-
         // ACC-02-3: POST /api/courses/{courseId}/members
         app.MapMembershipEndpoints();
+        // ACC-07-6: /api/courses/{courseId}/delegations
+        app.MapDelegationEndpoints();
 
         // Samo lokalno: probni nastavnici u probnim kursevima (ako je baza podesena).
         if (app.Environment.IsDevelopment())
         {
-            await app.Services.SeedMembershipDevelopmentDataAsync();
+            await app.Services.SeedMembershipDevelopmentDataAsync(app.Lifetime.ApplicationStopping);
         }
     }
 }

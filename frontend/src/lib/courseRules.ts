@@ -1,5 +1,5 @@
 
-import type { Course, CreateCourseRequest } from '../types/course'
+import type { CreateCourseRequest } from '../types/course'
 
 export function validateCourse(input: CreateCourseRequest): string | null {
   if (!input.code.trim()) {
@@ -33,15 +33,4 @@ export function normalizeCourse(
     name: input.name.trim(),
     description: input.description?.trim() || null,
   }
-}
-
-export function markArchived(
-  courses: Course[],
-  courseId: string
-): Course[] {
-  return courses.map((course) =>
-    course.id === courseId
-      ? { ...course, status: 'Archived' }
-      : course
-  )
 }

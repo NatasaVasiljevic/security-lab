@@ -13,10 +13,10 @@ public sealed class InMemoryLoginHistorySourceTests
     [Test]
     public async Task FindAsync_WhenBothUsersHaveEvents_ReturnsOnlyRequestedSubject()
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForBothUsers());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForBothUsers());
 
-        var events = await source.FindAsync(
-            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50);
+        var events = (await source.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50)).Value!;
 
         Assert.That(events.Select(loginEvent => loginEvent.SubjectId), Is.All.EqualTo(SyntheticLoginEvents.UserA));
     }
@@ -24,9 +24,9 @@ public sealed class InMemoryLoginHistorySourceTests
     [Test]
     public async Task FindAsync_WhenSubjectIsUnknown_ReturnsEmptyList()
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForBothUsers());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForBothUsers());
 
-        var events = await source.FindAsync("user-c", Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50);
+        var events = (await source.FindAsync("user-c", Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50)).Value!;
 
         Assert.That(events, Is.Empty);
     }
@@ -35,10 +35,10 @@ public sealed class InMemoryLoginHistorySourceTests
     public async Task FindAsync_WhenEventIsExactlyOnRangeBounds_IncludesIt()
     {
         var oldest = Now.AddDays(-10);
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForUserA());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
 
-        var events = await source.FindAsync(
-            SyntheticLoginEvents.UserA, oldest, Now.AddHours(-1), outcome: null, skip: 0, take: 50);
+        var events = (await source.FindAsync(
+            SyntheticLoginEvents.UserA, oldest, Now.AddHours(-1), outcome: null, skip: 0, take: 50)).Value!;
 
         Assert.That(
             events.Select(loginEvent => loginEvent.OccurredAt),
@@ -50,10 +50,10 @@ public sealed class InMemoryLoginHistorySourceTests
     public async Task FindAsync_WhenOutcomeIsGiven_ReturnsOnlyMatchingOutcome(
         LoginOutcomeFilter outcome, bool expectedSucceeded)
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForUserA());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
 
-        var events = await source.FindAsync(
-            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome, skip: 0, take: 50);
+        var events = (await source.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome, skip: 0, take: 50)).Value!;
 
         Assert.Multiple(() =>
         {
@@ -65,10 +65,10 @@ public sealed class InMemoryLoginHistorySourceTests
     [Test]
     public async Task FindAsync_WhenEventsAreUnordered_ReturnsNewestFirst()
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForUserA().Reverse());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA().Reverse());
 
-        var events = await source.FindAsync(
-            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50);
+        var events = (await source.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 0, take: 50)).Value!;
 
         Assert.That(events.Select(loginEvent => loginEvent.OccurredAt), Is.Ordered.Descending);
     }
@@ -76,10 +76,10 @@ public sealed class InMemoryLoginHistorySourceTests
     [Test]
     public async Task FindAsync_WhenSkipAndTakeAreGiven_ReturnsOnlyThatPage()
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForUserA());
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
 
-        var events = await source.FindAsync(
-            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 1, take: 2);
+        var events = (await source.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-365), Now, outcome: null, skip: 1, take: 2)).Value!;
 
         Assert.That(
             events.Select(loginEvent => loginEvent.OccurredAt),
@@ -87,13 +87,62 @@ public sealed class InMemoryLoginHistorySourceTests
     }
 
     [Test]
-    public void FindAsync_WhenCancelled_Throws()
+    public async Task FindAsync_WhenCancelled_ReturnsCancelled()
     {
-        var source = new InMemoryLoginHistorySource(SyntheticLoginEvents.ForUserA());
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
 
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await source.FindAsync(
-            SyntheticLoginEvents.UserA, Now.AddDays(-1), Now, outcome: null, skip: 0, take: 1, cancellation.Token));
+        var result = await source.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-1), Now, outcome: null, skip: 0, take: 1,
+            new CancellationToken(canceled: true));
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Cancelled));
+    }
+
+    [TestCase(-1, 1)]
+    [TestCase(0, -1)]
+    public async Task FindAsync_WhenSkipOrTakeIsNegative_ReturnsInvalidRequest(int skip, int take)
+    {
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
+
+        var result = await source.FindAsync(SyntheticLoginEvents.UserA, Now.AddDays(-1), Now, null, skip, take);
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("  ")]
+    public async Task FindAsync_WhenSubjectIsMissing_ReturnsInvalidRequest(string? subjectId)
+    {
+        var source = SyntheticLoginEvents.Source(SyntheticLoginEvents.ForUserA());
+
+        var result = await source.FindAsync(subjectId!, Now.AddDays(-1), Now, null, 0, 1);
+
+        Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+    }
+
+    [Test]
+    public void Create_WhenEventsAreNull_Fails()
+    {
+        var created = InMemoryLoginHistorySource.Create(null);
+
+        Assert.That(created.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+    }
+
+    [Test]
+    public void Create_WhenAnEventIsNull_Fails()
+    {
+        var created = InMemoryLoginHistorySource.Create([.. SyntheticLoginEvents.ForUserA(), null]);
+
+        Assert.That(created.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
+    }
+
+    [Test]
+    public async Task Empty_ReturnsNoEvents()
+    {
+        var result = await InMemoryLoginHistorySource.Empty.FindAsync(
+            SyntheticLoginEvents.UserA, Now.AddDays(-1), Now, null, 0, 10);
+
+        Assert.That(result.Value, Is.Empty);
     }
 }

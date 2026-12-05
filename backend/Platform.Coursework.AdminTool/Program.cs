@@ -1,3 +1,4 @@
+using FluentResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Api.Modules.Administration.Api;
@@ -5,7 +6,7 @@ using Platform.Api.Modules.Administration.Integration;
 using Platform.Api.Modules.Administration.Persistence;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
-using Platform.Identity;
+using Platform.Identity.Composition;
 using Team21.Acc.Infrastructure.Common;
 using Team21.Acc.Infrastructure.Courses.Data;
 
@@ -32,7 +33,7 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(connection))
         { Console.Error.WriteLine("COURSEWORK_MIGRATION_CONNECTION is required."); return 2; }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        try
+        async Task<int> RunAsync()
         {
             if (args[0] is "migrate" or "grant-runtime")
             {
@@ -81,6 +82,11 @@ internal static class Program
                 {
                     await using var scope=provider.CreateAsyncScope();
                     var result=await new AdministrationAuditRelay(connection,scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>()).RunOnceAsync(timeout.Token);
+                    if (result.Status != AuditRelayStatus.Completed)
+                    {
+                        Console.Error.WriteLine("ADM-08 audit relay did not complete. Check the store and retry.");
+                        return 1;
+                    }
                     Console.WriteLine($"Audit relay: acknowledged={result.Acknowledged}, failed={result.Failed}, retained_without_catalog_mapping={result.RetainedWithoutCatalogMapping}.");
                     if (result.Failed != 0) return 1;
                 }
@@ -88,10 +94,9 @@ internal static class Program
             Console.WriteLine("ADM-08 operator action completed.");
             return 0;
         }
-        catch (Exception)
-        {
-            Console.Error.WriteLine("Operator action failed. Check confirmed IDs, active providers, existing roots and schema permissions. Credentials are not printed.");
-            return 1;
-        }
+        var run = await Result.Try<int>(RunAsync, _ => new Error("Operator dependency unavailable."));
+        if (run.IsSuccess) return run.ValueOrDefault;
+        Console.Error.WriteLine("Operator action failed. Check confirmed IDs, active providers, existing roots and schema permissions. Credentials are not printed.");
+        return 1;
     }
 }

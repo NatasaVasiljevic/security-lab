@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLab, getLabContent, LABS_BASE_PATH, parseLanguage, renameLab, TEST_USER_HEADER, USE_FAKE_LAB_CONTENT } from '../../api/labs'
+import { DEMO_LAB_ID, FAKE_DEMO_SESSION, fakeLabContentResponse, fakeSessionFor } from '../../api/fakeLabContent'
 
 const teacher = { id: 'marko', role: 'Teacher' } as const
 const student = { id: 'ana', role: 'Student' } as const
@@ -74,6 +75,23 @@ describe('LAB-01 createLab: kodovi grešaka sa servera', () => {
     const body = await createLab('Naslov', 'course-123', teacher)
     expect(body.kind === 'invalid' && body.messages[0]).toContain('Zahtev nije ispravan')
     expect(JSON.stringify(body)).not.toContain('Request body is invalid')
+  })
+})
+
+describe('LAB-01 prava prijava (podrazumevano, bez test korisnika)', () => {
+  it('kreiranje i promena naslova nose samo kolačić sesije, bez X-Test-User', async () => {
+    const fetchMock = reply(201, { id: 'server-id' })
+    vi.stubGlobal('fetch', fetchMock)
+    await createLab('Naslov', 'course-123', null)
+
+    const renameMock = reply(200, { id: 'server-id', title: 'Novi' })
+    vi.stubGlobal('fetch', renameMock)
+    await renameLab('server-id', 'Novi', null)
+
+    for (const [, init] of [fetchMock.mock.calls[0], renameMock.mock.calls[0]]) {
+      expect(init.credentials).toBe('same-origin')
+      expect(init.headers[TEST_USER_HEADER]).toBeUndefined()
+    }
   })
 })
 
@@ -181,5 +199,23 @@ describe('LAB-07 getLabContent (pravi endpoint)', () => {
     expect(parseLanguage('en')).toBe('en')
     expect(parseLanguage(2)).toBeNull()
     expect(parseLanguage('xx')).toBeNull()
+  })
+})
+
+describe('LAB-07 FAKE režim bez servera', () => {
+  it('bez izabranog test korisnika koristi demo sesiju, a izabran korisnik ima prednost', () => {
+    expect(fakeSessionFor(null)).toEqual(FAKE_DEMO_SESSION)
+    expect(fakeSessionFor(teacher)).toEqual(teacher)
+  })
+
+  it('demo sesija dobija sadržaj umesto 401', async () => {
+    const res = await fakeLabContentResponse(DEMO_LAB_ID, 'en', fakeSessionFor(null))
+    expect(res.status).toBe(200)
+    expect((await res.json()).language).toBe('en')
+  })
+
+  it('sam fake server bez korisnika i dalje vraća 401', async () => {
+    const res = await fakeLabContentResponse(DEMO_LAB_ID, 'sr', null)
+    expect(res.status).toBe(401)
   })
 })

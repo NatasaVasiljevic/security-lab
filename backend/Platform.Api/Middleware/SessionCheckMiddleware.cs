@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.LabLocalization;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
@@ -43,7 +42,7 @@ public class SessionCheckMiddleware
 
         // Development-only routes of other modules that authenticate callers themselves or are anonymous demos:
         // /api/laboratories and its /api/labs alias (LAB-01 test header), /api/kt1 (ACC-04/ADM-08 synthetic KT1 cookie)
-        // /api/access/demo-deny (Access default-deny demo), and /api/courses with /api/materials (Team 21 test header).
+        // and /api/access/demo-deny (Access default-deny demo).
         // IDN-07: the bypass applies only to requests without a session cookie. A request that presents one is
         // validated like any other, so a revoked or expired session is refused here too, never silently accepted.
         if (string.IsNullOrEmpty(token)
@@ -57,8 +56,6 @@ public class SessionCheckMiddleware
                 // AUT-07: pregled pre objave takođe traži pravu sesiju (LabCaller), i u Developmentu.
                 && context.Request.Path.Value?.TrimEnd('/').EndsWith("/preview", StringComparison.OrdinalIgnoreCase) != true)
                 || context.Request.Path.StartsWithSegments("/api/kt1")
-                || context.Request.Path.StartsWithSegments("/api/courses")
-                || context.Request.Path.StartsWithSegments("/api/materials")
                 || context.Request.Path.StartsWithSegments("/api/access/demo-deny")))
         {
             await _next(context);

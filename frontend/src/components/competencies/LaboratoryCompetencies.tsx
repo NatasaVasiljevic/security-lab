@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import {
-  addLaboratoryCompetency, CompetencyApiError, loadCompetencyCatalog,
+  addLaboratoryCompetency, loadCompetencyCatalog,
   loadLaboratoryCompetencies, removeLaboratoryCompetency,
 } from '../../api/competencies'
 import type { Competency, LaboratoryCompetencies as LaboratoryData } from '../../api/competencies'
@@ -10,11 +10,10 @@ import './competencies.css'
 
 type Props = { laboratoryId: string }
 type WorkspaceData = { laboratory: LaboratoryData; catalog: Competency[] | null; catalogError: string | null }
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: WorkspaceData }
-
-function messageOf(error: unknown): string {
-  return error instanceof CompetencyApiError ? error.message : 'Kompetencije nisu učitane. Pokušajte ponovo.'
-}
+type LoadState =
+  | { status: 'loading' }
+  | { status: 'error'; title?: string; message: string }
+  | { status: 'ready'; data: WorkspaceData }
 
 function Icon({ kind }: { kind: 'back' | 'remove' | 'lock' }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -42,22 +41,30 @@ function CompetencyWorkspace({ laboratoryId, request }: Props & { request: AuthC
     setState({ status: 'loading' })
     setAnnouncement('')
     void (async () => {
-      try {
-        const laboratory = await loadLaboratoryCompetencies(request, laboratoryId, controller.signal)
-        let catalog: Competency[] | null = null
-        let catalogError: string | null = null
-        if (laboratory.canManage) {
-          try { catalog = await loadCompetencyCatalog(request, controller.signal) }
-          catch (error) {
-            if (controller.signal.aborted) return
-            if (error instanceof CompetencyApiError && error.status === 401) throw error
-            catalogError = messageOf(error)
-          }
-        }
-        if (!controller.signal.aborted) setState({ status: 'ready', data: { laboratory, catalog, catalogError } })
-      } catch (error) {
-        if (!controller.signal.aborted) setState({ status: 'error', message: messageOf(error) })
+      const result = await loadLaboratoryCompetencies(request, laboratoryId, controller.signal)
+      if (controller.signal.aborted) return
+      if (!result.ok) {
+        setState({ status: 'error', message: result.error.message })
+        return
       }
+
+      const laboratory = result.data
+      let catalog: Competency[] | null = null
+      let catalogError: string | null = null
+      if (laboratory.canManage) {
+        const result = await loadCompetencyCatalog(request, controller.signal)
+        if (controller.signal.aborted) return
+        if (result.ok) {
+          catalog = result.data
+        } else {
+          if (result.error.status === 401) {
+            setState({ status: 'error', message: result.error.message })
+            return
+          }
+          catalogError = result.error.message
+        }
+      }
+      setState({ status: 'ready', data: { laboratory, catalog, catalogError } })
     })()
     return () => { controller.abort() }
   }, [laboratoryId, request, attempt])
@@ -70,24 +77,29 @@ function CompetencyWorkspace({ laboratoryId, request }: Props & { request: AuthC
     mutation.current = controller
     setPendingId(competency.id)
     setAnnouncement(`Čuvanje: ${competency.name}…`)
-    try {
-      const change = add ? addLaboratoryCompetency : removeLaboratoryCompetency
-      await change(request, laboratoryId, competency.id, controller.signal)
-      const laboratory = await loadLaboratoryCompetencies(request, laboratoryId, controller.signal)
-      if (controller.signal.aborted) return
-      setState({ status: 'ready', data: { ...state.data, laboratory } })
+    const change = add ? addLaboratoryCompetency : removeLaboratoryCompetency
+    const changed = await change(request, laboratoryId, competency.id, controller.signal)
+    if (controller.signal.aborted) return
+    const result = changed.ok
+      ? await loadLaboratoryCompetencies(request, laboratoryId, controller.signal)
+      : changed
+    if (controller.signal.aborted) return
+
+    if (result.ok) {
+      setState({ status: 'ready', data: { ...state.data, laboratory: result.data } })
       setAnnouncement(`Kompetencija „${competency.name}” je ${add ? 'dodata' : 'uklonjena'}.`)
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setState({ status: 'error', message: `Izmena nije potvrđena. ${messageOf(error)} Učitajte prikaz ponovo da proverite sačuvano stanje.` })
-        setAnnouncement('')
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        mutation.current = null
-        setPendingId(null)
-      }
+    } else {
+      setState({
+        status: 'error',
+        title: 'Izmena nije potvrđena.',
+        message: result.error.code === 'competency_not_found'
+          ? result.error.message
+          : `${result.error.message} Učitajte prikaz ponovo da proverite sačuvano stanje.`,
+      })
+      setAnnouncement('')
     }
+    mutation.current = null
+    setPendingId(null)
   }
 
   const retry = () => setAttempt(value => value + 1)
@@ -102,11 +114,13 @@ function CompetencyWorkspace({ laboratoryId, request }: Props & { request: AuthC
       <p>Učitavanje kompetencija…</p>
     </section>}
 
-    {state.status === 'error' && <section className="competencies-feedback">
-      <h2>Kompetencije nisu dostupne</h2>
-      <p role="alert">{state.message}</p>
-      <button type="button" onClick={retry}>Učitaj ponovo</button>
-    </section>}
+    {state.status === 'error' && <div>
+      <div className="alert alert-error feedback-notice" role="alert">
+        <h2 className="feedback-title">{state.title ?? 'Kompetencije nisu dostupne'}</h2>
+        <p>{state.message}</p>
+      </div>
+      <button type="button" className="secondary" onClick={retry}>Učitaj ponovo</button>
+    </div>}
 
     {state.status === 'ready' && <><section className="competencies-workspace" aria-label="Kompetencije izabrane laboratorije" aria-busy={pendingId !== null}>
       <div className="competencies-context">

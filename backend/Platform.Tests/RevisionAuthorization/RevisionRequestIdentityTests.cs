@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using Platform.Access.Contracts;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Access;
 using Platform.Api.Middleware;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Interfaces.Sessions;
@@ -26,7 +28,7 @@ public sealed class RevisionRequestIdentityTests
         var http = Request("/api/revisions/mine", "valid");
         http.Request.Headers["X-Actor-ID"] = Guid.NewGuid().ToString();
         var source = new Fallback();
-        var provider = new RevisionSessionSubjectProvider(source, new Sessions(), new Accounts());
+        var provider = new RevisionSessionSubjectProvider(source, Sessions(), new Accounts());
         Assert.That(await provider.GetSubjectAsync(http), Is.EqualTo(new SubjectRef(User.ToString(), AccountState.Active)));
         Assert.That(source.Calls, Is.Zero);
 
@@ -42,7 +44,7 @@ public sealed class RevisionRequestIdentityTests
     {
         var http = Request("/api/revisions/mine", token);
         var source = new Fallback();
-        var provider = new RevisionSessionSubjectProvider(source, new Sessions(), new Accounts());
+        var provider = new RevisionSessionSubjectProvider(source, Sessions(), new Accounts());
         Assert.That(await provider.GetSubjectAsync(http), Is.Null);
         Assert.That(new RevisionSubjectResolver(source).Resolve(http), Is.Null);
         Assert.That(source.Calls, Is.Zero);
@@ -53,7 +55,7 @@ public sealed class RevisionRequestIdentityTests
     {
         var http = Request("/api/other", null);
         var source = new Fallback();
-        var provider = new RevisionSessionSubjectProvider(source, new Sessions(), new Accounts());
+        var provider = new RevisionSessionSubjectProvider(source, Sessions(), new Accounts());
         Assert.That((await provider.GetSubjectAsync(http))?.Id, Is.EqualTo("existing-provider"));
         Assert.That(new RevisionSubjectResolver(source).Resolve(http)?.Id, Is.EqualTo("existing-provider"));
         Assert.That(source.Calls, Is.EqualTo(2));
@@ -79,18 +81,55 @@ public sealed class RevisionRequestIdentityTests
             ValueTask.FromResult(Resolve(context));
     }
 
-    private sealed class Sessions : ISessionManager
+    private static ISessionManager Sessions()
     {
-        public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
-            Task.FromResult<ValidateSession?>(token switch
+        var sessions = new Mock<ISessionManager>(MockBehavior.Strict);
+        sessions.Setup(x => x.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string token, CancellationToken _) => token switch
             {
                 "valid" => new ValidateSession(Guid.NewGuid(), User, AuthLevel.Active),
                 "pending" => new ValidateSession(Guid.NewGuid(), User, AuthLevel.MfaPending),
                 _ => null
             });
-        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();
+        return sessions.Object;
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void Registration_MissingPrerequisite_ReturnsFailureWithoutPartialDecoration(bool subject, bool resolver)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        if (subject) services.AddSingleton(Mock.Of<IAccessSubjectProvider>());
+        if (resolver) services.AddSingleton(Mock.Of<IRequestSubjectResolver>());
+        var before = services.ToArray();
+
+        // Act
+        var result = services.AddRevisionRequestIdentity();
+
+        // Assert
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(services, Is.EqualTo(before));
+    }
+
+    [Test]
+    public void Registration_ValidPrerequisites_ReturnsSuccessAndIsIdempotent()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton(Mock.Of<IAccessSubjectProvider>());
+        services.AddScoped(_ => Mock.Of<IRequestSubjectResolver>());
+
+        // Act
+        var first = services.AddRevisionRequestIdentity();
+        var count = services.Count;
+        var second = services.AddRevisionRequestIdentity();
+
+        // Assert
+        Assert.That(first.Error, Is.Null);
+        Assert.That(second.Error, Is.Null);
+        Assert.That(services.Count, Is.EqualTo(count));
     }
 
     private sealed class Accounts : IAccountStatusReader

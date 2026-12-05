@@ -1,10 +1,11 @@
+using FluentResults;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Api.Contracts.Identity;
 using Platform.Api.Modules.Administration;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Coursework.Demo;
@@ -20,10 +21,9 @@ internal static class LiveScenario
         var checkedPin = false;
         using (var badPin = api.CreateClient(wrongPin: true, observeCertificateCheck: accepted => checkedPin = !accepted))
         {
-            var rejected = false;
-            try { using var response = await badPin.GetAsync("/api/health", ct); }
-            catch (HttpRequestException) { rejected = true; }
-            if (!report.Check("A different TLS pin is rejected", rejected && checkedPin, "tls")) return false;
+            var probe = await Result.Try<HttpResponseMessage>(() => badPin.GetAsync("/api/health", ct));
+            using var response = probe.ValueOrDefault;
+            if (!report.Check("A different TLS pin is rejected", probe.IsFailed && checkedPin && !ct.IsCancellationRequested, "tls")) return false;
         }
         using (var anonymous = new LiveSession(api, report))
         {
@@ -113,7 +113,12 @@ internal static class LiveScenario
             await identity.Accounts.Where(a => a.Id == f.Viewer).ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, AccountStatus.Blocked), ct);
         if (await viewer.SendAsync("Blocked account loses access with an existing cookie", HttpMethod.Get, Path(f.CourseA), null, [401], ct) is null) return false;
         await using (var catalog = f.Catalog())
-        { var course = await catalog.Courses.SingleAsync(c => c.Id == f.CourseB, ct); course.Archive(f.RootB); await catalog.SaveChangesAsync(ct); }
+        {
+            var course = await catalog.Courses.SingleAsync(c => c.Id == f.CourseB, ct);
+            if (course.Archive(f.RootB).IsFailure)
+                return report.Fail("CatalogArchiveFailed");
+            await catalog.SaveChangesAsync(ct);
+        }
         if (await rootB.SendAsync("Archived catalog course denies its existing administrator", HttpMethod.Get, Path(f.CourseB), null, [404], ct) is null) return false;
 
         report.Stage = "relay-actual-producer-events";
@@ -197,21 +202,13 @@ internal static class LiveScenario
             if (!response.IsSuccessStatusCode || !response.Headers.TryGetValues("Set-Cookie", out var values)) return null;
             var cookies = values.Where(v => v.StartsWith(CsrfToken.CookieName + "=", StringComparison.Ordinal)).Take(2).ToArray();
             if (cookies.Length != 1) return null;
-            try
-            {
-                var parsed = await response.Content.ReadFromJsonAsync<CsrfTokenResponse>(Json, ct);
-                return parsed is { Token.Length: > 0 } ? (cookies[0].Split(';')[0], parsed.Token) : null;
-            }
-            catch (JsonException) { return null; }
+            var parsed = await Result.Try<CsrfTokenResponse?>(() => response.Content.ReadFromJsonAsync<CsrfTokenResponse>(Json, ct));
+            return parsed.ValueOrDefault is { Token.Length: > 0 } value ? (cookies[0].Split(';')[0], value.Token) : null;
         }
         public void Dispose() => Disconnect();
     }
     internal sealed record Reply(string Body, bool NoStore, string[] IssuedCookies)
     {
-        public T? Parse<T>() where T : class
-        {
-            try { return JsonSerializer.Deserialize<T>(Body, Json); }
-            catch (JsonException) { return null; }
-        }
+        public T? Parse<T>() where T : class => Result.Try(() => JsonSerializer.Deserialize<T>(Body, Json)).ValueOrDefault;
     }
 }

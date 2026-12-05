@@ -1,4 +1,4 @@
-import { Navigate, useLocation, useNavigate, Routes, Route } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams, Routes, Route } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { apiRequest } from './api/http'
@@ -11,6 +11,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ProtectedApp from './components/ProtectedApp'
 import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
+import Acc06 from './components/acc06/Acc06'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
 import LabCatalog from './components/catalog/LabCatalog'
@@ -29,6 +30,8 @@ type LoginRouteProps = {
   setMfaPending: (pending: boolean) => void
   mfaEnrollmentRequired: boolean
   setMfaEnrollmentRequired: (required: boolean) => void
+  mfaEnrolled: boolean
+  setMfaEnrolled: (enrolled: boolean) => void
   verifying: boolean
   setVerifying: (verifying: boolean) => void
   signInError: string
@@ -44,6 +47,8 @@ function LoginRoute({
   setMfaPending,
   mfaEnrollmentRequired,
   setMfaEnrollmentRequired,
+  mfaEnrolled,
+  setMfaEnrolled,
   verifying,
   setVerifying,
   signInError,
@@ -55,7 +60,7 @@ function LoginRoute({
 }: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { isAuthenticated, isLoading, refreshUser, logout } = useAuth()
+  const { isAuthenticated, isLoading, sessionExpired, refreshUser, logout } = useAuth()
   const [restarting, setRestarting] = useState(false)
   const restartInFlight = useRef(false)
   const isMounted = useRef(false)
@@ -75,16 +80,20 @@ function LoginRoute({
     if (isMounted.current) setSignInError('')
     setSignInCompleting(true)
     try {
-      await refreshUser()
+      const result = await refreshUser()
+      if (!result.ok) {
+        setMfaPending(false)
+        setMfaEnrollmentRequired(false)
+        setMfaError('')
+        setSignInError('Login succeeded, but the session could not be verified. Please try again.')
+        return
+      }
       setMfaPending(false)
       setMfaEnrollmentRequired(false)
+      setMfaEnrolled(false)
       setMfaError('')
       if (!isMounted.current) return
       navigate(redirectTo)
-    } catch {
-      setMfaPending(false)
-      setMfaEnrollmentRequired(false)
-      setSignInError('Login succeeded, but the session could not be verified. Please try again.')
     } finally {
       setSignInCompleting(false)
     }
@@ -98,6 +107,8 @@ function LoginRoute({
     <LoginPage
       mfaPending={mfaPending}
       mfaEnrollmentRequired={mfaEnrollmentRequired}
+      mfaEnrolled={mfaEnrolled}
+      sessionExpired={sessionExpired}
       signInError={signInError}
       restarting={restarting}
       verifying={verifying}
@@ -115,20 +126,23 @@ function LoginRoute({
       onSessionExpired={() => {
         setMfaPending(false)
         setMfaEnrollmentRequired(false)
+        setMfaEnrolled(false)
         setMfaError('')
         setSignInError('Your sign-in has expired. Please sign in again.')
       }}
-      onMfaRequired={() => {
+      onMfaRequired={(enrolled = false) => {
         setSignInError('')
         setMfaError('')
         setMfaEnrollmentRequired(false)
         setMfaPending(true)
+        setMfaEnrolled(enrolled)
       }}
       onMfaEnrollmentRequired={() => {
         setSignInError('')
         setMfaError('')
         setMfaPending(false)
         setMfaEnrollmentRequired(true)
+        setMfaEnrolled(false)
       }}
       onRestart={async () => {
         if (restartInFlight.current) return
@@ -136,10 +150,12 @@ function LoginRoute({
         setRestarting(true)
         setSignInError('')
         setMfaError('')
+        setMfaEnrolled(false)
         try {
-          await logout()
-        } catch {
-          setSignInError('Could not end the previous sign-in. Please try again.')
+          const result = await logout()
+          if (!result.ok) {
+            setSignInError('Could not end the previous sign-in. Please try again.')
+          }
         } finally {
           setMfaPending(false)
           setMfaEnrollmentRequired(false)
@@ -167,32 +183,31 @@ function HealthStatus() {
   return <section className="card"><h2>Status razvoja</h2><p>{health}</p></section>
 }
 
-type RevisionView = { tab: 'pending' | 'mine'; revisionId?: string }
+type RevisionTab = 'pending' | 'mine'
 
 // REV-05 revision review screens; the session cookie authenticates their API calls.
+// Svaka revizija ima svoju stranicu /revisions/:revisionId, pa se odluka donosi direktno sa nje.
 function RevisionsSection() {
-  const [view, setView] = useState<RevisionView>({ tab: 'pending' })
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const tab: RevisionTab = params.get('tab') === 'mine' ? 'mine' : 'pending'
+  const open = (id: string) =>
+    navigate(`/revisions/${encodeURIComponent(id)}`, { state: { from: `/access-demo?tab=${tab}` } })
 
   return <>
     <nav className="tabs" aria-label="Revizije">
-      <button className={view.tab === 'pending' ? 'tab active' : 'tab'} onClick={() => setView({ tab: 'pending' })}>Na čekanju</button>
-      <button className={view.tab === 'mine' ? 'tab active' : 'tab'} onClick={() => setView({ tab: 'mine' })}>Moje revizije</button>
+      <button className={tab === 'pending' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'pending' })}>Na čekanju</button>
+      <button className={tab === 'mine' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'mine' })}>Moje revizije</button>
     </nav>
 
-    {view.revisionId
-      ? <RevisionDetailPage
-          key={view.revisionId}
-          revisionId={view.revisionId}
-          onBack={() => setView({ tab: view.tab })}
-        />
-      : view.tab === 'pending'
+    {tab === 'pending'
         ? <RevisionListPage
             key="pending"
             title="Revizije na čekanju"
             description="Revizije predate na pregled u kursevima u kojima imate pravo pregleda. Sopstvenu reviziju ne možete sami da odobrite kada politika kursa zahteva drugog odobravaoca."
             emptyText="Nema revizija koje čekaju pregled."
             load={getPendingReviews}
-            onOpen={id => setView({ tab: 'pending', revisionId: id })}
+            onOpen={open}
           />
         : <RevisionListPage
             key="mine"
@@ -200,14 +215,26 @@ function RevisionsSection() {
             description="Nacrti i revizije koje ste predali na pregled."
             emptyText="Nemate nacrta ni revizija na pregledu."
             load={getMyRevisions}
-            onOpen={id => setView({ tab: 'mine', revisionId: id })}
+            onOpen={open}
           />}
   </>
+}
+
+// REV-05: stranica jedne revizije. "Nazad" vodi na listu sa koje je otvorena (samo lokalne putanje).
+function RevisionRoute() {
+  const { revisionId = '' } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const from: unknown = location.state?.from
+  const back = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo'
+
+  return <RevisionDetailPage key={revisionId} revisionId={revisionId} onBack={() => navigate(back)} />
 }
 
 export default function App() {
   const [mfaPending, setMfaPending] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [mfaEnrolled, setMfaEnrolled] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [signInError, setSignInError] = useState('')
   const [mfaError, setMfaError] = useState('')
@@ -223,6 +250,7 @@ export default function App() {
           <CourseworkKt1 />
           <LabsSection />
           <CoursesPage />
+          <Acc06 />
           <LabVisibilitySection />
           <AuthoringSection />
 
@@ -235,6 +263,8 @@ export default function App() {
             setMfaPending={setMfaPending}
             mfaEnrollmentRequired={mfaEnrollmentRequired}
             setMfaEnrollmentRequired={setMfaEnrollmentRequired}
+            mfaEnrolled={mfaEnrolled}
+            setMfaEnrolled={setMfaEnrolled}
             verifying={verifying}
             setVerifying={setVerifying}
             signInError={signInError}
@@ -254,6 +284,7 @@ export default function App() {
           <Route path="account/sessions" element={<SessionsPage />} />
           <Route path="account/mfa" element={<MfaEnrollmentPage />} />
           <Route path="access-demo" element={<><ProtectedApp /><RevisionsSection /></>} />
+          <Route path="revisions/:revisionId" element={<RevisionRoute />} />
           <Route path="catalog" element={<LabCatalog />} />
           <Route path="login-history" element={<LoginHistoryPage />} />
           {/*

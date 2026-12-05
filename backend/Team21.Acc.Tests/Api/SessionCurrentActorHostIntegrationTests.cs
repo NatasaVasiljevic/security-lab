@@ -4,11 +4,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,30 +19,42 @@ using Microsoft.Extensions.Options;
 using Platform.Audit.Contracts;
 using AuditCorrelationContext = Platform.Audit.Contracts.ICorrelationContext;
 using IdentitySessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Team21.Integration;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Services.Audit;
+using Platform.Membership.Application;
+using Platform.Membership.Contracts;
+using Platform.Membership.Domain;
+using Npgsql;
+using Team21.Acc.Core.Common;
+using Team21.Acc.Core.Courses;
 using Team21.Acc.Core.Groups;
 using Team21.Acc.Core.Groups.Dtos;
 using Team21.Acc.Core.Groups.Visibility;
 using Team21.Acc.Core.Groups.Visibility.Interfaces;
 using Team21.Acc.Core.Interfaces;
+using Team21.Acc.Infrastructure.Courses.Data;
+using Team21.Acc.Infrastructure.Courses.Services;
 using Team21.Acc.Infrastructure.Groups.Data;
+using Team21.Acc.Core.Groups.Interfaces;
+using Team21.Acc.Tests.Groups;
+using Team21.Acc.Tests.Support;
 using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
+using IAccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;
 
 public class SessionCurrentActorHostIntegrationTests
 {
+    private const string CoursesPath = "/api/courses";
     private SessionWorld _world = null!;
     private SessionHostFactory _factory = null!;
     private HttpClient _client = null!;
@@ -64,6 +78,7 @@ public class SessionCurrentActorHostIntegrationTests
     {
         _client?.Dispose();
         _factory?.Dispose();
+        _world?.Dispose();
     }
 
     [Test]
@@ -156,6 +171,246 @@ public class SessionCurrentActorHostIntegrationTests
         Assert.That(saved.CourseId, Is.EqualTo(_world.CourseId));
     }
 
+    [TestCase(SessionWorld.TeacherToken)]
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    public async Task CourseReadsAndListExposeOnlyAuthorizedCourses(string token)
+    {
+        await _world.SeedCoursesAsync();
+        using var visibleRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", token);
+        using var deniedRequest = Request(HttpMethod.Get, $"{CoursesPath}/{_world.OtherCourseId}", token);
+        using var missingRequest = Request(HttpMethod.Get, $"{CoursesPath}/{Guid.NewGuid()}", token);
+        using var listRequest = Request(HttpMethod.Get, CoursesPath, token);
+
+        using var visible = await _client.SendAsync(visibleRequest);
+        using var denied = await _client.SendAsync(deniedRequest);
+        using var missing = await _client.SendAsync(missingRequest);
+        using var list = await _client.SendAsync(listRequest);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(visible.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(list.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+
+        var course = await visible.Content.ReadFromJsonAsync<CourseDto>();
+        var deniedProblem = await denied.Content.ReadFromJsonAsync<JsonObject>();
+        var missingProblem = await missing.Content.ReadFromJsonAsync<JsonObject>();
+        var courses = await list.Content.ReadFromJsonAsync<CourseDto[]>();
+        Assert.That(deniedProblem, Is.Not.Null);
+        Assert.That(missingProblem, Is.Not.Null);
+        deniedProblem!.Remove("traceId");
+        missingProblem!.Remove("traceId");
+        Assert.Multiple(() =>
+        {
+            Assert.That(course?.Id, Is.EqualTo(_world.CourseId));
+            Assert.That(JsonNode.DeepEquals(deniedProblem, missingProblem), Is.True);
+            Assert.That(courses?.Select(item => item.Id), Is.EqualTo(new[] { _world.CourseId }));
+        });
+    }
+
+    [Test]
+    public async Task ArchiveWithAnotherSessionsCsrfPairDoesNotChangeCourse()
+    {
+        await _world.SeedCoursesAsync();
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            BaseAddress = _client.BaseAddress!
+        });
+        var otherPair = await CsrfPair.FetchAsync(client, SessionWorld.OtherTeacherToken);
+        var path = $"{CoursesPath}/{_world.CourseId}/archive";
+        using var invalidRequest = Request(HttpMethod.Post, path);
+        otherPair.ApplyTo(invalidRequest, SessionWorld.TeacherToken);
+
+        using var denied = await client.SendAsync(invalidRequest);
+
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        var problem = await denied.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+        Assert.That(problem?.GetValueOrDefault("code"), Is.EqualTo(CsrfToken.InvalidCode));
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        var unchanged = await db.Courses.AsNoTracking().SingleAsync(course => course.Id == _world.CourseId);
+        Assert.That(unchanged.Status, Is.EqualTo(CourseStatus.Active));
+        Assert.That(unchanged.ArchivedAt, Is.Null);
+
+        using var validRequest = Request(HttpMethod.Post, path, SessionWorld.TeacherToken);
+        using var allowed = await _client.SendAsync(validRequest);
+        Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+    }
+
+    [Test]
+    public async Task CreateCourseUsesServerIdActorAndInitialState()
+    {
+        var suppliedId = Guid.NewGuid();
+        using var request = Request(HttpMethod.Post, CoursesPath, SessionWorld.AdminToken);
+        request.Content = JsonContent.Create(new
+        {
+            code = "SERVER-COURSE",
+            name = "Server-controlled course",
+            id = suppliedId,
+            createdBy = _world.OtherTeacher,
+            status = "Archived"
+        });
+
+        using var response = await _client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var course = await response.Content.ReadFromJsonAsync<CourseDto>();
+        Assert.That(course, Is.Not.Null);
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        var saved = await db.Courses.SingleAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(saved.Id, Is.EqualTo(course!.Id).And.Not.EqualTo(suppliedId).And.Not.EqualTo(Guid.Empty));
+            Assert.That(saved.CreatedBy, Is.EqualTo(_world.Admin));
+            Assert.That(saved.Status, Is.EqualTo(CourseStatus.Active));
+            Assert.That(course.Status, Is.EqualTo(nameof(CourseStatus.Active)));
+        });
+
+        using var read = Request(HttpMethod.Get, $"{CoursesPath}/{saved.Id}", SessionWorld.AdminToken);
+        using var archive = Request(HttpMethod.Post, $"{CoursesPath}/{saved.Id}/archive", SessionWorld.AdminToken);
+        using var list = Request(HttpMethod.Get, CoursesPath, SessionWorld.AdminToken);
+        using var readResponse = await _client.SendAsync(read);
+        using var archiveResponse = await _client.SendAsync(archive);
+        using var listResponse = await _client.SendAsync(list);
+        var listedCourses = await listResponse.Content.ReadFromJsonAsync<CourseDto[]>();
+        Assert.Multiple(() =>
+        {
+            Assert.That(readResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(archiveResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(listResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(listedCourses, Is.Empty);
+        });
+    }
+
+    [TestCase(SessionWorld.TeacherToken)]
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    public async Task ActiveCourseMembersWithoutAdministratorRoleCannotCreate(string token)
+    {
+        using var request = Request(HttpMethod.Post, CoursesPath, token);
+        request.Content = JsonContent.Create(new { code = "DENIED", name = "Denied course" });
+
+        using var response = await _client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        Assert.That(await db.Courses.AnyAsync(), Is.False);
+    }
+
+    [TestCase(SessionWorld.StudentAToken)]
+    [TestCase(SessionWorld.AssistantToken)]
+    [TestCase(SessionWorld.OtherTeacherToken)]
+    public async Task ArchiveRequiresTeacherMembershipOnTheRequestedCourse(string token)
+    {
+        await _world.SeedCoursesAsync();
+        using var request = Request(HttpMethod.Post, $"{CoursesPath}/{_world.CourseId}/archive", token);
+        using var missing = Request(HttpMethod.Post, $"{CoursesPath}/{Guid.NewGuid()}/archive", token);
+
+        using var response = await _client.SendAsync(request);
+        using var missingResponse = await _client.SendAsync(missing);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(missingResponse.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        var deniedProblem = await response.Content.ReadFromJsonAsync<JsonObject>();
+        var missingProblem = await missingResponse.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.That(deniedProblem, Is.Not.Null);
+        Assert.That(missingProblem, Is.Not.Null);
+        deniedProblem!.Remove("traceId");
+        missingProblem!.Remove("traceId");
+        Assert.That(JsonNode.DeepEquals(deniedProblem, missingProblem), Is.True);
+        await using var db = new CoursesDbContext(_world.CourseOptions);
+        Assert.That(await db.Courses.Where(course => course.Id == _world.CourseId)
+            .Select(course => course.Status).SingleAsync(), Is.EqualTo(CourseStatus.Active));
+    }
+
+    [TestCase("account")]
+    [TestCase("course")]
+    [TestCase("status")]
+    public async Task AuthorizationDeniesAnInexactOrInactiveMembership(string mismatch)
+    {
+        var membership = MembershipTestData.Enroll(
+            mismatch == "course" ? _world.OtherCourseId : _world.CourseId,
+            mismatch == "account" ? _world.OtherTeacher : _world.Teacher,
+            MemberRole.Teacher, _world.Teacher, DateTimeOffset.UtcNow);
+        if (mismatch == "status")
+            Assert.That(membership.Leave(_world.Teacher, DateTimeOffset.UtcNow).IsSuccess, Is.True);
+        _world.MembershipOverride = membership;
+
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        AssertDenied(await authorization.CanViewAsync(_world.Teacher, _world.CourseId));
+        AssertDenied(await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId));
+    }
+
+    [Test]
+    public async Task AuthorizationReportsUnavailableWhenMembershipDatabaseIsUnavailable()
+    {
+        _world.MembershipFailure = new InvalidOperationException("Provider error.", new TimeoutException());
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        Assert.That((await authorization.CanViewAsync(_world.Teacher, _world.CourseId)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+        Assert.That((await authorization.CanArchiveAsync(_world.Teacher, _world.CourseId)).Error?.Type,
+            Is.EqualTo(ErrorType.Unavailable));
+    }
+
+    [TestCase(ReadStatus.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    [TestCase(ReadStatus.Failed, HttpStatusCode.InternalServerError)]
+    public async Task CourseReadPreservesExplicitMembershipFailure(ReadStatus status, HttpStatusCode expected)
+    {
+        await _world.SeedCoursesAsync();
+        _world.MembershipReadFailure = status;
+        using var request = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
+        using var response = await _client.SendAsync(request);
+        Assert.That(response.StatusCode, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task MembershipQueryDefectRemainsObservableThroughCourseService()
+    {
+        var defect = new PostgresException("Invalid column.", "ERROR", "ERROR", PostgresErrorCodes.UndefinedColumn);
+        _world.MembershipFailure = defect;
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+
+        Assert.That(Assert.ThrowsAsync<PostgresException>(() =>
+            authorization.CanViewAsync(_world.Teacher, _world.CourseId)), Is.SameAs(defect));
+        using var request = Request(HttpMethod.Get, $"{CoursesPath}/{_world.CourseId}", SessionWorld.TeacherToken);
+        Assert.That(Assert.ThrowsAsync<PostgresException>(() => _client.SendAsync(request)), Is.SameAs(defect));
+    }
+
+    [Test]
+    public async Task AuthorizationRejectsBlockedAdministratorAndPropagatesCancellation()
+    {
+        await using (var db = new PlatformIdentityDbContext(_world.IdentityOptions))
+        {
+            var admin = await db.Accounts.SingleAsync(account => account.Id == _world.Admin);
+            admin.Status = Platform.Identity.Enums.AccountStatus.Blocked;
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var authorization = scope.ServiceProvider.GetRequiredService<ICourseAuthorization>();
+        AssertDenied(await authorization.CanCreateAsync(_world.Admin));
+        AssertDenied(await authorization.CanCreateAsync(Guid.NewGuid()));
+
+        var ct = new CancellationToken(canceled: true);
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanCreateAsync(_world.Admin, ct));
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanViewAsync(_world.Teacher, _world.CourseId, ct));
+        Assert.CatchAsync<OperationCanceledException>(() => authorization.CanArchiveAsync(_world.Teacher, _world.CourseId, ct));
+    }
+
+    private static void AssertDenied(Result<bool> result)
+    {
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value, Is.False);
+    }
+
     [TestCase(SessionWorld.StudentAToken)]
     public async Task ValidSessionDoesNotOverrideCourseRoleAuthorization(string token)
     {
@@ -226,8 +481,14 @@ public class SessionCurrentActorHostIntegrationTests
             "members" => GroupsPath + $"{_world.GroupId}/members",
             "materials" => $"/api/courses/{_world.CourseId}/materials",
             "material" => $"/api/materials/assignment/{_world.MaterialId}",
-            _ => throw new ArgumentOutOfRangeException(nameof(resource))
+            _ => null
         };
+        if (path is null)
+        {
+            Assert.Fail($"Unknown test resource '{resource}'.");
+            return;
+        }
+
         var protectedValue = resource switch
         {
             "members" => _world.StudentA.ToString(),
@@ -294,15 +555,11 @@ public class SessionCurrentActorHostIntegrationTests
             Assert.That(body, Does.Not.Contain(value));
     }
 
-    [TestCase("/api/courses/{course}/groups/", null, HttpStatusCode.Unauthorized)]
-    [TestCase("/api/materials/assignment/{material}", null, HttpStatusCode.Unauthorized)]
-    public async Task DevelopmentBypassWithoutSessionLeavesActorAnonymous(
-        string route, string? token, HttpStatusCode expected)
+    [TestCase("/api/courses/{course}/groups/")]
+    [TestCase("/api/materials/assignment/{material}")]
+    public async Task DevelopmentTeam21RoutesRejectMissingSessionBeforeEndpointExecution(string route)
     {
-        // main's SessionCheckMiddleware lets cookieless /api/courses and /api/materials requests through in
-        // Development (ACC-02 relies on it). The actor must still be anonymous, even with a spoofed header,
-        // so ACC-05 refuses the request. A small Development pipeline checks that.
-        // It does not execute Program.cs, its startup migrations or hosted seeders.
+        // Exercise the Development session gate in isolation from host migrations and seeders.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             EnvironmentName = "Development",
@@ -328,26 +585,42 @@ public class SessionCurrentActorHostIntegrationTests
             TimeProvider.System));
         await using var app = builder.Build();
         app.UseRouting();
+        (bool IsAuthenticated, Guid? UserId)? observedActor = null;
+        app.Use(async (context, next) =>
+        {
+            await next(context);
+            var actor = context.RequestServices.GetRequiredService<ICurrentActor>();
+            observedActor = (actor.IsAuthenticated, actor.UserId);
+        });
         app.UseMiddleware<SessionCheckMiddleware>();
         var endpointExecuted = false;
-        app.MapGet(route, (ICurrentActor actor) =>
+        app.MapGet(route, () =>
         {
             endpointExecuted = true;
-            return actor.IsAuthenticated ? Results.Ok(actor.UserId) : Results.Unauthorized();
+            return Results.NoContent();
         });
         await app.StartAsync();
         using var client = app.GetTestClient();
         var path = route.Replace("{course}", _world.CourseId.ToString())
             .Replace("{material}", _world.MaterialId.ToString());
-        using var request = Request(HttpMethod.Get, path, token);
+        using var request = Request(HttpMethod.Get, path);
         request.Headers.Add("X-Test-User", _world.OtherTeacher.ToString());
 
         using var response = await client.SendAsync(request);
 
-        Assert.That(response.StatusCode, Is.EqualTo(expected));
-        Assert.That(endpointExecuted, Is.True);
-        if (expected == HttpStatusCode.OK)
-            Assert.That(await response.Content.ReadFromJsonAsync<Guid>(), Is.EqualTo(_world.Teacher));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        var body = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+        Assert.That(body?.GetValueOrDefault("code"), Is.EqualTo(SessionCheckMiddleware.InvalidSessionCode));
+        Assert.That(endpointExecuted, Is.False);
+        Assert.That(observedActor, Is.EqualTo((false, (Guid?)null)));
+
+        await using var db = new GroupsDbContext(_world.GroupOptions);
+        Assert.That(await db.Groups.CountAsync(), Is.EqualTo(2));
+        Assert.That(await db.GroupMembers.CountAsync(), Is.EqualTo(1));
+        Assert.That(await db.GroupMembers.AnyAsync(member =>
+            member.GroupId == _world.GroupId && member.UserId == _world.StudentA && !member.IsDeleted), Is.True);
+        Assert.That(await db.MaterialAudiences.CountAsync(), Is.EqualTo(1));
+        Assert.That(await db.GroupMaterialAccesses.CountAsync(), Is.EqualTo(1));
     }
 
     private string GroupsPath => $"/api/courses/{_world.CourseId}/groups/";
@@ -409,6 +682,12 @@ public class SessionCurrentActorHostIntegrationTests
                     _ => new PlatformIdentityDbContext(world.IdentityOptions)));
                 services.Replace(ServiceDescriptor.Scoped<IGroupsDbContext>(
                     _ => new GroupsDbContext(world.GroupOptions)));
+                services.Replace(ServiceDescriptor.Scoped<ICoursesDbContext>(
+                    _ => new CoursesDbContext(world.CourseOptions)));
+                services.Replace(ServiceDescriptor.Scoped<ICourseAudit>(
+                    provider => new TestCourseAudit(provider.GetRequiredService<IAuditTrail>())));
+                services.Replace(ServiceDescriptor.Singleton<IGroupMutationAudit>(world.GroupAudit));
+                services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(world));
                 services.Replace(ServiceDescriptor.Singleton<IAccountStatusReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseMembershipReader>(world));
                 services.Replace(ServiceDescriptor.Singleton<ICourseStateReader>(world));
@@ -416,15 +695,20 @@ public class SessionCurrentActorHostIntegrationTests
         }
     }
 
-    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader
+    private sealed class SessionWorld : IAccountStatusReader, ICourseMembershipReader, ICourseStateReader, IMembershipStore,
+        IDisposable
     {
         // Controlled Team 21 status input only; this is not an authoritative IDN repository.
         private readonly Dictionary<Guid, AccountStatus> _accountStatuses = new();
+        private readonly SqliteConnection _coursesConnection = new("Data Source=:memory:");
+        private readonly SqliteGroupsDatabase _groups = new();
 
         public const string TeacherToken = "synthetic-teacher-session";
         public const string OtherTeacherToken = "synthetic-other-teacher-session";
         public const string StudentAToken = "synthetic-student-a-session";
         public const string StudentBToken = "synthetic-student-b-session";
+        public const string AssistantToken = "synthetic-assistant-session";
+        public const string AdminToken = "synthetic-admin-session";
         public const string ExpiredToken = "synthetic-expired-session";
         public const string RevokedToken = "synthetic-revoked-session";
         public const string MfaToken = "synthetic-mfa-session";
@@ -433,6 +717,11 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid OtherTeacher { get; } = Guid.NewGuid();
         public Guid StudentA { get; } = Guid.NewGuid();
         public Guid StudentB { get; } = Guid.NewGuid();
+        public Guid Assistant { get; } = Guid.NewGuid();
+        public Guid Admin { get; } = Guid.NewGuid();
+        public CourseMember? MembershipOverride { get; set; }
+        public Exception? MembershipFailure { get; set; }
+        public ReadStatus? MembershipReadFailure { get; set; }
         public Guid CourseId { get; } = Guid.NewGuid();
         public Guid OtherCourseId { get; } = Guid.NewGuid();
         public Guid GroupId { get; } = Guid.NewGuid();
@@ -440,23 +729,48 @@ public class SessionCurrentActorHostIntegrationTests
         public Guid MaterialId { get; } = Guid.NewGuid();
         public DbContextOptions<PlatformIdentityDbContext> IdentityOptions { get; } =
             new DbContextOptionsBuilder<PlatformIdentityDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
-        public DbContextOptions<GroupsDbContext> GroupOptions { get; } =
-            new DbContextOptionsBuilder<GroupsDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        public DbContextOptions<GroupsDbContext> GroupOptions => _groups.Options;
+        public RecordingGroupMutationAudit GroupAudit { get; } = new();
+        public DbContextOptions<CoursesDbContext> CourseOptions { get; }
+
+        public SessionWorld() =>
+            CourseOptions = new DbContextOptionsBuilder<CoursesDbContext>().UseSqlite(_coursesConnection).Options;
+
+        public void Dispose()
+        {
+            _groups.Dispose();
+            _coursesConnection.Dispose();
+        }
+
+        public async Task SeedCoursesAsync()
+        {
+            await using var db = new CoursesDbContext(CourseOptions);
+            db.Courses.AddRange(
+                CourseFixture.Create("VISIBLE-COURSE", "Visible course", null, Teacher, id: CourseId),
+                CourseFixture.Create("HIDDEN-COURSE", "Hidden course", null, OtherTeacher, id: OtherCourseId));
+            await db.SaveChangesAsync();
+        }
 
         public async Task SeedAsync()
         {
+            await _coursesConnection.OpenAsync();
+            await using (var courses = new CoursesDbContext(CourseOptions))
+                await courses.Database.EnsureCreatedAsync();
+
             var now = DateTimeOffset.UtcNow;
             await using (var db = new PlatformIdentityDbContext(IdentityOptions))
             {
-                foreach (var user in new[] { Teacher, OtherTeacher, StudentA, StudentB })
+                foreach (var user in new[] { Teacher, OtherTeacher, StudentA, StudentB, Assistant, Admin })
                 {
-                    db.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid"));
+                    var role = user == Admin ? AccountRole.Administrator : AccountRole.Student;
+                    db.Accounts.Add(new UserAccount(user, $"{user:N}@example.invalid", role: role));
                     _accountStatuses[user] = AccountStatus.Active;
                 }
                 foreach (var (token, user) in new[]
                 {
                     (TeacherToken, Teacher), (OtherTeacherToken, OtherTeacher),
                     (StudentAToken, StudentA), (StudentBToken, StudentB),
+                    (AssistantToken, Assistant), (AdminToken, Admin),
                     (ExpiredToken, Teacher), (RevokedToken, Teacher), (MfaToken, Teacher)
                 })
                 {
@@ -507,5 +821,36 @@ public class SessionCurrentActorHostIntegrationTests
 
         public Task<CourseState?> GetStateAsync(Guid courseId, CancellationToken ct = default) =>
             Task.FromResult<CourseState?>(courseId == CourseId || courseId == OtherCourseId ? CourseState.Active : null);
+
+        public async ValueTask<ReadResult<CourseMember>> FindActiveAsync(Guid courseId, Guid accountId, CancellationToken ct)
+        {
+            if (MembershipFailure is { } failure)
+                return await ValueTask.FromException<ReadResult<CourseMember>>(failure);
+
+            if (MembershipReadFailure == ReadStatus.Unavailable)
+                return ReadResult<CourseMember>.Unavailable;
+            if (MembershipReadFailure == ReadStatus.Failed)
+                return ReadResult<CourseMember>.Failed;
+
+            if (MembershipOverride is { } membership)
+                return ReadResult<CourseMember>.Found(membership);
+
+            var role = accountId == Assistant && courseId == CourseId
+                ? MemberRole.Assistant
+                : (await FindAsync(accountId, courseId, ct))?.Role switch
+                {
+                    CourseRole.Teacher => MemberRole.Teacher,
+                    CourseRole.Student => MemberRole.Student,
+                    _ => (MemberRole?)null
+                };
+            return role is { } memberRole
+                ? ReadResult<CourseMember>.Found(MembershipTestData.Enroll(courseId, accountId, memberRole, Teacher,
+                    DateTimeOffset.UtcNow))
+                : ReadResult<CourseMember>.NotFound;
+        }
+
+        public ValueTask<AddMemberResult> AddAsync(
+            CourseMember? member, Platform.Audit.Contracts.AuditContext? auditContext, CancellationToken ct) =>
+            ValueTask.FromResult(AddMemberResult.AuditUnavailable);
     }
 }

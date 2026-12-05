@@ -11,10 +11,17 @@ namespace Platform.SessionSecurity.Application;
 /// The new session keeps the chain and the absolute expiry of the old one, so a rotation never
 /// extends the session lifetime. Every rotation attempt with a valid request is audited without
 /// any token, hash or chain ID (AUD-01, AUD-03). The replacement is stored as pending activation
-/// and activated only after the rotation was audited, so no failure, exception or cancellation
-/// can leave an unaudited active session (AUD-10, fail-closed; see
-/// <see cref="IRotateSessionUseCase"/>).
+/// and activated only after the rotation was audited, so no failure or cancellation can leave an
+/// unaudited active session (AUD-10, fail-closed; see <see cref="IRotateSessionUseCase"/>).
 /// </summary>
+/// <remarks>
+/// #323: nothing is raised or intercepted here. Its own failures and those of the ports are results
+/// with a stable code. An error raised by code of another team (EF Core / Npgsql in the store, the
+/// Audit module behind the audit writer) is not intercepted here: it reaches the ASP.NET Core host, which
+/// answers 500 without content. That stays fail-closed: before <see cref="ISessionRotationStore.RotateAsync"/>
+/// commits nothing is written, and after it the old session is already revoked while the new token
+/// has not left the server, so no token of the chain can be used.
+/// </remarks>
 public sealed class SessionRotationService(
     ISessionRotationStore store,
     ISessionTokenGenerator tokenGenerator,
@@ -31,13 +38,23 @@ public sealed class SessionRotationService(
             return SessionRotationResult.Rejected(SessionRotationCodes.InvalidRequest);
         }
 
-        var now = timeProvider.GetUtcNow();
-        var current = await store.FindAsync(
-            tokenGenerator.ComputeHash(valid.CurrentToken), cancellationToken);
-        if (current is null)
+        if (cancellationToken.IsCancellationRequested)
         {
-            return await RejectAsync(valid, SessionRotationCodes.SessionNotFound, now, cancellationToken);
+            return SessionRotationResult.Rejected(SessionRotationCodes.Cancelled);
         }
+
+        var now = timeProvider.GetUtcNow();
+        var found = await store.FindAsync(
+            tokenGenerator.ComputeHash(valid.CurrentToken), cancellationToken);
+        if (!found.IsSuccess)
+        {
+            // Nothing is audited for a cancelled call: it was not a rotation attempt that reached a decision.
+            return found.Error == SessionRotationCodes.Cancelled
+                ? SessionRotationResult.Rejected(SessionRotationCodes.Cancelled)
+                : await RejectAsync(valid, SessionRotationCodes.SessionNotFound, now, cancellationToken);
+        }
+
+        var current = found.Value;
 
         var rejectionCode = FindRejectionCode(current, valid, now);
         if (rejectionCode is not null)
@@ -56,6 +73,11 @@ public sealed class SessionRotationService(
             IsPendingActivation: true);
 
         var status = await store.RotateAsync(current.TokenHash, replacement, now, cancellationToken);
+        if (status == SessionRotationStoreStatus.Cancelled)
+        {
+            return SessionRotationResult.Rejected(SessionRotationCodes.Cancelled);
+        }
+
         if (status != SessionRotationStoreStatus.Rotated)
         {
             return await RejectAsync(valid, ToRejectionCode(status), now, cancellationToken);
@@ -75,49 +97,44 @@ public sealed class SessionRotationService(
         CancellationToken cancellationToken)
     {
         string failureCode;
-        try
+        if (!await TryWriteAuditAsync(request, SessionRotationCodes.Rotated, now, cancellationToken))
         {
-            if (!await TryWriteAuditAsync(request, SessionRotationCodes.Rotated, now, cancellationToken))
+            failureCode = cancellationToken.IsCancellationRequested
+                ? SessionRotationCodes.Cancelled
+                : SessionRotationCodes.AuditFailed;
+        }
+        else
+        {
+            var activation = await store.ActivateAsync(replacement.TokenHash, now, cancellationToken);
+            if (activation.IsSuccess)
             {
-                failureCode = SessionRotationCodes.AuditFailed;
+                return SessionRotationResult.Rotated(issued.Value, replacement.AbsoluteExpiresAt);
             }
-            else if (await store.ActivateAsync(replacement.TokenHash, now, cancellationToken))
+
+            if (activation.Error == SessionRotationCodes.Cancelled)
             {
-                return SessionRotationResult.Rotated(issued.Value);
+                failureCode = SessionRotationCodes.Cancelled;
             }
             else
             {
-                // The chain was revoked or expired after the rotation: record that the rotation
-                // did not complete, so the trail does not end with a success.
+                // The chain was revoked or expired after the rotation, or the store refused the
+                // activation: record that the rotation did not complete, so the trail does not end
+                // with a success.
                 failureCode = SessionRotationCodes.RotationConflict;
                 await TryWriteAuditAsync(request, failureCode, now, cancellationToken);
             }
         }
-        catch
-        {
-            // Cancellation or a store failure: the replacement was never activated. Clean up and
-            // let the caller see the original exception.
-            await TryRevokeChainAsync(replacement.ChainId, now);
-            throw;
-        }
 
-        await TryRevokeChainAsync(replacement.ChainId, now);
+        await RevokeChainForCleanupAsync(replacement.ChainId, now);
         return SessionRotationResult.Rejected(failureCode);
     }
 
     // Cleanup only, independent of the caller's cancellation. Safety does not depend on it: the
     // replacement is still pending, so a failed revocation leaves no active session in the chain,
-    // and the pending session ends at the absolute expiry.
-    private async ValueTask TryRevokeChainAsync(Guid chainId, DateTimeOffset now)
+    // and the pending session ends at the absolute expiry. The result is therefore ignored on purpose.
+    private async ValueTask RevokeChainForCleanupAsync(Guid chainId, DateTimeOffset now)
     {
-        try
-        {
-            await store.RevokeChainAsync(chainId, now, CancellationToken.None);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // Intentionally ignored, see the comment above. The rotation already reports a failure.
-        }
+        _ = await store.RevokeChainAsync(chainId, now, CancellationToken.None);
     }
 
     // The store checks the old session again inside its atomic operation, because it can be
@@ -126,6 +143,8 @@ public sealed class SessionRotationService(
     {
         SessionRotationStoreStatus.NotFound => SessionRotationCodes.SessionNotFound,
         SessionRotationStoreStatus.Expired => SessionRotationCodes.SessionExpired,
+        SessionRotationStoreStatus.InvalidReplacement => SessionRotationCodes.InvalidRequest,
+        SessionRotationStoreStatus.Cancelled => SessionRotationCodes.Cancelled,
         _ => SessionRotationCodes.RotationConflict,
     };
 
@@ -201,8 +220,7 @@ public sealed class SessionRotationService(
         return SessionRotationResult.Rejected(code);
     }
 
-    // An audit adapter may report a failure by returning false or by throwing; both are treated
-    // as a failed write. Cancellation is not a write failure and is propagated.
+    // The audit adapter reports a failed or cancelled write by returning false (#323).
     private async ValueTask<bool> TryWriteAuditAsync(
         ValidatedRequest request,
         string outcome,
@@ -217,14 +235,7 @@ public sealed class SessionRotationService(
             now,
             request.CorrelationId);
 
-        try
-        {
-            return await auditWriter.TryWriteAsync(entry, cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            return false;
-        }
+        return await auditWriter.TryWriteAsync(entry, cancellationToken);
     }
 
     private sealed record ValidatedRequest(

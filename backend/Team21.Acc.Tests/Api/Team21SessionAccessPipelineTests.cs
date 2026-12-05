@@ -13,10 +13,7 @@ using Platform.Access.Composition;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Models.Identity;
 using Platform.Api.Modules.Team21.Integration;
-using Platform.Api.Services.Identity;
 using Team21.Acc.Api;
 using Team21.Acc.Api.Access;
 using Team21.Acc.Core.Groups.Visibility;
@@ -53,6 +50,7 @@ public class Team21SessionAccessPipelineTests
         // Team 21 policies, so the full-catalog coverage check is off, as in ACC-05's own minimal hosts.
         builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
         builder.Services.AddTeam21AccessPolicies();
+        builder.Services.AddDefaultContextualRules();
         builder.Services.AddAccessControl();
         builder.Services.AddAccessAspNet();
         builder.Services.AddScoped<IIdentityContext, SessionIdentityContext>();
@@ -60,7 +58,7 @@ public class Team21SessionAccessPipelineTests
         builder.Services.AddSingleton<ISessionManager>(_sessions);
         builder.Services.AddSingleton<IAccountStatusReader>(_accounts);
         builder.Services.AddScoped<IAccessSubjectProvider>(_ => new OriginalSubject(_order));
-        builder.Services.AddTeam21SessionAccess();
+        Assert.That(builder.Services.AddTeam21SessionAccess().IsSuccess, Is.True);
         _app = builder.Build();
         _app.UseRouting();
         _app.UseTeam21SessionBeforeAccess();
@@ -121,7 +119,7 @@ public class Team21SessionAccessPipelineTests
     [Test]
     public async Task AccountReaderFailureDoesNotExposeTheResource()
     {
-        _accounts.Throw = true;
+        _accounts.Unavailable = true;
         using var response = await Send("/team21", "valid");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain(ProtectedValue));
@@ -199,17 +197,24 @@ public class Team21SessionAccessPipelineTests
                 _ => null
             });
         }
-        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> RevokeAllForUser(Guid userId, string reason, CancellationToken ct = default) =>
+            Task.FromException<int>(new NotSupportedException());
+
+        public Task<bool> RevokeSession(Guid ownerUserId, Guid sessionHandle, CancellationToken ct = default) =>
+            Task.FromException<bool>(new NotSupportedException());
+
+        public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
+            Task.FromException<IReadOnlyList<SessionInfo>>(new NotSupportedException());
     }
 
     private sealed class TestAccounts : IAccountStatusReader
     {
         public AccountStatus Status { get; set; } = AccountStatus.Active;
-        public bool Throw { get; set; }
+        public bool Unavailable { get; set; }
         public Task<AccountStatus> GetStatusAsync(Guid accountId, CancellationToken ct = default) =>
-            Throw ? throw new InvalidOperationException("Unavailable") : Task.FromResult(Status);
+            Unavailable
+                ? Task.FromException<AccountStatus>(new InvalidOperationException("Unavailable"))
+                : Task.FromResult(Status);
     }
 
     private sealed class OriginalSubject(List<string> order) : IAccessSubjectProvider

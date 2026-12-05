@@ -17,27 +17,26 @@ internal interface ICourseAuditEventReader
 /// Course audit query (AUD-06, S-07): normalize filters, read one page of one course, map to the
 /// allowlisted DTO. No authorization here; see <see cref="ICourseAuditQueryService"/>.
 /// </summary>
+/// <remarks>
+/// Result pattern (#323, #336): an expected failure is a result, never an exception. A missing query
+/// is refused like a query without a course (<c>CourseId: Required</c>); a storage failure, or a reader
+/// that answers with no list, is <see cref="CourseAuditQueryResult.Unavailable"/>. Only a cancellation
+/// requested by the caller propagates.
+/// </remarks>
 internal sealed class CourseAuditQueryService(CourseAuditQueryNormalizer normalizer, ICourseAuditEventReader reader)
     : ICourseAuditQueryService
 {
-    private readonly CourseAuditQueryNormalizer _normalizer =
-        normalizer ?? throw new ArgumentNullException(nameof(normalizer));
-
-    private readonly ICourseAuditEventReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
-
     public async Task<CourseAuditQueryResult> QueryAsync(
         CourseAuditQuery query, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(query);
-
-        var errors = _normalizer.Normalize(query, out var normalized);
+        var errors = normalizer.Normalize(query, out var normalized);
         if (normalized is null)
             return CourseAuditQueryResult.Invalid(errors);
 
-        IReadOnlyList<CourseAuditEventDto> rows;
+        IReadOnlyList<CourseAuditEventDto>? rows;
         try
         {
-            rows = await _reader.ReadPageAsync(normalized, cancellationToken);
+            rows = await reader.ReadPageAsync(normalized, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -48,6 +47,9 @@ internal sealed class CourseAuditQueryService(CourseAuditQueryNormalizer normali
             // No exception text reaches the caller: it can contain SQL or connection details.
             return CourseAuditQueryResult.Unavailable;
         }
+
+        if (rows is null)
+            return CourseAuditQueryResult.Unavailable;
 
         // Trimming depends only on the extra row. The flag also requires that the next page passes the
         // offset limit, otherwise it would announce a page the normalizer refuses as OutOfRange.

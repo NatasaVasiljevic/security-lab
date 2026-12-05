@@ -6,14 +6,13 @@ internal sealed class CorrelationContext : ICorrelationContext
 {
     public string? CorrelationId { get; private set; }
 
-    public void Assign(string correlationId)
+    public bool TryAssign(string correlationId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
-
-        if (CorrelationId is not null)
-            throw new InvalidOperationException("The correlation ID is already assigned for this scope.");
+        if (string.IsNullOrWhiteSpace(correlationId) || CorrelationId is not null)
+            return false;
 
         CorrelationId = correlationId;
+        return true;
     }
 
     public static string NewId() => Guid.NewGuid().ToString("N");

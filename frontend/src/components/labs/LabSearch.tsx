@@ -12,7 +12,7 @@ interface Props {
 type Found = { items: LabSummary[]; truncated: boolean }
 type Failure = { lines: string[]; status?: number; requestId?: string }
 
-const STATUS_NAMES: Record<string, string> = { Draft: 'Nacrt', Archived: 'Arhivirana' }
+const STATUS_NAMES: Record<string, string> = { Draft: 'Nacrt', Published: 'Objavljena', Archived: 'Arhivirana' }
 const DIFFICULTY_NAMES: Record<string, string> = { Easy: 'Laka', Medium: 'Srednja', Hard: 'Teška' }
 const TYPE_NAMES: Record<string, string> = {
   AccessControl: 'Kontrola pristupa', LogAnalysis: 'Analiza logova', SecurityConfiguration: 'Bezbednosna konfiguracija',
@@ -154,22 +154,23 @@ function LabSearchForm({ user }: Props) {
               </select>
             </div>
           </div>
-          <fieldset className="labs-search-tags">
+          {options?.metadataAvailable && <fieldset className="labs-search-tags">
             <legend>Oznake</legend>
-            {options?.tags.length ? <div className="labs-tag-options">
+            {options.tags.length > 0 ? <div className="labs-tag-options">
               {options.tags.map(tag => <label key={tag} className="labs-tag-option">
                 <input type="checkbox" checked={selectedTags.includes(tag)} onChange={e => changeFilters({ ...filters,
                   tags: e.target.checked ? [...selectedTags, tag] : selectedTags.filter(value => value !== tag),
                 })} /><span>{tag}</span>
               </label>)}
             </div> : <p className="hint">Nema dostupnih oznaka.</p>}
-          </fieldset>
+          </fieldset>}
         </fieldset>
 
         {!options && !optionsFailure && <p className="labs-search-notice">Učitavanje dostupnih filtera…</p>}
         {options && !options.metadataAvailable && <p className="labs-search-notice labs-search-warning">Filteri po osobinama trenutno nisu dostupni. Možete da pretražujete po nazivu ili prikažete sve dostupne laboratorije.</p>}
         {optionsFailure && <div className="labs-search-options-failure">
-          <ResultMessage tone="error" lines={['Dostupni filteri nisu učitani.', ...optionsFailure.lines]} status={optionsFailure.status} requestId={optionsFailure.requestId} />
+          <ResultMessage tone="error" title="Dostupni filteri nisu učitani."
+            lines={optionsFailure.lines} status={optionsFailure.status} requestId={optionsFailure.requestId} />
           <button type="button" className="labs-search-secondary" onClick={() => setOptionsAttempt(value => value + 1)}>Učitaj filtere ponovo</button>
         </div>}
 

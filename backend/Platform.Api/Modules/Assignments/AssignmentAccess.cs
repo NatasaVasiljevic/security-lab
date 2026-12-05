@@ -3,7 +3,6 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Middleware;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
@@ -18,6 +17,9 @@ public static class AssignmentActions
     // A student asks for the assignments they may see. Authenticated scope and no resource type:
     // the caller is the subject; visibility of each assignment is decided per assignment in the service.
     public const string ListVisible = "assignment.list.visible";
+
+    // A student opens one assignment by ID. Same scope as the list; visibility is decided in AssignmentLookupService.
+    public const string ReadVisible = "assignment.read.visible";
 }
 
 // ACC-05 policy for assignment.list.visible: an active account and no resource in the request.
@@ -41,7 +43,8 @@ public sealed class AssignmentSubjectProvider(IAccessSubjectProvider inner, ISes
     : IAccessSubjectProvider
 {
     public static bool AppliesTo(HttpContext http) =>
-        http.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action == AssignmentActions.ListVisible;
+        http.GetEndpoint()?.Metadata.GetMetadata<IAccessRequirementMetadata>()?.Action
+            is AssignmentActions.ListVisible or AssignmentActions.ReadVisible;
 
     public async ValueTask<SubjectRef?> GetSubjectAsync(
         HttpContext httpContext,
@@ -87,4 +90,17 @@ public sealed class CourseMembershipEnrollmentCheck(IMembershipReader membership
 
         return membership is { Role: CourseRole.Student, Status: MembershipStatus.Active };
     }
+}
+
+// ACC-05 policy for assignment.read.visible: an active account and no resource in the request.
+// The assignment ID is not a resource here: AssignmentLookupService decides visibility from the stored
+// assignment, and a missing and a hidden assignment give the same answer.
+public sealed class AssignmentReadPolicy : IAccessPolicy
+{
+    public string Id => AssignmentActions.ReadVisible;
+
+    public string Version => "1";
+
+    public ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(request.Subject is { State: AccountState.Active } && request.Resource is null);
 }

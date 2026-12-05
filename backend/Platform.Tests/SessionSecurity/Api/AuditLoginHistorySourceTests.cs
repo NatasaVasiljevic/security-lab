@@ -54,7 +54,7 @@ public sealed class AuditLoginHistorySourceTests
             new AccountLoginEvent(Now.AddMinutes(-1), AuditOutcome.Failure, null));
         var source = new AuditLoginHistorySource(reader);
 
-        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+        var events = (await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
         Assert.Multiple(() =>
         {
@@ -74,13 +74,13 @@ public sealed class AuditLoginHistorySourceTests
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Denied, null));
         var source = new AuditLoginHistorySource(reader);
 
-        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+        var events = (await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
         Assert.That(events.Single().Succeeded, Is.False);
     }
 
     [Test]
-    public async Task FindAsync_WhenReaderReturnsInvalid_ReturnsEmpty()
+    public async Task FindAsync_WhenReaderReturnsInvalid_ReturnsInvalidRequest()
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null))
         {
@@ -88,26 +88,27 @@ public sealed class AuditLoginHistorySourceTests
         };
         var source = new AuditLoginHistorySource(reader);
 
-        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, null, 0, 20);
 
         Assert.Multiple(() =>
         {
-            Assert.That(events, Is.Empty);
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
             Assert.That(reader.CallCount, Is.EqualTo(1));
         });
     }
 
     [Test]
-    public async Task FindAsync_WhenOutcomeFilterIsUnknown_ReturnsEmptyAndDoesNotReadAudit()
+    public async Task FindAsync_WhenOutcomeFilterIsUnknown_ReturnsInvalidRequestAndDoesNotReadAudit()
     {
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
         var source = new AuditLoginHistorySource(reader);
 
-        var events = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, (LoginOutcomeFilter)99, 0, 20);
+        var result = await source.FindAsync(SubjectA, Now.AddDays(-1), Now, (LoginOutcomeFilter)99, 0, 20);
 
         Assert.Multiple(() =>
         {
-            Assert.That(events, Is.Empty);
+            Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.InvalidRequest));
             Assert.That(reader.CallCount, Is.Zero);
         });
     }
@@ -121,9 +122,25 @@ public sealed class AuditLoginHistorySourceTests
         var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
         var source = new AuditLoginHistorySource(reader);
 
-        var events = await source.FindAsync(subjectId, Now.AddDays(-1), Now, null, 0, 20);
+        var events = (await source.FindAsync(subjectId, Now.AddDays(-1), Now, null, 0, 20)).Value!;
 
         Assert.That(events, Is.Empty);
         Assert.That(reader.CallCount, Is.Zero);
+    }
+
+    [Test]
+    public async Task FindAsync_WhenCancellationIsRequested_ReturnsCancelledAndDoesNotReadAudit()
+    {
+        var reader = new RecordingAccountLoginEventReader(new AccountLoginEvent(Now, AuditOutcome.Success, null));
+        var source = new AuditLoginHistorySource(reader);
+
+        var result = await source.FindAsync(
+            SubjectA, Now.AddDays(-1), Now, null, 0, 20, new CancellationToken(canceled: true));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error, Is.EqualTo(LoginHistoryCodes.Cancelled));
+            Assert.That(reader.CallCount, Is.Zero);
+        });
     }
 }

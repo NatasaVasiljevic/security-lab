@@ -15,7 +15,6 @@ using Microsoft.Extensions.Configuration;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
 
 using ISessionManager = Platform.Identity.Interfaces.Sessions.ISessionManager;
 using Platform.Identity.Entities;

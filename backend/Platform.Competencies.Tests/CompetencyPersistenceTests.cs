@@ -66,11 +66,15 @@ public sealed class CompetencyPersistenceTests
             await db.Database.MigrateAsync();
             var store = new PostgresLaboratoryCompetencyStore(db);
             Assert.That((await store.ListAsync()).Select(x => x.Id), Is.EquivalentTo(BuiltInCompetencies.All.Select(x => x.Id)));
-            Assert.That((await store.GetForLaboratoryAsync(laboratoryId)).Select(x => x.Id),
+            Assert.That((await store.GetForLaboratoryAsync(laboratoryId)).Value!.Select(x => x.Id),
                 Is.EqualTo(new[] { BuiltInCompetencies.AccessControlId }));
             Assert.That(db.Database.HasPendingModelChanges(), Is.False);
         }
     }
+
+    [Test]
+    public Task MappingWorkflow_PreservesAuthorizedLinksInPostgres() =>
+        CompetencyEndpointsTests.VerifyMappingWorkflowAsync(connectionString);
 
     [Test]
     public async Task TwoCompetencies_SurviveDisposingAndRecreatingApplicationServices()
@@ -80,14 +84,16 @@ public sealed class CompetencyPersistenceTests
         {
             using var scope = app.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>();
-            Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId), Is.True);
-            Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.LogAnalysisId), Is.True);
+            Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId),
+                Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, true)));
+            Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.LogAnalysisId),
+                Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, true)));
         }
         using (var restartedApp = new ServiceCollection().AddCompetencyPersistence(connectionString).BuildServiceProvider(validateScopes: true))
         {
             using var scope = restartedApp.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>();
-            Assert.That((await store.GetForLaboratoryAsync(laboratoryId)).Select(x => x.Id), Is.EquivalentTo(new[]
+            Assert.That((await store.GetForLaboratoryAsync(laboratoryId)).Value!.Select(x => x.Id), Is.EquivalentTo(new[]
                 { BuiltInCompetencies.AccessControlId, BuiltInCompetencies.LogAnalysisId }));
         }
     }
@@ -98,8 +104,10 @@ public sealed class CompetencyPersistenceTests
         Guid laboratoryId = Guid.NewGuid();
         await using var db = OpenContext();
         var store = new PostgresLaboratoryCompetencyStore(db);
-        Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId), Is.True);
-        Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId), Is.False);
+        Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId),
+            Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, true)));
+        Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.AccessControlId),
+            Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, false)));
         Assert.That(await db.LaboratoryCompetencies.CountAsync(x => x.LaboratoryId == laboratoryId), Is.EqualTo(1));
         var exception = Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO prg04.laboratory_competencies ("LaboratoryId", "CompetencyId")
@@ -114,12 +122,17 @@ public sealed class CompetencyPersistenceTests
         Guid laboratoryId = Guid.NewGuid();
         await using var first = OpenContext();
         await using var second = OpenContext();
-        bool[] outcomes = await Task.WhenAll(
+        var outcomes = await Task.WhenAll(
             new PostgresLaboratoryCompetencyStore(first).AddAsync(laboratoryId, BuiltInCompetencies.LogAnalysisId),
             new PostgresLaboratoryCompetencyStore(second).AddAsync(laboratoryId, BuiltInCompetencies.LogAnalysisId));
-        Assert.That(outcomes.Count(added => added), Is.EqualTo(1));
+        Assert.That(outcomes, Is.EquivalentTo(new[]
+        {
+            new CompetencyResult<bool>(CompetencyResultStatus.Ok, true),
+            new CompetencyResult<bool>(CompetencyResultStatus.Ok, false)
+        }));
         await using var verify = OpenContext();
-        Assert.That((await new PostgresLaboratoryCompetencyStore(verify).GetForLaboratoryAsync(laboratoryId)), Has.Count.EqualTo(1));
+        Assert.That((await new PostgresLaboratoryCompetencyStore(verify).GetForLaboratoryAsync(laboratoryId)).Value,
+            Has.Count.EqualTo(1));
     }
 
     [Test]
@@ -133,13 +146,15 @@ public sealed class CompetencyPersistenceTests
             await store.AddAsync(firstLab, BuiltInCompetencies.AccessControlId);
             await store.AddAsync(firstLab, BuiltInCompetencies.LogAnalysisId);
             await store.AddAsync(otherLab, BuiltInCompetencies.AccessControlId);
-            Assert.That(await store.RemoveAsync(firstLab, BuiltInCompetencies.AccessControlId), Is.True);
-            Assert.That(await store.RemoveAsync(firstLab, BuiltInCompetencies.AccessControlId), Is.False);
+            Assert.That(await store.RemoveAsync(firstLab, BuiltInCompetencies.AccessControlId),
+                Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, true)));
+            Assert.That(await store.RemoveAsync(firstLab, BuiltInCompetencies.AccessControlId),
+                Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, false)));
         }
         await using var restored = OpenContext();
         var reader = new PostgresLaboratoryCompetencyStore(restored);
-        Assert.That((await reader.GetForLaboratoryAsync(firstLab)).Select(x => x.Id), Is.EqualTo(new[] { BuiltInCompetencies.LogAnalysisId }));
-        Assert.That((await reader.GetForLaboratoryAsync(otherLab)).Select(x => x.Id), Is.EqualTo(new[] { BuiltInCompetencies.AccessControlId }));
+        Assert.That((await reader.GetForLaboratoryAsync(firstLab)).Value!.Select(x => x.Id), Is.EqualTo(new[] { BuiltInCompetencies.LogAnalysisId }));
+        Assert.That((await reader.GetForLaboratoryAsync(otherLab)).Value!.Select(x => x.Id), Is.EqualTo(new[] { BuiltInCompetencies.AccessControlId }));
         Assert.That(await reader.ListAsync(), Has.Count.EqualTo(3));
     }
 
@@ -150,13 +165,13 @@ public sealed class CompetencyPersistenceTests
         Guid unknown = Guid.NewGuid();
         await using var db = OpenContext();
         var store = new PostgresLaboratoryCompetencyStore(db);
-        Assert.ThrowsAsync<KeyNotFoundException>(() => store.AddAsync(laboratoryId, unknown));
+        Assert.That((await store.AddAsync(laboratoryId, unknown)).Status, Is.EqualTo(CompetencyResultStatus.CompetencyNotFound));
         var exception = Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO prg04.laboratory_competencies ("LaboratoryId", "CompetencyId")
             VALUES ({laboratoryId}, {unknown})
             """));
         Assert.That(exception!.SqlState, Is.EqualTo(PostgresErrorCodes.ForeignKeyViolation));
-        Assert.That(await store.GetForLaboratoryAsync(laboratoryId), Is.Empty);
+        Assert.That((await store.GetForLaboratoryAsync(laboratoryId)).Value, Is.Empty);
     }
 
     [Test]

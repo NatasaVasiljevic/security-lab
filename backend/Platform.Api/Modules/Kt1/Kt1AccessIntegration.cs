@@ -43,7 +43,7 @@ public sealed class Kt1PublicPolicy : IAccessPolicy
     public string Version => "v1";
     public ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<bool>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return ValueTask.FromResult(false);
         return ValueTask.FromResult(request.Resource is null &&
             request.Action is Kt1AccessActions.Info or Kt1AccessActions.Session or Kt1AccessActions.Logout);
     }
@@ -54,7 +54,7 @@ public sealed class Kt1PublicPolicy : IAccessPolicy
 public sealed class Kt1ResourcePolicy(AttemptPolicy attempts, AdministrationPolicy administration) : IAccessPolicy
 {
     public string Id => "kt1.resource";
-    public string Version => "acc04:v3+adm08:v1";
+    public string Version => "v2";
     public ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
     {
         foreach (var action in Kt1AccessActions.AttemptActions)
@@ -158,9 +158,9 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
             // Keep that authoritative decision/audit AND record the module's probe.
             // Read only bounded route metadata: no account/resource lookup or body/cookie logging.
             Guid.TryParse(Convert.ToString(http.Request.RouteValues[requirement.IdRouteParam!]), out var target);
-            await securityAudit.WriteAsync(new(clock.GetUtcNow(), http.TraceIdentifier, null,
+            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, null,
                 requirement.Action, target, resourceType == "course" && target != Guid.Empty ? target : null,
-                "DENY", "UNAUTHENTICATED", "v0"));
+                "DENY", "UNAUTHENTICATED", "v0"), logger);
             await next(http);
             return;
         }
@@ -169,30 +169,35 @@ public sealed class Kt1AccessContractMiddleware(RequestDelegate next, ILogger<Kt
             await Results.BadRequest(new { code = "INVALID_REQUEST" }).ExecuteAsync(http);
             return;
         }
+        using var diagnostics = CourseworkDependency.Observe(logger, http.TraceIdentifier);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         var request = new AccessRequest(subject, requirement.Action,
             new(resourceType, id.ToString("D")), http.TraceIdentifier);
-        AccessDecision? decision;
-        try
-        {
-            decision = await decisions.DecideAsync(request, timeout.Token);
-        }
-        catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+        var authorization = await CourseworkDependency.ReadAsync(() => decisions.DecideAsync(request, timeout.Token));
+        if (http.RequestAborted.IsCancellationRequested) return;
+        var decision = authorization.ValueOrDefault;
+        if (decision is null || (timeout.IsCancellationRequested && decision.Outcome == AccessOutcome.Allow))
         {
             // Never retry a failed decision as an opportunity to admit the operation.
             decision = AccessDecision.Deny(AccessDenialReason.PolicyError, http.TraceIdentifier);
             logger.LogWarning("KT1 central decision failed; denying operation. CorrelationId: {CorrelationId}", http.TraceIdentifier);
-            try { await audit.WriteAsync(request, decision, timeout.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(1)); }
-            catch (Exception) when (!http.RequestAborted.IsCancellationRequested) { logger.LogWarning("KT1 failure audit unavailable. CorrelationId: {CorrelationId}", http.TraceIdentifier); }
+            using var auditDeadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+            auditDeadline.CancelAfter(TimeSpan.FromSeconds(1));
+            var recorded = await CourseworkDependency.ReadAsync(() => new ValueTask<AccessAuditWriteOutcome>(
+                audit.WriteResultAsync(request, decision, auditDeadline.Token).AsTask().WaitAsync(auditDeadline.Token)));
+            if (recorded.IsFailed || recorded.ValueOrDefault != AccessAuditWriteOutcome.Recorded)
+                logger.LogWarning("KT1 failure audit unavailable. CorrelationId: {CorrelationId}", http.TraceIdentifier);
         }
-        if (decision?.Outcome != AccessOutcome.Allow)
+        if (decision.Outcome != AccessOutcome.Allow)
         {
             // The endpoint/service is not entered on denial; keep the module's
             // metadata-only audit as well as the central engine's decision audit.
-            await securityAudit.WriteAsync(new(clock.GetUtcNow(), http.TraceIdentifier, Guid.Parse(subject.Id),
+            Guid? actor = Guid.TryParse(subject.Id, out var parsed) && parsed != Guid.Empty ? parsed : null;
+            await CourseworkDiagnosticAudit.WriteAsync(securityAudit, new(clock.GetUtcNow(), http.TraceIdentifier, actor,
                 requirement.Action, id, resourceType == "course" ? id : null,
-                "DENY", "ACCESS_DENIED", decision?.PolicyVersion ?? "v0"));
+                "DENY", decision.DenialReason == AccessDenialReason.PolicyError ? "DECISION_UNAVAILABLE" : "ACCESS_DENIED",
+                decision.PolicyVersion ?? "v0"), logger);
             await Results.Json(new { code = "RESOURCE_UNAVAILABLE" }, statusCode: 404).ExecuteAsync(http);
             return;
         }

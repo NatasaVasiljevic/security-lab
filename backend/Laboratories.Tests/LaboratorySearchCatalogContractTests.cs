@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -14,7 +15,6 @@ using Platform.Api.Modules.Laboratories.Api;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -272,11 +272,11 @@ public sealed class LaboratorySearchCatalogContractTests
         public async Task<Guid> SeedAsync(string title, LaboratoryDifficulty difficulty,
             LaboratoryType type, string[] tags, Guid? courseId = null)
         {
-            var lab = new Laboratory(courseId ?? Course, title, Guid.Parse(Teacher));
+            var lab = Laboratory.Create(courseId ?? Course, title, Guid.Parse(Teacher)).Laboratory!;
             await repository.AddAsync(lab);
-            await metadata.SaveAsync(new(lab.Id, "Shared LAB-02 objective", difficulty, type, tags));
+            await metadata.SaveAsync(LaboratoryMetadata.Create(lab.Id, "Shared LAB-02 objective", difficulty, type, tags).Value!);
             content.Save(LabPublicContent.Create(lab.Id, lab.CourseId, Guid.Parse(Teacher),
-                LabVisibilityState.Draft, title, "Shared LAB-02 objective", []));
+                LabVisibilityState.Draft, title, "Shared LAB-02 objective", []).RequireSuccess());
             return lab.Id;
         }
 
@@ -311,10 +311,15 @@ public sealed class LaboratorySearchCatalogContractTests
         private readonly Dictionary<Guid, LaboratoryMetadata> items = [];
         public Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default) =>
             Task.FromResult(items.GetValueOrDefault(laboratoryId));
-        public Task SaveAsync(LaboratoryMetadata value, CancellationToken ct = default)
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata value,
+            CancellationToken ct = default)
         {
             items[value.LaboratoryId] = value;
-            return Task.CompletedTask;
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.Success));
         }
     }
 

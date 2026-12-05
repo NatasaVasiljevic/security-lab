@@ -11,6 +11,7 @@ using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Laboratories.Tests;
 
@@ -148,7 +149,8 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private static LaboratorySearchService CreateService(
         SearchRepository repository, MetadataStore metadata, IAccessDecision access) =>
-        new(repository, LabSearchTestContext.CreateMembership(), access, NullLogger<LaboratorySearchService>.Instance, metadata);
+        new(repository, LabSearchTestContext.CreateMembership(), access,
+            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader(), metadata);
 
     private sealed class Caller : IIdentityContext
     {
@@ -180,7 +182,7 @@ public sealed class LaboratorySearchAuthorizationTests
 
     private sealed class SearchRepository : ILaboratoryRepository
     {
-        public Laboratory Laboratory { get; } = new(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value);
+        public Laboratory Laboratory { get; } = Laboratory.Create(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value).Laboratory!;
         public int ListCalls { get; private set; }
 
         public Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default)
@@ -204,11 +206,20 @@ public sealed class LaboratorySearchAuthorizationTests
         public Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default)
         {
             ReadCalls++;
-            return Task.FromResult<LaboratoryMetadata?>(new(laboratoryId, "Existing metadata",
-                LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]));
+            return Task.FromResult<LaboratoryMetadata?>(LaboratoryMetadata.Create(laboratoryId, "Existing metadata",
+                LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]).Value!);
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken ct = default)
+        {
+            Assert.Fail("Laboratory search must not save metadata.");
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.StorageUnavailable));
+        }
     }
 
     private sealed class SearchHostFactory(DenyReason reason) : WebApplicationFactory<Program>

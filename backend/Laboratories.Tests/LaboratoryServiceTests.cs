@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
@@ -22,6 +23,7 @@ public sealed class LaboratoryServiceTests
     private InMemoryLabPublicContentReader _publicContent = null!;
     private TestLabAccessAudit _audit = null!;
     private LaboratoryService _service = null!;
+    private TestLaboratoryMutationAudit _mutations = null!;
 
     [SetUp]
     public void SetUp()
@@ -36,9 +38,10 @@ public sealed class LaboratoryServiceTests
         // LAB-03 (KT2): objavljenost za studenta (isti izvor kao katalog).
         _publicContent = new InMemoryLabPublicContentReader();
         _audit = new TestLabAccessAudit();
+        _mutations = new TestLaboratoryMutationAudit();
 
         _service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
-            NullLogger<LaboratoryService>.Instance, _publicContent, _audit);
+            NullLogger<LaboratoryService>.Instance, _publicContent, _audit, _mutations);
     }
 
     [Test]
@@ -316,10 +319,10 @@ public sealed class LaboratoryServiceTests
         // LegacyRowRepository baca izuzetak na UpdateAsync, pa test dokazuje i da se nista ne upisuje.
         var marko = new Caller("marko", PlatformRole.Teacher);
         Laboratory legacy = Laboratory.Rehydrate(
-            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
+            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now).Laboratory!;
         var service = new LaboratoryService(
             new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
-            _publicContent, _audit);
+            _publicContent, _audit, _mutations);
 
         LabResult result = await service.RenameAsync(legacy.Id, "Novi naslov", marko, CancellationToken.None);
 
@@ -405,7 +408,7 @@ public sealed class LaboratoryServiceTests
         Laboratory lab = await CreateAsync("marko", "Originalni naslov");
         var audit = new AuditLabAccessAudit(new UnavailableAuditWriter(), NullLogger<AuditLabAccessAudit>.Instance);
         var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
-            NullLogger<LaboratoryService>.Instance, _publicContent, audit);
+            NullLogger<LaboratoryService>.Instance, _publicContent, audit, _mutations);
         var outsider = new Caller("jelena", PlatformRole.Teacher);
 
         LabResult created = await service.CreateAsync(CourseId, "Lab", outsider, CancellationToken.None);
@@ -512,7 +515,7 @@ public sealed class LaboratoryServiceTests
         // Arhivirana laboratorija (LAB-01) nije objavljena za studenta, cak i kad javni sadrzaj kaze Published.
         var marko = new Caller("marko", PlatformRole.Teacher);
         Laboratory archived = Laboratory.Rehydrate(
-            Guid.NewGuid(), CourseId, "Arhivirana vezba", LabStatus.Archived, CallerId.From(marko)!.Value, Now);
+            Guid.NewGuid(), CourseId, "Arhivirana vezba", LabStatus.Archived, CallerId.From(marko)!.Value, Now).Laboratory!;
         await _repository.AddAsync(archived);
         Publish(archived, CourseId);
         var student = new Caller("ana", PlatformRole.Student);
@@ -529,9 +532,9 @@ public sealed class LaboratoryServiceTests
         // Citac vrati sadrzaj druge laboratorije: content.LabId mora biti isti kao laboratory.Id.
         Laboratory lab = await CreateAsync("marko", "Kontrola pristupa");
         LabPublicContent otherLab = LabPublicContent.Create(
-            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []);
+            Guid.NewGuid(), lab.CourseId, lab.CreatedBy, LabVisibilityState.Published, "Druga vezba", "Cilj vezbe", []).RequireSuccess();
         var service = new LaboratoryService(_repository, _membership, new FixedTimeProvider(Now),
-            NullLogger<LaboratoryService>.Instance, new FixedContentReader(otherLab), _audit);
+            NullLogger<LaboratoryService>.Instance, new FixedContentReader(otherLab), _audit, _mutations);
         var student = new Caller("ana", PlatformRole.Student);
         _membership.Set(CourseId, CallerId.From(student)!.Value, CourseRole.Student);
 
@@ -604,14 +607,99 @@ public sealed class LaboratoryServiceTests
         // Laboratorija ucitana kroz Rehydrate bez kursa (skladiste bez kolone CourseId).
         var marko = new Caller("marko", PlatformRole.Teacher);
         Laboratory legacy = Laboratory.Rehydrate(
-            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now);
+            Guid.NewGuid(), "Bez kursa", LabStatus.Draft, CallerId.From(marko)!.Value, Now).Laboratory!;
         var service = new LaboratoryService(
             new LegacyRowRepository(legacy), _membership, new FixedTimeProvider(Now), NullLogger<LaboratoryService>.Instance,
-            _publicContent, _audit);
+            _publicContent, _audit, _mutations);
 
         LabResult result = await service.GetAsync(legacy.Id, marko, CancellationToken.None);
 
         Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
+    }
+
+    [Test]
+    public async Task MutationAudit_CreateSuccess_IdentifiesTheStoredLaboratory()
+    {
+        Laboratory lab = await CreateAsync("marko", "Sensitive title");
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Create, LaboratoryMutationOutcome.Success, CourseId, lab.Id, null) }));
+        Assert.That(await _repository.GetByIdAsync(lab.Id), Is.Not.Null);
+        Assert.That(_mutations.Events.Single().ToString(), Does.Not.Contain("Sensitive title"));
+    }
+
+    [Test]
+    public async Task MutationAudit_RenameSuccess_KeepsIdentityAndCreationData()
+    {
+        Laboratory lab = await CreateAsync("marko", "Original");
+        _mutations.Events.Clear();
+        LabResult result = await _service.RenameAsync(lab.Id, "Updated", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+        Laboratory stored = (await _repository.GetByIdAsync(lab.Id))!;
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.Ok));
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Success, CourseId, lab.Id, null) }));
+        Assert.That((stored.Id, stored.CourseId, stored.CreatedBy, stored.CreatedAt, stored.Status),
+            Is.EqualTo((lab.Id, lab.CourseId, lab.CreatedBy, lab.CreatedAt, lab.Status)));
+    }
+
+    [Test]
+    public async Task MutationAudit_DeniedCreate_StoresNothingAndRecordsNoSuccess()
+    {
+        await _service.CreateAsync(CourseId, "Sensitive title", new Caller("petar", PlatformRole.Teacher), CancellationToken.None);
+        Assert.That(await _repository.ListAsync(), Is.Empty);
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Create, LaboratoryMutationOutcome.Denied, CourseId, null, "access_denied") }));
+    }
+
+    [Test]
+    public async Task MutationAudit_DeniedRename_Preserves404AndStoredTitle()
+    {
+        Laboratory lab = await CreateAsync("marko", "Original");
+        _mutations.Events.Clear();
+        LabResult result = await _service.RenameAsync(lab.Id, "Updated", new Caller("petar", PlatformRole.Teacher), CancellationToken.None);
+        Assert.That(result.Status, Is.EqualTo(LabResultStatus.NotFound));
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Original"));
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Denied, CourseId, lab.Id, "access_denied") }));
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task MutationAudit_InvalidTitle_IsFailureWithoutContent(string? title)
+    {
+        await _service.CreateAsync(CourseId, title, new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+        Assert.That(_mutations.Events.Single().Outcome, Is.EqualTo(LaboratoryMutationOutcome.Failure));
+        Assert.That(_mutations.Events.Single().ReasonCode, Is.EqualTo("invalid_title"));
+        Assert.That(await _repository.ListAsync(), Is.Empty);
+    }
+
+    [Test]
+    public async Task MutationAudit_MissingTarget_IsFailureInsteadOfDenial()
+    {
+        Guid id = Guid.NewGuid();
+        await _service.RenameAsync(id, "Title", new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Failure, null, null, "not_found") }));
+    }
+
+    [Test]
+    public async Task MutationAudit_InvalidRename_PreservesTitleAndRecordsFailure()
+    {
+        Laboratory lab = await CreateAsync("marko", "Original");
+        _mutations.Events.Clear();
+        await _service.RenameAsync(lab.Id, new string('x', 201), new Caller("marko", PlatformRole.Teacher), CancellationToken.None);
+        Assert.That((await _repository.GetByIdAsync(lab.Id))!.Title, Is.EqualTo("Original"));
+        Assert.That(_mutations.Events, Is.EqualTo(new[] {
+            new LaboratoryMutation(LabActions.Rename, LaboratoryMutationOutcome.Failure, CourseId, lab.Id, "invalid_title") }));
+    }
+
+    [Test]
+    public async Task MutationAudit_AnonymousAttempt_IsDeniedWithoutInventingAnActor()
+    {
+        await _service.CreateAsync(CourseId, "Title", new AnonymousIdentityContext(), CancellationToken.None);
+        Assert.That(_mutations.Events.Single().Outcome, Is.EqualTo(LaboratoryMutationOutcome.Denied));
+        Assert.That(_mutations.Events.Single().ReasonCode, Is.EqualTo("unauthenticated"));
+        Assert.That(await _repository.ListAsync(), Is.Empty);
     }
 
     private async Task<Laboratory> CreateAsync(string user, string title)
@@ -624,7 +712,7 @@ public sealed class LaboratoryServiceTests
     // Upisuje javni sadrzaj laboratorije (LabVisibility) za dati kurs; podrazumevano objavljen.
     private void Publish(Laboratory lab, Guid courseId, LabVisibilityState state = LabVisibilityState.Published) =>
         _publicContent.Save(LabPublicContent.Create(
-            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []));
+            lab.Id, courseId, lab.CreatedBy, state, lab.Title, "Cilj vezbe", []).RequireSuccess());
 
     private sealed class Caller(string userId, PlatformRole role) : IIdentityContext
     {
