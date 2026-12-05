@@ -1,6 +1,6 @@
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Api.Security.IdentityAccess;
 

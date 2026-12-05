@@ -13,6 +13,8 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
+using Platform.LabVisibility.Infrastructure.Membership;
+using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Prerequisites.Tests;
 
@@ -87,6 +89,14 @@ public class PrerequisitesPostgresHttpTests
 
             await laboratories.AddAsync(laboratory);
             await laboratories.AddAsync(requiredLaboratory);
+
+            var memberships = scope.ServiceProvider
+                .GetRequiredService<InMemoryCourseMembership>();
+
+            memberships.Set(
+                laboratory.CourseId,
+                authorId,
+                LabVisibilityCourseRole.Teacher);
         }
 
         using var client = factory.CreateCsrfClient();

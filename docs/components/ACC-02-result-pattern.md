@@ -9,9 +9,11 @@ Identity, LAB-07): izuzetak biblioteke (Npgsql/EF) hvata se na granici i prevodi
 a otkazivanje zahteva (`OperationCanceledException`) se ne hvata.
 
 Granica je adapter nad bazom: izuzetke biblioteke hvataju samo `EfMembershipStore` i
-`IdentityAccountStatusReader` (Platform.Api), preko jednog pravila `DatabaseFailures.IsDatabaseFailure`.
+`IdentityAccountStatusReader` (Platform.Api), preko jednog pravila u `DatabaseFailures` (`IsDatabaseError` prepoznaje grešku baze, `IsUnavailable`
+odvaja nedostupnost od ostalih grešaka).
 Aplikacioni sloj (`MembershipService`, `EnrollCourseMemberPolicy`) nema `try/catch` i ne zna za
-izuzetke baze: čitanja vraćaju `ReadResult<T>` sa `ReadStatus` `Found`, `NotFound` ili `Unavailable`.
+izuzetke baze: čitanja vraćaju `ReadResult<T>` sa `ReadStatus` `Found`, `NotFound`, `Unavailable` (izvor ne radi) ili
+`Failed` (greška baze koja nije nedostupnost, npr. 42703).
 
 ## Šta je promenjeno
 
@@ -20,11 +22,11 @@ izuzetke baze: čitanja vraćaju `ReadResult<T>` sa `ReadStatus` `Found`, `NotFo
 | `CourseMember.Enroll` | `ArgumentException`, `ArgumentOutOfRangeException` | `MemberResult<CourseMember>`: `CourseRequired`, `AccountRequired`, `ActorRequired`, `UnknownRole` |
 | `CourseMember.Leave` | `ArgumentException`, `InvalidOperationException` | `MemberResult`: `ActorRequired`, `NotActive`; odbijen ispis ne menja zapis |
 | `MembershipAuditEvents` | `ThrowIfNull`, `throw` za nepoznatu ulogu | `null` (nema audit događaja, pa ni upisa) |
-| `EfMembershipStore.AddAsync` | `ThrowIfNull`; greška baze izlazi kao izuzetak | `Unavailable` za nedostajući ulaz i grešku baze; `AlreadyActive` za jedinstveni indeks |
-| `IMembershipStore.FindActiveAsync` | `CourseMember?`; greška baze izlazi kao izuzetak | `ReadResult<CourseMember>`; greška baze je `Unavailable`, ne "nije upisan" |
+| `EfMembershipStore.AddAsync` | `ThrowIfNull`; greška baze izlazi kao izuzetak | `Unavailable` za nedostajući ulaz, nedostupnu bazu ili nedostajući lock kursa; `Failed` za grešku baze koja nije nedostupnost; `AlreadyActive` za jedinstveni indeks; `CourseNotFound` i `CourseArchived` iz lock-a kursa (Tim 21) |
+| `IMembershipStore.FindActiveAsync` | `CourseMember?`; greška baze izlazi kao izuzetak | `ReadResult<CourseMember>`; nedostupna baza je `Unavailable`, ostala greška baze `Failed`; nijedno nije "nije upisan" |
 | `ICourseReader.FindAsync`, `IAccountStatusReader.GetStatusAsync` | `CourseInfo?`, `AccountState?` | `ReadResult<CourseInfo>`, `ReadResult<AccountState>` |
-| `IdentityAccountStatusReader` | greška Identity baze izlazi kao izuzetak | `Unavailable` |
-| `MembershipService` | greška baze kurseva, naloga ili članstva → 500 | `EnrollmentOutcome.Unavailable` → 503 `unavailable`, bez `try/catch`; upozorenje u log-u samo sa nazivom izvora i korelacionim ID-jem (kao ACC-05) |
+| `IdentityAccountStatusReader` | greška Identity baze izlazi kao izuzetak | `Unavailable` za nedostupnost, `Failed` za ostale greške baze |
+| `MembershipService` | greška baze kurseva, naloga ili članstva → 500 | `EnrollmentOutcome.Unavailable` → 503 `unavailable`, a `Failed` → 500 `unexpected`, bez `try/catch`; upozorenje u log-u samo sa nazivom izvora i korelacionim ID-jem (kao ACC-05) |
 | `EnrollCourseMemberPolicy` | greška baze izlazi do Access-a (`PolicyError`) | nedostupna baza → `false` (odbijanje) i upozorenje u log-u |
 | `StoreMembershipReader` | `throw` za nepoznatu ulogu; greška baze izlazi kao izuzetak | `null` za nepoznatu ulogu i za nedostupnu bazu (Access odbija); pad baze se beleži kao upozorenje |
 | `AddMembershipModule` | `ThrowIfNull(environment)` | bez okruženja se registruje kao produkcija (fail-closed) |
@@ -32,7 +34,8 @@ izuzetke baze: čitanja vraćaju `ReadResult<T>` sa `ReadStatus` `Found`, `NotFo
 | `MembershipDevelopmentSeed` | ishod upisa se ignorisao | neuspeh `Enroll`/`AddAsync` se beleži u log |
 
 HTTP odgovori za postojeće ishode su isti. Novo je samo to da nedostupna baza tokom upisa
-daje 503 `unavailable` (sa `correlationId`, bez detalja greške) umesto 500.
+daje 503 `unavailable` (sa `correlationId`, bez detalja greške) umesto 500, a greška baze koja nije
+nedostupnost daje 500 `unexpected`, takođe bez detalja.
 
 ## Ugovori Tima 3: `StoreMembershipReader` i `EnrollCourseMemberPolicy`
 
@@ -51,14 +54,14 @@ obično odbijanje; trag o padu je u našem upozorenju. Ako ugovor dobije vrednos
 
 - `CourseMember.Enroll` sada vraća `MemberResult<CourseMember>`, a `Leave` vraća `MemberResult`.
   Prilagođen je test ACC-04 `Platform.Coursework.Tests/Acc04PersistentMembershipTests.cs`.
-- Grana `feature/team21-final-integration` (Tim 21) menja iste fajlove (`EfMembershipStore`,
-  `MembershipService`, `IMembershipStore`, `MembershipDevelopmentSeed`) i poziva
-  `CourseMember.Enroll` u `Team21DevelopmentTeacherSeed` i u testovima `Team21.Acc.Tests`
-  (`AuthoritativeIdentityPostgreSqlTests`, `SessionCurrentActorHostIntegrationTests`,
-  `CoursePostgreSqlAuditTests`); pri spajanju treba uzeti vrednost iz `MemberResult`.
-- `ICourseReader.FindAsync` vraća `ReadResult<CourseInfo>`. `Team21CourseReader` (Tim 21) treba da
-  vrati `ReadResult<CourseInfo>.Found(...)` za `Open`/`Archived`, `NotFound` za `NotFound`, a
-  `Unavailable` ako njihov izvor kurseva ne radi (umesto izuzetka ili `null`).
+- Integracija sa Timom 21 je spojena u `main`. `Team21DevelopmentTeacherSeed` i testovi Tima 21
+  (`Team21.Acc.Tests`) koriste vrednost iz `MemberResult` koji vraća `CourseMember.Enroll`.
+- `Team21CourseReader` (Tim 21) implementira `ICourseReader` preko ACC-01: vraća `Found` za aktivan i
+  arhiviran kurs, `NotFound` za nepostojeći, `Unavailable` kad njihov izvor ne radi i `Failed` za ostale
+  greške.
+- Upis zaključava kurs u istoj transakciji preko `ICourseEnrollmentLock`, koji implementira Tim 21
+  (`Team21CourseEnrollmentLock`, funkcija `courses.lock_course_for_enrollment`). Bez registrovanog lock-a
+  upis se odbija (`Unavailable`) uz upozorenje u log-u.
 
 ## Provera
 

@@ -22,6 +22,7 @@ public static class AuditEventTypes
     public const string AuthSessionRevoked = "auth.session.revoked";
     public const string AccountStatusChanged = "account.status.changed";
     public const string AccountUnlocked = "account.unlocked";
+    public const string AccountLocked = "account.locked";
     public const string AccountCreated = "account.created";
     public const string SessionRotated = "session.rotated";
     public const string CourseCreated = "course.created";
@@ -39,6 +40,10 @@ public static class AuditEventTypes
     public const string RevisionReturned = "revision.returned";
     public const string AuditEventsViewed = "audit.events.viewed";
     public const string LabVisibilityAccessed = "lab.visibility.accessed";
+    public const string ResultsSensitiveAccessed = "results.sensitive.accessed";
     public const string LaboratoryCreated = "laboratory.created";
     public const string LaboratoryRenamed = "laboratory.renamed";
+    // ASN-06 / ASN-04 (Team 15): individual deadline extension and attempt start. Refusals stay access.denied.
+    public const string AssignmentDeadlineExtended = "assignment.deadline.extended";
+    public const string AssignmentAttemptStarted = "assignment.attempt.started";
 }

@@ -60,7 +60,7 @@ function LoginRoute({
 }: LoginRouteProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { isAuthenticated, isLoading, refreshUser, logout } = useAuth()
+  const { isAuthenticated, isLoading, sessionExpired, refreshUser, logout } = useAuth()
   const [restarting, setRestarting] = useState(false)
   const restartInFlight = useRef(false)
   const isMounted = useRef(false)
@@ -108,6 +108,7 @@ function LoginRoute({
       mfaPending={mfaPending}
       mfaEnrollmentRequired={mfaEnrollmentRequired}
       mfaEnrolled={mfaEnrolled}
+      sessionExpired={sessionExpired}
       signInError={signInError}
       restarting={restarting}
       verifying={verifying}

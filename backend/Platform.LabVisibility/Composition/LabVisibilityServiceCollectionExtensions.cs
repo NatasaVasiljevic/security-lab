@@ -62,6 +62,17 @@ public static class LabVisibilityServiceCollectionExtensions
             return sp.GetRequiredService<InMemoryEvaluatorKeyStore>();
         });
 
+        // Demo podaci idu u skladište koje je stvarno registrovano. Izbor implementacije je ovde,
+        // u composition root-u, a seed zavisi samo od ILabVisibilityDemoSeeder (DIP). Testni host
+        // (LabPreviewHostFactory) zamenjuje skladište sa InMemory i kada lokalni .env ima
+        // ConnectionStrings:LabVisibility, pa se seeder bira po registrovanom skladištu.
+        services.AddSingleton<InMemoryLabVisibilityDemoSeeder>();
+        services.AddSingleton<EfLabVisibilityDemoSeeder>();
+        services.AddSingleton<ILabVisibilityDemoSeeder>(sp =>
+            sp.GetRequiredService<IEvaluatorKeyStore>() is EfEvaluatorKeyStore
+                ? sp.GetRequiredService<EfLabVisibilityDemoSeeder>()
+                : sp.GetRequiredService<InMemoryLabVisibilityDemoSeeder>());
+
         // Članstvo na kursu (#299): van Development-a i Testing-a jedini izvor je ACC-02,
         // kroz AccCourseMembership nad IMembershipReader. In-memory članstvo ostaje samo za lokalni
         // razvoj i testove: u Development-u laboratorije prave IMembershipReader nad ovim ugovorom
@@ -85,9 +96,11 @@ public static class LabVisibilityServiceCollectionExtensions
         services.AddSingleton<EvaluatorKeyReader>();
 
         services.AddScoped<GetStudentLabView>();
+        services.AddScoped<IGetStudentLabView>(sp => sp.GetRequiredService<GetStudentLabView>());
 
         // AUT-07: pregled pre objave (Cvetojević)
         services.AddScoped<PreviewStudentView>();
+        services.AddScoped<IPreviewStudentView>(sp => sp.GetRequiredService<PreviewStudentView>());
 
         // KT2 ugovori (docs/contracts/LabVisibility-KT2.md):
         // upis ključa (Gajić, kartica 5) i stanje objave od AUT-01/REV (stub do njihovog adaptera).

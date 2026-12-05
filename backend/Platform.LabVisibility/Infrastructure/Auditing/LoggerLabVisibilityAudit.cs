@@ -9,8 +9,6 @@ public sealed class LoggerLabVisibilityAudit(ILogger<LoggerLabVisibilityAudit> l
 {
     public ValueTask WriteAsync(LabVisibilityAuditEvent auditEvent, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(auditEvent);
-
         logger.LogInformation(
             "LabVisibility audit: action={Action} lab={LabId} actor={ActorId} outcome={Outcome} correlation={CorrelationId}",
             auditEvent.Action,

@@ -12,56 +12,73 @@ public sealed class SessionPrivilegeLevelMapperTests
     private const int UndefinedLevel = 42;
 
     [Test]
-    public void ToIdentity_WhenLevelIsPreAuthentication_Throws()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => SessionPrivilegeLevelMapper.ToIdentity(SessionPrivilegeLevel.PreAuthentication));
-    }
-
-    [Test]
-    public void ToIdentity_WhenLevelIsUndefined_Throws()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => SessionPrivilegeLevelMapper.ToIdentity((SessionPrivilegeLevel)UndefinedLevel));
-    }
-
-    [Test]
-    public void ToCore_WhenLevelIsUndefined_Throws()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => SessionPrivilegeLevelMapper.ToCore((AuthLevel)UndefinedLevel));
-    }
-
-    [Test]
-    public void ToCore_WhenMfaPending_ReturnsPreAuthentication()
+    public void TryToIdentity_WhenLevelIsPreAuthentication_ReturnsFalse()
     {
         Assert.That(
-            SessionPrivilegeLevelMapper.ToCore(AuthLevel.MfaPending),
-            Is.EqualTo(SessionPrivilegeLevel.PreAuthentication));
+            SessionPrivilegeLevelMapper.TryToIdentity(SessionPrivilegeLevel.PreAuthentication, out _),
+            Is.False);
     }
 
     [Test]
-    public void ToCore_WhenActive_ReturnsAuthenticated()
+    public void TryToIdentity_WhenLevelIsUndefined_ReturnsFalse()
     {
         Assert.That(
-            SessionPrivilegeLevelMapper.ToCore(AuthLevel.Active),
-            Is.EqualTo(SessionPrivilegeLevel.Authenticated));
+            SessionPrivilegeLevelMapper.TryToIdentity((SessionPrivilegeLevel)UndefinedLevel, out _),
+            Is.False);
     }
 
     [Test]
-    public void ToIdentity_WhenAuthenticated_ReturnsActive()
+    public void TryToCore_WhenLevelIsUndefined_ReturnsFalse()
     {
-        Assert.That(
-            SessionPrivilegeLevelMapper.ToIdentity(SessionPrivilegeLevel.Authenticated),
-            Is.EqualTo(AuthLevel.Active));
+        Assert.That(SessionPrivilegeLevelMapper.TryToCore((AuthLevel)UndefinedLevel, out _), Is.False);
+    }
+
+    [Test]
+    public void TryToCore_WhenMfaPending_ReturnsPreAuthentication()
+    {
+        var mapped = SessionPrivilegeLevelMapper.TryToCore(AuthLevel.MfaPending, out var level);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mapped, Is.True);
+            Assert.That(level, Is.EqualTo(SessionPrivilegeLevel.PreAuthentication));
+        });
+    }
+
+    [Test]
+    public void TryToCore_WhenActive_ReturnsAuthenticated()
+    {
+        var mapped = SessionPrivilegeLevelMapper.TryToCore(AuthLevel.Active, out var level);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mapped, Is.True);
+            Assert.That(level, Is.EqualTo(SessionPrivilegeLevel.Authenticated));
+        });
+    }
+
+    [Test]
+    public void TryToIdentity_WhenAuthenticated_ReturnsActive()
+    {
+        var mapped = SessionPrivilegeLevelMapper.TryToIdentity(SessionPrivilegeLevel.Authenticated, out var level);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mapped, Is.True);
+            Assert.That(level, Is.EqualTo(AuthLevel.Active));
+        });
     }
 
     // D3: Identity has no level above Active, so Elevated is stored as Active (documented limitation).
     [Test]
-    public void ToIdentity_WhenElevated_ReturnsActive()
+    public void TryToIdentity_WhenElevated_ReturnsActive()
     {
-        Assert.That(
-            SessionPrivilegeLevelMapper.ToIdentity(SessionPrivilegeLevel.Elevated),
-            Is.EqualTo(AuthLevel.Active));
+        var mapped = SessionPrivilegeLevelMapper.TryToIdentity(SessionPrivilegeLevel.Elevated, out var level);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mapped, Is.True);
+            Assert.That(level, Is.EqualTo(AuthLevel.Active));
+        });
     }
 }

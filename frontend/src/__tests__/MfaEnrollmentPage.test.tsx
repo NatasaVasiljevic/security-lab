@@ -1,5 +1,5 @@
 // IDN-06 / US-20: MFA enrollment screen, one positive and one negative scenario.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QRCodeSVG } from 'qrcode.react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -57,6 +57,9 @@ async function submitCode() {
     press('Enable')
 }
 
+/** Focus moves in a passive effect, which can run after `findBy*` has already seen the element. */
+const expectFocus = (element: Element) => waitFor(() => expect(document.activeElement).toBe(element))
+
 const qrPaths = (svg: Element) => Array.from(svg.querySelectorAll('path'), path => path.getAttribute('d'))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear() })
@@ -67,7 +70,7 @@ it('a correct code enables MFA, and the secret never leaves the screen', async (
     openPage()
     await startSetup()
     const qr = await screen.findByRole('img', { name: 'QR code for your authenticator app' })
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '1. Add the account to your app' }))
+    await expectFocus(screen.getByRole('heading', { name: '1. Add the account to your app' }))
     const expected = render(<QRCodeSVG value={URI} size={208} marginSize={4} />).container
     expect(qrPaths(qr)).toEqual(qrPaths(expected))
     const stored = () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state,
@@ -78,7 +81,7 @@ it('a correct code enables MFA, and the secret never leaves the screen', async (
     press('Enable')
 
     const enabledMessage = await screen.findByText(MFA_MESSAGES.enabled)
-    expect(document.activeElement).toBe(enabledMessage)
+    await expectFocus(enabledMessage)
     expect(api.bodies(ENROLL)).toEqual([{ password: 'my password' }])
     expect(api.bodies(CONFIRM)).toEqual([{ code: '123456' }])
     expect(screen.queryByText(KEY)).toBeNull()
@@ -159,7 +162,7 @@ it('starting again during a pending setup says that it is still in progress', as
     openPage()
     await startSetup()
     const pendingMessage = await screen.findByText(MFA_MESSAGES.pending)
-    expect(document.activeElement).toBe(pendingMessage)
+    await expectFocus(pendingMessage)
 
     await startSetup('Start again')
 

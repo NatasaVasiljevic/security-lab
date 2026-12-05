@@ -7,6 +7,6 @@ namespace Platform.SessionSecurity.Contracts;
 /// </summary>
 public sealed record IssuedSessionToken(string Value, string Hash)
 {
-    // AUD-03: the token must never appear in logs, exceptions or test output.
+    // AUD-03: the token must never appear in logs, results or test output.
     public override string ToString() => "IssuedSessionToken { (hidden) }";
 }

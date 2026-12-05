@@ -1,16 +1,18 @@
 ﻿
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Platform.Access.Middleware;
-using Platform.Access.Domain.Enums;
-using Platform.Access.Domain.Models;
-using Platform.Access.Infrastructure.Membership;
-using Platform.Access.Infrastructure.Resources;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Newtonsoft.Json.Linq;
 using Platform.Access.Contracts;
-using Microsoft.AspNetCore.Hosting;
+using Platform.Access.Domain.Constants;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
+using Platform.Access.Infrastructure.Membership;
+using Platform.Access.Infrastructure.Resources;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
@@ -72,7 +74,8 @@ internal static class MetadataTestData
 
     public static void ConfigureAccess(
         InMemoryMembershipReader memberships,
-        InMemoryResourceDescriptorResolver resources)
+        InMemoryResourceDescriptorResolver resources,
+        InMemoryResourceAttributeResolver attributes)
     {
         memberships.Set(new CourseMembership(
             TeacherId,
@@ -100,6 +103,18 @@ internal static class MetadataTestData
                 "laboratory",
                 LaboratoryId.ToString()),
             CourseId).Error, Is.Null);
+
+        Assert.That(attributes.Set(new ResourceDescriptor(
+            "laboratory",
+            LaboratoryId.ToString(),
+            CourseId,
+            TeacherId,
+            ResourceAttributeKeys.LaboratoryStatuses.Draft,
+            new Dictionary<string, AttributeValue>(StringComparer.Ordinal)
+            {
+                [ResourceAttributeKeys.LaboratoryStatus] =
+                    AttributeValue.Of(ResourceAttributeKeys.LaboratoryStatuses.Draft)
+            })).Error, Is.Null);
     }
 }
 
@@ -130,9 +145,13 @@ internal static class MetadataTestHost
                         sp.GetRequiredService<InMemoryMembershipReader>());
 
                     services.RemoveAll<IResourceDescriptorResolver>();
+                    services.RemoveAll<IResourceAttributeResolver>();
                     services.AddSingleton<InMemoryResourceDescriptorResolver>();
                     services.AddSingleton<IResourceDescriptorResolver>(sp =>
                         sp.GetRequiredService<InMemoryResourceDescriptorResolver>());
+                    services.AddSingleton(InMemoryResourceAttributeResolver.Create("laboratory").Value!);
+                    services.AddSingleton<IResourceAttributeResolver>(sp =>
+                        sp.GetRequiredService<InMemoryResourceAttributeResolver>());
 
                     configureServices?.Invoke(services);
 
@@ -157,7 +176,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
 
         var laboratoryId = MetadataTestData.LaboratoryId;
@@ -184,12 +206,12 @@ public sealed class LaboratoryMetadataApiTests
     .GetRequiredService<ILaboratoryMetadataRepository>();
 
 
-        var existingMetadata = new LaboratoryMetadata(
+        var existingMetadata = LaboratoryMetadata.Create(
             laboratoryId,
             "Pocetni cilj laboratorije",
             LaboratoryDifficulty.Easy,
             LaboratoryType.AccessControl,
-            new List<string> { "osnove" });
+            new List<string> { "osnove" }).Value!;
 
 
         await metadataRepository.SaveAsync(existingMetadata);
@@ -239,7 +261,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var laboratoryId = MetadataTestData.LaboratoryId;
 
@@ -275,7 +300,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         client.DefaultRequestHeaders.Add(
             TestMetadataSubjectProvider.HeaderName,
@@ -304,15 +332,18 @@ public sealed class LaboratoryMetadataApiTests
         using var client = factory.CreateClient();
         var memberships = factory.Services.GetRequiredService<InMemoryMembershipReader>();
         var resources = factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>();
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
             LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
-            new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
-                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
+           LaboratoryMetadata.Create(MetadataTestData.LaboratoryId, "Tajni cilj",
+                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()).Value!);
 
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.StudentId.ToString());
         using var response = await client.GetAsync($"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata");
@@ -327,15 +358,18 @@ public sealed class LaboratoryMetadataApiTests
         using var client = factory.CreateClient();
         var memberships = factory.Services.GetRequiredService<InMemoryMembershipReader>();
         var resources = factory.Services.GetRequiredService<InMemoryResourceDescriptorResolver>();
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var repository = factory.Services.GetRequiredService<ILaboratoryRepository>();
         await repository.AddAsync(Laboratory.Rehydrate(
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
             LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
-            new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
-                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
+            LaboratoryMetadata.Create(MetadataTestData.LaboratoryId, "Tajni cilj",
+                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()).Value!);
 
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.OtherTeacherId.ToString());
         using var response = await client.GetAsync($"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata");
@@ -354,7 +388,10 @@ public sealed class LaboratoryMetadataApiTests
         var resources = factory.Services
             .GetRequiredService<InMemoryResourceDescriptorResolver>();
 
-        MetadataTestData.ConfigureAccess(memberships, resources);
+        MetadataTestData.ConfigureAccess(
+            memberships,
+            resources,
+            factory.Services.GetRequiredService<InMemoryResourceAttributeResolver>());
 
         var laboratoryId = MetadataTestData.LaboratoryId;
 

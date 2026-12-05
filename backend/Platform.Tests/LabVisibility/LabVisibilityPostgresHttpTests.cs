@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -15,6 +14,7 @@ using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
 
@@ -36,6 +36,7 @@ public class LabVisibilityPostgresHttpTests
     private HttpClient client = null!;
     private Guid publishedLab;
     private Guid draftLab;
+    private Guid numericStateLab;
 
     [OneTimeSetUp]
     public async Task StartApiOverPostgres()
@@ -49,6 +50,10 @@ public class LabVisibilityPostgresHttpTests
 
         publishedLab = await CreateLabWithSecretKeyAsync(LabVisibilityState.Published);
         draftLab = await CreateLabWithSecretKeyAsync(LabVisibilityState.Draft);
+
+        // B08: "1" je u enum-u vrednost Published; ranije bi Enum.TryParse ovaj red pročitao kao objavljen.
+        numericStateLab = await CreateLabWithSecretKeyAsync(LabVisibilityState.Draft);
+        await SetStoredStateAsync(numericStateLab, "1");
     }
 
     [OneTimeTearDown]
@@ -59,7 +64,7 @@ public class LabVisibilityPostgresHttpTests
 
         await using (var db = await DbFactory.CreateDbContextAsync())
         {
-            var ids = new[] { publishedLab, draftLab };
+            var ids = new[] { publishedLab, draftLab, numericStateLab };
             await db.PublicContents.Where(x => ids.Contains(x.LabId)).ExecuteDeleteAsync();
         }
 
@@ -106,6 +111,18 @@ public class LabVisibilityPostgresHttpTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
+    // B08: red sa numeričkim tekstom stanja ne sme da se prikaže kao objavljen. Reader ga odbija
+    // (alarm 6211), pa student dobija isti 404 kao za nepostojeću laboratoriju, bez sadržaja.
+    [Test]
+    public async Task StudentView_OverPostgres_NumericStateIsNotFound()
+    {
+        using var response = await client.SendAsync(Request(numericStateLab, "student-view", Student));
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(body, Does.Not.Contain("Zadatak iz baze"));
+    }
+
     [Test]
     public async Task StudentView_OverPostgres_UnknownLabIsNotFound()
     {
@@ -142,10 +159,10 @@ public class LabVisibilityPostgresHttpTests
     private async Task<Guid> CreateLabWithSecretKeyAsync(LabVisibilityState state)
     {
         // Ključ se upisuje dok je laboratorija Draft (T27), a objavljena se objavi tek posle upisa.
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             Guid.NewGuid(), CourseId, Guid.Parse(Teacher), LabVisibilityState.Draft,
             "Zadatak iz baze", "Provera prikaza nad PostgreSQL-om",
-            [new PublicTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
+            [TestLabs.NewTask("t1", 1, "Upiši vrednost iz dnevnika.", [])]);
 
         await using (var db = await DbFactory.CreateDbContextAsync())
         {
@@ -174,7 +191,7 @@ public class LabVisibilityPostgresHttpTests
 
         var store = factory.Services.GetRequiredService<IEvaluatorKeyStore>();
         Assert.That(store, Is.InstanceOf<EfEvaluatorKeyStore>(), "API mora da koristi EF store nad test bazom.");
-        var saved = await store.SaveAsync(EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+        var saved = await store.SaveAsync(TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
         Assert.That(saved, Is.EqualTo(LabVisibilityResult.Ok));
 
         if (state != LabVisibilityState.Draft)
@@ -187,6 +204,15 @@ public class LabVisibilityPostgresHttpTests
         }
 
         return content.LabId;
+    }
+
+    // Upisuje sirov tekst stanja mimo aplikacije, kao ručni upis ili uvoz.
+    private async Task SetStoredStateAsync(Guid labId, string storedState)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.PublicContents
+            .Where(x => x.LabId == labId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.State, storedState));
     }
 
     private static HttpRequestMessage Request(Guid labId, string view, string user)

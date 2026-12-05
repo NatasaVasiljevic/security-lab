@@ -19,12 +19,22 @@ public sealed record LabPreview(bool IsPreview, string State, StudentLabView Vie
 
 public sealed record PreviewResult(PreviewOutcome Outcome, LabPreview? Preview);
 
+// Ugovor za kontroler (DIP): API zavisi od apstrakcije, kao kod upisa ključa (ISaveEvaluatorKey).
+public interface IPreviewStudentView
+{
+    ValueTask<PreviewResult> ExecuteAsync(
+        Guid labId,
+        SubjectRef? caller,
+        string correlationId,
+        CancellationToken cancellationToken = default);
+}
+
 // AUT-07: "Pregled kao student" za nastavnika kursa. Radi i za nacrt.
 // Namerno ne zavisi od IEvaluatorKeyStore: ključ nikad ne ulazi u ovaj tok.
 public sealed class PreviewStudentView(
     IAccessDecision accessDecision,
     ILabPublicContentReader reader,
-    ILabVisibilityAudit audit)
+    ILabVisibilityAudit audit) : IPreviewStudentView
 {
     public async ValueTask<PreviewResult> ExecuteAsync(
         Guid labId,
@@ -58,12 +68,15 @@ public sealed class PreviewStudentView(
             return new PreviewResult(PreviewOutcome.NotFound, null);
         }
 
-        var view = StudentViewProjector.Project(content);
-        await WriteAuditAsync(labId, caller, "allowed", correlationId, cancellationToken);
+        var result = StudentViewProjector.Project(content).Match(
+            view => new PreviewResult(
+                PreviewOutcome.Ok,
+                new LabPreview(true, content.State.ToString(), view)),
+            _ => new PreviewResult(PreviewOutcome.NotFound, null));
 
-        return new PreviewResult(
-            PreviewOutcome.Ok,
-            new LabPreview(true, content.State.ToString(), view));
+        var auditOutcome = result.Outcome == PreviewOutcome.Ok ? "allowed" : "not_found";
+        await WriteAuditAsync(labId, caller, auditOutcome, correlationId, cancellationToken);
+        return result;
     }
 
     private ValueTask WriteAuditAsync(

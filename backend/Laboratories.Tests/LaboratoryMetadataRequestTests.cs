@@ -1,4 +1,5 @@
 using System.Net;
+using System.Data.Common;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -94,6 +95,145 @@ public sealed class LaboratoryMetadataRequestTests
         await AssertUnchangedAsync(factory.Services, method);
     }
 
+    [TestCase("POST", "difficulty", false)]
+    [TestCase("POST", "type", false)]
+    [TestCase("PATCH", "difficulty", false)]
+    [TestCase("PATCH", "type", false)]
+    [TestCase("POST", "difficulty", true)]
+    [TestCase("POST", "type", true)]
+    [TestCase("PATCH", "difficulty", true)]
+    [TestCase("PATCH", "type", true)]
+    public async Task MissingOrNullEnum_IsRejectedWithoutChangingStorage(string method, string field, bool explicitNull)
+    {
+        using var factory = MetadataTestHost.Create();
+        using var client = factory.CreateClient();
+        await SeedAsync(factory.Services, method: method);
+        Authenticate(client);
+        var payload = Payload();
+        if (explicitNull) payload[field] = null!;
+        else payload.Remove(field);
+        using var request = new HttpRequestMessage(new HttpMethod(method), Path) { Content = JsonContent.Create(payload) };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(body.GetProperty("errors").GetProperty(field)[0].GetString(), Does.Contain("required"));
+        await AssertUnchangedAsync(factory.Services, method);
+    }
+
+    [TestCase("POST")]
+    [TestCase("PATCH")]
+    public async Task MissingEnumsAndInvalidObjective_ReturnAllFieldErrors(string method)
+    {
+        using var factory = MetadataTestHost.Create();
+        using var client = factory.CreateClient();
+        await SeedAsync(factory.Services, method: method);
+        Authenticate(client);
+        using var request = new HttpRequestMessage(new HttpMethod(method), Path)
+        {
+            Content = JsonContent.Create(new { objective = "", tags = new[] { "test" } })
+        };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(body.GetProperty("errors").EnumerateObject().Select(error => error.Name),
+            Is.EquivalentTo(new[] { "objective", "difficulty", "type" }));
+        await AssertUnchangedAsync(factory.Services, method);
+    }
+
+    [TestCase("GET", MetadataReadStatus.StorageUnavailable, 503)]
+    [TestCase("PATCH", MetadataReadStatus.StorageUnavailable, 503)]
+    [TestCase("POST", MetadataReadStatus.StorageUnavailable, 503)]
+    [TestCase("GET", MetadataReadStatus.Cancelled, 499)]
+    [TestCase("PATCH", MetadataReadStatus.Cancelled, 499)]
+    [TestCase("POST", MetadataReadStatus.Cancelled, 499)]
+    [TestCase("GET", MetadataReadStatus.InvalidStoredData, 500)]
+    [TestCase("PATCH", MetadataReadStatus.InvalidStoredData, 500)]
+    [TestCase("POST", MetadataReadStatus.InvalidStoredData, 500)]
+    public async Task ReadFailure_IsMappedWithoutChangingMetadata(string method, MetadataReadStatus status, int expected)
+    {
+        var repository = new FailingMetadataRepository { ReadStatus = status };
+        using var factory = MetadataTestHost.Create(services =>
+        {
+            services.RemoveAll<ILaboratoryMetadataRepository>();
+            services.AddSingleton<ILaboratoryMetadataRepository>(repository);
+        });
+        using var client = factory.CreateClient();
+        await SeedAsync(factory.Services, method: "PATCH");
+        Authenticate(client);
+        using var request = new HttpRequestMessage(new HttpMethod(method), Path);
+        if (method != "GET") request.Content = JsonContent.Create(Payload());
+
+        using var response = await client.SendAsync(request);
+
+        Assert.That((int)response.StatusCode, Is.EqualTo(expected));
+        var stored = await repository.Inner.GetByLaboratoryIdAsync(MetadataTestData.LaboratoryId);
+        Assert.That(stored!.Objective, Is.EqualTo("Original objective"));
+    }
+
+    [TestCase("GET", false)]
+    [TestCase("PATCH", false)]
+    [TestCase("POST", false)]
+    [TestCase("PATCH", true)]
+    [TestCase("POST", true)]
+    public async Task DatabaseException_BecomesGeneric503WithoutMutation(string method, bool writeFailure)
+    {
+        var repository = new FailingMetadataRepository { Failure = new SimulatedDatabaseException() };
+        using var factory = MetadataTestHost.Create(services =>
+        {
+            services.RemoveAll<ILaboratoryMetadataRepository>();
+            services.AddSingleton<ILaboratoryMetadataRepository>(repository);
+        });
+        using var client = factory.CreateClient();
+        await SeedAsync(factory.Services, method: "PATCH");
+        repository.FailWrite = writeFailure;
+        repository.ReadStatus = writeFailure ? MetadataReadStatus.Found : null;
+        Authenticate(client);
+        using var request = new HttpRequestMessage(new HttpMethod(method), Path);
+        if (method != "GET") request.Content = JsonContent.Create(Payload());
+
+        using var response = await client.SendAsync(request);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.That(body, Does.Not.Contain("private-host").And.Not.Contain("test-secret"));
+        var stored = await repository.Inner.GetByLaboratoryIdAsync(MetadataTestData.LaboratoryId);
+        Assert.That(stored!.Objective, Is.EqualTo("Original objective"));
+    }
+
+    private sealed class SimulatedDatabaseException() : DbException("private-host; Password=test-secret");
+
+    private sealed class FailingMetadataRepository : ILaboratoryMetadataRepository
+    {
+        public InMemoryLaboratoryMetadataRepository Inner { get; } = new();
+        public MetadataReadStatus? ReadStatus { get; set; }
+        public Exception? Failure { get; set; }
+        public bool FailWrite { get; set; }
+
+        public Task<MetadataWriteResult> TryAddAsync(LaboratoryMetadata metadata, CancellationToken ct = default)
+            => FailWrite && Failure is not null
+                ? Task.FromException<MetadataWriteResult>(Failure)
+                : Task.FromResult(new MetadataWriteResult(MetadataWriteStatus.AlreadyExists));
+
+        public Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(Guid id, CancellationToken ct = default)
+            => Inner.GetByLaboratoryIdAsync(id, ct);
+
+        public Task<MetadataReadResult> ReadMetadataAsync(Guid id, CancellationToken ct = default)
+            => ReadStatus is { } status && status != MetadataReadStatus.Found
+                ? Task.FromResult(new MetadataReadResult(status))
+                : Failure is not null && !FailWrite
+                    ? Task.FromException<MetadataReadResult>(Failure)
+                    : Inner.ReadMetadataAsync(id, ct);
+
+        public Task<MetadataWriteResult> SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default)
+            => FailWrite && Failure is not null
+                ? Task.FromException<MetadataWriteResult>(Failure)
+                : Inner.SaveAsync(metadata, ct);
+    }
+
     [TestCase("POST", true)]
     [TestCase("POST", false)]
     [TestCase("PATCH", true)]
@@ -180,16 +320,15 @@ public sealed class LaboratoryMetadataRequestTests
     private static async Task SeedAsync(IServiceProvider services, bool laboratoryExists = true, string method = "POST",
         LabStatus status = LabStatus.Draft)
     {
-        MetadataTestData.ConfigureAccess(services.GetRequiredService<InMemoryMembershipReader>(),
-            services.GetRequiredService<InMemoryResourceDescriptorResolver>());
+        MetadataTestData.ConfigureAccess(services.GetRequiredService<InMemoryMembershipReader>(), services.GetRequiredService<InMemoryResourceDescriptorResolver>(), services.GetRequiredService<InMemoryResourceAttributeResolver>());
         if (laboratoryExists)
             await services.GetRequiredService<ILaboratoryRepository>().AddAsync(Laboratory.Rehydrate(
                 MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", status,
                 MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         if (method == "PATCH")
-            await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(new LaboratoryMetadata(
+            await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(LaboratoryMetadata.Create(
                 MetadataTestData.LaboratoryId, "Original objective", LaboratoryDifficulty.Easy,
-                LaboratoryType.AccessControl, new[] { "original" }));
+                LaboratoryType.AccessControl, new[] { "original" }).Value!);
     }
 
     private static async Task AssertUnchangedAsync(IServiceProvider services, string method)

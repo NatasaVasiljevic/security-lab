@@ -23,7 +23,57 @@ namespace Platform.Identity.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("ExternalLogin", b =>
+            modelBuilder.Entity("Platform.Identity.Entities.BackupCodeStorageEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsRevoked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_revoked");
+
+                    b.Property<bool>("IsUsed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_used");
+
+                    b.Property<DateTimeOffset>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<DateTimeOffset>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "CodeHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_backup_codes_user_id_code_hash");
+
+                    b.ToTable("backup_codes", "identity");
+                });
+
+            modelBuilder.Entity("Platform.Identity.Entities.ExternalLogin", b =>
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
@@ -229,7 +279,69 @@ namespace Platform.Identity.Migrations
                     b.ToTable("accounts", "identity");
                 });
 
-            modelBuilder.Entity("ExternalLogin", b =>
+            modelBuilder.Entity("Platform.Identity.Models.PasswordReset.PasswordResetToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<bool>("IsUsed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_used");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<DateTimeOffset>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_password_reset_tokens_token_hash");
+
+                    b.HasIndex("UserId", "ExpiresAt")
+                        .HasDatabaseName("ix_password_reset_tokens_user_expiry");
+
+                    b.ToTable("password_reset_tokens", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_password_reset_tokens_hash_format", "char_length(token_hash) = 64 AND token_hash !~ '[^0-9A-F]'");
+
+                            t.HasCheckConstraint("ck_password_reset_tokens_usage_state", "(NOT is_used AND used_at = '-infinity'::timestamptz) OR (is_used AND used_at >= created_at AND used_at < expires_at)");
+
+                            t.HasCheckConstraint("ck_password_reset_tokens_valid_ids", "id <> '00000000-0000-0000-0000-000000000000' AND user_id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_password_reset_tokens_valid_lifetime", "isfinite(created_at) AND isfinite(expires_at) AND expires_at > created_at");
+                        });
+                });
+
+            modelBuilder.Entity("Platform.Identity.Entities.BackupCodeStorageEntry", b =>
+                {
+                    b.HasOne("Platform.Identity.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Platform.Identity.Entities.ExternalLogin", b =>
                 {
                     b.HasOne("Platform.Identity.Entities.UserAccount", null)
                         .WithMany()
@@ -248,6 +360,15 @@ namespace Platform.Identity.Migrations
                 });
 
             modelBuilder.Entity("Platform.Identity.Entities.Session", b =>
+                {
+                    b.HasOne("Platform.Identity.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Platform.Identity.Models.PasswordReset.PasswordResetToken", b =>
                 {
                     b.HasOne("Platform.Identity.Entities.UserAccount", null)
                         .WithMany()

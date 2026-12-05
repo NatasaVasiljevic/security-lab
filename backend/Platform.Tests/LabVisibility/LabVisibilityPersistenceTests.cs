@@ -126,12 +126,95 @@ public class LabVisibilityPersistenceTests
     [Test]
     public async Task EfKeyStore_RejectsIncompleteKeyFromDatabase()
     {
-        // Ako neko ručno obriše odgovor iz baze, store baca grešku umesto da vrati pola ključa.
+        // Ako neko ručno obriše odgovor iz baze, store ne vraća pola ključa (#323, AUT-04-15):
+        // vraća null, pa ocenjivanje nema ključ (fail closed), i diže alarm bez tačnog odgovora.
         var dbFactory = new InMemoryDbFactory();
         await SeedRowsAsync(dbFactory, keyForAllTasks: false);
+        var logger = new RecordingLogger<EfEvaluatorKeyStore>();
 
-        Assert.ThrowsAsync<ArgumentException>(async () =>
-            await new EfEvaluatorKeyStore(dbFactory).GetAsync(LabId));
+        var key = await new EfEvaluatorKeyStore(dbFactory, logger).GetAsync(LabId);
+
+        Assert.That(key, Is.Null);
+        var alarm = logger.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(alarm.EventId, Is.EqualTo(EfEvaluatorKeyStore.StoredKeyInvalid));
+            Assert.That(alarm.Level, Is.EqualTo(Microsoft.Extensions.Logging.LogLevel.Error));
+            Assert.That(alarm.Message, Does.Contain(LabId.ToString()));
+            Assert.That(alarm.Message, Does.Contain(LabVisibilityErrorCodes.MissingTask));
+            Assert.That(alarm.Message, Does.Not.Contain(SecretAnswer));
+        });
+    }
+
+    [Test]
+    public async Task EfReader_InvalidContentInDatabase_ReturnsNullAndRaisesAlarm()
+    {
+        // Ručno pokvaren red (nepoznato stanje) ne sme da sruši zahtev izuzetkom ni da se prikaže:
+        // reader vraća null kao za nepostojeću laboratoriju (404) i diže alarm bez sadržaja.
+        var dbFactory = new InMemoryDbFactory();
+        await SeedRowsAsync(dbFactory, keyForAllTasks: true);
+        await using (var db = dbFactory.CreateDbContext())
+        {
+            var row = await db.PublicContents.SingleAsync(x => x.LabId == LabId);
+            row.State = "Bogus";
+            await db.SaveChangesAsync();
+        }
+
+        var logger = new RecordingLogger<EfLabPublicContentReader>();
+
+        var content = await new EfLabPublicContentReader(dbFactory, logger).GetAsync(LabId);
+
+        Assert.That(content, Is.Null);
+        var alarm = logger.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(alarm.EventId, Is.EqualTo(EfLabPublicContentReader.StoredContentInvalid));
+            Assert.That(alarm.Level, Is.EqualTo(Microsoft.Extensions.Logging.LogLevel.Error));
+            Assert.That(alarm.Message, Does.Contain(LabVisibilityErrorCodes.UnknownState));
+            Assert.That(alarm.Message, Does.Not.Contain("Analiza dnevnika"));
+        });
+    }
+
+    // B08 (bezbednosni pregled): Enum.TryParse je prihvatao i broj ("1" = Published) i listu imena
+    // ("Draft, Published" = 1), pa bi takav red prošao kao objavljen. Sada važi samo tačno ime stanja.
+    [TestCase("1")]
+    [TestCase("01")]
+    [TestCase("Draft, Published")]
+    [TestCase("published")]
+    [TestCase(" Published")]
+    [TestCase("")]
+    public async Task EfReader_NonCanonicalState_ReturnsNullAndRaisesAlarm(string storedState)
+    {
+        var dbFactory = new InMemoryDbFactory();
+        await SeedRowsAsync(dbFactory, keyForAllTasks: true);
+        await SetStoredStateAsync(dbFactory, storedState);
+        var logger = new RecordingLogger<EfLabPublicContentReader>();
+
+        var content = await new EfLabPublicContentReader(dbFactory, logger).GetAsync(LabId);
+
+        Assert.That(content, Is.Null);
+        var alarm = logger.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(alarm.EventId, Is.EqualTo(EfLabPublicContentReader.StoredContentInvalid));
+            Assert.That(alarm.Message, Does.Contain(LabVisibilityErrorCodes.UnknownState));
+        });
+    }
+
+    // Kontrola za B08: tri tačna imena i dalje se čitaju, pa popravka nije samo odbila sve.
+    [TestCase("Draft", LabVisibilityState.Draft)]
+    [TestCase("Published", LabVisibilityState.Published)]
+    [TestCase("Archived", LabVisibilityState.Archived)]
+    public async Task EfReader_CanonicalState_IsRead(string storedState, LabVisibilityState expected)
+    {
+        var dbFactory = new InMemoryDbFactory();
+        await SeedRowsAsync(dbFactory, keyForAllTasks: true);
+        await SetStoredStateAsync(dbFactory, storedState);
+
+        var content = await new EfLabPublicContentReader(dbFactory).GetAsync(LabId);
+
+        Assert.That(content, Is.Not.Null);
+        Assert.That(content!.State, Is.EqualTo(expected));
     }
 
     [Test]
@@ -215,6 +298,15 @@ public class LabVisibilityPersistenceTests
         if (keyForAllTasks)
             db.EvaluatorKeys.Add(new EvaluatorKeyRow { LabId = LabId, TaskId = "t2", ExpectedAnswer = "C" });
 
+        await db.SaveChangesAsync();
+    }
+
+    // Upisuje sirov tekst stanja, kao što bi uradio ručni upis ili uvoz mimo aplikacije.
+    private static async Task SetStoredStateAsync(IDbContextFactory<LabVisibilityDbContext> dbFactory, string storedState)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var row = await db.PublicContents.SingleAsync(x => x.LabId == LabId);
+        row.State = storedState;
         await db.SaveChangesAsync();
     }
 

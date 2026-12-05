@@ -72,6 +72,7 @@ public class CourseEndpointsHttpTests
         // This host serves only the ACC-01 routes, so other modules' actions have no policy here.
         // They are still denied (NoPolicy); Platform.Api keeps the full coverage check at startup.
         services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
+        services.AddDefaultContextualRules();
         services.AddAccessControl();
         services.AddAccessAspNet();
 

@@ -6,7 +6,13 @@ using Platform.LabVisibility.Domain;
 
 namespace Platform.LabVisibility.Application.StudentView;
 
-public sealed class GetStudentLabView(IAccessDecision accessDecision, ILabPublicContentReader labs, ILabVisibilityAudit audit)
+// Ugovor za kontroler (DIP): API zavisi od apstrakcije, kao kod upisa ključa (ISaveEvaluatorKey).
+public interface IGetStudentLabView
+{
+    ValueTask<StudentLabView?> ExecuteAsync(Guid labId, SubjectRef subject, string correlationId, CancellationToken cancellationToken = default);
+}
+
+public sealed class GetStudentLabView(IAccessDecision accessDecision, ILabPublicContentReader labs, ILabVisibilityAudit audit) : IGetStudentLabView
 {
     public async ValueTask<StudentLabView?> ExecuteAsync(Guid labId, SubjectRef subject, string correlationId, CancellationToken cancellationToken = default)
     {
@@ -22,7 +28,9 @@ public sealed class GetStudentLabView(IAccessDecision accessDecision, ILabPublic
 
             if (content is not null && content.State == LabVisibilityState.Published)
             {
-                view = StudentViewProjector.Project(content);
+                view = StudentViewProjector.Project(content).Match<StudentLabView?>(
+                    projected => projected,
+                    _ => null);
             }
         }
 

@@ -37,7 +37,7 @@ export default function TestUserPicker({ value, onChange }: Props) {
         </p>
       </div>
       <p id="labs-test-user-hint" className="hint">
-        Pomoćni alat samo za razvoj. Podrazumevano se koristi prava prijava. Izabran test korisnik šalje X-Test-User, koji server uzima u obzir samo kad je to u razvoju izričito uključeno. Prikaz po jeziku i prevod uvek koriste pravu prijavu.
+        Pomoćni alat samo za razvoj. Podrazumevano se koristi prava prijava. Izabran test korisnik šalje X-Test-User, koji server uzima u obzir samo kad je to u razvoju izričito uključeno (automatski testovi); inače se prijavite. U FAKE režimu možete pregledati probni sadržaj bez prijave. Za dodavanje prevoda uvek su potrebni prijava i veza sa serverom.
       </p>
     </fieldset>
   )

@@ -29,7 +29,8 @@ public sealed class HttpAttemptStore(HttpClient client) : IAttemptStore
         var r = await SendAsync<AttemptView>(HttpMethod.Post, $"attempts/{snapshot.Id:D}/authorized-read", new AuthorizedAnswerRead(snapshot), ct);
         return r is { Status: 200, Value: not null } && r.Value.Id == snapshot.Id && r.Value.Version == snapshot.Version &&
             r.Value.Answer is not null && r.Value.Answer.Length <= AttemptService.MaxAnswerLength
-            ? PortResult<AttemptView>.Found(r.Value) : PortResult<AttemptView>.Missing();
+            ? PortResult<AttemptView>.Found(r.Value)
+            : r.Status == 404 ? PortResult<AttemptView>.Missing() : PortResult<AttemptView>.Offline();
     }
     public async ValueTask<WriteResult> UpdateDraftAuthorizedAsync(AttemptSnapshot snapshot, int expectedVersion, string answer,
         Guid actor, string correlation, CancellationToken ct = default)
@@ -50,7 +51,8 @@ public sealed class HttpAttemptStore(HttpClient client) : IAttemptStore
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var io = timeout.Token;
-        try
+        if (ct.IsCancellationRequested) return (503, null);
+        return await CourseworkDependency.OrAsync<(int Status, T? Value)>(async () =>
         {
             using var request = new HttpRequestMessage(method, path);
             request.Headers.Add(ContractHeader, Contract);
@@ -70,9 +72,6 @@ public sealed class HttpAttemptStore(HttpClient client) : IAttemptStore
                 await buffer.WriteAsync(chunk.AsMemory(0,n), io);
             }
             return (200, JsonSerializer.Deserialize<T>(buffer.ToArray(), new JsonSerializerOptions(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow }));
-        }
-        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidOperationException ||
-            (e is OperationCanceledException && !ct.IsCancellationRequested))
-        { return (503, null); }
+        }, () => (503, null));
     }
 }

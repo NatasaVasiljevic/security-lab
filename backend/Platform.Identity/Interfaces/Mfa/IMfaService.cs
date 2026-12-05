@@ -20,7 +20,12 @@ public interface IMfaService
         string correlationId,
         CancellationToken ct);
 
-    Task<MfaOutcome> ConfirmEnrollAsync(
+    /// <summary>
+    /// US-17: enables MFA and rotates the session (IDN-11) in one transaction. On success <c>Session</c> is the
+    /// session that replaced the one of <paramref name="rawToken"/>, for the cookie. On every other outcome it is null
+    /// and nothing was changed: MFA stays off, the pending enrollment and the old session stay as they were.
+    /// </summary>
+    Task<(MfaOutcome Outcome, RotatedSession? Session)> ConfirmEnrollAsync(
         string? rawToken,
         string? code,
         string correlationId,

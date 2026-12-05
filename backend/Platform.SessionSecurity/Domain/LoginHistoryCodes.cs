@@ -11,4 +11,8 @@ public static class LoginHistoryCodes
     public const string RangeTooLarge = "RangeTooLarge";
     public const string InvalidPage = "InvalidPage";
     public const string InvalidPageSize = "InvalidPageSize";
+    public const string Cancelled = "Cancelled";
+
+    /// <summary>#326: the source could not be read (the database is unavailable); nothing was returned.</summary>
+    public const string Unavailable = "Unavailable";
 }

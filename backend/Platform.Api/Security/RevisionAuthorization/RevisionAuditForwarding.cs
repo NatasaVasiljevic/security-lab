@@ -4,20 +4,25 @@ using Platform.Access.Domain.Models;
 using Platform.Audit.Contracts;
 using Platform.Identity.Models.Audit;
 using Microsoft.Extensions.Logging.Abstractions;
+using Platform.Access.Domain.Enums;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Api.Security.RevisionAuthorization;
 
 public static class RevisionAuditForwarding
 {
-    public static IServiceCollection AddRevisionAuditForwarding(this IServiceCollection services)
+    public static AccessResult AddRevisionAuditForwarding(this IServiceCollection services)
     {
         if (services.Any(descriptor => descriptor.ServiceType == typeof(RevisionAuditForwardingMarker)))
-            return services;
+            return AccessResult.Success;
 
-        var original = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IAccessAuditWriter))
-            ?? throw new InvalidOperationException("Register Access before REV-05 authorization.");
+        var original = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IAccessAuditWriter));
+        if (original is null)
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
+                "Register Access before REV-05 authorization.");
         if (original.Lifetime != ServiceLifetime.Singleton)
-            throw new InvalidOperationException("The Access audit lifetime changed; review the REV-05 adapter.");
+            return AccessResult.Failure(AccessErrorCode.InvalidConfiguration,
+                "The Access audit lifetime changed; review the REV-05 adapter.");
 
         services.AddHttpContextAccessor();
         services.TryAddScoped<IRevisionAuditContextProvider, RevisionAuditContextProvider>();
@@ -31,7 +36,7 @@ public static class RevisionAuditForwarding
                 provider.GetService<ILogger<RevisionAuditForwarder>>() ?? NullLogger<RevisionAuditForwarder>.Instance,
                 original.ImplementationInstance is null);
         }));
-        return services;
+        return AccessResult.Success;
     }
 
     private sealed class RevisionAuditForwardingMarker;
@@ -48,46 +53,45 @@ public sealed class RevisionAuditForwarder(IAccessAuditWriter inner, IServiceSco
     public async ValueTask WriteAsync(AccessRequest request, AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
-        try
+        // Observe completion before forwarding, including a synchronous failure in a legacy writer.
+        var original = WriteOriginalAsync();
+        await original.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (RevisionAuditEventFactory.CreateDeniedEvent(request, decision) is { } draft)
         {
-            await inner.WriteAsync(request, decision, cancellationToken);
-        }
-        finally
-        {
-            if (RevisionAuditEventFactory.CreateDeniedEvent(request, decision) is { } draft)
+            var forwarded = await PersistenceOperation.RunAsync(async () =>
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 await using var scope = scopes.CreateAsyncScope();
-                try
+                var writer = scope.ServiceProvider.GetService<ITrustedAuditWriter>();
+                if (writer is null)
                 {
-                    var writer = scope.ServiceProvider.GetService<ITrustedAuditWriter>();
-                    if (writer is null)
+                    logger.LogError("REV-05 audit unavailable: trusted writer is not registered. CorrelationId: {CorrelationId}",
+                        decision.CorrelationId);
+                }
+                else
+                {
+                    var contextResult = scope.ServiceProvider.GetRequiredService<IRevisionAuditContextProvider>().GetContext();
+                    if (contextResult is AuditMappingResult<AuditContext>.Success created)
                     {
-                        logger.LogError("REV-05 audit unavailable: trusted writer is not registered. CorrelationId: {CorrelationId}",
-                            decision.CorrelationId);
+                        var result = await writer.WriteAsync(draft, created.Value, timeout.Token);
+                        if (!result.IsRecorded)
+                            logger.LogError("REV-05 audit was not recorded. Status: {Status}. CorrelationId: {CorrelationId}",
+                                result.Status, created.Value.CorrelationId);
                     }
                     else
-                    {
-                        var contextResult = scope.ServiceProvider.GetRequiredService<IRevisionAuditContextProvider>().GetContext();
-                        if (contextResult is AuditMappingResult<AuditContext>.Success created)
-                        {
-                            var result = await writer.WriteAsync(draft, created.Value, timeout.Token);
-                            if (!result.IsRecorded)
-                                logger.LogError("REV-05 audit was not recorded. Status: {Status}. CorrelationId: {CorrelationId}",
-                                    result.Status, created.Value.CorrelationId);
-                        }
-                        else
-                            logger.LogError("REV-05 audit context unavailable. CorrelationId: {CorrelationId}",
-                                decision.CorrelationId);
-                    }
+                        logger.LogError("REV-05 audit context unavailable. CorrelationId: {CorrelationId}",
+                            decision.CorrelationId);
                 }
-                catch (Exception)
-                {
-                    // Never log arbitrary exception text: a provider may include sensitive data.
-                    logger.LogError("REV-05 audit forwarding failed. CorrelationId: {CorrelationId}", decision.CorrelationId);
-                }
-            }
+                return true;
+            });
+            if (forwarded is not PersistenceResult<bool>.Success)
+                logger.LogError("REV-05 audit forwarding failed. CorrelationId: {CorrelationId}", decision.CorrelationId);
         }
+
+        // Preserve the original Access writer's completion after attempting the independent REV audit.
+        await original;
+
+        async Task WriteOriginalAsync() => await inner.WriteAsync(request, decision, cancellationToken);
     }
 
     public void Dispose()

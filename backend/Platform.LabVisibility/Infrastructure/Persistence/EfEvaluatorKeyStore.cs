@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 
@@ -6,8 +8,16 @@ namespace Platform.LabVisibility.Infrastructure.Persistence;
 
 // Jedina klasa koja čita lab_evaluator_key. Koristi je samo EvaluatorKeyReader (Kovačević).
 // Singleton: za svaki poziv otvara nov DbContext iz fabrike (DbContext nije thread-safe).
-public sealed class EfEvaluatorKeyStore(IDbContextFactory<LabVisibilityDbContext> dbFactory) : IEvaluatorKeyStore
+// #323 (AUT-04-15): neispravan ključ u bazi (npr. ručno obrisan odgovor) nije izuzetak. GetAsync vraća null,
+// pa ocenjivanje nema ključ i ne može da oceni pogrešno (fail closed), i diže alarm bez odgovora.
+public sealed class EfEvaluatorKeyStore(
+    IDbContextFactory<LabVisibilityDbContext> dbFactory,
+    ILogger<EfEvaluatorKeyStore>? logger = null) : IEvaluatorKeyStore
 {
+    public static readonly EventId StoredKeyInvalid = new(6212, "LabVisibilityStoredKeyInvalid");
+
+    private readonly ILogger log = logger ?? NullLogger<EfEvaluatorKeyStore>.Instance;
+
     public async ValueTask<EvaluatorKey?> GetAsync(Guid labId, CancellationToken cancellationToken = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
@@ -29,13 +39,26 @@ public sealed class EfEvaluatorKeyStore(IDbContextFactory<LabVisibilityDbContext
         if (keyRows.Count == 0)
             return null;
 
-        var content = LabVisibilityMapping.ToDomain(contentRow);
-        var answers = keyRows
-            .Select(r => new TaskAnswerKey(r.TaskId, r.ExpectedAnswer))
-            .ToArray();
+        var key = LabVisibilityMapping.ToDomain(contentRow).Bind(content =>
+        {
+            var answers = LabVisibilityResults.Collect(
+                keyRows.Select(row => TaskAnswerKey.Create(row.TaskId, row.ExpectedAnswer)));
 
-        // Ako baza ima nepotpun ključ, Create baca izuzetak: radije greška nego pogrešna ocena.
-        return EvaluatorKey.Create(content, answers);
+            return answers.Bind(validAnswers => EvaluatorKey.Create(content, validAnswers));
+        });
+
+        return key.Match<EvaluatorKey?>(
+            value => value,
+            code =>
+            {
+                // Samo ID laboratorije i kod greške; nikad tačan odgovor.
+                log.LogError(
+                    StoredKeyInvalid,
+                    "LabVisibility: invalid evaluator key in database. Lab: {LabId}, Code: {Code}",
+                    labId,
+                    code);
+                return null;
+            });
     }
 
     public async ValueTask<LabVisibilityResult> SaveAsync(EvaluatorKey key, CancellationToken cancellationToken = default)

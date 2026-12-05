@@ -6,21 +6,34 @@ namespace Platform.LabVisibility.Infrastructure.Persistence;
 // Domenske klase imaju validaciju, pa podatak iz baze prolazi kroz Create(...) kao i svaki drugi.
 internal static class LabVisibilityMapping
 {
-    public static LabPublicContent ToDomain(LabPublicContentRow row)
+    public static LabVisibilityResult<LabPublicContent> ToDomain(LabPublicContentRow row)
     {
-        var tasks = row.Tasks
-            .Select(t => new PublicTask(t.TaskId, t.Order, t.Prompt, t.Options))
-            .ToArray();
+        if (ParseState(row.State) is not { } state)
+            return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.UnknownState);
 
-        return LabPublicContent.Create(
+        var tasks = LabVisibilityResults.Collect(
+            row.Tasks.Select(task => PublicTask.Create(task.TaskId, task.Order, task.Prompt, task.Options)));
+
+        return tasks.Bind(validTasks => LabPublicContent.Create(
             row.LabId,
             row.CourseId,
             row.AuthorId,
-            Enum.Parse<LabVisibilityState>(row.State),
+            state,
             row.Title,
             row.Goal,
-            tasks);
+            validTasks));
     }
+
+    // B08: stanje iz baze važi samo kao tačno ime, onako kako ga ToRow i upisuje (Draft, Published, Archived).
+    // Enum.TryParse je prihvatao i broj ("1" je Published) i listu imena ("Draft, Published" je takođe 1),
+    // pa bi takav red prošao kao objavljen. Sve ostalo je nepoznato stanje: reader vraća null i diže alarm.
+    private static LabVisibilityState? ParseState(string? stored) => stored switch
+    {
+        nameof(LabVisibilityState.Draft) => LabVisibilityState.Draft,
+        nameof(LabVisibilityState.Published) => LabVisibilityState.Published,
+        nameof(LabVisibilityState.Archived) => LabVisibilityState.Archived,
+        _ => null
+    };
 
     public static LabPublicContentRow ToRow(LabPublicContent content) => new()
     {

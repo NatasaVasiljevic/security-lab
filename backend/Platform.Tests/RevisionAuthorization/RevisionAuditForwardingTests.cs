@@ -13,6 +13,7 @@ using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using Platform.Identity.Models.Sessions;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Tests.RevisionAuthorization;
 
@@ -26,8 +27,8 @@ public sealed class RevisionAuditForwardingTests
         collection.AddAccessControl();
         var inner = new RecordingAccessWriter();
         collection.AddSingleton<IAccessAuditWriter>(inner);
-        collection.AddRevisionAuditForwarding();
-        collection.AddRevisionAuditForwarding();
+        Assert.That(collection.AddRevisionAuditForwarding().Error, Is.Null);
+        Assert.That(collection.AddRevisionAuditForwarding().Error, Is.Null);
         var audit = new RecordingTrustedWriter();
         collection.AddScoped<ITrustedAuditWriter>(_ => audit);
         collection.AddScoped<IRevisionAuditContextProvider>(_ => new Context());
@@ -50,7 +51,7 @@ public sealed class RevisionAuditForwardingTests
 
     [TestCase("unavailable")]
     [TestCase("rejected")]
-    [TestCase("throws")]
+    [TestCase("faulted")]
     [TestCase("missing")]
     public async Task AuditFailure_LogsAlarm_AndDoesNotChangeAccessDecision(string failure)
     {
@@ -183,20 +184,71 @@ public sealed class RevisionAuditForwardingTests
         public int Count { get; private set; }
         public AuditContext? LastContext { get; private set; }
         public AuditEventDraft? LastDraft { get; private set; }
-        public ValueTask<AuditWriteResult> WriteAsync(AuditEventDraft draft, AuditContext context,
+        public async ValueTask<AuditWriteResult> WriteAsync(AuditEventDraft draft, AuditContext context,
             CancellationToken cancellationToken = default)
         {
             Count++;
             LastContext = context;
             LastDraft = draft;
-            return ValueTask.FromResult(failure switch
+            return failure switch
             {
-                "throws" => throw new InvalidOperationException("must not be logged"),
+                "faulted" => await FaultedWriteAsync(),
                 "unavailable" => AuditWriteResult.Unavailable(),
                 "rejected" => AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext),
                 _ => AuditWriteResult.Recorded(Guid.NewGuid())
-            });
+            };
         }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Registration_MissingOrScopedAccessWriter_ReturnsFailureWithoutChangingServices(bool scoped)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        if (scoped) services.AddScoped<IAccessAuditWriter>(_ => Mock.Of<IAccessAuditWriter>());
+        var before = services.ToArray();
+
+        // Act
+        var result = services.AddRevisionAuditForwarding();
+
+        // Assert
+        Assert.That(result.Error?.Code, Is.EqualTo(AccessErrorCode.InvalidConfiguration));
+        Assert.That(services, Is.EqualTo(before));
+    }
+
+    [Test]
+    public async Task Write_OriginalWriterFaults_StillForwardsAndPreservesFailedCompletion()
+    {
+        // Arrange
+        var inner = new Mock<IAccessAuditWriter>();
+        inner.Setup(x => x.WriteAsync(It.IsAny<AccessRequest>(), It.IsAny<AccessDecision>(), It.IsAny<CancellationToken>()))
+            .Returns(() => new ValueTask(FaultedWriteAsync()));
+        var services = new ServiceCollection();
+        var audit = new RecordingTrustedWriter();
+        services.AddScoped<ITrustedAuditWriter>(_ => audit);
+        services.AddScoped<IRevisionAuditContextProvider>(_ => new Context());
+        using var provider = services.BuildServiceProvider();
+        var writer = new RevisionAuditForwarder(inner.Object, provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<RevisionAuditForwarder>.Instance);
+
+        // Act
+        var result = await PersistenceOperation.RunAsync(async () =>
+        {
+            await writer.WriteAsync(Request(), Denial());
+            return true;
+        });
+
+        // Assert
+        Assert.That(result, Is.TypeOf<PersistenceResult<bool>.Failure>());
+        Assert.That(audit.Count, Is.EqualTo(1));
+    }
+
+    private static async Task<AuditWriteResult> FaultedWriteAsync()
+    {
+        await Task.Yield();
+        _ = int.Parse("must not be logged");
+        return AuditWriteResult.Unavailable();
     }
 
     private sealed class RecordingLogger : ILogger<RevisionAuditForwarder>

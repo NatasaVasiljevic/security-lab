@@ -8,7 +8,7 @@ export interface ResultState {
   requestId?: string
 }
 
-type Props = ResultState
+type Props = ResultState & { title?: string }
 
 const TITLES: Record<ResultTone, string> = {
   ok: 'Uspeh',
@@ -18,11 +18,11 @@ const TITLES: Record<ResultTone, string> = {
 
 // Uspeh i obaveštenje se najavljuju kao status, greška kao alert, da je čitač ekrana pročita odmah.
 // Svaki red je običan tekst u JSX-u, pa se HTML iz poruke nikad ne izvršava.
-export default function ResultMessage({ tone, lines, status, requestId }: Props) {
+export default function ResultMessage({ tone, lines, status, requestId, title = TITLES[tone] }: Props) {
   return (
     <div role={tone === 'error' ? 'alert' : 'status'} className={`labs-result ${tone}`}>
       <p className="labs-result-head">
-        <span>{TITLES[tone]}</span>
+        <span>{title}</span>
         {status !== undefined && <span className="labs-code">HTTP {status}</span>}
       </p>
       {lines.map(line => <p key={line}>{line}</p>)}
