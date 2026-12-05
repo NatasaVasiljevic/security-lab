@@ -318,13 +318,14 @@ public sealed class ContextualRulesCompositionTests
     {
         using var harness = CreateHarness();
         var mapper = new AccessDeniedAuditMapper();
-        var cases = new (Guid AccountId, string Action, ResourceRef Resource, string Version)[]
+        var cases = new (Guid AccountId, string Action, ResourceRef Resource, string Version, AccessDenialReason Reason)[]
         {
-            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, AccessDevelopmentSeed.AssignmentExpiredA, "v2"),
-            (AccessDevelopmentSeed.TeacherA, AccessActions.AssignmentManage.Id, AccessDevelopmentSeed.AssignmentArchivedCourse, "v2"),
-            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptSubmit.Id, AccessDevelopmentSeed.AttemptSubmittedA, "v1")
+            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptCreate.Id, AccessDevelopmentSeed.AssignmentExpiredA, "v2", AccessDenialReason.ContextMismatch),
+            (AccessDevelopmentSeed.TeacherA, AccessActions.AssignmentManage.Id, AccessDevelopmentSeed.AssignmentArchivedCourse, "v2", AccessDenialReason.ContextMismatch),
+            (AccessDevelopmentSeed.StudentA, AccessActions.AttemptSubmit.Id, AccessDevelopmentSeed.AttemptSubmittedA, "v1", AccessDenialReason.ContextMismatch),
+            (AccessDevelopmentSeed.StudentB, AccessActions.LabRead.Id, AccessDevelopmentSeed.LabB, "v2", AccessDenialReason.NotPermitted)
         };
-        foreach (var (accountId, action, resource, version) in cases)
+        foreach (var (accountId, action, resource, version, reason) in cases)
         {
             var decision = await harness.Decide(accountId, action, resource);
             var request = new AccessRequest(new SubjectRef(accountId.ToString("D"), AccountState.Active),
@@ -335,7 +336,7 @@ public sealed class ContextualRulesCompositionTests
             Assert.Multiple(() =>
             {
                 Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny), action);
-                Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.ContextMismatch), action);
+                Assert.That(decision.DenialReason, Is.EqualTo(reason), action);
                 Assert.That(decision.PolicyVersion, Is.EqualTo(version), action);
                 Assert.That(draft.Details!["policyVersion"], Is.EqualTo(version), action);
                 Assert.That(context.CorrelationId, Is.EqualTo(decision.CorrelationId), action);

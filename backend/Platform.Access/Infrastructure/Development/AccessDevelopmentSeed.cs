@@ -149,9 +149,11 @@ public static class AccessDevelopmentSeed
     public static IReadOnlyList<ResourceDescriptor> CreateDescriptors() =>
     [
         Descriptor(LabA, CourseA, null, ResourceAttributeKeys.LaboratoryStatuses.Draft,
-            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active)),
+            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active),
+            (ResourceAttributeKeys.LaboratoryPublished, AttributeValue.Of(true))),
         Descriptor(LabArchivedA, CourseA, null, ResourceAttributeKeys.LaboratoryStatuses.Archived,
-            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active)),
+            Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active),
+            (ResourceAttributeKeys.LaboratoryPublished, AttributeValue.Of(false))),
         Descriptor(LabB, CourseB, null, ResourceAttributeKeys.LaboratoryStatuses.Draft,
             Text(ResourceAttributeKeys.CourseStatus, ResourceAttributeKeys.CourseStatuses.Active)),
 

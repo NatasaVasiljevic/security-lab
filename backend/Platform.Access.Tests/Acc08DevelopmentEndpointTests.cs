@@ -395,6 +395,18 @@ public sealed class Acc08DevelopmentEndpointTests
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}=test-session");
 
+        var labScenarios = new (string Persona, ResourceRef Lab, HttpStatusCode Status)[]
+        {
+            ("student-a", AccessDevelopmentSeed.LabArchivedA, HttpStatusCode.Forbidden),
+            ("student-b", AccessDevelopmentSeed.LabB, HttpStatusCode.Forbidden),
+            ("teacher-b", AccessDevelopmentSeed.LabB, HttpStatusCode.OK)
+        };
+        foreach (var (persona, lab, status) in labScenarios)
+        {
+            using var response = await client.GetAsync($"/api/acc08-demo/{persona}/labs/{lab.Id}");
+            Assert.That(response.StatusCode, Is.EqualTo(status), $"{persona} on {lab.Id}");
+        }
+
         var ownAttempt = await client.GetAsync(
             "/api/acc08-demo/student-a/attempts/20000000-0000-0000-0000-0000000000a1");
         Assert.That(ownAttempt.StatusCode, Is.EqualTo(HttpStatusCode.OK));

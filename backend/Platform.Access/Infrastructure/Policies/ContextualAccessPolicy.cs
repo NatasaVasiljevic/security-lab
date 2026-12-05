@@ -16,6 +16,7 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
     private readonly RuleSet<EvaluationSnapshot>? rules;
     private readonly string action;
     private readonly bool requiresRules;
+    private readonly IResourceDecisionScope? resourceScope;
 
     private ContextualAccessPolicy(
         string action,
@@ -23,7 +24,8 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         IEvaluationSnapshotLoader snapshotLoader,
         OwnershipScopeGuard ownershipGuard,
         RuleSet<EvaluationSnapshot>? rules,
-        bool requiresRules = false)
+        bool requiresRules,
+        IResourceDecisionScope? resourceScope)
     {
         this.action = action;
         this.rolePolicy = rolePolicy;
@@ -31,12 +33,14 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         this.ownershipGuard = ownershipGuard;
         this.rules = rules;
         this.requiresRules = requiresRules;
+        this.resourceScope = resourceScope;
 
     }
 
     internal static AccessResult<ContextualAccessPolicy> Create(
         string action, IAccessPolicy rolePolicy, IEvaluationSnapshotLoader snapshotLoader,
-        OwnershipScopeGuard ownershipGuard, RuleSet<EvaluationSnapshot>? rules, bool requiresRules)
+        OwnershipScopeGuard ownershipGuard, RuleSet<EvaluationSnapshot>? rules, bool requiresRules,
+        IResourceDecisionScope? resourceScope = null)
     {
         if (!ActionId.IsValid(action) || rolePolicy is null || snapshotLoader is null || ownershipGuard is null)
         {
@@ -50,12 +54,13 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         }
 
         return AccessResult<ContextualAccessPolicy>.Success(
-            new ContextualAccessPolicy(action, rolePolicy, snapshotLoader, ownershipGuard, rules, requiresRules));
+            new ContextualAccessPolicy(action, rolePolicy, snapshotLoader, ownershipGuard, rules, requiresRules, resourceScope));
     }
 
     public string Id => $"contextual.{rolePolicy.Id}";
 
-    public string Version => action == AccessActions.AttemptCreate.Id || action == AccessActions.AssignmentManage.Id
+    public string Version => action == AccessActions.AttemptCreate.Id ||
+        action == AccessActions.AssignmentManage.Id || action == AccessActions.LabRead.Id
         ? "v2"
         : "v1";
 
@@ -86,6 +91,8 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
             return Deny(AccessDenialReason.ContextMismatch);
         }
 
+        using var resourceDecision = resourceScope?.BeginDecision(request.Resource);
+
         // G6: postojeća CourseRoleAccessPolicy mora prva da odobri.
         var roleAllowed = await rolePolicy.EvaluateAsync(
             request,
@@ -114,6 +121,12 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
         if (guardResult.Outcome != PolicyOutcome.Permit)
         {
             return guardResult;
+        }
+
+        if (action == AccessActions.LabRead.Id && snapshot.Membership?.Role == CourseRole.Student &&
+            !IsPublished(snapshot.Resource))
+        {
+            return Deny(AccessDenialReason.NotPermitted);
         }
 
         if (rules is null)
@@ -148,6 +161,11 @@ public sealed class ContextualAccessPolicy : IOutcomeAccessPolicy
             ruleResult.Reason,
             new DecisionTrace(combinedSteps.AsReadOnly()));
     }
+
+    private static bool IsPublished(ResourceDescriptor? resource) =>
+        resource?.Attributes is { } attributes &&
+        attributes.TryGetValue(ResourceAttributeKeys.LaboratoryPublished, out var published) &&
+        published is { IsPresent: true, Value: true };
 
     private static PolicyResult Deny(AccessDenialReason reason) =>
         new(

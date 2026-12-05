@@ -3,6 +3,8 @@ namespace Platform.Access.Domain.Constants;
 public static class ResourceAttributeKeys
 {
     public const string CourseStatus = "CourseStatus";
+    /// <summary>Boolean publication state from the laboratory publication source.</summary>
+    public const string LaboratoryPublished = "LaboratoryPublished";
     public const string LaboratoryStatus = "LaboratoryStatus";
     public const string Availability = "Availability";
 

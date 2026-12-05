@@ -176,7 +176,7 @@ public static class AccessServiceCollectionExtensions
             rulesByAction.TryGetValue(action, out var rules);
             var rolePolicy = new CourseRoleAccessPolicy(definition, membershipReader, resourceResolver);
             var policy = ContextualAccessPolicy.Create(action, rolePolicy, snapshotLoader, ownershipGuard, rules,
-                ContextualAccessRules.RequiredActions.Contains(action));
+                ContextualAccessRules.RequiredActions.Contains(action), resourceResolver as IResourceDecisionScope);
             if (policy.Error is { } policyError)
             {
                 return AccessResult<InMemoryAccessPolicyRegistry>.Failure(policyError);

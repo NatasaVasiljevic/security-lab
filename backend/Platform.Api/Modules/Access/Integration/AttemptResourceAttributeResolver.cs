@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Runtime.CompilerServices;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 
@@ -9,8 +8,14 @@ public sealed class AttemptResourceAttributeResolver(
     IServiceScopeFactory scopes, AttemptReviewAuthorization reviewAuthorization) : IResourceAttributeResolver
 {
     internal const string AttemptType = "attempt";
-    private readonly ConditionalWeakTable<ResourceRef, SnapshotLoad> snapshots = new();
-    private readonly object snapshotGate = new();
+    private readonly AsyncLocal<DecisionSnapshot?> current = new();
+
+    internal IDisposable BeginDecision(ResourceRef resource)
+    {
+        var previous = current.Value;
+        current.Value = new DecisionSnapshot(resource);
+        return new DecisionScope(current, previous);
+    }
 
     public string ResourceType => AttemptType;
 
@@ -32,23 +37,14 @@ public sealed class AttemptResourceAttributeResolver(
         if (resource.Type != AttemptType || !Guid.TryParse(resource.Id, out var id) || id == Guid.Empty)
             return null;
 
-        SnapshotLoad load;
-        lock (snapshotGate)
+        var decision = current.Value;
+        if (decision is not null && ReferenceEquals(decision.Resource, resource))
         {
-            if (!snapshots.TryGetValue(resource, out load!))
-            {
-                load = new(LoadSnapshotCoreAsync(id, ct).AsTask());
-                snapshots.Add(resource, load);
-            }
+            decision.Load ??= LoadSnapshotCoreAsync(id, ct).AsTask();
+            return await decision.Load;
         }
 
-        return await load.Task.ConfigureAwait(false);
-    }
-
-    internal void ReleaseSnapshot(ResourceRef resource)
-    {
-        lock (snapshotGate)
-            snapshots.Remove(resource);
+        return await LoadSnapshotCoreAsync(id, ct);
     }
 
     private async ValueTask<AttemptSnapshot?> LoadSnapshotCoreAsync(Guid id, CancellationToken ct)
@@ -58,5 +54,15 @@ public sealed class AttemptResourceAttributeResolver(
         return result is { Status: PortStatus.Ok, Value: { } snapshot } ? snapshot : null;
     }
 
-    private sealed record SnapshotLoad(Task<AttemptSnapshot?> Task);
+    private sealed class DecisionSnapshot(ResourceRef resource)
+    {
+        public ResourceRef Resource { get; } = resource;
+        public Task<AttemptSnapshot?>? Load { get; set; }
+    }
+
+    private sealed class DecisionScope(
+        AsyncLocal<DecisionSnapshot?> current, DecisionSnapshot? previous) : IDisposable
+    {
+        public void Dispose() => current.Value = previous;
+    }
 }

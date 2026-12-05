@@ -144,6 +144,29 @@ public sealed class Acc08RealAttemptHttpRouteTests
     }
 
     [Test]
+    public async Task ACC08_OwnerReadLoadsOneFreshAttemptSnapshotPerDecision()
+    {
+        var provider = new AttemptProviderDouble();
+        provider.Add(OwnerAttemptId, AccountId);
+        using var factory = new AttemptApiFactory(provider, new RecordingAuditWriter());
+        var access = factory.Services.GetRequiredService<IAccessDecision>();
+        var request = new AccessRequest(
+            new SubjectRef(AccountId.ToString("D"), AccountState.Active),
+            AccessActions.AttemptRead.Id,
+            new ResourceRef("attempt", OwnerAttemptId.ToString("D")),
+            "snapshot-test");
+
+        var first = await access.DecideAsync(request);
+        Assert.That(first.Outcome, Is.EqualTo(AccessOutcome.Allow));
+        Assert.That(provider.MetadataReads, Is.EqualTo(1));
+
+        provider.Add(OwnerAttemptId, OtherOwnerId);
+        var second = await access.DecideAsync(request);
+        Assert.That(second.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(provider.MetadataReads, Is.EqualTo(2));
+    }
+
+    [Test]
     [Property("RequirementId", "ACC-08")]
     public async Task ACC08_RealAttemptAnswer_ForeignDenialPersistsWithoutSuccessOrWrite()
     {
