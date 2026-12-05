@@ -8,7 +8,7 @@ Struktura prati spec, poglavlje 8.1: zahtev, preduslov i akcija, očekivano, dok
 |---|---|
 | Datum | 2026-12-05 |
 | Verzija koda | `main` `56772165` sa spojenim #487 (`c49b009b`); #487 je u međuvremenu spojen na `main` (`2a154e36`) |
-| Okruženje | .NET 10, PostgreSQL 16 (lokalno), Docker za Testcontainers, Node 20 |
+| Okruženje | .NET 10, PostgreSQL 17 (`postgres:17-alpine`, docker compose i test skripta), Docker, Node 20 |
 | Backend, LabVisibility | **314 / 314 prošlo, 0 preskočeno** (uključujući testove nad PostgreSQL-om i T27) |
 | Audit, LabVisibility nad PostgreSQL-om | **2 / 2 prošlo** (tri ponovljena pokretanja; prvo pokretanje na hladnoj bazi imalo je jedan pad zbog roka od 1 s, vidi [Poznata ograničenja](../AUT-04-AUT-07.md#poznata-ograničenja)) |
 | Frontend, `src/labs` (Vitest) | **81 / 81 prošlo** (4 fajla) |
@@ -51,10 +51,10 @@ Testovi nad PostgreSQL-om se preskaču bez promenljive `LABVISIBILITY_TEST_POSTG
 | #323 | Očekivana greška u domenu, skladištu, auditu ili objavi | Rezultat sa kodom iz `LabVisibilityErrorCodes`, bez izuzetka; neuspeh prekida sledeće korake; HTTP odgovor isti kao pre refaktora, nepoznat kod se ne šalje klijentu | `LabVisibilityResultTests` (14), `LabVisibilityHttpMapperTests` (17), `LabVisibilityDomainTests`: `CreateLab_*`, `CreateKey_*` | 31 + 19 prošlo |
 | AUT-04, AUT-07 (frontend) | Prikaz, pregled i forma za ključ u browseru | Ekran ne prikazuje `expectedAnswer`; isto prikazuje zabranjeno i nepostojeće; forma ključ samo šalje (`PUT`), nikad ga ne čita i prazni polja; greške ne ponavljaju odgovore; bez razvojnog identiteta u produkciji | `src/labs/*.test.ts(x)` (4 fajla) | 81 prošlo |
 
-## Otvorene provere
+## Ručne provere
 
-| Provera | Stanje |
+| Provera | Rezultat |
 |---|---|
-| Ključ unet kroz ekran (`teacher@example.com`) čuva se u `lab_evaluator_key` nad PostgreSQL-om, a audit zapis postoji bez odgovora | otvoreno; ručna provera ekrana urađena je nad skladištem u memoriji (`frontend.md`), backend testovi nad PostgreSQL-om prolaze |
+| Ključ unet kroz ekran (`teacher@example.com`, sa MFA) za nacrt `5555…` čuva se nad PostgreSQL-om, a audit zapis postoji bez odgovora | potvrđeno (Antonić): red ključa je u `lab_visibility.lab_evaluator_key`, a `expected_answer` postoji samo u toj tabeli; audit zapis je `lab.visibility.accessed` sa `details.action = lab.key.write`, ishod `Success`, akter `4444…`, kurs `aaaa…`, a `details` sadrži samo `action`, `laboratoryId` i `reasonCode`, bez odgovora |
 
 Veza sa pretnjama (T1–T31) je u koloni „Automatski test“ [modela pretnji](threat-model.md).

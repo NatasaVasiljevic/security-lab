@@ -180,7 +180,6 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 ## Poznata ograničenja
 
 - **Stanje objave i EVAL:** vidi [Granice integracije](#granice-integracije).
-- **Ključ unet kroz ekran nad PostgreSQL-om nije još ručno potvrđen:** backend testovi pokrivaju upis i audit nad PostgreSQL-om, a ručna provera ekrana urađena je nad skladištem u memoriji. Zajednička provera (ključ kroz ekran → red u `lab_evaluator_key` i audit zapis bez odgovora) je otvorena stavka; rezultat se upisuje u [dokaz testova](AUT-04-AUT-07/test-evidence.md).
 - **Audit i upis ključa nisu atomski:** ključ se sačuva i kada audit nije dostupan; gubitak zapisa otkriva alarm (ADR-002, T9). Prvi upis posle pokretanja, dok se veza ka bazi audita tek otvara, može da pređe rok od 1 s i završi kao alarm.
 - **InMemory skladište nema T27 zaključavanje:** služi za testove i lokalni rad bez baze. Dokaz zaključavanja je PostgreSQL test (`LabVisibilityPostgresConcurrencyTests`).
 - **`IEvaluatorKeyStore` ima i čitanje i upis:** čitač koristi samo čitanje, a upis samo upis. Podela na dva interfejsa bi bila čistija (ISP), ali bi pred rok dirala mnogo testova bez promene ponašanja.
@@ -196,7 +195,7 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 | Gajić | domen i `StudentViewProjector`, upis ključa (use case i politika), domen bez izuzetaka | #60, #235, #457 | [domain-split.md](AUT-04-AUT-07/domain-split.md), [evaluator-key-write.md](AUT-04-AUT-07/evaluator-key-write.md) |
 | Antonić | EF Core, migracija, odvojene tabele, testovi nad PostgreSQL-om, reset skripta, demo nastavnik, T27 zaključavanje, skladišta bez izuzetaka | #102, #245, #428, #443, #486 | [persistence.md](AUT-04-AUT-07/persistence.md) |
 | Stojanović | API za studentski prikaz, HTTP upis ključa, mapiranje rezultata u HTTP | #153, #346, #487 | [student-view-api.md](AUT-04-AUT-07/student-view-api.md) |
-| Cvetojević | pregled pre objave, objava i arhiviranje, objava bez izuzetaka | #125, #274, #473 | [preview.md](AUT-04-AUT-07/preview.md) |
+| Cvetojević | pregled pre objave, objava i arhiviranje, stroga ACC-05 zaštita ruta (`LabVisibilityEntryPolicy`), objava bez izuzetaka | #125, #193, #274, #473 | [preview.md](AUT-04-AUT-07/preview.md) |
 | Ferjuc | ekrani za prikaz i pregled, forma za ključ | #164, #358, #470 | [frontend.md](AUT-04-AUT-07/frontend.md) |
 
 Postupak rada i tehničke review-e svako opisuje u svom dokumentu.
@@ -209,6 +208,8 @@ dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifie
 powershell -ExecutionPolicy Bypass -File scripts/test-labvisibility-postgres.ps1
 cd frontend && npx vitest run src/labs
 ```
+
+Uputstvo za demonstraciju (priprema, normalan i negativan scenario, ko šta objašnjava): [demo.md](AUT-04-AUT-07/demo.md).
 
 Demo podaci: `powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1` (README, korak 5). Laboratorija `4444…` je objavljena, `5555…` je nacrt. Nastavnik demo kursa je `teacher@example.com` (posle jednokratnog MFA upisa, vidi [preview.md](AUT-04-AUT-07/preview.md)).
 
