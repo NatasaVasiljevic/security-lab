@@ -159,6 +159,24 @@ curl.exe -i -X POST http://localhost:5080/api/authoring/templates/a1000000-0000-
 
 The first call lists the templates (`200`), the second creates a draft from one (`201`). Restart with another account id to see `403`, or without the variable to see `401`. Details and the full endpoint contract are in [docs/components/AUT-authoring.md](docs/components/AUT-authoring.md).
 
+## Trying the LAB-03 demo
+
+LAB-03 links each laboratory to a course. The demo uses the Development test identity (`X-Test-User`), which is off by default since PR #468 and only works in Development. Build the tests first: a running API locks its DLLs, so a later build would fail. In PowerShell:
+
+```
+dotnet build backend/Laboratories.Tests
+$env:Laboratories__UseTestIdentity = "true"
+dotnet run --project backend/Platform.Api --launch-profile Platform.Api
+```
+
+In a second terminal, from the repository root:
+
+```
+./scripts/lab03-demo.ps1
+```
+
+The script runs the LAB-03 tests and the live flow against `http://localhost:5080` and should end with `Provera: 17, uspesno: 17, neuspesno: 0` and `LAB-03 demo PASS`. If Windows PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File scripts/lab03-demo.ps1`. Steps, expected statuses and where to find the audit records are in [docs/components/LAB-03-KT2-DEMO.md](docs/components/LAB-03-KT2-DEMO.md).
+
 ## Troubleshooting
 
 | Problem | What to do |
