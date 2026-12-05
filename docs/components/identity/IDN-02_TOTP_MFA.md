@@ -101,13 +101,15 @@ Mogući API ishodi:
 | pogrešna lozinka ili zaključan nalog | 401 | `invalid_mfa` |
 | MFA već aktivan | 409 | `mfa_already_enabled` |
 | pending enrollment postoji | 409 | `mfa_enrollment_pending` |
-| neautorizovana sesija | 401 | `invalid_mfa` |
+| sesija nije `Active` (npr. `MfaPending`) | 401 | `invalid_mfa` |
+| sesija ne postoji, opozvana je ili istekla, ili je nalog blokiran (i kada se to desi posle provere middleware-a, 4.1) | 401 | `session_invalid`, cookie se briše |
 | problem persistence-a | 503 | `mfa_unavailable` |
 
 Napomena za enrollment ekran (US-20): `useAuth().request` u frontend-u na svaki `401` odjavljuje korisnika. Na ovoj
 ruti to ne sme da važi za `401` sa `code: "invalid_mfa"`: ekran ga prikazuje kao „pogrešna lozinka“ i korisnik
 ostaje prijavljen, jer sesija na serveru i dalje važi. Sesiju koja ne postoji ili je istekla odbija
-`SessionCheckMiddleware` pre handler-a, sa `401` i `code: "session_invalid"`; samo taj kod znači odjavu.
+`SessionCheckMiddleware` pre handler-a, sa `401` i `code: "session_invalid"`; samo taj kod znači odjavu. Isti odgovor
+daje i sama ruta kada sesija nestane posle provere middleware-a (4.1).
 
 Napomena za obavezni enrollment na login stranici (IDN-06): ovaj tok ne koristi `useAuth().request` i ne poziva
 `/api/auth/me` da razlikuje pogrešan kod od istekle sesije. `MfaPending` sesija nije autentifikovana, pa provera preko
@@ -131,7 +133,8 @@ Cookie: SecurityLab.Session=<mfapending-session>
 `ConfirmEnrollAsync`, uz razlike:
 
 - sesija mora biti `MfaPending` (`Active` se odbija sa `401`, pa se ne zaobilazi provera na `mfa/enroll`);
-- uloga mora da traži MFA, a nalog ga još nema (`IsRequiredEnrollmentAsync`), inače `401 invalid_mfa`;
+- uloga mora da traži MFA, a nalog ga još nema (`IsRequiredEnrollmentAsync`), inače `401 invalid_mfa`; sesija
+  koja ne postoji, opozvana je ili istekla dobija `401 session_invalid` (4.1);
 - sesija se u transakciji zaključava sa nivoom `MfaPending`;
 - posle potvrde sesija ostaje `MfaPending`, a korisnik unosi sledeći kod preko `mfa/verify`;
 - nema step-up lozinke iz odeljka 3.1: `MfaPending` sesiju pravi samo prijava, koja je lozinku (ili OIDC) upravo
@@ -179,7 +182,8 @@ Odgovori potvrde:
 |-|-|-|
 | uspeh: MFA uključen i sesija rotirana | 200 | (bez tela), nov session cookie i CSRF token |
 | kod nedostaje | 400 | `invalid_request` |
-| pogrešan ili ponovljen kod, nema važećeg enrollment-a, MFA već uključen, neaktivna sesija | 401 | `invalid_mfa` |
+| pogrešan ili ponovljen kod, nema važećeg enrollment-a, MFA već uključen | 401 | `invalid_mfa` |
+| sesija ne postoji, opozvana je ili istekla, ili je nalog blokiran (4.1) | 401 | `session_invalid`, cookie se briše |
 | problem persistence-a, audit zapis `auth.mfa.enabled` nije upisan, ili rotacija sesije odbijena ili nije auditovana | 503 | `mfa_unavailable`; cookie i CSRF ostaju isti |
 
 ### 4.0 Potvrda i rotacija sesije su jedna transakcija (IDN-11)
@@ -233,12 +237,25 @@ Blokiranje (`ChangeAccountStatus`, `FOR UPDATE` naloga pa opoziv sesija) ili opo
 kod blokiranja, pa ne nastaje deadlock. Sesija se zaključava sa `FOR NO KEY UPDATE`, a ne sa `FOR SHARE`, jer je
 verifikacija kasnije menja u istoj transakciji. Dva zahteva koja drže `FOR SHARE` čekala bi jedan drugog.
 
-Ako provera ne prođe, ništa se ne upisuje i odgovor je `401 invalid_mfa`:
+Ako provera ne prođe, ništa se ne upisuje:
 - enrollment ne čuva pending tajnu i ne piše `auth.mfa.enrollment.started`;
 - potvrda ne uključuje MFA i piše odbijanje `auth.mfa.enabled` sa `reasonCode = session_inactive`;
 - verifikacija ne troši korak i ne promoviše sesiju (`auth.mfa.verified`, `session_inactive`).
 
-Neuspešni odgovori ne otkrivaju da li je problem bio u tajni, sesiji ili kodu.
+Odgovor je isti kao odgovor `SessionCheckMiddleware`-a za nevažeću sesiju (IDN-07): `401` sa
+`{ "code": "session_invalid" }`, `Cache-Control: no-store` i obrisan session cookie. Middleware proverava sesiju na
+početku zahteva, a servis ponovo u transakciji; ako je sesija opozvana (administrator po handle-u, IDN-07; drugi
+uređaj), istekla ili je nalog blokiran (IDN-03) između te dve provere, klijent odmah dobija `session_invalid` i vraća
+korisnika na prijavu, umesto da jednom prikaže „pogrešan kod“. Isto važi za sesiju koju servis ne nađe ili nađe
+opozvanu ili isteklu pre transakcije. Svih pet MFA ruta (`mfa/enroll`, `mfa/enroll/confirm`, `mfa/enroll/required`,
+`mfa/enroll/required/confirm`, `mfa/verify`) mapira taj ishod (`MfaOutcome.SessionInvalid`) na isti odgovor.
+
+`session_invalid` otkriva samo da sesija pozivaoca više ne važi, što bi middleware rekao već na sledećem zahtevu.
+Ne govori ništa o MFA stanju, lozinci ni ulozi. Zato ostaju `401 invalid_mfa` sa zadržanim cookie-jem: pogrešna
+step-up lozinka i zaključan nalog (3.1), nalog koji ne sme obavezni enrollment (3.2), sesija pogrešnog nivoa
+(`MfaPending` na `mfa/enroll`, `Active` na `mfa/verify`), MFA koji nije uključen na `mfa/verify`, već uključen MFA
+(4.0.1), pogrešan ili ponovljen kod i MFA lockout. Ostali neuspešni odgovori ne otkrivaju da li je problem bio u
+tajni ili kodu.
 
 ## 5. Čuvanje tajne
 
@@ -400,6 +417,7 @@ Cookie: SecurityLab.Session=<mfa-pending-session>
 - Login naloga sa uključenim MFA kreira `MfaPending` sesiju; kod se proverava samo za nju.
 - Ruta nema `[AllowAnonymous]`: `SessionCheckMiddleware` odbija zahtev bez cookie-ja ili sa opozvanom ili
   isteklom sesijom (`401 session_invalid`) pre handler-a. Access politika `MfaVerificationPolicy` samo propušta akciju.
+  Sesija koja nestane posle te provere dobija isti `401 session_invalid` i obrisan cookie iz handler-a (4.1).
 - **Lockout:** dok je `mfa_locked_until` u budućnosti, kod se ne proverava (ni ispravan), pending sesija se
   opoziva, a odgovor je isti `401 invalid_mfa` kao za pogrešan kod.
 - **Pogrešan kod:** jedan `UPDATE` povećava `mfa_failed_attempts`, a na pragu
@@ -444,8 +462,10 @@ US-18 i audit testovi (unit testovi u `backend/Platform.Identity.Tests/Services/
   (`Verification_ValidCode_*`);
 - isti kod iz dve paralelne `MfaPending` sesije (tačno jedan uspeh) i stariji kod posle novijeg;
 - dve paralelne potvrde enrollment-a (jedan uspeh);
-- blokiran nalog ili opozvana sesija između čitanja i upisa, za enrollment i potvrdu (`401`, ništa nije upisano;
-  `*_AccountBlockedBeforeTheWrite_*` čeka otvoreno blokiranje na lock-u, `*_SessionRevokedBeforeTheWrite_*`);
+- blokiran nalog ili opozvana sesija između čitanja i upisa, za svih pet MFA ruta (`401 session_invalid`, cookie
+  obrisan, ništa nije upisano; `*_AccountBlockedBeforeTheWrite_*` čeka otvoreno blokiranje na lock-u,
+  `*_SessionRevokedBeforeTheWrite_*`), a pogrešna step-up lozinka zadržava cookie i sesiju
+  (`Enroll_WithWrongPassword_*`); grane servisa su u `MfaServiceSessionInvalidTests`;
 - prag pogrešnih kodova, pa nova prijava lozinkom i ispravan kod (`401`), i uspeh posle `LockoutMinutes`;
 - paralelne pogrešne kodove (tačan brojač, lockout tačno na pragu);
 - nedostupan audit pri potvrdi i verifikaciji (`503`, ništa nije promenjeno);
