@@ -34,7 +34,7 @@ public class DefaultDenyEngineTests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
-                throw;
+                await ValueTask.FromCanceled(cancellationToken);
             }
         }
     }
@@ -176,6 +176,7 @@ public class DefaultDenyEngineTests
         [
             null,
             new("s", AccountState.Active),
+            new("admin", AccountState.Active, SystemRole.Administrator),
             new("s", AccountState.Blocked),
             new("s", AccountState.Archived),
             new("s", (AccountState)99),
@@ -192,6 +193,22 @@ public class DefaultDenyEngineTests
                     $"{definition.Id} / {subject?.State.ToString() ?? "anonymous"}");
             }
         }
+    }
+
+    [Test]
+    public async Task ACC05_RemovedEvaluationActionIsDeniedAsUnknownAction()
+    {
+        var fixture = new EngineFixture();
+        var request = AccessRequestBuilder.Default()
+            .WithAction("evaluation.task.process")
+            .WithSubject(new SubjectRef("admin", AccountState.Active, SystemRole.Administrator))
+            .WithResource(null)
+            .Build();
+
+        var decision = await fixture.Engine().DecideAsync(request);
+
+        Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
     }
 
     [Test]
@@ -346,10 +363,12 @@ public class DefaultDenyEngineTests
     }
 
     [Test]
-    public async Task ACC05_PolicyThrowsOperationCanceled_DeniedNotPropagated()
+    public async Task ACC05_PolicyReturnsCancelledTask_DeniedNotPropagated()
     {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
         var fx = new EngineFixture().WithPolicy(LabRead,
-            new FakePolicy((_, _) => throw new OperationCanceledException()));
+            FakePolicy.Cancelled(cancellation.Token));
 
         var decision = await fx.Engine().DecideAsync(AccessRequestBuilder.Default().Build());
 
@@ -360,11 +379,21 @@ public class DefaultDenyEngineTests
     [Test]
     public async Task ACC05_CallerCancellation_DeniedNotThrown()
     {
-        var fx = new EngineFixture().WithPolicy(LabRead, FakePolicy.Cooperative());
+        var policyStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var policy = new FakePolicy(async (_, token) =>
+        {
+            policyStarted.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return true;
+        });
+        var fx = new EngineFixture().WithPolicy(LabRead, policy);
         using var cts = new CancellationTokenSource();
-        cts.CancelAfter(TimeSpan.FromMilliseconds(50));
 
-        var decision = await fx.Engine().DecideAsync(AccessRequestBuilder.Default().Build(), cts.Token);
+        var pending = fx.Engine(policyTimeout: TimeSpan.FromSeconds(10))
+            .DecideAsync(AccessRequestBuilder.Default().Build(), cts.Token).AsTask();
+        await policyStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        var decision = await pending.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
         Assert.That(decision.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
@@ -398,13 +427,10 @@ public class DefaultDenyEngineTests
     public async Task ACC05_PolicyIgnoringCancellation_StillReturnsDenyWithinTimeout()
     {
         var fx = new EngineFixture().WithPolicy(LabRead, FakePolicy.NeverCompletes());
-        var started = DateTime.UtcNow;
-
         var decision = await fx.Engine(policyTimeout: TimeSpan.FromMilliseconds(150))
-            .DecideAsync(AccessRequestBuilder.Default().Build());
+            .DecideAsync(AccessRequestBuilder.Default().Build()).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(DateTime.UtcNow - started, Is.LessThan(TimeSpan.FromSeconds(5)));
     }
 
     [Test]
@@ -480,13 +506,10 @@ public class DefaultDenyEngineTests
     public async Task ACC05_AuditNeverCompletes_DecisionStillReturnedWithinTimeout()
     {
         var fx = new EngineFixture();
-        var started = DateTime.UtcNow;
-
         var decision = await fx.Engine(auditTimeout: TimeSpan.FromMilliseconds(150), audit: new NeverCompletingAuditWriter())
-            .DecideAsync(AccessRequestBuilder.Default().Build());
+            .DecideAsync(AccessRequestBuilder.Default().Build()).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.That(decision.Outcome, Is.EqualTo(AccessOutcome.Deny));
-        Assert.That(DateTime.UtcNow - started, Is.LessThan(TimeSpan.FromSeconds(5)));
     }
 
     [Test]

@@ -246,9 +246,15 @@ rejected backup code or an attempt-limit denial.
 | `course.delegation.expired` | Memberships (ACC-07), background job | Success | `Service` | required | `Account` (required) | `action`, `delegationId` |
 | `access.denied` | Access, Team 3 (ACC-05), through the host adapter | Denied | `User` or `Anonymous` | optional, only from a trusted resource resolver | optional | `action`, `denialReason`, `policyId`, `policyVersion` |
 | `lab.visibility.accessed` | Lab visibility, Team 6 (AUT-04, AUT-07) | Success, Denied, Failure | Success, Failure: `User` or `Service` (evaluator, publication sync). Denied: `User`, `Service` or `Anonymous` | optional, only from a trusted resource resolver (`LabPublicContent.CourseId`) | none | `action` and `laboratoryId` (both required), `reasonCode`. A successful `lab.student.view` is not a mandatory audit record (application log only). `action` is one of `LabVisibilityActions.Audited`: the four access actions plus `lab.publication.publish` and `lab.publication.archive` (AUT-07-2). A rejected publication is `Denied` with `reasonCode` `key_incomplete`, `invalid_transition` or `state_changed`, because a rule refused the attempt. A state change without a user is recorded as the `Service` actor `PublicationSyncPrincipal`. |
+| `results.sensitive.accessed` | Results service (ACC-08) | Success | `User` (confirmed from the server session) | required | `Attempt` (required, non-empty UUID) | `grantId` (UUID), `policyId`, `policyVersion` (all required) |
 | `laboratory.created` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
 | `laboratory.renamed` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
 | `audit.events.viewed` | Audit (AUD-06) | Success | `User` | required | `Course` (required) | `filterType`, `filterOutcome`, `filterFrom`, `filterTo`, `resultCount` |
+
+`results.sensitive.accessed` records an authorization that allowed access; it does not assert that
+the caller received or read the result. The producer takes the grant and policy metadata from its
+own `IAccessDecision` result. Audit adds the trusted actor, time and correlation. Result content,
+answers and free-text grant reasons are not recorded.
 
 `reasonCode` is allowed for `Denied` or `Failure` in schemas that define it. It is required for
 `auth.mfa.enrollment.started` and `auth.mfa.enabled` on `Failure`, and for `auth.mfa.verified` on
@@ -283,6 +289,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | `delegationId` | UUID |
 | `groupId` | Non-empty UUID in hyphenated form |
 | `laboratoryId` | UUID |
+| `grantId` | UUID |
 | `filterOutcome` | one of `success`, `denied`, `failure` |
 | `filterFrom`, `filterTo`, `lockoutStartedAt`, `lockoutEnd` | UTC timestamp, ISO 8601, ending with `Z`, with at most seven fractional digits |
 | `lockoutKind` | For `account.locked`: required, only `password`. For successful `account.unlocked`: optional, one of `password`, `mfa`, `both`. |

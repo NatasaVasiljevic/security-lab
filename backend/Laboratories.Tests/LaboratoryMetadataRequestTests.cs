@@ -320,8 +320,7 @@ public sealed class LaboratoryMetadataRequestTests
     private static async Task SeedAsync(IServiceProvider services, bool laboratoryExists = true, string method = "POST",
         LabStatus status = LabStatus.Draft)
     {
-        MetadataTestData.ConfigureAccess(services.GetRequiredService<InMemoryMembershipReader>(),
-            services.GetRequiredService<InMemoryResourceDescriptorResolver>());
+        MetadataTestData.ConfigureAccess(services.GetRequiredService<InMemoryMembershipReader>(), services.GetRequiredService<InMemoryResourceDescriptorResolver>(), services.GetRequiredService<InMemoryResourceAttributeResolver>());
         if (laboratoryExists)
             await services.GetRequiredService<ILaboratoryRepository>().AddAsync(Laboratory.Rehydrate(
                 MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", status,
