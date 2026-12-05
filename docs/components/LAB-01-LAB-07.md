@@ -457,7 +457,7 @@ docker compose down
 Semu `authoring` kreiraju migracije `LaboratoryDbContext` (Tim 20, `Platform.LaboratoryPersistence`). Testovi ugovora ih primenjuju sami nad privremenom bazom.
 
 
-**Istovremene revizije u PostgreSQL-u:** PostgresLaboratoryStore ponavlja celu Serializable transakciju kod konflikata 40001 i odgovarajuceg 23505. Svaki pokusaj ponovo cita poslednji broj revizije. Nakon najvise 20 pokusaja vraca se kontrolisani neuspeh (RepositoryResult.Unavailable), bez novog izuzetka za ocekivani konflikt. Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen potvrdio je uspesno kreiranje revizija 1-10. Cela LAB-01 grupa prosla je sa 29/29 testova.
+**Istovremene revizije u PostgreSQL-u:** PostgresLaboratoryStore ponavlja celu Serializable transakciju kod konflikata 40001 i odgovarajuceg 23505. Svaki pokusaj ponovo cita poslednji broj revizije. Nakon najvise 20 pokusaja vraca se kontrolisani neuspeh (RepositoryResult.Unavailable), bez novog izuzetka za ocekivani konflikt. Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen potvrdio je uspesno kreiranje revizija 1-10. Cela LAB-01 grupa prosla je tada sa 29/29 testova (rezultat Tima 20 iz #459); posle dodatnih testova ponovnih pokusaja trenutno je 33/33.
 
 ### Pretnje, kontrole, testovi i dokaz (skladiste)
 
@@ -483,7 +483,7 @@ Sve komande se pokrecu iz korena repozitorijuma (`security-lab`).
 Jedinicni testovi skladista, revizije i `Unavailable` (bez baze, bez Docker-a):
 
 ```powershell
-dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~UnavailableLaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
 ```
 
 Testovi ugovora nad memorijom i PostgreSQL-om (potreban pokrenut Docker Desktop):

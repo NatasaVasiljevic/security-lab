@@ -166,7 +166,7 @@ Broj pokusaja je ogranicen na 20. Nakon iscrpljenih pokusaja skladiste vraca Con
 
 Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen proverava da deset istovremenih zahteva uspesno kreira revizije 1-10, bez duplikata i rupa, i proverava zapise u PostgreSQL bazi.
 
-Lokalna provera: LAB-01 testovi 29/29 uspesno.
+Lokalna provera Tima 20 u #459 (pre dodatnih testova ponovnih pokusaja): LAB-01 testovi 29/29 uspesno. Trenutni rezultat (33/33) je u odeljku "Dokaz rada".
 
 
 ## Dokaz rada
@@ -181,7 +181,7 @@ Lokalna provera: LAB-01 testovi 29/29 uspesno.
 
 ```powershell
 # Jedinicni testovi skladista, revizije i Unavailable (bez baze, bez Docker-a)
-dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~UnavailableLaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
 
 # Testovi ugovora nad memorijom i PostgreSQL-om (potreban pokrenut Docker Desktop)
 dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "TestCategory=LAB-01"
