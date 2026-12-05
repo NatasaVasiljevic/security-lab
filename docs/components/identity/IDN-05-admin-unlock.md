@@ -53,8 +53,8 @@ How to read it:
 
 - The rectangle outside the dashed frame is the external actor, circles are processes and cylinders are logical stores. Arrows show the data and the direction it moves.
 - P1 is the central ACC-05 access check for `account.unlock`. P2 checks again that the caller is an administrator (second line) before it touches D2.
-- `account.unlocked` carries the actor, the account id and `lockoutEnd` or a `reasonCode`, never an e-mail. P1 writes `access.denied` through the central ACC-05 writer, P2 writes `account.unlocked` through `ITransactionalAuditWriter`; both end in the same Audit log (D3).
-- The stores are logical: D1 stands for the session and administrator data that ACC-05 and `IAdminDirectory` read.
+- `account.unlocked` carries the actor, the account id and `lockoutKind` (`password`, `mfa` or `both`) with `lockoutEnd` on success, or a `reasonCode` on a refusal, never an e-mail. A successful unlock and its record commit in one transaction; a refusal changes nothing and its record is written in a separate short transaction. P1 writes `access.denied` through the central ACC-05 writer, P2 writes `account.unlocked` through `ITransactionalAuditWriter`; both end in the same Audit log (D3).
+- The stores are logical: D1 stands for the session and administrator data that ACC-05 and `IAdminDirectory` read. D2 holds both lockouts that the unlock clears: the password lockout in `identity.accounts` and the MFA lockout in `identity.mfa_credentials` (#270).
 
 Trust boundary: the client is untrusted. The caller's identity comes only from the server-side session. Whether the caller is an administrator, whether the account exists and whether it is locked are all decided on the server.
 
