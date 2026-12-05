@@ -28,6 +28,7 @@ using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.MyAssignments;
+using Platform.Api.Modules.AssignmentPrerequisites;
 
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
@@ -261,6 +262,9 @@ builder.Services.AddScoped<LabCaller>();
 // ASN-02: lista dodela studenta
 builder.Services.AddMyAssignments(builder.Environment, builder.Configuration);
 
+// ASN-07: nastavnik kursa postavlja preduslove (posle AddMyAssignments, pre AddAccessControl).
+builder.Services.AddAssignmentPrerequisiteManagement(builder.Environment);
+
 // Laboratories modul
 builder.Services.AddLaboratories(builder.Environment, builder.Configuration);
 builder.Services.AddCatalog(builder.Configuration);
@@ -440,6 +444,8 @@ app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
 await app.MapMembershipAsync();
 // ASN-02: lista dodela prijavljenog studenta
 app.MapMyAssignmentsEndpoints();
+// ASN-07: preduslovi dodela kursa, samo za nastavnika tog kursa
+app.MapAssignmentPrerequisiteEndpoints();
 
 // AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
 app.MapCourseAuditEvents();
@@ -461,6 +467,7 @@ if (app.Environment.IsDevelopment())
 
     // ASN-02: razvojni upisi liste "Moji zadaci" i u centralnom citacu clanstava (provera upisa tima 13).
     app.Services.SeedMyAssignmentsDevelopmentMemberships();
+    app.Services.SeedPrerequisiteManagementDevelopmentTeacher();
 
     // ASN-07: migracija i razvojni preduslovi u PostgreSQL-u, samo uz AssignmentPrerequisites__UseDatabase=true.
     await app.PrepareMyAssignmentsDevelopmentDatabaseAsync(app.Lifetime.ApplicationStopping);
