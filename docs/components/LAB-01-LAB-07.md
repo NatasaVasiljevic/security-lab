@@ -160,7 +160,7 @@ Ugovor zahteva i odgovora, obrazlozenja i rezultati rucne provere toka su u `LAB
 | Status | Kada | Telo |
 | --- | --- | --- |
 | 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
-| 401 | pozivalac nije prepoznat (nema identiteta, neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
+| 401 | pozivalac nije prijavljen (nema ili nevazeca IDN sesija); `X-Test-User` u aplikaciji ne vazi | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
 | 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
 | 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
 | 503 | filteri pretrage privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
@@ -184,7 +184,7 @@ Pravila za LAB-01 rute:
 - Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
 - `{id}` mora biti `Guid`, inace 404.
 
-LAB-01 je povezan sa pravom IDN sesijom od PR-a #468. Raniji dokaz toka kreiranje -> citanje -> preimenovanje sa razvojnim identitetom u `LAB-01-api.md` ostaje istorijski rezultat. README sada opisuje pravu prijavu i preimenovanje demo laboratorije. Puna demonstracija iz ekrana dodatno zahteva pripremljen kurs i clanove, objavljenu REV reviziju i engleski prevod; njihov zavrsni dokaz treba evidentirati sa datumom i verzijom koda.
+LAB-01 je povezan sa pravom IDN sesijom od PR-a #468. Tok kreiranje -> citanje -> preimenovanje proveren je sa pravom prijavom 5. decembra 2026. na commitu `a6ab3c50` (nastavnik sa MFA i student, ukljucujuci odbijanja 403/404/401 i lazni `X-Test-User`): tabela u `LAB-01-api.md`, sekcija "KT2: provera sa pravom prijavom". Raniji dokaz sa razvojnim identitetom ostaje istorijski rezultat. Forma za kreiranje (kursevi iz ACC-01) i LAB-07 prikaz iz ekrana (objavljena REV revizija i engleski prevod) traze svoje baze.
 
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
