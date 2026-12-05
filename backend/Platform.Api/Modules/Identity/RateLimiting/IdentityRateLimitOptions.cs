@@ -13,6 +13,8 @@ public sealed class IdentityRateLimitOptions
 
     public WindowLimit Login { get; set; } = new() { PermitLimit = 30, WindowSeconds = 60 };
     public WindowLimit PasswordReset { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit PasswordChange { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit PasswordChangePerAccount { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit AccountStatusChange { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 
     /// <summary>
@@ -53,8 +55,10 @@ public sealed class IdentityRateLimitOptionsValidator : IValidateOptions<Identit
         var errors = new List<string>();
         CheckLimit(errors, nameof(options.Login), options.Login);
         CheckLimit(errors, nameof(options.PasswordReset), options.PasswordReset);
+        CheckLimit(errors, nameof(options.PasswordChange), options.PasswordChange);
+        CheckLimit(errors, nameof(options.PasswordChangePerAccount), options.PasswordChangePerAccount);
         CheckLimit(errors, nameof(options.AccountStatusChange), options.AccountStatusChange);
-                CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
+        CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
         CheckLimit(errors, nameof(options.MfaVerify), options.MfaVerify);
 
         foreach (var proxy in options.KnownProxies)

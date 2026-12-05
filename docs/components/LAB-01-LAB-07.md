@@ -1,8 +1,8 @@
 # LAB-01 / LAB-07: modul laboratorija, KT2
 
-**Tim:** 14. **Obuhvat pregleda:** lokalna grana `feature/LAB-01-kt2-audit`, osnova `0b929f67`, 3. decembar 2026.
+**Tim:** 14. **Pregled implementacije:** `main` osnova `e56aafce`, 5. decembar 2026. **Dopuna:** Visnja Maksimovic, LAB-01 domen, audit i zajednicki pregled.
 
-Dokument povezuje stvarne implementacije i navodi preostale integracije. Odeljci o frontendu i skladistu zadrzavaju doprinose Marije i Gordane. Ovo nije potvrda da je ceo KT2 zavrsen niti da su lokalne izmene objavljene na GitHub-u.
+Dokument povezuje implementirane delove i navodi preostale integracije. Prijava, frontend i skladiste imaju zasebne autorske odeljke. Rezultati testova imaju svoj datum i obuhvat; raniji rezultat ne predstavlja novu proveru cele aplikacije na gore navedenoj osnovi. Preostali uslovi za demonstraciju navedeni su u odeljku "Zavrsna demonstracija i otvorene integracije".
 
 ## Odgovornosti i trenutno stanje
 
@@ -60,7 +60,7 @@ Ogranicenja: nastavnik mora imati MFA (US-19), pa prva prijava trazi podesavanje
 
 Upotreba AI alata: AI asistent (Claude) mi je pomagao da razumem postojeci kod i integraciju sa drugim modulima (IDN sesija, ACC-05, LAB-03) i predlagao kako resenje i testovi treba da izgledaju. Izmene sam realizovala, pregledala i prilagodila stanju na `main` grani, pokrenula testove i rucno proverila tok kroz aplikaciju.
 
-Ogranicenje atribucije (komentar na PR #440): van Development-a LAB-ov `AnonymousIdentityContext` moze vratiti neautentifikovanog pozivaoca i kada IDN sesija postoji. Tada `Denied` / `reasonCode=unauthenticated` opisuje LAB-ov lokalni pogled, dok je Audit akter korisnik iz IDN sesije. U Development-u akter takodje dolazi iz sesije, ne iz `X-Test-User`, pa ta dva identiteta mogu biti razlicita. Do zajednicke integracije ovi zapisi nisu dokaz ko je pokusao LAB izmenu; isto ogranicenje vazi za postojeci LAB-03 audit (D10).
+Napomena o atribuciji nakon [PR #468](https://github.com/owlCoder/security-lab/pull/468): LAB-01 podrazumevano cita proverenu IDN sesiju kroz `SessionLabIdentityContext`; ranije ogranicenje sa `AnonymousIdentityContext` vise ne opisuje taj tok. Eksplicitni razvojni fake ostaje poseban slucaj: `X-Test-User` ne postaje Audit akter. Centralni Audit aktera uzima iz IDN sesije, pa fake bez odgovarajuce sesije nije dokaz stvarnog korisnika koji je pokusao izmenu.
 
 ## Arhitektura stvarne implementacije
 
@@ -70,6 +70,8 @@ flowchart TB
   API --> LAB["LaboratoriesEndpoints i lokalni LAB filter"]
   LAB --> SVC["LaboratoryService"]
   SVC --> MEMBERS["ICourseMembership / LAB-03 politike"]
+  MEMBERS --> ACC["Development/Testing: memorija; ostala okruzenja: AccCourseMembership"]
+  SVC --> PUBLIC["ILabPublicContentReader / LabVisibility"]
   SVC --> DOMAIN["Laboratory / LaboratoryResult"]
   SVC --> REPO["ILaboratoryRepository"]
   REPO --> MEM["InMemoryLaboratoryRepository"]
@@ -89,9 +91,12 @@ flowchart TB
   IDN["IDN sesija"] --> LC
   IDN --> AUD
   IDN -->|"SessionLabIdentityContext"| LAB
+  REV -.->|"objava jos nije povezana"| PUBLIC
 ```
 
 Domen ne zavisi od HTTP-a, Audit-a ili baze. Servis orkestrira slucaj upotrebe preko portova; adapteri pozivaju centralne ugovore. Dodavanje audit-a ne menja `ILaboratoryRepository`, URL-ove ni JSON ugovor API-ja.
+
+LAB-01 laboratorije i interni brojac koriste `Platform.LaboratoryPersistence` i `ConnectionStrings:Authoring`. Zvanicne REV revizije, snapshot i objave koriste `Platform.Laboratories` i `ConnectionStrings:Laboratories`. To su odvojeni konteksti i konfiguracije; mogu biti smesteni u istoj PostgreSQL bazi. Isprekidana veza REV -> LabVisibility oznacava preostalu integraciju: objava kroz REV trenutno ne poziva `ApplyLabPublication`, a registrovani izvor je `StubLabPublicationSource`.
 
 ## DFD: prijava, kreiranje, prevod i prikaz
 
@@ -101,17 +106,23 @@ flowchart LR
   B -->|"prijava"| LOGIN
   subgraph SERVER["Serverska granica poverenja"]
     LOGIN["IDN: proveri prijavu i sesiju"] --> SESSION[("Sesije i nalozi")]
+    SESSION -->|"provereni kontekst"| GUARD
     GUARD["CSRF, identitet, Access i kurs"] -->|"dozvoljeno"| CREATE["LAB-01: validacija, serverski ID, cuvanje"]
     GUARD -->|"odbijeno"| ERROR["401 / 403 ili skriveni resurs 404"]
     CREATE --> LABDB[("Skladiste laboratorija")]
+    GUARD -->|"nastavnik kursa i autor"| RENAME["LAB-01: validacija i promena samo naslova"]
+    LABDB -->|"postojeca laboratorija"| RENAME
+    RENAME -->|"isti ID, kurs, autor i vreme"| LABDB
     LABDB -.->|"isti LaboratoryId; zaseban REV postupak"| PUBLISH["REV: snapshot, odobravanje i objava"]
     PUBLISH --> REVDB[("Revizije i objave")]
-    GUARD -->|"nastavnik kursa"| TRANSLATE["LAB-07: prevod nacrta, validacija"]
+    GUARD -->|"nastavnik kursa i autor"| TRANSLATE["LAB-07: prevod nacrta, validacija"]
+    REVDB -->|"nacrt i identitet revizije"| TRANSLATE
     TRANSLATE --> TEXT[("Prevodi po RevisionId i jeziku")]
     GUARD -->|"dozvoljeno citanje"| READ["LAB-07: objavljena revizija, izbor sr/en"]
     REVDB --> READ
     TEXT --> READ
     CREATE --> AUDIT["Centralni audit: ishod i identifikatori"]
+    RENAME --> AUDIT
     GUARD -->|"odbijanje kroz Access / LAB-03"| AUDIT
     AUDIT --> EVENTS[("Zasticeno audit skladiste")]
   end
@@ -119,11 +130,12 @@ flowchart LR
   READ -->|"tekst, isti RevisionId i evaluator"| B
   ERROR --> B
   CREATE -->|"201 ili kontrolisana greska"| B
+  RENAME -->|"200 ili kontrolisana greska"| B
   TRANSLATE -->|"201 ili 400/403/404/409"| B
   B -->|"tekst i poruke"| U
 ```
 
-Dijagram povezuje procese, ne predstavlja jedan atomski poziv: kreiranje LAB-01 ne pravi automatski REV reviziju. Prevod je dozvoljen za nacrt; `GET /content` bira objavljenu reviziju. Veza IDN -> LAB-01 guard je prava sesija (odeljak „Prijava i provera prava“). Streljice ka odvojenim skladistima prolaze iskljucivo kroz njihove serverske adaptere; browser nema direktan pristup bazama.
+Dijagram povezuje procese, ne predstavlja jedan atomski poziv: kreiranje LAB-01 ne pravi automatski REV reviziju. Engleski prevod prihvata se samo za nacrt; `GET /content` bira objavljenu REV reviziju i njen evaluator. Bez prevoda vraca se srpski tekst istog snapshot-a. Audit strelice za poslovni ishod odnose se na LAB-01 kreiranje i preimenovanje; uspesan prevod jos nema takav zapis. Veza IDN -> LAB-01 guard je prava sesija. Streljice ka odvojenim skladistima prolaze iskljucivo kroz njihove serverske adaptere; browser nema direktan pristup bazama.
 
 ## Rute i statusni kodovi
 
@@ -148,7 +160,7 @@ Ugovor zahteva i odgovora, obrazlozenja i rezultati rucne provere toka su u `LAB
 | Status | Kada | Telo |
 | --- | --- | --- |
 | 400 | neispravan zahtev; nista nije promenjeno | `{ "code", "message" }` |
-| 401 | pozivalac nije prepoznat (nema identiteta, neispravno ili visestruko `X-Test-User`) | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
+| 401 | pozivalac nije prijavljen (nema ili nevazeca IDN sesija); `X-Test-User` u aplikaciji ne vazi | ProblemDetails `{ "type", "title", "status" }` uz `correlationId` ili `traceId` |
 | 403 | pozivalac je prepoznat, ali uloga (ili uloga na kursu pri kreiranju) ne dozvoljava radnju | ProblemDetails, `"title": "Access denied"` |
 | 404 | laboratorija ne postoji **ili** pozivalac nema pravo da zna da postoji | `{ "code": "NOT_FOUND", "message" }` |
 | 503 | filteri pretrage privremeno nisu dostupni | `{ "code": "FILTERS_UNAVAILABLE", "message" }` |
@@ -172,12 +184,13 @@ Pravila za LAB-01 rute:
 - Prava se proveravaju pre citanja tela. Odbijen zahtev ne menja podatke.
 - `{id}` mora biti `Guid`, inace 404.
 
-Demonstracija sa pravom prijavom ceka prelazak LAB-01 na IDN sesiju (Natasin deo, vidi "Prijava: stvarno stanje i granica integracije"). Do tada je tok kreiranje -> citanje -> preimenovanje proveren sa razvojnim identitetom (`LAB-01-api.md`, "KT2: provera toka kroz aplikaciju").
+LAB-01 je povezan sa pravom IDN sesijom od PR-a #468. Tok kreiranje -> citanje -> preimenovanje proveren je sa pravom prijavom 5. decembra 2026. na commitu `a6ab3c50` (nastavnik sa MFA i student, ukljucujuci odbijanja 403/404/401 i lazni `X-Test-User`): tabela u `LAB-01-api.md`, sekcija "KT2: provera sa pravom prijavom". Raniji dokaz sa razvojnim identitetom ostaje istorijski rezultat. Forma za kreiranje (kursevi iz ACC-01) i LAB-07 prikaz iz ekrana (objavljena REV revizija i engleski prevod) traze svoje baze.
 
 ## Revizorski zapis kreiranja i preimenovanja (Visnja)
 
 - `laboratory.created` i `laboratory.renamed`: `Success` posle uspesnog upisa; `Denied` za odbijanje identiteta/prava; `Failure` za validaciju, nedostajuci cilj ili neuspesan upis.
 - Draft sadrzi opcioni kurs, `laboratoryId` kada postoji i fiksni `reasonCode` za neuspeh. Uspesni dogadjaj zahteva ID laboratorije. Neuspesno kreiranje sa `storage_failed` ne salje generisani, ali nesacuvani ID; postojece preimenovanje moze navesti ID cilja i kada ne uspe. Nema naslova, starog/novog teksta, lozinke, tokena ni identiteta iz klijentskog tela.
+- Pri preimenovanju neprijavljenog pozivaoca ili nepostojeceg cilja, nepotvrdjeni ID iz rute ne ulazi ni u `Details` ni u `Resource`. ID poznate laboratorije moze ostati u zapisu kada je cilj vec ucitan, a provera prava ili upis kasnije ne uspe.
 - Aktera, UTC vreme i correlation ID dodaje `IAuditWriter` iz proverenog serverskog konteksta. Pozivalac ih ne moze zadati u draft-u.
 - Postojeci `access.denied` ostaje zaseban bezbednosni dogadjaj. Odbijanje u LAB-03 servisu zato moze imati i Access zapis i zapis ishoda mutacije; to nisu dva zapisa uspeha niti dve nezavisne zabrane. AUD-06 moze prikazati oba zapisa za isti pokusaj: `access.denied` opisuje odluku pristupa, a `laboratory.*` ishod operacije. Correlation ID povezuje ih sa istim zahtevom, ali nije kljuc za deduplikaciju. Ako centralni middleware odbije pre servisa, nema poziva novog LAB adaptera.
 - `Rejected` i `Unavailable` iz writer-a prijavljuju se tehnickim upozorenjem, bez sadrzaja zahteva. Ne predstavljaju se kao sacuvan audit. HTTP rezultat i vec zavrsena promena se ne prepravljaju, u skladu sa postojecim LAB-03 pristupom; nema automatskog ponavljanja mutacije.
@@ -185,20 +198,84 @@ Demonstracija sa pravom prijavom ceka prelazak LAB-01 na IDN sesiju (Natasin deo
 - Centralni ugovor i tacne liste polja/razloga: [IAuditWriter CONTRACTS.md](audit/CONTRACTS.md#laboratory-mutation-producer-lab-01-team-14).
 - Po donetoj odluci upis koristi `CancellationToken.None`, po ugovoru centralnog audit-a. Otkazivanje pre zavrsetka skladisne operacije ne predstavlja uspesnu mutaciju.
 
+### Doprinos i organizacija koda (Visnja)
+
+| Deo | Doprinos | PR |
+| --- | --- | --- |
+| KT1 domen | Dopuna `Laboratory` statusom, autorom i vremenom kreiranja, testovi i dijagrami | [#67](https://github.com/owlCoder/security-lab/pull/67) |
+| KT2 domen i audit | `LaboratoryResult`, pravila naslova i nepromenljivi podaci, LAB adapter postojeceg `IAuditWriter`, testovi i zajednicki pregled | [#440](https://github.com/owlCoder/security-lab/pull/440) |
+| Dopuna posle review-a | AUD ugovor, izostavljanje nepotvrdjenih ID-eva, dva razlicita dogadjaja pri odbijanju i regresioni testovi | [#467](https://github.com/owlCoder/security-lab/pull/467) |
+
+`Laboratory` odrzava domenska pravila; `LaboratoryService` vodi slucaj upotrebe preko portova; `AuditLaboratoryMutationAudit` mapira ishod na centralni audit ugovor. HTTP, skladiste i centralni writer ostaju u svojim adapterima, a implementacije se povezuju kroz DI. Tako domen nema zavisnost od baze, sesije ili HTTP-a, dok se skladiste i audit mogu zameniti implementacijama istih interfejsa.
+
+### Pretnje, kontrole, testovi i dokaz (LAB-01 domen i audit)
+
+Dokazi D1-D3 su opisani ispod; odnose se na evidentirane lokalne provere, ne na novu proveru zavrsnog `main`-a.
+
+| Pretnja | Kontrola | Postojeci test | Dokaz |
+| --- | --- | --- | --- |
+| Klijent bira identitet ili vreme nastanka nove laboratorije | `Create` generise ID i koristi serverski `TimeProvider`; nastanak je u UTC-u | `Create_AssignsServerIdentityCourseCreatorStatusAndUtcTime` | D1, D3 |
+| Promena naslova menja kurs, autora, vreme, status ili ID | `Rename` menja samo validiran naslov | `Rename_PreservesAllPermanentData` | D1, D3 |
+| Prazan, samo razmaci ili predug naslov osteti prethodno stanje | `LaboratoryResult` sa razlogom; stanje ostaje isto pri neuspehu | `Rename_InvalidTitle_ReturnsFailureAndPreservesAllState` | D1, D3 |
+| Sadrzaj zahteva ili podmetnuti akter udju u audit | Adapter salje identifikatore i zatvorene kodove; writer dodaje svoj kontekst i odbija nepoznata polja | `Success_WritesOnlyIdentifiers_WithoutCallerSuppliedContext`, `ContentAndForgedActor_AreRejected`, `Success_IsStoredWithTrustedActorTimeAndCorrelation` | D1, D2, D3 |
+| Neuspeh upisa se prikaze kao uspeh ili kao postojeci cilj | `Failure`; neuspesno kreiranje ne salje ID nesacuvanog objekta | `FailedStorage_NeverProducesASuccessEvent`, `FailedCreation_OmitsUnpersistedIdFromAuditDraft` | D1, D3 |
+| Nepotvrdjeni ID iz rute postane audit referenca | Neprijavljen zahtev i nepostojeci cilj imaju samo odgovarajuci `reasonCode` | `UnauthenticatedRename_OmitsUnverifiedRouteIdFromAuditDraft`, `MissingRenameTarget_OmitsUnverifiedRouteIdFromAuditDraft` | D3; oba slucaja prvo pokazala regresiju, zatim prosla |
+| Nedostupan audit ponovi poslovnu promenu ili prikrije neuspeh zapisa | Poslovni rezultat se cuva; `Rejected`/`Unavailable` se tehnicki prijavljuju, bez ponavljanja mutacije | `AuditFailure_DoesNotChangeSuccessfulMutationOrDuplicateIt` | D1, D3; ostaje best-effort ogranicenje |
+| Dva zapisa iste zabrane tumace se kao dve razlicite operacije | Jedan Access dogadjaj i jedan ishod mutacije; razlicita namena, ista korelacija | `DeniedMutation_RecordsOneAccessDecisionAndOneOperationOutcome` | D1, D3 |
+
+### Evidentirane provere dopune #467
+
+TRX fajlovi cuvaju vreme i rezultate, ali ne sadrze Git SHA. Navedene provere izvrsene su nad lokalnim izmenama koje su zatim commitovane kao `3339f434` odnosno `ea784514`. To su istorijski dokazi od 4.12.2026, a ne novi rezultati osnove `e56aafce`.
+
+| Dokaz | Datum i vreme (Europe/Belgrade) | Obuhvat i veza sa kodom | Proslo / palo / preskoceno |
+| --- | --- | --- | --- |
+| D1 | 4.12.2026, 02:07 | Domen, servis, mutation audit i LAB-03 audit; izmene kasnije commitovane kao [`3339f434`](https://github.com/owlCoder/security-lab/commit/3339f434468623655c5eb717d97bead2a875accc) | 113 / 0 / 0 |
+| D2 | 4.12.2026, 02:07 | AUD katalog, validator i LAB ugovor; ista priprema `3339f434` | 211 / 0 / 0 |
+| D3 | 4.12.2026, 03:09 | Domen, servis i mutation audit posle ispravke rename ID-a; kasniji commit [`ea784514`](https://github.com/owlCoder/security-lab/commit/ea7845140684adb5fe8efdb679f9340258b14bed) | 101 / 0 / 0 |
+
+Lokalni izvestaji: `TestResults/lab01-audit-review-lab.trx`, `lab01-audit-review-contract.trx` i `nikola-rename-after-fix.trx`. Pre ispravke dva nova rename slucaja namerno su pokazala problem (`nikola-rename-before-fix.trx`); posle ispravke oba prolaze u D3. Izvestaji su lokalni artefakti, a javni trag izmene i pregleda je PR #467, ukljucujuci [odobrenje Tima 12](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6196518476).
+
+Komande za ponovno pokretanje postojecih skupova iz korena repozitorijuma:
+
+```powershell
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration Release --filter "FullyQualifiedName~LaboratoryTests|FullyQualifiedName~LaboratoryServiceTests|FullyQualifiedName~LaboratoryMutationAuditTests|FullyQualifiedName~AuditLabAccessAuditTests" --logger "trx;LogFileName=lab01-visnja-lab.trx" --results-directory TestResults
+dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj --configuration Release --filter "FullyQualifiedName~AuditDraftValidatorTests|FullyQualifiedName~AuditEventCatalogTests|FullyQualifiedName~LaboratoryAuditContractTests" --logger "trx;LogFileName=lab01-visnja-audit.trx" --results-directory TestResults
+```
+
+Ovi filteri odgovaraju klasama iz D1/D2; originalna komandna linija nije sacuvana u TRX-u. Pri novoj proveri zabeleziti stvarni `git rev-parse HEAD`, datum, rezultat i obuhvat; broj testova moze biti veci posle kasnijih dopuna drugih timova. Za ovu dokumentacionu dopunu testovi nisu ponovo izvrsavani.
+
+### Upotreba AI alata (Visnja)
+
+AI asistent je koriscen kao pomoc pri analizi postojeceg koda i ugovora, pripremi implementacije i testova, obradi review komentara i uredjivanju dokumentacije. Predlozi su proveravani kroz pregled razlika, postojece ugovore i evidentirana pokretanja testova. Ovo opisuje nacin koriscenja alata prema pravilima polaganja 10.1; rezultati i granice provera navedeni su zasebno.
+
 ## Povezani moduli i ogranicenja
 
 | Modul | Veza i trenutno ogranicenje |
 | --- | --- |
 | IDN / Natasa | LAB-01 i LAB-07 citaju pravu sesiju (`SessionLabIdentityContext`, `LabCaller`). Fake identitet postoji samo u testovima. |
-| ACC / LAB-03 | Prava nad kursom i resursom proverava server. `ICourseMembership` je port; konkretan izvor clanstva i demo podaci moraju biti usaglaseni sa pravom prijavom. |
+| ACC / LAB-03 | Prava nad kursom i resursom proverava server. `ICourseMembership` koristi memoriju u Development/Testing okruzenjima, a `AccCourseMembership` u ostalim host okruzenjima prihvata samo aktivno clanstvo. Podaci za izbor kursa na ekranu dodatno zavise od Team21 baze. |
 | AUD (Tim 12) | Koristi se javni `IAuditWriter`; katalog je prosiren sa dva LAB dogadjaja, bez izmene starih pravila, context provider-a ili skladista. Baza Audit mora biti podesena da bi zapis zaista bio trajan. |
-| Tim 20 / Gordana | Postojeci store i PostgreSQL adapter ostaju izvor laboratorija. Nema migracija baze u ovoj izmeni. Stari red bez kursa se obnavlja, ali LAB politike mu odbijaju pristup. |
+| Tim 20 / Gordana | Isti ugovor nad memorijom i PostgreSQL-om; konkurentne revizije i kontrolisani ponovni pokusaji su spojeni kroz PR #459, dokumentacija dopunjena kroz #534. Stari red bez kursa se obnavlja, ali LAB politike mu odbijaju pristup. |
 | REV (Tim 4) | Objavljeni snapshot i zvanicni broj ostaju u REV-u. LAB brojac je odvojen interni dokaz trajnog ID-a; ne koristi se kao izvor lokalizovanog javnog sadrzaja. |
 | AUT / Tim 11 | Nacrti i njihovo verzionisanje ostaju u Authoring-u. Ova izmena ne stvara drugi servis nacrta, ne menja njihove ugovore ni limite teksta. |
 | LAB-02 i ostali LAB timovi | Metapodaci i preduslovi referenciraju trajni ID. Prilagodjene su samo postojece test-fixture fabrike novom domenskom Result povratnom tipu. |
-| LAB-07 / Lana | Postojeci prevodi su u memoriji, a srpski tekst i evaluator u REV snapshot-u. Audit uspeha prevoda nije deo ovog LAB-01 dodatka. |
+| LAB-07 / Lana | Prevodi su u memoriji, a srpski tekst i evaluator u REV snapshot-u. Uspesno zavrsen prevod jos nema zapis ishoda kroz `IAuditWriter`; Access tehnicki log dozvole nastaje pre upisa. |
 
 Adapter citanja trenutno koristi nullable/list ugovor repozitorijuma: neispravan sacuvani red ne postaje vazeca laboratorija, vec se tretira kao odsutan/izostavljen. PostgreSQL adapter sada prijavljuje odbijen red tehnickim Error zapisom sa ID-em i kontrolisanim LaboratoryError kodom, bez teksta reda, sirovog statusa ili podataka autora. Sam povratni ugovor i dalje ne razlikuje ostecene podatke od nepostojeceg reda. Ovo ostaje ogranicenje koje treba resavati kroz zajednicki Result ugovor citanja, bez skrivenog sirenja trenutne promene na sve potrosace.
+
+### Zavrsna demonstracija i otvorene integracije
+
+Stanje na osnovi `e56aafce`, 5.12.2026; pregled koda i postojecih dokaza:
+
+| Stavka | Trenutno stanje | Potreban zavrsni dokaz / odgovornost |
+| --- | --- | --- |
+| Prijava i LAB-01 tok iz ekrana | Prava sesija je povezana; README demo pokriva pripremljenu laboratoriju i preimenovanje. `LaboratoryDemoSeed` preskace PostgreSQL. | Natasa priprema pokretanje, kurs i clanove; Predrag i Marija proveravaju kreiranje -> citanje -> preimenovanje sa pravom sesijom i beleze datum/verziju. |
+| Stvarni sr/en prikaz | Development seed uz ukljucene opcije dodaje memorijsku laboratoriju i politike objave u REV bazu; ne priprema objavljenu reviziju ni en prevod. | Lana uz skladiste/REV priprema podatke preko postojecih ugovora, Marija proverava prikaz bez FAKE sadrzaja: isti `RevisionId` i evaluator, razlicit tekst. |
+| Dostupnost LAB-07 sadrzaja | `LabContentReadPolicy` prosledjuje `isPublished:true`; reader proverava REV Published, bez zajednicke provere arhiviranosti laboratorije i povucenog javnog sadrzaja. | Lana uskladjuje proveru i dodaje negativan HTTP scenario za aktivnog studenta i arhiviranu/povucenu laboratoriju. |
+| Audit prevoda | `access.privileged.allowed` je tehnicki log dozvole pre upisa; nije dokaz uspesno sacuvanog prevoda. | Lana dopunjava audit ishoda prevoda kroz postojeci AUD ugovor, uz dogovor sa vlasnicima kataloga i pozitivan test. |
+| Zajednicki LAB ID i objava | Dogovor je `LabId = Laboratory.Id` ([#405](https://github.com/owlCoder/security-lab/issues/405)). Na ovoj osnovi Authoring integracija iz [#531](https://github.com/owlCoder/security-lab/pull/531) / [#549](https://github.com/owlCoder/security-lab/pull/549) i REV -> LabVisibility objava jos nisu objedinjene. | Zajednicka REV/Authoring/LabVisibility integracija; dokumentovati stvarni demo put i preostali stub. Gocin interni brojac nije zamena za REV objavu. |
+
+Ovo su odvojene obaveze: izmena zajednickog dokumenta ne dokazuje da su podaci pripremljeni ili da je puna demonstracija izvrsena. Engleski prevodi ostaju u memoriji i nestaju posle restarta; podatke za demonstraciju treba ponovo pripremiti.
 
 ## Testovi i pokretanje
 
@@ -217,9 +294,9 @@ dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories
 ```
 
 `LaboratoryTests` proverava domenska pravila i nepromenljive podatke, `LaboratoryServiceTests` stvarne ishode slucajeva upotrebe, `LaboratoryMutationAuditTests` adapter i nedostupan writer, a `LaboratoryAuditContractTests` prihvatanje dogadjaja, zabranu sadrzaja i pouzdani akter/vreme/korelaciju. Lokalni test nije GitHub CI odobrenje niti demonstracija celog toka sa prijavom.
-Pravu prijavu proveravaju `SessionIdentityAndAccessTests` (adapter sesije i podrazumevano odbijanje), `LaboratoriesSessionHttpTests` (HTTP sa kolacicem sesije i CSRF: 401 bez i sa nevazecom sesijom, `X-Test-User` bez sesije ne daje pristup, student 403, nastavnik kursa 201, blokiran nalog odbijen) i `LaboratoryDemoSeedTests` (demo podaci). Ceo tok sa prijavom je rucno proveren po README-u.
+Pravu prijavu proveravaju `SessionIdentityAndAccessTests` (adapter sesije i podrazumevano odbijanje), `LaboratoriesSessionHttpTests` (HTTP sa kolacicem sesije i CSRF: 401 bez i sa nevazecom sesijom, `X-Test-User` bez sesije ne daje pristup, student 403, nastavnik kursa 201, blokiran nalog odbijen) i `LaboratoryDemoSeedTests` (demo podaci). Natasina README demonstracija je ranije rucno proverena u obuhvatu njenog odeljka; puna LAB-01/LAB-07 demonstracija i dalje ima gore navedene preduslove.
 
-## Izvrsene lokalne provere KT2
+## Istorijske lokalne provere KT2 (3.12.2026)
 
 3. decembra 2026. nakon uskladjivanja grane sa main osnovom `59483226` (ukljucujuci PR #432). Pre objavljivanja ukljucen je i `0b929f67` (PR #434, samo login/MFA frontend); provereni backend kod ostao je isti:
 
@@ -232,7 +309,7 @@ Pravu prijavu proveravaju `SessionIdentityAndAccessTests` (adapter sesije i podr
 | Nova dijagnostika neispravnih sacuvanih redova | 9 proslo; ovaj skup je ukljucen i u siru LAB regresiju |
 | Zasebna LAB-02 PostgreSQL skripta, ukljucujuci prethodno preskocena 3 slucaja | 7 proslo, bez preskakanja; privremeni kontejner uklonjen |
 
-Izvestaji su u lokalnom `TestResults/` (`lab01-kt2-final-*.trx`; metadata izvestaj u `metadata-cd6b6e5836cd457a82d0a8b857278469/`). Ovo nije izvrsavanje svih testova celog projekta, PostgreSQL audit runtime provera ili potvrda celog HTTP toka sa pravom prijavom. GitHub CI i review ostaju naredna provera nakon objavljivanja PR-a.
+Izvestaji su u lokalnom `TestResults/` (`lab01-kt2-final-*.trx`; metadata izvestaj u `metadata-cd6b6e5836cd457a82d0a8b857278469/`). Ovo nisu novi rezultati osnove `e56aafce`, izvrsavanje svih testova celog projekta, PostgreSQL audit runtime provera ili potvrda celog HTTP toka sa pravom prijavom. Kasnije provere D1-D3, review i spojeni PR-ovi navedeni su u Visnjinom odeljku; Gocini noviji PostgreSQL rezultati su u njenom odeljku.
 
 ### Napomene uz sacuvane timske odeljke
 

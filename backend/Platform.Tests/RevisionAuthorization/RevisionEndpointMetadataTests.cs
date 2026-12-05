@@ -40,6 +40,9 @@ public sealed class RevisionEndpointMetadataTests
         }
     }
 
+    [TestCase("api/auth/password-reset/request", IdentityAccessActions.PasswordResetRequest, ActionScope.Public)]
+    [TestCase("api/auth/password-reset/complete", IdentityAccessActions.PasswordResetComplete, ActionScope.Public)]
+    [TestCase("api/auth/password-change", IdentityAccessActions.PasswordChange, ActionScope.Authenticated)]
     [TestCase("api/auth/login", IdentityAccessActions.Login, ActionScope.Public)]
     [TestCase("api/auth/logout", IdentityAccessActions.Logout, ActionScope.Public)]
     [TestCase("api/auth/me", IdentityAccessActions.SessionRead, ActionScope.Authenticated)]

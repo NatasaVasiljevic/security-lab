@@ -91,7 +91,9 @@ public sealed class CsrfProtectionMiddleware(RequestDelegate next, ILogger<CsrfP
         if (action == IdentityAccessActions.Logout)
             return Requirement.None;
 
-        if (action == IdentityAccessActions.Login)
+        if (action is IdentityAccessActions.Login or
+            IdentityAccessActions.PasswordResetRequest or
+            IdentityAccessActions.PasswordResetComplete)
             return Requirement.Always;
 
         return context.Request.Cookies.ContainsKey(SessionCookie.Name)

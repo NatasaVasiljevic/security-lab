@@ -130,6 +130,8 @@ Lukina dopuna `account.locked` od 4.12.2026. pripremljena je uz pomoc alata Code
 predlog implementacije, testovi, pregled ugovora i priprema dokumentacije. Provjere
 izvrsavanja ne zamjenjuju autorov samostalni pregled i objasnjenje koda na odbrani.
 Finalni review zajednickog kataloga ostaje kod vlasnika S-02.
+Cjelokupni obim AI pomoci za Lukin dio, provjere i odgovornost autora opisani su
+u [AI-USAGE](AI-USAGE.md).
 
 ### Ranije provjere refaktora
 

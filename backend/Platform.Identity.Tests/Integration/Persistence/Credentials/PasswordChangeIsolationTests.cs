@@ -17,7 +17,7 @@ public sealed class PasswordChangeIsolationTests
     : PasswordChangeIntegrationTestBase
 {
     [Test]
-    public async Task TryChangeAsync_StaleTrackedAccount_ShouldRejectPreviousPassword()
+    public async Task TryChangeForSessionAsync_StaleTrackedAccount_ShouldRejectPreviousPassword()
     {
         // Arrange
         UserAccount account =
@@ -53,13 +53,20 @@ public sealed class PasswordChangeIsolationTests
             Is.EqualTo(
                 PasswordChangeOutcome.Success));
 
+        Guid initiatingSessionId =
+            await CreateSessionAsync(account.Id);
+
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(initiatingSessionId);
+
         // Act
         PasswordChangeOutcome secondOutcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 AnotherPassword);
 
@@ -81,7 +88,7 @@ public sealed class PasswordChangeIsolationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PendingTargetAccountChanges_ShouldRejectAndPreserveState()
+    public async Task TryChangeForSessionAsync_PendingTargetAccountChanges_ShouldRejectAndPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -124,10 +131,14 @@ public sealed class PasswordChangeIsolationTests
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(sessionId);
+
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -161,7 +172,7 @@ public sealed class PasswordChangeIsolationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PendingTargetSessionChanges_ShouldRejectAndPreserveState()
+    public async Task TryChangeForSessionAsync_PendingTargetSessionChanges_ShouldRejectAndPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -199,10 +210,14 @@ public sealed class PasswordChangeIsolationTests
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(sessionId);
+
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -252,7 +267,7 @@ public sealed class PasswordChangeIsolationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PendingTargetTokenChanges_ShouldRejectAndPreserveState()
+    public async Task TryChangeForSessionAsync_PendingTargetTokenChanges_ShouldRejectAndPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -295,10 +310,14 @@ public sealed class PasswordChangeIsolationTests
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(sessionId);
+
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -336,7 +355,7 @@ public sealed class PasswordChangeIsolationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_UnrelatedPendingChanges_ShouldRemainUncommitted()
+    public async Task TryChangeForSessionAsync_UnrelatedPendingChanges_ShouldRemainUncommitted()
     {
         // Arrange
         UserAccount owner =
@@ -373,13 +392,20 @@ public sealed class PasswordChangeIsolationTests
             db.Entry(unrelatedAccount).State,
             Is.EqualTo(EntityState.Modified));
 
+        Guid initiatingSessionId =
+            await CreateSessionAsync(owner.Id);
+
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(initiatingSessionId);
+
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 owner.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -412,7 +438,7 @@ public sealed class PasswordChangeIsolationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_TrackedTargetEntities_ShouldDetachOnlyAffectedEntriesAfterCommit()
+    public async Task TryChangeForSessionAsync_TrackedTargetEntities_ShouldDetachOnlyAffectedEntriesAfterCommit()
     {
         // Arrange
         UserAccount owner =
@@ -454,10 +480,14 @@ public sealed class PasswordChangeIsolationTests
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid sessionHandle =
+            await GetSessionHandleAsync(sessionId);
+
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 owner.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 

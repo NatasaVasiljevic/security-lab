@@ -2,6 +2,189 @@
 
 For the final candidate, see [M1 startup and submission evidence](M1-SUBMISSION.md).
 
+## Demo database: startup and seed (start here)
+
+One script builds a reproducible Team 21 demonstration database from a clean checkout. No private files are
+needed: it generates its own local passwords. Development only.
+
+### Requirements
+
+| Tool | Version | Note |
+|---|---|---|
+| Git | any | clone the repository |
+| Docker Desktop (Windows, macOS) or Docker Engine (Linux) | running | pulls `postgres:17-alpine` on first use |
+| .NET SDK | 10.0.x | verified with 10.0.403; `dotnet-ef` comes from `dotnet-tools.json` (`dotnet tool restore` runs automatically) |
+| Node.js and npm | 22.12+ | frontend only |
+| PowerShell | Windows PowerShell 5.1 (verified) or PowerShell 7 `pwsh` (not verified) | see "Verified platforms" |
+
+**Verified platforms:** only Windows 11 with Windows PowerShell 5.1, Docker Desktop and .NET SDK 10.0.403. Linux,
+macOS and PowerShell 7 (`pwsh`) have **not** been verified. The script is written for them (no Windows-only
+commands except `icacls`, replaced by `chmod` elsewhere), but treat those platforms as untested.
+
+The first run needs network access for the PostgreSQL image, NuGet and npm packages. Free local ports:
+`55421` (demo PostgreSQL), `5099` (temporary seed API), `5080` (API) and `5173` (frontend).
+
+### Commands from a clean checkout
+
+```powershell
+git clone https://github.com/owlCoder/security-lab.git
+cd security-lab
+
+# 1. PostgreSQL, migrations, permissions and seed (type "yes" when asked, or add -Yes)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1
+
+# 2. Backend: http://localhost:5080 (foreground, Ctrl+C stops it)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1 -StartApi
+
+# 3. Frontend, in a second terminal: http://localhost:5173
+cd frontend
+npm ci
+npm run dev
+
+# Demo password and the current MFA codes of admin and teacher
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1 -ShowLogin
+```
+
+These are the verified Windows PowerShell 5.1 commands. With PowerShell 7 (not verified) use
+`pwsh -NoProfile -File scripts/team21/seed-demo.ps1` with the same options.
+
+Expected end of step 1 (about two minutes the first time, under a minute afterwards):
+
+```text
+Team 21 seed PASS: 6 accounts, OIB-2026 (active) and OIB-2025 (archived), teacher and student memberships, groups A and B, group and course-wide material references.
+```
+
+### What `seed-demo.ps1` does
+
+1. **PostgreSQL**: starts the dedicated container `team21-demo-db` (`postgres:17-alpine`, volume `team21-demo-pgdata`,
+   `127.0.0.1:55421` only, restart policy `unless-stopped`). It never uses the Compose `db` service, the local `.env`
+   or any other database, and it refuses a container with that name that it did not create.
+2. **Roles**: deployment role `t21demo_migrator` (database owner, used only for migrations) and runtime roles
+   `t21demo_identity`, `t21demo_membership`, `t21demo_team21` and `securitylab_audit_runtime`. They have no superuser,
+   create-database, create-role, inherit or bypass-RLS rights.
+3. **Migrations** as `t21demo_migrator`: `PlatformIdentityDbContext`, `AccountDbContext`, `AuditDbContext`,
+   `CoursesDbContext`, `GroupsDbContext` and `MembershipDbContext` (Release build of `Platform.Api`).
+4. **Permissions**: `scripts/team21/bootstrap-course-enrollment-lock.sql` (NOLOGIN owner `t21demo_lock_owner`,
+   `EXECUTE` only for the Membership runtime role), `scripts/audit/bootstrap-runtime.sql`, and the runtime grants of
+   the verified Team 21 procedure. These include the five-column grant
+   `UPDATE ("IsDeleted","DeletedAt","DeletedBy","UpdatedAt","UpdatedBy") ON groups."GroupMembers"`. Runtime roles get
+   no `DELETE`, no `TRUNCATE`, no DDL and no `UPDATE` on Audit history.
+5. **Existing seeders**: starts the real API once in Development with the runtime roles. The opt-in seeders
+   (`DevelopmentAccountSeeder`, `CourseDevelopmentSeed` with `DemoGroupsSeeder` through `Team21:DemoSeed:Enabled`, and
+   `Team21DevelopmentTeacherSeed` through `Team21:SeedTeacherDemo`) create the accounts, courses, groups, material
+   references and the OIB-2026 teacher membership.
+6. **Authorized flows** through the same API: real session, CSRF, MFA, Access Control and persistent Audit.
+   - The administrator creates Student B and the outsider (`POST /api/admin/accounts`).
+   - The teacher enrolls Student A and Student B (`POST /api/courses/{id}/members`) and adds them to groups A and B.
+   - The teacher logically removes the synthetic ACC-06 fixture members `…000a`/`…000b` from those groups, so group
+     membership only refers to real Identity accounts.
+7. **Verification** of the result in the database, then the temporary API stops.
+
+### Demo accounts and data
+
+All accounts use the same generated password (`-ShowLogin`).
+
+| Account | Role | ID | OIB-2026 | Group |
+|---|---|---|---|---|
+| `admin@example.com` | Administrator, MFA | `11111111-…` | – | – |
+| `teacher@example.com` | Teacher, MFA | `44444444-…` | Teacher | manages A and B |
+| `student@example.com` (Student A) | Student | `22222222-…` | Student | A |
+| `student-b@example.com` (Student B) | Student | generated by Identity | Student | B |
+| `outsider@example.com` | Student | generated by Identity | not a member | – |
+| `blocked@example.com` | Student, Blocked | `55555555-…` | not a member | – |
+
+- **Courses**: `OIB-2026` active (`21000000-0000-0000-0000-000000000001`), `OIB-2025` archived (`…0003`). The existing
+  course seed also adds `WEB-2026` (`…0002`).
+- **Groups in OIB-2026**: A (`00000000-0000-0000-0000-00000000a00a`) and B (`…a00b`).
+- **Material references** (ASN assignment IDs; ACC-06 stores only the audience):
+  - `assignment/00000000-0000-0000-0000-00000000d00a` is restricted to group A.
+  - `assignment/…d0cc` is visible to the whole course.
+  - `…d0a0` belongs to the archived course.
+
+### MFA
+
+Administrator and Teacher require MFA (US-19). During the seed the script enrolled both accounts. Their TOTP keys
+are kept only in the local state file and work like an authenticator app.
+
+1. Log in at <http://localhost:5173/login> with the email and the password from `-ShowLogin`.
+2. When the six-digit code is requested, run `-ShowLogin` again and enter the current code for that account. You can
+   also add the printed key to Google or Microsoft Authenticator (manual key entry).
+3. A code is accepted once; wait for the next 30-second code to sign in again. The MFA step expires after 5 minutes.
+
+Students have no MFA.
+
+### What to demonstrate
+
+| Step | Expected |
+|---|---|
+| Teacher: log in with MFA, open OIB-2026 and its groups | 200; groups A and B |
+| Teacher: add or remove a group member | 201 / 204, one `course.group.member.*` Audit record; without `X-CSRF-TOKEN` 403 |
+| Student A: `GET /api/materials/assignment/…d00a` | 200 |
+| Student B: same request | 404 (closed material of another group) |
+| Student A and B: `GET /api/materials/assignment/…d0cc` | 200 |
+| Outsider: course materials or groups | 404 |
+| `blocked@example.com` login | 401 |
+| Wrong MFA code | 401 `invalid_mfa` (400 `invalid_request` only for a malformed request) |
+
+### Running it again and safety
+
+- A second run adds nothing that already exists. It never deletes data, never restores a removed group membership or a
+  revoked course membership, and never changes an existing account role, status or password.
+  - The account seeder only runs on an empty Identity schema.
+  - If any development account was changed, the script stops before starting the API.
+- Secrets (database passwords, demo password, demo MFA keys) live only in the state file outside the repository,
+  readable by the current user:
+  - Windows: `%LOCALAPPDATA%\SecurityLab\team21-demo\state.json`.
+  - Linux and macOS: `~/.local/share/SecurityLab/team21-demo/state.json`.
+  - They are printed only with `-ShowLogin`.
+- The API runs from that directory, so it never reads the repository `.env`. It stops if user-secrets would redirect
+  part of the run to another database.
+- Options:
+  - `-Yes` skips the question.
+  - `-NoBuild` reuses the Release build.
+  - `-DbPort` (first run only), `-SeedApiPort` and `-ApiPort` change ports.
+  - `-StateDirectory` moves the state. Use a new, dedicated folder: the script restricts it to the current user.
+
+### Known limitations
+
+- **ACC-07 warning in the API log.** The log shows `42501 permission denied for table CourseDelegations` from
+  `DelegationExpiryRecorder`. This limitation comes from the isolated Team 21 demo configuration: ACC-07 delegations
+  (Team 10) are not part of this demo, so `t21demo_membership` deliberately gets no rights on that table. The warning
+  does not affect ACC-01 or ACC-06. Delegations need their own setup
+  ([ACC-02/ACC-07](../components/ACC-02-ACC-07-pokretanje.md)).
+- **Platforms.** Only Windows 11 with Windows PowerShell 5.1 is verified. Linux, macOS and PowerShell 7 are not.
+- **Local MFA keys.** The demo MFA keys of admin and teacher are kept in the local state file. The platform has no
+  MFA reset, and without the keys nobody could sign in as these accounts after the seed. They are demo accounts on a
+  local database only.
+- **Removed fixture members.** The synthetic fixture members stay in `groups."GroupMembers"` as logically removed
+  rows (history).
+- **Development only.** The demo runs only in Development over `http://localhost`.
+
+### Troubleshooting
+
+| Message or symptom | Fix |
+|---|---|
+| `Docker is not running` | Start Docker Desktop or the Docker service. |
+| `Port … is already in use` / `docker run failed` | Free the port, or choose another one with `-SeedApiPort`, `-ApiPort`, or `-DbPort` (first run only). The frontend proxy expects the API on 5080. |
+| `These user-secrets would send part of the demo to another database` | Remove the listed keys (`dotnet user-secrets remove "<key>" --project <project>`). |
+| `… already has MFA from another authenticator` | The script cannot sign in as that account. The data are kept; finish the step in the browser, or recreate the demo (below). |
+| `state file … is missing` / `volume … already exists` | The script does not reuse unknown data. Recreate the demo (below). |
+| `Build failed` | Stop a running API that locks `bin/Release`, then run again. |
+| API log: `permission denied for table CourseDelegations` | Expected in this demo configuration; see "Known limitations". |
+| MFA codes rejected after the Windows profile or the ASP.NET key ring was reset | Development keeps the Data Protection key ring in the user profile. Recreate the demo (below). |
+
+Recreate the demo from scratch. This deletes only the Team 21 demo data:
+
+```powershell
+docker rm -f team21-demo-db
+docker volume rm team21-demo-pgdata
+Remove-Item -Recurse "$env:LOCALAPPDATA\SecurityLab\team21-demo"   # Linux/macOS: rm -r ~/.local/share/SecurityLab/team21-demo
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1
+```
+
+Stop the database with `docker stop team21-demo-db` and start it again with `docker start team21-demo-db`, or with
+`-StartApi`.
+
 ## Final submission (2026-12-03)
 
 Branch `feature/team21-final-submission` combines the published work with merge commits only, without rebase, squash or force-push:

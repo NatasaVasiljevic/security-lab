@@ -31,7 +31,8 @@ public sealed class InMemoryDraftRepository : IDraftRepository
 
     public Task<AuthoringResult> AddAsync(LabDraft draft, CancellationToken ct = default)
     {
-        if (_store.ContainsKey(draft.Id))
+        //ids and lab ids are unique, like the primary key and the unique index in PostgreSQL
+        if (_store.ContainsKey(draft.Id) || _store.Values.Any(stored => stored.LabId == draft.LabId))
             return Task.FromResult<AuthoringResult>(new AuthoringResult.Failure(AuthoringErrorCodes.Conflict));
 
         if (Copy(draft) is not AuthoringResult<LabDraft>.Success { value: var copy })
