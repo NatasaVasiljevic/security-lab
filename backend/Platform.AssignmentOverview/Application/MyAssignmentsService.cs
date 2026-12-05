@@ -16,14 +16,20 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
     private readonly IAssignmentRepository _assignments;
     private readonly TimeProvider _clock;
 
+    // ASN-06 (tim 15): individualni rok studenta. Opciono dok ne postoji prava implementacija.
+    private readonly IDeadlineExtensionStore? _deadlines;
+
+
     public MyAssignmentsService(
         IStudentCourseReader courses,
         IAssignmentRepository assignments,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        IDeadlineExtensionStore? deadlines = null)
     {
         _courses = courses;
         _assignments = assignments;
         _clock = clock ?? TimeProvider.System;
+        _deadlines = deadlines;
     }
 
     public async ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
@@ -81,16 +87,26 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
                 continue;
             }
 
+                        // 5c. Individualni rok studenta (ASN-06, tim 15), ako postoji.
+            DateTimeOffset? individualDueAtUtc = null;
+            if (_deadlines is not null)
+            {
+                StudentDeadlineOverride? extension =
+                    await _deadlines.GetAsync(assignment.Id, studentId, cancellationToken);
+                individualDueAtUtc = extension?.DueAtUtc;
+            }
+
             // 6. Samo polja koja student sme da vidi.
             result.Add(new StudentAssignmentView(
                 assignment.Id,
                 assignment.CourseId,
                 assignment.PublishedLabRevisionId,
                 assignment.AvailableFromUtc,
-                assignment.DueAtUtc,
+                // Student vidi svoj rok: kasniji od opsteg i individualnog (pravilo tima 15).
+                assignment.GetEffectiveDueAtUtc(individualDueAtUtc),
                 assignment.MaxAttempts,
-                // ASN-10: pravilo tima 15. Individualni rok (ASN-06) još nije povezan, pa se šalje null.
-                assignment.GetAvailability(now, null)));
+                // ASN-10: dostupnost po pravilu tima 15, uz individualni rok.
+                assignment.GetAvailability(now, individualDueAtUtc)));
         }
 
         return OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(result);

@@ -76,7 +76,7 @@ public sealed class MyAssignmentsServiceTests
         Assert.That(result.Status, Is.EqualTo(OverviewStatus.InvalidStudent));
         Assert.That(result.Value, Is.Null);
     }
-
+    
     
     // Negativan (sprint 2): arhivirana (i otkazana) dodela se ne vidi.
     [Test]
@@ -166,6 +166,41 @@ public sealed class MyAssignmentsServiceTests
             status: AssignmentStatus.Archived);
 
         Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Archived));
+    }
+
+    // Pozitivan (ASN-06): sa individualnim rokom, dodela posle opsteg roka je i dalje dostupna,
+    // a student vidi svoj rok.
+    [Test]
+    public async Task IndividualDeadline_KeepsAssignmentAvailable_AndShowsOwnDeadline()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddMinutes(-1), 3, AssignmentScope.Course);
+        var deadlines = new FakeDeadlineExtensionStore();
+        deadlines.Extend(a, "ana", Now.AddDays(2));
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(a);
+        var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now), deadlines);
+
+        var view = (await service.GetForStudentAsync("ana")).Value!.Single();
+
+        Assert.That(view.Availability, Is.EqualTo(AssignmentAvailability.Available));
+        Assert.That(view.DueAtUtc, Is.EqualTo(Now.AddDays(2)));
+    }
+
+    // Negativan (ASN-06): produzenje drugog studenta ne vazi za Anu.
+    [Test]
+    public async Task OtherStudentsExtension_DoesNotApply()
+    {
+        var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddMinutes(-1), 3, AssignmentScope.Course);
+        var deadlines = new FakeDeadlineExtensionStore();
+        deadlines.Extend(a, "marko", Now.AddDays(2));
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(a);
+        var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now), deadlines);
+
+        var view = (await service.GetForStudentAsync("ana")).Value!.Single();
+
+        Assert.That(view.Availability, Is.EqualTo(AssignmentAvailability.Expired));
+        Assert.That(view.DueAtUtc, Is.EqualTo(a.DueAtUtc));
     }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider

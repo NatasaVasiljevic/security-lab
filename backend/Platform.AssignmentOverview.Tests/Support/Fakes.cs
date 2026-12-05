@@ -70,3 +70,39 @@ internal sealed class FakeAssignmentRepository : IAssignmentRepository
         Assignment assignment, CancellationToken cancellationToken = default)
         => ValueTask.CompletedTask;
 }
+
+// Glumi skladiste individualnih rokova (tim 15, ASN-06): vraca produzenja koja mu zadamo.
+internal sealed class FakeDeadlineExtensionStore : IDeadlineExtensionStore
+{
+    private readonly Dictionary<(Guid, string), StudentDeadlineOverride> _items = new();
+
+    public void Extend(Assignment assignment, string studentId, DateTimeOffset newDueAtUtc)
+    {
+        _items[(assignment.Id, studentId)] = new StudentDeadlineOverride(
+            assignment.Id,
+            studentId,
+            newDueAtUtc,
+            assignment.DueAtUtc,
+            "nastavnik-1",
+            newDueAtUtc.AddDays(-5));
+    }
+
+    public ValueTask<StudentDeadlineOverride?> GetAsync(
+        Guid assignmentId,
+        string studentId,
+        CancellationToken cancellationToken = default)
+    {
+        _items.TryGetValue((assignmentId, studentId), out StudentDeadlineOverride? value);
+        return ValueTask.FromResult(value);
+    }
+
+    // Servis samo cita rokove; cuvanje mora da postoji jer ga ugovor trazi.
+    public ValueTask SaveAsync(
+        StudentDeadlineOverride deadlineOverride,
+        DeadlineExtensionAuditEntry auditEntry,
+        CancellationToken cancellationToken = default)
+    {
+        _items[(deadlineOverride.AssignmentId, deadlineOverride.StudentId)] = deadlineOverride;
+        return ValueTask.CompletedTask;
+    }
+}
