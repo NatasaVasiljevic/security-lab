@@ -27,9 +27,13 @@ export default function CreateLabForm({ user }: Props) {
   useEffect(() => {
     let cancelled = false
     courseService.listCourses()
-      .then(items => {
+      .then(result => {
         if (cancelled) return
-        const active = items.filter(course => course.status === 'Active')
+        if (!result.ok) {
+          setCoursesError('Nije moguće učitati kurseve.')
+          return
+        }
+        const active = result.data.filter(course => course.status === 'Active')
         setCourses(active)
         if (active.length === 1) setCourseId(active[0].id)
         if (active.length === 0) setCoursesError('Nema aktivnih kurseva na kojima možete napraviti laboratoriju.')

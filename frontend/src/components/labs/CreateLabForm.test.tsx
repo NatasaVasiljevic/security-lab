@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import CreateLabForm from './CreateLabForm'
+import { courseService } from '../../services/courseService'
 
 vi.mock('../../services/courseService', () => ({
-  courseService: { listCourses: vi.fn().mockResolvedValue([{ id: 'course-456', code: 'SEC101', name: 'Bezbednost', status: 'Active' }]) },
+  courseService: { listCourses: vi.fn().mockResolvedValue({ ok: true, data: [{ id: 'course-456', code: 'SEC101', name: 'Bezbednost', status: 'Active' }] }) },
 }))
 
 const student = { id: 'ana', role: 'Student' } as const
@@ -22,6 +23,13 @@ async function submitTitle(title: string) {
 }
 
 describe('LAB-01/LAB-07 forma za kreiranje', () => {
+  it('prikazuje grešku kada učitavanje kurseva vrati neuspešan rezultat', async () => {
+    vi.mocked(courseService.listCourses).mockResolvedValueOnce({ ok: false, error: { kind: 'unavailable', message: 'Servis nije dostupan.', reason: null, status: 503 } })
+    render(<CreateLabForm user={teacher} />)
+
+    expect(await screen.findByText('Nije moguće učitati kurseve.')).toBeTruthy()
+  })
+
   it('student: server vraća 403 i forma prikazuje zabranu', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ title: 'Access denied' }), { status: 403 })))
     render(<CreateLabForm user={student} />)

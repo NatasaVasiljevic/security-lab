@@ -4,6 +4,7 @@ namespace Platform.LabVisibility.Domain;
 public sealed record EvaluatorKey
 {
     public Guid LabId { get; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<TaskAnswerKey> Answers { get; }
 
     private EvaluatorKey(
@@ -63,6 +64,7 @@ public sealed record TaskAnswerKey
     public const int MaxExpectedAnswerLength = 4096;
 
     public string TaskId { get; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public string ExpectedAnswer { get; }
 
     private TaskAnswerKey(string taskId, string expectedAnswer)

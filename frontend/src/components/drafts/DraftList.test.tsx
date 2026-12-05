@@ -70,4 +70,16 @@ describe('AUT-01 DraftList', () => {
     expect(onOpen).toHaveBeenCalledTimes(1)
     expect(onOpen).toHaveBeenCalledWith('draft-2')
   })
+
+  it('poziva onEdit sa ID-jem izabranog nacrta', () => {
+    const onEdit = vi.fn()
+    render(<DraftList drafts={drafts} onOpen={vi.fn()} onEdit={onEdit} />)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Uredi nacrt Pristup nastavnika' }),
+    )
+
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    expect(onEdit).toHaveBeenCalledWith('draft-1')
+  })
 })
