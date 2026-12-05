@@ -49,6 +49,7 @@ using Platform.Authoring.Application;
 using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Membership.Infrastructure.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Interfaces.Access;
@@ -468,9 +469,10 @@ if (app.Environment.IsDevelopment())
             await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(
                 builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!, startupCancellation);
         }
-        catch (Exception ex) when (!startupCancellation.IsCancellationRequested)
+        catch (Exception ex) when (!startupCancellation.IsCancellationRequested && DatabaseFailures.IsUnavailable(ex))
         {
-            app.Logger.LogWarning("The audit schema was not migrated: {Message}", ex.Message);
+            app.Logger.LogWarning("The audit schema was not migrated because the database was unavailable ({ErrorType}).",
+                ex.GetType().Name);
         }
 
         if (seedIdentity)
