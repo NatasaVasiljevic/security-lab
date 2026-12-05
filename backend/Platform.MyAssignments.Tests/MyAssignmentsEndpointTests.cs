@@ -211,6 +211,26 @@ public class MyAssignmentsEndpointTests
         Assert.That(item.GetProperty("availability").GetString(), Is.EqualTo("deadlinePassed"));
     }
 
+    // Fail-closed (P4 obrazac na listi): izuzetak servisa daje kontrolisan 503 bez
+    // detalja izuzetka u odgovoru; correlationId povezuje odgovor sa log zapisom.
+    [Test]
+    public async Task ServiceException_GivesControlled503_WithoutLeakingDetails()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+        _service.ThrowsOnNextCall(new InvalidOperationException("interna-putanja-tajna-dijagnostika"));
+
+        var response = await _client.SendAsync(Get(Route));
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        using var json = JsonDocument.Parse(body);
+        Assert.That(json.RootElement.GetProperty("error").GetString(), Is.EqualTo("service_unavailable"));
+        Assert.That(json.RootElement.GetProperty("correlationId").GetString(), Is.Not.Empty);
+        Assert.That(json.RootElement.TryGetProperty("assignments", out _), Is.False);
+        Assert.That(body, Does.Not.Contain("interna-putanja-tajna-dijagnostika"));
+        Assert.That(body, Does.Not.Contain(nameof(InvalidOperationException)));
+    }
+
     [Test]
     public async Task CorrelationIdInBody_MatchesResponseHeader()
     {
@@ -246,15 +266,23 @@ public class MyAssignmentsEndpointTests
     private sealed class RecordingService : IMyAssignmentsService
     {
         private readonly List<StudentAssignmentView> _result = new();
+        private Exception? _exception;
 
         public List<string> Calls { get; } = new();
 
         public void Returns(params StudentAssignmentView[] items) => _result.AddRange(items);
 
+        public void ThrowsOnNextCall(Exception exception) => _exception = exception;
+
         public ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
             string studentId, CancellationToken cancellationToken = default)
         {
             Calls.Add(studentId);
+            if (_exception is not null)
+            {
+                throw _exception;
+            }
+
             return ValueTask.FromResult(
                 OverviewResult<IReadOnlyList<StudentAssignmentView>>.Success(_result.ToList()));
         }
