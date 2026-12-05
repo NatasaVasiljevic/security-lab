@@ -11,16 +11,24 @@ export async function listTemplates(): Promise<ApiResult<LabTemplate[]>> {
   return result.ok ? { ok: true, data: result.data.templates } : result
 }
 
-export function createDraftFromTemplate(templateId: string): Promise<ApiResult<LabDraft>> {
-  return apiRequest('POST', `${base}/templates/${enc(templateId)}/drafts`)
+/**
+ * Kopira šablon u novi nacrt za izabranu laboratoriju. Server zahteva labId u telu
+ * (postojeći LAB identifikator); ID nacrta, vlasnika i sadržaj i dalje određuje server.
+ */
+export function createDraftFromTemplate(templateId: string, labId: string): Promise<ApiResult<LabDraft>> {
+  return apiRequest('POST', `${base}/templates/${enc(templateId)}/drafts`, { labId })
 }
 
 export function authoringErrorMessage(error: ApiError): string {
   switch (error.status) {
+    case 400: return 'Zahtev nije ispravan. Izaberite laboratoriju i pokušajte ponovo.'
     case 401: return 'Niste prijavljeni.'
     case 403: return 'Samo autori mogu da kreiraju zadatke iz šablona.'
-    case 404: return 'Šablon ne postoji.'
-    case 409: return 'Došlo je do konflikta. Osvežite prikaz i pokušajte ponovo.'
+    case 404:
+      return error.code === 'laboratory_not_found'
+        ? 'Laboratorija ne postoji ili nemate pravo da je koristite.'
+        : 'Šablon ne postoji.'
+    case 409: return 'Za ovu laboratoriju već postoji nacrt. Izaberite drugu laboratoriju.'
     default: return error.message
   }
 }
