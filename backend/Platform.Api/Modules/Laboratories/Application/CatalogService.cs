@@ -1,6 +1,8 @@
 ﻿
 using Platform.Api.Modules.Laboratories.Api;
 using Platform.LaboratoryPersistence.Application;
+using Platform.LabMetadata;
+using Platform.Api.Modules.Laboratories.Domain;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
@@ -17,42 +19,87 @@ public sealed class CatalogService(
         return laboratories.Count;
     }
 
-    public async Task<IReadOnlyList<CatalogLaboratoryResponse>> GetCatalogAsync(
-        CatalogLaboratoryFilter filter,
+    public Task<CatalogReadResult<IReadOnlyList<CatalogLaboratoryResponse>>> GetCatalogAsync(
+        CatalogLaboratoryFilter? filter,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(filter);
-
-        if (metadataStore is null)
-            throw new InvalidOperationException("Laboratory metadata storage is not configured.");
-
-        var laboratories = await laboratoryRepository.ListAsync(
-            cancellationToken);
-
-        var results = new List<CatalogLaboratoryResponse>();
-
-        foreach (var laboratory in laboratories)
+        => CatalogReadOperation.RunAsync<IReadOnlyList<CatalogLaboratoryResponse>>(async () =>
         {
-            var metadata = await metadataStore.GetAsync(
-                laboratory.Id,
-                cancellationToken);
+            if (filter is null)
+                return CatalogReadResult<IReadOnlyList<CatalogLaboratoryResponse>>
+                    .Failure(CatalogReadStatus.InvalidInput);
 
-            if (metadata is null)
+            if (metadataStore is null)
+                return CatalogReadResult<IReadOnlyList<CatalogLaboratoryResponse>>
+                    .Failure(CatalogReadStatus.StorageUnavailable);
+
+            var laboratories = await laboratoryRepository.ListAsync(cancellationToken);
+            var results = new List<CatalogLaboratoryResponse>();
+
+            foreach (var laboratory in laboratories)
             {
-                continue;
+                var result = await ReadLaboratoryAsync(laboratory, cancellationToken);
+                if (result.Status == CatalogReadStatus.NotFound)
+                    continue;
+
+                if (!result.IsSuccess)
+                    return CatalogReadResult<IReadOnlyList<CatalogLaboratoryResponse>>
+                        .Failure(result.Status);
+
+                results.Add(result.Value);
             }
 
-            results.Add(new CatalogLaboratoryResponse(
-                laboratory.Id,
-                laboratory.Title,
-                laboratory.Status.ToString(),
-                metadata.Objective,
-                metadata.Difficulty.ToString(),
-                metadata.Type.ToString(),
-                metadata.Tags
-            ));
+            return CatalogReadResult<IReadOnlyList<CatalogLaboratoryResponse>>
+                .Success(CatalogFilterService.Apply(results, filter));
+        }, cancellationToken);
+
+    public Task<CatalogReadResult<CatalogLaboratoryResponse>> GetLaboratoryAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+        => CatalogReadOperation.RunAsync(async () =>
+        {
+            if (id == Guid.Empty)
+                return CatalogReadResult<CatalogLaboratoryResponse>
+                    .Failure(CatalogReadStatus.NotFound);
+
+            if (metadataStore is null)
+                return CatalogReadResult<CatalogLaboratoryResponse>
+                    .Failure(CatalogReadStatus.StorageUnavailable);
+
+            var laboratory = await laboratoryRepository.GetByIdAsync(id, cancellationToken);
+            return laboratory is null
+                ? CatalogReadResult<CatalogLaboratoryResponse>.Failure(CatalogReadStatus.NotFound)
+                : await ReadLaboratoryAsync(laboratory, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<CatalogReadResult<CatalogLaboratoryResponse>> ReadLaboratoryAsync(
+        Laboratory laboratory,
+        CancellationToken cancellationToken)
+    {
+        var result = await metadataStore!.ReadMetadataAsync(laboratory.Id, cancellationToken);
+
+        if (result.Status != MetadataReadStatus.Found)
+        {
+            var status = result.Status switch
+            {
+                MetadataReadStatus.NotFound => CatalogReadStatus.NotFound,
+                MetadataReadStatus.Cancelled => CatalogReadStatus.Cancelled,
+                MetadataReadStatus.StorageUnavailable => CatalogReadStatus.StorageUnavailable,
+                _ => CatalogReadStatus.InvalidStoredData
+            };
+            return CatalogReadResult<CatalogLaboratoryResponse>.Failure(status);
         }
 
-        return CatalogFilterService.Apply(results, filter);
+        if (result.Metadata is not { } metadata || metadata.LaboratoryId != laboratory.Id)
+            return CatalogReadResult<CatalogLaboratoryResponse>
+                .Failure(CatalogReadStatus.InvalidStoredData);
+
+        return CatalogReadResult<CatalogLaboratoryResponse>.Success(new(
+            laboratory.Id,
+            laboratory.Title,
+            laboratory.Status.ToString(),
+            metadata.Objective,
+            metadata.Difficulty.ToString(),
+            metadata.Type.ToString(),
+            metadata.Tags));
     }
 }

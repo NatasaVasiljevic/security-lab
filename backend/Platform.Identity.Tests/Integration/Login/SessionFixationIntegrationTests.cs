@@ -402,28 +402,135 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
 
     [Test]
     [Category("IDN-06")]
-    public async Task MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie()
+    public async Task MfaEnrollConfirm_AfterPasswordStepUp_ShouldCommitMfaWithBothAuditRecords()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-q@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_http, user.Email, cookie: null))!;
+        var otherDevice = await SessionTestData.CreateAsync(Factory, user.Id, AuthLevel.Active);
+        var secret = await EnrollAndReadSecretAsync(_http, oldToken);
+        var oldPair = await CsrfPair.FetchAsync(_http, oldToken);
+        using var confirmRequest = new HttpRequestMessage(HttpMethod.Post, MfaEnrollConfirmUrl)
+        {
+            Content = JsonContent.Create(new { Code = MfaTestData.CurrentCode(secret) })
+        };
+        oldPair.ApplyTo(confirmRequest, oldToken);
+
+        // Act
+        var confirm = await _http.SendAsync(confirmRequest);
+        var newToken = SessionCookieValue(confirm);
+        var issuedCsrf = CookieValue(confirm, CsrfToken.ReadableCookieName);
+        var credentials = await GetAsync<MfaCredentials>(user.Id);
+        var enabled = await AuditTestData.RowsAsync(user.Id, AuditEventTypes.AuthMfaEnabled);
+        var rotated = await AuditTestData.RowsAsync(user.Id, AuditEventTypes.SessionRotated);
+        var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
+        var newAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, newToken);
+        using var withOldCsrf = RevokeRequest(otherDevice.Session);
+        oldPair.ApplyTo(withOldCsrf, newToken);
+        var revokeWithOldCsrf = await _http.SendAsync(withOldCsrf);
+        using var withNewCsrf = RevokeRequest(otherDevice.Session);
+        (oldPair with { Token = issuedCsrf! }).ApplyTo(withNewCsrf, newToken);
+        var revokeWithNewCsrf = await _http.SendAsync(withNewCsrf);
+
+        // Assert
+        // Both records go through the transactional writer in the enrollment's transaction, so the default host
+        // stores them in PostgreSQL even though its trusted writer is replaced.
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(newToken, Is.Not.Null.And.Not.EqualTo(oldToken));
+            Assert.That(issuedCsrf, Is.Not.Null.And.Not.Empty);
+            Assert.That(credentials!.MfaEnabled, Is.True);
+            Assert.That(credentials.PendingTotpSecretCiphertext, Is.Null);
+            Assert.That(enabled.Select(row => row.Outcome), Is.EqualTo(new[] { "Success" }));
+            Assert.That(rotated.Select(row => row.Outcome), Is.EqualTo(new[] { "Success" }));
+            Assert.That(rotated.Single().Raw, Does.Contain("reauth_for_sensitive_change"));
+            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(newAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            // US-15: the CSRF token is bound to the session, so only the one issued with the new cookie works.
+            Assert.That(revokeWithOldCsrf.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(revokeWithNewCsrf.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn503_KeepTheCookie_AndChangeNothing()
     {
         // Arrange
         var user = await UserTestData.AddAsync(Factory, "victim-p@example.com", Password);
         var oldToken = SessionCookieValue(await LoginAsync(_failingAuditHttp, user.Email, cookie: null))!;
         var secret = await EnrollAndReadSecretAsync(_failingAuditHttp, oldToken);
+        var sessionBefore = (await SessionTestData.GetForUserAsync(Factory, user.Id)).Single();
+        var credentialsBefore = await GetAsync<MfaCredentials>(user.Id);
 
         // Act
         var confirm = await SendAsync(
             _failingAuditHttp, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
+        var body = await confirm.Content.ReadAsStringAsync();
+        var sessionAfter = (await SessionTestData.GetForUserAsync(Factory, user.Id)).Single();
+        var credentialsAfter = await GetAsync<MfaCredentials>(user.Id);
+        var enabled = await AuditTestData.RowsAsync(user.Id, AuditEventTypes.AuthMfaEnabled);
         var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
-        var sessions = await SessionTestData.GetForUserAsync(Factory, user.Id);
+
+        // Assert
+        // IDN-11: the rotation runs in the enrollment's transaction, so its failure rolls back MFA as well, and the
+        // revocation of the old session with it. Nothing changed, so the client keeps its cookie and may retry.
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(body, Does.Contain("mfa_unavailable"));
+            Assert.That(SessionCookieValue(confirm), Is.Null, "the response leaves the session cookie alone");
+            Assert.That(CookieValue(confirm, CsrfToken.ReadableCookieName), Is.Null,
+                "the response leaves the CSRF token alone");
+            Assert.That(credentialsAfter!.MfaEnabled, Is.False);
+            Assert.That(credentialsAfter.TotpSecretCiphertext, Is.Null);
+            Assert.That(credentialsAfter.PendingTotpSecretCiphertext,
+                Is.EqualTo(credentialsBefore!.PendingTotpSecretCiphertext));
+            Assert.That(credentialsAfter.PendingEnrollmentExpiresAt,
+                Is.EqualTo(credentialsBefore.PendingEnrollmentExpiresAt));
+            Assert.That(credentialsAfter.LastTotpTimeStep, Is.EqualTo(credentialsBefore.LastTotpTimeStep));
+            Assert.That(sessionAfter.Id, Is.EqualTo(sessionBefore.Id));
+            Assert.That(sessionAfter.TokenHash, Is.EqualTo(sessionBefore.TokenHash));
+            Assert.That(sessionAfter.AuthLevel, Is.EqualTo(sessionBefore.AuthLevel));
+            Assert.That(sessionAfter.RevokedAt, Is.Null);
+            Assert.That(sessionAfter.ExpiresAt, Is.EqualTo(sessionBefore.ExpiresAt));
+            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            // Only the refusal outside the transaction is stored; the Success record was rolled back.
+            Assert.That(enabled.Select(row => row.Outcome), Is.EqualTo(new[] { "Failure" }));
+            Assert.That(enabled.Single().Raw, Does.Contain("session_rotation_failed"));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_RetryAfterAFailedRotationAudit_ShouldEnableMfa_AndRotateTheSession()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-r@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_failingAuditHttp, user.Email, cookie: null))!;
+        var secret = await EnrollAndReadSecretAsync(_failingAuditHttp, oldToken);
+        var failed = await SendAsync(
+            _failingAuditHttp, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
+        Assert.That(failed.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+
+        // Act
+        // The same database through the host whose audit works again: the retry uses the kept cookie and a fresh code.
+        var retry = await SendAsync(
+            _http, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.NextCode(secret) });
+        var newToken = SessionCookieValue(retry);
         var credentials = await GetAsync<MfaCredentials>(user.Id);
+        var oldAfterRetry = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
+        var newAfterRetry = await SendAsync(HttpMethod.Get, MeUrl, newToken);
 
         // Assert
         Assert.Multiple(() =>
         {
-            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
-            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
-            Assert.That(sessions.Where(candidate => candidate.RevokedAt is null), Is.Empty);
-            // Known limitation (#485): MFA was committed before the rotation, so it stays on.
+            Assert.That(retry.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(credentials!.MfaEnabled, Is.True);
+            Assert.That(newToken, Is.Not.Null.And.Not.EqualTo(oldToken));
+            Assert.That(oldAfterRetry.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(newAfterRetry.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });
     }
 
@@ -460,10 +567,12 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     private static HttpClient NoCookieClient(WebApplicationFactory<Program> host) =>
         host.CreateCsrfClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
 
-    // A variant of the host whose session.rotated writer reports a failed write, as AuditSessionSecurityAuditWriter does.
+    // A variant of the host whose session.rotated writer reports a failed write, as AuditSessionSecurityAuditWriter
+    // does. Its trusted writer is the real one, so a refusal recorded outside the enrollment's transaction
+    // (auth.mfa.enabled Failure) can be read back.
     private static WebApplicationFactory<Program> HostWithFailingRotationAudit()
     {
-        var writer = new Mock<ISessionSecurityAuditWriter>();
+        var writer = new Mock<ISessionSecurityAuditWriter>(MockBehavior.Strict);
         writer.Setup(w => w.TryWriteAsync(It.IsAny<SessionSecurityAuditEntry>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
@@ -471,6 +580,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         {
             services.RemoveAll<ISessionSecurityAuditWriter>();
             services.AddSingleton(writer.Object);
+            services.RemoveAll<ITrustedAuditWriter>();
+            services.AddScoped<ITrustedAuditWriter>(provider => provider.GetRequiredService<AuditWriter>());
         }));
     }
 
@@ -509,6 +620,9 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         Assert.That(secret, Is.Not.Null.And.Not.Empty);
         return secret!;
     }
+
+    private static HttpRequestMessage RevokeRequest(Session session) =>
+        new(HttpMethod.Delete, $"/api/auth/sessions/{session.SessionHandle}");
 
     private static string? SessionCookieValue(HttpResponseMessage response) =>
         CookieValue(response, SessionCookie.Name);

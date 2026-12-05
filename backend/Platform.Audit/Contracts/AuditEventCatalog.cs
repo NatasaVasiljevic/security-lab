@@ -41,7 +41,8 @@ public static class AuditEventCatalog
             "no_valid_enrollment",
             "already_enabled",
             "invalid_enrollment",
-            "session_inactive"))));
+            "session_inactive",
+            "session_rotation_failed"))));
     private static readonly AuditDetailField MfaVerifiedReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
@@ -376,6 +377,21 @@ public static class AuditEventCatalog
             new[] { "assignmentId" }.ToFrozenSet(StringComparer.Ordinal))
         {
             RequiredResourceForOutcomes = SuccessOnly,
+            ResourceIdFormat = AuditDetailFormat.Uuid
+        },
+
+        new AuditEventSchema(
+            AuditEventTypes.ResultsSensitiveAccessed,
+            Outcomes((AuditOutcome.Success, User)),
+            AuditPresence.Required,
+            AuditPresence.Required,
+            AuditResourceTypes.Attempt,
+            Fields(
+                ("grantId", new AuditDetailField(AuditDetailFormat.Uuid)),
+                ("policyId", new AuditDetailField(AuditDetailFormat.PolicyId)),
+                ("policyVersion", new AuditDetailField(AuditDetailFormat.PolicyVersion))),
+            new[] { "grantId", "policyId", "policyVersion" }.ToFrozenSet(StringComparer.Ordinal))
+        {
             ResourceIdFormat = AuditDetailFormat.Uuid
         },
 

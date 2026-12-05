@@ -6,7 +6,8 @@ namespace Platform.Api.Modules.Access;
 
 public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
     IAccessDecision decisions, ISecurityAudit audit, TimeProvider clock, ILogger<AttemptService> logger,
-    AttemptPolicy? boundary = null, AttemptReviewAuthorization? reviewAuthorization = null)
+    AttemptPolicy? boundary = null,
+    AttemptReviewAuthorization? reviewAuthorization = null)
 {
     public const int MaxAnswerLength = 4000;
     public async Task<OperationResult> Execute(Guid? actor, Guid id, UpdateDraftRequest? update,
@@ -62,8 +63,13 @@ public sealed class AttemptService(IAccountReader accounts, IAttemptStore store,
             return await Finish(404, "DECISION_UNAVAILABLE");
         }
         if (decision.Outcome != AccessOutcome.Allow) return await Finish(404, "ACCESS_DENIED");
-        if (reviewing && (authorization.ValueOrDefault.Approved != a || a.State != AttemptState.AwaitingManualReview))
-            return await Finish(404, "AUTHORIZATION_SNAPSHOT_CHANGED");
+        if (reviewing)
+        {
+            var approved = authorization.ValueOrDefault.Approved;
+            if (approved is null || approved != a || approved.State != AttemptState.AwaitingManualReview)
+                return await Finish(404, "AUTHORIZATION_SNAPSHOT_CHANGED");
+            a = approved;
+        }
         if (authorizationAction == AttemptPolicy.Read && a.OwnerId != actor) return await Finish(404, "ACCESS_DENIED");
         if (boundary is not null)
         {

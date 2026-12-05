@@ -323,6 +323,125 @@ public sealed class AuditDraftValidatorTests
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
     }
 
+    [TestCase(AuditOutcome.Denied)]
+    [TestCase(AuditOutcome.Failure)]
+    public void Validate_ResultsSensitiveAccessed_RejectsNonSuccessOutcome(AuditOutcome outcome)
+    {
+        var draft = ResultsSensitiveAccessed() with { Outcome = outcome };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.OutcomeNotAllowed));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsServiceActor()
+    {
+        Assert.That(
+            _validator.Validate(ResultsSensitiveAccessed(), ServiceContext),
+            Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsAnonymousActor()
+    {
+        Assert.That(
+            _validator.Validate(ResultsSensitiveAccessed(), AnonymousContext),
+            Is.EqualTo(AuditRejectionCode.InvalidContext));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingCourse()
+    {
+        var draft = ResultsSensitiveAccessed() with { CourseId = null };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.CourseRequired));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsEmptyCourse()
+    {
+        var draft = ResultsSensitiveAccessed() with { CourseId = Guid.Empty };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.CourseRequired));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsWrongResourceType()
+    {
+        var draft = ResultsSensitiveAccessed() with { Resource = TargetAccount };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingResource()
+    {
+        var draft = ResultsSensitiveAccessed() with { Resource = null };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [TestCase("not-a-uuid")]
+    [TestCase("00000000-0000-0000-0000-000000000000")]
+    [TestCase(" 00000000-0000-0000-0000-000000000001")]
+    [TestCase("00000000-0000-0000-0000-000000000001 ")]
+    public void Validate_ResultsSensitiveAccessed_RejectsInvalidAttemptId(string attemptId)
+    {
+        var draft = ResultsSensitiveAccessed() with
+        {
+            Resource = new AuditResourceRef(AuditResourceTypes.Attempt, attemptId)
+        };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [Test]
+    public void Validate_OtherEvent_RejectsAttemptResourceType()
+    {
+        var draft = StatusChange() with
+        {
+            Resource = new AuditResourceRef(AuditResourceTypes.Attempt, TargetAccountId.ToString("D"))
+        };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidResource));
+    }
+
+    [TestCase("grantId")]
+    [TestCase("policyId")]
+    [TestCase("policyVersion")]
+    public void Validate_ResultsSensitiveAccessed_RejectsMissingRequiredDetails(string detailKey)
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details.Remove(detailKey);
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [TestCase("grantId", "not-a-uuid")]
+    [TestCase("grantId", "00000000-0000-0000-0000-000000000000")]
+    [TestCase("grantId", " 00000000-0000-0000-0000-000000000001")]
+    [TestCase("grantId", "00000000-0000-0000-0000-000000000001 ")]
+    [TestCase("policyId", "Not a policy")]
+    [TestCase("policyVersion", "1")]
+    public void Validate_ResultsSensitiveAccessed_RejectsInvalidRequiredDetail(string detailKey, string value)
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details[detailKey] = value;
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_ResultsSensitiveAccessed_RejectsAdditionalDetails()
+    {
+        var details = ResultsSensitiveAccessed().Details!.ToDictionary(entry => entry.Key, entry => entry.Value);
+        details.Add("answerContent", "sensitive");
+        var draft = ResultsSensitiveAccessed() with { Details = details };
+
+        Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
+    }
+
     // Details
 
     [Test]
@@ -579,6 +698,7 @@ public sealed class AuditDraftValidatorTests
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "already_enabled")]
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "invalid_enrollment")]
     [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "session_inactive")]
+    [TestCase(AuditEventTypes.AuthMfaEnabled, AuditOutcome.Failure, "session_rotation_failed")]
     [TestCase(AuditEventTypes.AuthMfaEnrollmentStarted, AuditOutcome.Failure, "invalid_password")]
     [TestCase(AuditEventTypes.AuthMfaEnrollmentStarted, AuditOutcome.Failure, "account_locked")]
     public void Validate_WhenMfaReasonCodeIsInOutcomeList_AcceptsIt(
@@ -605,6 +725,23 @@ public sealed class AuditDraftValidatorTests
             Details: Details(("reasonCode", "attempt_limit")));
 
         Assert.That(_validator.Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
+    }
+
+    [Test]
+    public void Validate_WhenSessionRotationFailedIsUsedForMfaVerification_RejectsValue()
+    {
+        // Arrange
+        var draft = new AuditEventDraft(
+            AuditEventTypes.AuthMfaVerified,
+            AuditOutcome.Failure,
+            Resource: TargetAccount,
+            Details: Details(("reasonCode", "session_rotation_failed")));
+
+        // Act
+        var result = _validator.Validate(draft, UserContext);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(AuditRejectionCode.InvalidDetailValue));
     }
 
     [Test]
