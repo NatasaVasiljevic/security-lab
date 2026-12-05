@@ -4,14 +4,20 @@ using Microsoft.EntityFrameworkCore;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence.Entities;
 using Platform.LabMetadata;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Npgsql;
 
 namespace Platform.LaboratoryPersistence.Infrastructure.Persistence;
 
-public sealed class PostgresLaboratoryStore(LaboratoryDbContext context)
+public sealed class PostgresLaboratoryStore(
+    LaboratoryDbContext context,
+    ILogger<PostgresLaboratoryStore>? logger = null)
     : ILaboratoryStore, ILaboratoryMetadataStore, ILabPrerequisiteStore
 {
+    private readonly ILogger<PostgresLaboratoryStore> _logger =
+        logger ?? NullLogger<PostgresLaboratoryStore>.Instance;
     public async Task AddAsync(StoredLaboratory lab, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(lab);
@@ -92,7 +98,7 @@ public async Task<RevisionWriteResult> AddRevisionAsync(
             {
                 Id = Guid.NewGuid(),
                 LaboratoryId = laboratoryId,
-                Number = checked(lastNumber + 1)
+                Number = lastNumber + 1
             };
 
             context.LabRevisions.Add(record);
@@ -178,8 +184,6 @@ private static bool IsRevisionConflict(Exception exception)
     return false;
 }
 
-
-
     public async Task<IReadOnlyList<StoredRevision>?> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default)
     {
         if (!await context.Laboratories.AnyAsync(x => x.Id == laboratoryId, ct)) return null;
@@ -188,25 +192,116 @@ private static bool IsRevisionConflict(Exception exception)
             .ToListAsync(ct);
     }
 
-    public async Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default)
+    public async Task<LaboratoryMetadata?> GetAsync(
+    Guid laboratoryId,
+    CancellationToken ct = default)
     {
-        var r = await context.Laboratories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
-        if (r?.Goal is null || r.Difficulty is null || r.Type is null) return null;
-        return new LaboratoryMetadata(r.Id, r.Goal,
-            Enum.Parse<LaboratoryDifficulty>(r.Difficulty),
-            Enum.Parse<LaboratoryType>(r.Type), r.Tags);
+        var result = await ReadMetadataAsync(laboratoryId, ct);
+        return result.Metadata;
     }
 
-    public async Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default)
+    public async Task<MetadataReadResult> ReadMetadataAsync(
+        Guid laboratoryId,
+        CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(metadata);
-        var r = await context.Laboratories.FirstOrDefaultAsync(x => x.Id == metadata.LaboratoryId, ct)
-            ?? throw new KeyNotFoundException("LAB-01 laboratory must exist before LAB-02 metadata is saved.");
-        r.Goal = metadata.Objective;
-        r.Difficulty = metadata.Difficulty.ToString();
-        r.Type = metadata.Type.ToString();
-        r.Tags = metadata.Tags.ToList();
-        await context.SaveChangesAsync(ct);
+        var r = await context.Laboratories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == laboratoryId, ct);
+
+        if (r is null)
+            return new(MetadataReadStatus.NotFound);
+
+        if (r.Goal is null &&
+            r.Difficulty is null &&
+            r.Type is null)
+            return new(MetadataReadStatus.NotFound);
+
+        if (r.Goal is null ||
+            r.Difficulty is null ||
+            r.Type is null)
+        {
+            _logger.LogError(
+                "Incomplete metadata for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return new(MetadataReadStatus.InvalidStoredData);
+        }
+
+        if (!Enum.TryParse<LaboratoryDifficulty>(
+                r.Difficulty, out var difficulty) ||
+            !Enum.IsDefined(difficulty))
+        {
+            _logger.LogError(
+                "Invalid stored difficulty for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return new(MetadataReadStatus.InvalidStoredData);
+        }
+
+        if (!Enum.TryParse<LaboratoryType>(
+                r.Type, out var type) ||
+            !Enum.IsDefined(type))
+        {
+            _logger.LogError(
+                "Invalid stored type for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return new(MetadataReadStatus.InvalidStoredData);
+        }
+
+        var result = LaboratoryMetadata.Restore(
+            r.Id,
+            r.Goal,
+            difficulty,
+            type,
+            r.Tags);
+
+        if (!result.IsSuccess)
+        {
+            _logger.LogError(
+                "Stored metadata validation failed for laboratory {LaboratoryId}.",
+                laboratoryId);
+
+            return new(MetadataReadStatus.InvalidStoredData);
+        }
+
+        return new(MetadataReadStatus.Found, result.Value);
+    }
+
+    public async Task<MetadataWriteResult> SaveAsync(
+    LaboratoryMetadata metadata,
+    CancellationToken ct = default)
+    {
+        if (ct.IsCancellationRequested)
+            return new(MetadataWriteStatus.Cancelled);
+
+        if (metadata is null)
+            return new(MetadataWriteStatus.InvalidMetadata);
+
+        try
+        {
+            var affected = await context.Laboratories
+                .Where(x => x.Id == metadata.LaboratoryId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.Goal, metadata.Objective)
+                    .SetProperty(x => x.Difficulty, metadata.Difficulty.ToString())
+                    .SetProperty(x => x.Type, metadata.Type.ToString())
+                    .SetProperty(x => x.Tags, metadata.Tags.ToList()),
+                    ct);
+
+            return new(affected == 0
+                ? MetadataWriteStatus.LaboratoryNotFound
+                : MetadataWriteStatus.Success);
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
+            return new(MetadataWriteStatus.Cancelled);
+        }
+        catch (NpgsqlException)
+        {
+            return new(MetadataWriteStatus.StorageUnavailable);
+        }
     }
 
     public async Task AddAsync(Guid laboratoryId, Guid prerequisiteLabId, CancellationToken ct = default)
