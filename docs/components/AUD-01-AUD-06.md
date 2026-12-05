@@ -371,7 +371,8 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 
 Facts from Git history and GitHub pull requests, checked on 2026-12-01. Pull requests without a
 status are merged and on `main` at `698f6440`; open and closed ones are marked. The main files and
-tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-12-04.
+tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-12-04. How each
+member used AI tools (rule 10.1) is in [AI-USAGE.md](audit/AI-USAGE.md).
 
 | # | Student | GitHub | Story | Pull request | Main files | Tests | What it demonstrates |
 |-|-|-|-|-|-|-|-|
@@ -493,3 +494,4 @@ S-14 (PR #182), S-15 (PR #450), S-17 (PR #221) and the course query part of #336
 | 2026-12-01 | Review of PR #383 (member 4): separate password and OIDC responses when the login record is not stored, D6, D13 and D15 added to member 4, S-11 work of members 4 and 9 described separately |
 | 2026-12-03 | Result pattern (#336): PR #354, #361 and #427 merged after `698f6440`; only the course query part remains. D2 accepted (member 1, comment on PR #383). New section with Audit changes on `main` after `698f6440` (#349, #372, #402, #424, #440) |
 | 2026-12-04 | S-21 stayed with member 1 and is done ([RELEASE-CHECK.md](audit/RELEASE-CHECK.md), PR #497); S-15 (PR #450) added to member 5; PR #182, PR #221 and PR #492 merged, so their next steps are removed; PR #467 added the `laboratory.*` types to `CONTRACTS.md` with Team 12 confirmation; S-14 moved from member 4 to member 9 (review of PR #182); #492 and #493 added to member 4 |
+| 2026-12-05 | Link to [AI-USAGE.md](audit/AI-USAGE.md), the use of AI tools per member (rule 10.1) |
