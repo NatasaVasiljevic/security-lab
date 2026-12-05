@@ -362,7 +362,7 @@ if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team2
 
 app.UseRouting();
 
-// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
+// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; odmah posle UseRouting(), pre CSRF, sesije, Access-a i rate limita
 app.UseCorrelationContext();
 
 app.UseEvaluatorKeyNoStore();

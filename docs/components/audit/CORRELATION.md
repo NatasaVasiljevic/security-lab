@@ -40,7 +40,7 @@ Rules:
 | Way to read it | Used by |
 |-|-|
 | `ICorrelationContext` | `ServerAuditContextProvider` (S-12), the course audit endpoint and its view record (S-14, S-15), Identity sessions, account creation, status change and unlock, Membership and delegation endpoints |
-| `HttpContext.TraceIdentifier` | `AccessControlMiddleware` (ACC-05), `CsrfProtectionMiddleware`, Identity login, MFA, OIDC and rate limiting, administration, revision reviews, laboratories, authoring drafts, Team 21 (its own `ICorrelationContext` returns `TraceIdentifier`) |
+| `HttpContext.TraceIdentifier` | For example: `AccessControlMiddleware` (ACC-05), `CsrfProtectionMiddleware`, Identity login, MFA, OIDC and rate limiting, session rotation (`SessionPrivilegeChangeRotation`), administration, revision reviews, laboratories, LabVisibility (student view, preview, evaluator keys, audit mapping), prerequisites, competencies, attempts, KT1, LabLocalization, authoring drafts, Team 21 (its own `ICorrelationContext` returns `TraceIdentifier`) |
 
 An audit record gets the ID in one of two ways:
 

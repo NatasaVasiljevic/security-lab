@@ -140,7 +140,7 @@ To check the whole flow automatically, stop a running API (the build needs its f
 powershell -ExecutionPolicy Bypass -File scripts/audit/demo-audit-live.ps1
 ```
 
-It runs the Audit tests, then starts its own API on port 5097 against a temporary database, signs in as the student and the teacher (with MFA), calls the course audit endpoint and checks the audit record of each request. It should end with `Checks: 25, passed: 25, failed: 0` and `S-19 audit demo PASS`. The temporary database is dropped at the end.
+It runs the Audit tests, then starts its own API on port 5097 against a temporary database, signs in as the student and the teacher (with MFA), calls the course audit endpoint and checks the audit record of each request. It should end with `Checks: 29, passed: 29, failed: 0` and `S-19 audit demo PASS`. The temporary database is dropped at the end.
 
 ## Running the checks
 

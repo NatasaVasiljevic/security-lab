@@ -82,7 +82,7 @@ function Invoke-Psql([string]$Database, [string]$Sql, [string[]]$PassEnvironment
     $arguments += @('db', 'sh', '-c', 'psql -v ON_ERROR_STOP=1 -X -q -At -U "$POSTGRES_USER" -d "$S19_DEMO_DB"')
     $output = $Sql | & docker @arguments
     if ($LASTEXITCODE -ne 0) { throw "psql failed in database $Database." }
-    return , @($output)
+    return @($output | Where-Object { $_ })
 }
 
 function Set-DatabaseName([string]$ConnectionString, [string]$Database) {
@@ -130,6 +130,11 @@ function Invoke-Api($Jar, [string]$Method, [string]$Path, $Body) {
         $response.Dispose()
         $request.Dispose()
     }
+}
+
+function Get-AuditRecords([string]$CorrelationId) {
+    if ($CorrelationId -notmatch $correlationPattern) { return }
+    Invoke-Psql $database "SELECT event_type, outcome, coalesce(actor_id::text, ''), coalesce(course_id::text, '') FROM audit.audit_events WHERE correlation_id = '$CorrelationId';"
 }
 
 function Invoke-SignIn($Jar, [string]$Email) {
@@ -204,6 +209,16 @@ if (-not $SkipLive) {
             throw 'The local .env has no Audit runtime password yet. Run scripts/audit/bootstrap-runtime.ps1 first (README, LAB setup step 3).'
         }
 
+        $secretLines = @(& dotnet user-secrets list --project (Join-Path $repositoryRoot 'backend/Platform.Identity'))
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the user-secrets of backend/Platform.Identity.' }
+        $secretKeys = @($secretLines | Where-Object { $_ -match '^(.+?) = ' } | ForEach-Object { $Matches[1].Trim() })
+        $secretLines = $null
+        $overriding = @($secretKeys | Where-Object { @('ConnectionStrings:Identity', 'ConnectionStrings:Audit', 'Seed:DevelopmentPassword') -contains $_ })
+        if ($overriding.Count -gt 0) {
+            throw ('The user-secrets of backend/Platform.Identity set {0}. In Development they override the variables this script sets, so the run would write to the normal database or use another password. Move the values to .env (dotnet user-secrets remove "<key>" --project backend/Platform.Identity) and run the script again.' -f ($overriding -join ', '))
+        }
+        Add-Result 'No user-secrets override the temporary database or the seed password' $true 'checked: ConnectionStrings:Identity, ConnectionStrings:Audit, Seed:DevelopmentPassword'
+
         $runningServices = @(docker compose --env-file .env ps --status running --services)
         if ($LASTEXITCODE -ne 0) { throw 'Docker Compose failed. Start Docker Desktop and check the values in .env.' }
         if ($runningServices -notcontains 'db') { throw 'The local database is not running. Start it with: docker compose up -d db' }
@@ -254,14 +269,14 @@ if (-not $SkipLive) {
             if (Test-Path -LiteralPath "$log.err") { Get-Content -LiteralPath "$log.err" -Tail 30 | Out-Host }
             throw "The API did not start on port $Port."
         }
-        $schemas = Invoke-Psql $database "SELECT count(*) FROM pg_namespace WHERE nspname IN ('identity', 'audit');"
+        $schemas = @(Invoke-Psql $database "SELECT count(*) FROM pg_namespace WHERE nspname IN ('identity', 'audit');")
         $migrated = $schemas[0] -eq '2'
         Add-Result 'API started in Development and migrated the temporary database' $migrated "log: $log"
         if (-not $migrated) { throw 'The API did not use the temporary database, so the demo stops here.' }
 
         $null = Invoke-Psql $database (Get-Content -Raw -LiteralPath 'scripts/audit/bootstrap-runtime.sql') @('AUDIT_RUNTIME_PASSWORD')
         $null = Invoke-Psql $database (Get-Content -Raw -LiteralPath 'scripts/audit/seed-dev-events.sql')
-        $seeded = Invoke-Psql $database "SELECT count(*) FROM audit.audit_events WHERE correlation_id LIKE 'seed-s19-%';"
+        $seeded = @(Invoke-Psql $database "SELECT count(*) FROM audit.audit_events WHERE correlation_id LIKE 'seed-s19-%';")
         Add-Result 'Ten demo events loaded (seed-dev-events.sql)' ($seeded[0] -eq '10') "rows: $($seeded[0])"
 
         Write-Host ''
@@ -271,6 +286,13 @@ if (-not $SkipLive) {
         $bodyId = ''
         if ($anonymous.Body -match '"correlationId"\s*:\s*"([^"]+)"') { $bodyId = $Matches[1] }
         Add-Result 'The error body carries the same correlation ID as the header (S-10)' (($anonymous.CorrelationId -ne '') -and ($bodyId -eq $anonymous.CorrelationId)) "body $bodyId"
+        $anonymousRecord = @()
+        for ($i = 0; $i -lt 10 -and $anonymousRecord.Count -eq 0; $i++) {
+            $anonymousRecord = @(Get-AuditRecords $anonymous.CorrelationId)
+            if ($anonymousRecord.Count -eq 0) { Start-Sleep -Milliseconds 500 }
+        }
+        Add-Result 'The API writes audit records to the temporary database (record of this request found)' ($anonymousRecord.Count -gt 0) ($anonymousRecord -join ' / ')
+        if ($anonymousRecord.Count -eq 0) { throw 'The audit record of the anonymous request is not in the temporary database, so the demo stops before any sign-in.' }
 
         Write-Host ''
         Write-Host '  student@example.com (student of course aaaa)' -ForegroundColor White
@@ -289,7 +311,10 @@ if (-not $SkipLive) {
         Add-Result 'Teacher signs in; the role requires MFA, so the session is pending (US-19)' $enrollmentRequired "status $($teacherLogin.Status)"
 
         $teacherReady = $false
+        $pending = $null
         if ($enrollmentRequired) {
+            $pending = Invoke-Api $teacher 'GET' "/api/courses/$course/audit-events?$seedWindow" $null
+            Test-Status 'Teacher is refused before MFA (pending session)' 401 $pending
             $enroll = Invoke-Api $teacher 'POST' '/api/auth/mfa/enroll/required' $null
             $uri = if ($enroll.Status -eq 200) { ($enroll.Body | ConvertFrom-Json).uri } else { '' }
             $parameters = @{}
@@ -355,23 +380,21 @@ if (-not $SkipLive) {
             $expected = @(
                 @{ Name = 'anonymous 401'; Id = $anonymous.CorrelationId; Row = "access.denied|Denied||$course" },
                 @{ Name = 'student 403'; Id = $studentRead.CorrelationId; Row = "access.denied|Denied|$studentId|$course" },
+                @{ Name = 'teacher 401 before MFA'; Id = $pending.CorrelationId; Row = "access.denied|Denied||$course" },
                 @{ Name = 'teacher 200'; Id = $page.CorrelationId; Row = "audit.events.viewed|Success|$teacherId|$course" },
                 @{ Name = 'teacher 200 outcome filter'; Id = $denied.CorrelationId; Row = "audit.events.viewed|Success|$teacherId|$course" },
                 @{ Name = 'teacher 200 correlationId filter'; Id = $byCorrelation.CorrelationId; Row = "audit.events.viewed|Success|$teacherId|$course" },
                 @{ Name = 'teacher 403 on bbbb'; Id = $foreign.CorrelationId; Row = "access.denied|Denied|$teacherId|$otherCourse" }
             )
-            $ids = @($expected | ForEach-Object { $_.Id } | Where-Object { $_ -match $correlationPattern })
-            $rows = @()
-            if ($ids.Count -gt 0) {
-                $list = ($ids | ForEach-Object { "'$_'" }) -join ', '
-                $rows = Invoke-Psql $database "SELECT correlation_id, event_type, outcome, coalesce(actor_id::text, ''), coalesce(course_id::text, '') FROM audit.audit_events WHERE correlation_id IN ($list);"
-            }
             foreach ($entry in $expected) {
-                $found = @($rows | Where-Object { $_ -like "$($entry.Id)|*" } | ForEach-Object { $_.Substring($entry.Id.Length + 1) })
+                $found = @(Get-AuditRecords $entry.Id)
                 $ok = ($entry.Id -match $correlationPattern) -and ($found.Count -eq 1) -and ($found[0] -eq $entry.Row)
                 Add-Result "Record for $($entry.Name): $($entry.Row.Split('|')[0]), same correlation ID" $ok ("{0}: {1}" -f $entry.Id, ($found -join ' / '))
             }
         }
+    }
+    catch {
+        Add-Result 'Live flow stopped' $false $_.Exception.Message
     }
     finally {
         if ($api -and -not $api.HasExited) {
@@ -397,6 +420,10 @@ if (-not $SkipLive) {
 }
 
 Write-Title 'Summary'
+if ($summary.Count -eq 0) {
+    Write-Host '  No checks ran (-SkipTests and -SkipLive together).' -ForegroundColor Red
+    exit 1
+}
 $failed = @($summary | Where-Object { -not $_.Passed })
 Write-Host ('  Checks: {0}, passed: {1}, failed: {2}' -f $summary.Count, ($summary.Count - $failed.Count), $failed.Count)
 if ($failed.Count -gt 0) {
