@@ -761,7 +761,7 @@ public sealed class AssignmentCommandsHttpTests
             }
         }
 
-        public ValueTask SaveAsync(StudentDeadlineOverride deadlineOverride, DeadlineExtensionAuditEntry auditEntry,
+        public ValueTask<DeadlineSaveOutcome> SaveAsync(StudentDeadlineOverride deadlineOverride, DeadlineExtensionAuditEntry auditEntry,
             CancellationToken cancellationToken = default)
         {
             lock (_sync)
@@ -769,14 +769,14 @@ public sealed class AssignmentCommandsHttpTests
                 var key = (deadlineOverride.AssignmentId, deadlineOverride.StudentId);
                 if (_current.TryGetValue(key, out var stored) && stored.DueAtUtc != deadlineOverride.PreviousDueAtUtc)
                 {
-                    throw new InvalidOperationException("The deadline was changed concurrently.");
+                    return ValueTask.FromResult(DeadlineSaveOutcome.Conflict);
                 }
 
                 _current[key] = deadlineOverride;
                 Saved.Add((deadlineOverride, auditEntry));
             }
 
-            return ValueTask.CompletedTask;
+            return ValueTask.FromResult(DeadlineSaveOutcome.Saved);
         }
     }
 

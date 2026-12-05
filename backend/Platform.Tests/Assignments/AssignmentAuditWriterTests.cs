@@ -5,7 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Platform.Api.Modules.Assignments.Commands;
 using Platform.Assignments.Contracts;
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 using Platform.Audit.Contracts;
 
 namespace Platform.Tests.Assignments;
@@ -21,6 +23,18 @@ public sealed class AssignmentAuditWriterTests
     private static readonly Guid AssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
     private static readonly Guid CourseId = Guid.Parse("10000000-0000-0000-0000-000000000001");
     private static readonly DateTimeOffset Now = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
+
+    private static StudentDeadlineOverride NewOverride(string studentId)
+    {
+        var created = StudentDeadlineOverride.Create(
+            AssignmentId, studentId,
+            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ActorId, Now);
+
+        Assert.That(created, Is.TypeOf<Result<StudentDeadlineOverride, OverrideCreationError>.Success>());
+        return ((Result<StudentDeadlineOverride, OverrideCreationError>.Success)created).Value;
+    }
 
     [Test]
     public async Task AttemptLimit_IsWrittenCentrallyAsAccessDenied_WithOnlyActionCourseAndPolicy()
@@ -201,11 +215,7 @@ public sealed class AssignmentAuditWriterTests
     [Test]
     public void StoreDraft_ForSuccessfulExtension_HasCourseStudentAndDeadlines()
     {
-        var value = new StudentDeadlineOverride(
-            AssignmentId, StudentId,
-            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            ActorId, Now);
+        var value = NewOverride(StudentId);
 
         var draft = AssignmentAuditDrafts.DeadlineExtended(value, CourseId.ToString("D"))!;
         var context = AssignmentAuditDrafts.ContextFor(value, Correlation)!;
@@ -226,11 +236,7 @@ public sealed class AssignmentAuditWriterTests
     [TestCase("10000000-0000-0000-0000-000000000001", "student-2021-0136")]
     public void StoreDraft_WithoutPlatformCourseOrAccountStudent_IsNull(string course, string student)
     {
-        var value = new StudentDeadlineOverride(
-            AssignmentId, student,
-            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            ActorId, Now);
+        var value = NewOverride(student);
 
         Assert.That(AssignmentAuditDrafts.DeadlineExtended(value, course), Is.Null);
     }
@@ -362,11 +368,7 @@ public sealed class AssignmentAuditWriterTests
             "deadline_failure_without_student" => AssignmentAuditDrafts.DeadlineExtended(
                 AuditOutcome.Failure, AssignmentId, CourseId.ToString("D"), null, null, null, "invalid_student"),
             _ => AssignmentAuditDrafts.DeadlineExtended(
-                new StudentDeadlineOverride(
-                    AssignmentId, StudentId,
-                    new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
-                    new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
-                    ActorId, Now),
+                NewOverride(StudentId),
                 CourseId.ToString("D")),
         };
 

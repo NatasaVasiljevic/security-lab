@@ -28,4 +28,5 @@ public static class DeadlineExtensionReasonCodes
     public const string NotEnrolled = "not_enrolled";
     public const string InvalidDeadline = "invalid_deadline";
     public const string SaveFailed = "save_failed";
+    public const string Conflict = "conflict";
 }
