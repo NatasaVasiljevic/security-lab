@@ -59,8 +59,15 @@ async function send(
       : failure(0, 'network_error', 'Server nije dostupan. Proverite vezu i pokušajte ponovo.')
   }
   if (signal?.aborted) return abortedRequest
-  if (!response.ok) return failure(response.status, 'http_error', errorMessage(response.status))
-  return { ok: true, data: response }
+  if (response.ok) return { ok: true, data: response }
+  if (response.status === 404 && method !== 'GET') {
+    const body = await readJson(response, signal)
+    if (!body.ok && body.error.code === 'aborted') return body
+    if (body.ok && isRecord(body.data) && body.data.error === 'competency_not_found') {
+      return failure(404, 'competency_not_found', 'Izabrana kompetencija više nije dostupna. Učitajte prikaz ponovo.')
+    }
+  }
+  return failure(response.status, 'http_error', errorMessage(response.status))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

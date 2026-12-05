@@ -32,7 +32,7 @@ function json(body: unknown, status = 200): Response {
 function auth(request: AuthContextValue['request'], userId = 'signed-in-user') {
   const context: AuthContextValue = {
     request, user: { userId, level: 'Active' }, isLoading: false, isAuthenticated: true,
-    initializationError: null, refreshUser: vi.fn(), login: vi.fn(), logout: vi.fn(),
+    sessionExpired: false, initializationError: null, refreshUser: vi.fn(), login: vi.fn(), logout: vi.fn(),
   }
   useAuthMock.mockReturnValue(context)
 }
@@ -87,6 +87,28 @@ describe('PRG-04 laboratory competencies', () => {
     expect(first.closest('fieldset')?.disabled).toBe(false)
     expect(screen.getByRole('button', { name: `Ukloni kompetenciju: ${firstCompetency.name}` })).toBeTruthy()
     expect(request).toHaveBeenCalledWith('/api/competencies', expect.objectContaining({ method: 'GET' }))
+  })
+
+  it('removes edit controls when the refreshed links become read-only after a save', async () => {
+    let saved = false
+    auth(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/competencies') return json({ competencies: catalog })
+      if (String(input) === linksPath) {
+        return json(laboratory({ canManage: !saved, competencies: saved ? [firstCompetency] : [] }))
+      }
+      if (String(input) === `${linksPath}/${firstCompetency.id}` && init?.method === 'PUT') {
+        saved = true
+        return new Response(null, { status: 201 })
+      }
+      throw new Error('Unexpected competency request')
+    }))
+    render(<LaboratoryCompetencies laboratoryId={laboratoryId} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: firstCompetency.name }))
+
+    await screen.findByText('Samo pregled')
+    expect(linked().getByText(firstCompetency.name)).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Ukloni kompetenciju/ })).toBeNull()
   })
 
   it('saves checkbox additions and removals, then displays the canonical server state after each write', async () => {
@@ -167,6 +189,30 @@ describe('PRG-04 laboratory competencies', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     if (failure === 'save') expect(linked().queryByRole('listitem')).toBeNull()
     else expect(linked().getByText(secondCompetency.name)).toBeTruthy()
+  })
+
+  it('explains why a stale competency cannot be saved and refreshes the catalog', async () => {
+    let available = catalog
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/competencies') return json({ competencies: available })
+      if (init?.method === 'PUT') {
+        available = [firstCompetency]
+        return json({ error: 'competency_not_found' }, 404)
+      }
+      return json(laboratory({ competencies: [] }))
+    })
+    auth(request)
+    render(<LaboratoryCompetencies laboratoryId={laboratoryId} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: secondCompetency.name }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Izabrana kompetencija više nije dostupna. Učitajte prikaz ponovo.')
+    expect(alert.textContent).not.toContain('Laboratorija nije dostupna')
+    fireEvent.click(screen.getByRole('button', { name: 'Učitaj ponovo' }))
+
+    await screen.findByRole('checkbox', { name: firstCompetency.name })
+    expect(screen.queryByRole('checkbox', { name: secondCompetency.name })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('explains empty catalog and links without offering a selection that cannot be saved', async () => {

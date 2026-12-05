@@ -1,8 +1,11 @@
+
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence.Entities;
 using Platform.LabMetadata;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Npgsql;
 
 namespace Platform.LaboratoryPersistence.Infrastructure.Persistence;
 
@@ -40,19 +43,142 @@ public sealed class PostgresLaboratoryStore(LaboratoryDbContext context)
         return true;
     }
 
-    public async Task<StoredRevision?> AddRevisionAsync(Guid laboratoryId, CancellationToken ct = default)
+public async Task<RevisionWriteResult> AddRevisionAsync(
+    Guid laboratoryId,
+    CancellationToken ct = default)
+{
+    const int maxAttempts = 20;
+
+    if (ct.IsCancellationRequested)
     {
-        // Serializable transaction + unique (lab, number) index prevents duplicate revision numbers.
-        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        if (!await context.Laboratories.AnyAsync(x => x.Id == laboratoryId, ct)) return null;
-        var last = await context.LabRevisions.Where(x => x.LaboratoryId == laboratoryId)
-            .MaxAsync(x => (int?)x.Number, ct) ?? 0;
-        var r = new LabRevisionRecord { Id = Guid.NewGuid(), LaboratoryId = laboratoryId, Number = checked(last + 1) };
-        context.LabRevisions.Add(r);
-        await context.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        return new StoredRevision(r.Id, r.LaboratoryId, r.Number);
+        return RevisionWriteResult.Cancelled;
     }
+
+    for (int attempt = 1; attempt <= maxAttempts; attempt++)
+    {
+        // Do not start a new transaction after cancellation.
+        if (ct.IsCancellationRequested)
+        {
+            return RevisionWriteResult.Cancelled;
+        }
+
+        LabRevisionRecord? record = null;
+
+        try
+        {
+            await using var transaction =
+                await context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable, ct);
+
+            bool exists = await context.Laboratories
+                .AsNoTracking()
+                .AnyAsync(x => x.Id == laboratoryId, ct);
+
+            if (!exists)
+                return RevisionWriteResult.NotFound;
+
+            int lastNumber = await context.LabRevisions
+                .AsNoTracking()
+                .Where(x => x.LaboratoryId == laboratoryId)
+                .MaxAsync(x => (int?)x.Number, ct) ?? 0;
+
+            // Prevent integer overflow when the maximum revision number is reached.
+            if (lastNumber == int.MaxValue)
+            {
+                return RevisionWriteResult.NumberLimitReached;
+            }
+
+            record = new LabRevisionRecord
+            {
+                Id = Guid.NewGuid(),
+                LaboratoryId = laboratoryId,
+                Number = checked(lastNumber + 1)
+            };
+
+            context.LabRevisions.Add(record);
+
+            await context.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+
+            return RevisionWriteResult.Success(
+                new StoredRevision(
+                    record.Id,
+                    record.LaboratoryId,
+                    record.Number));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancellation is a controlled outcome, not a retry conflict.
+            return RevisionWriteResult.Cancelled;
+        }
+        catch (Exception ex) when (IsRevisionConflict(ex))
+        {
+            // Transaction is disposed and rolled back.
+            // The next attempt reads the latest revision again.
+            if (attempt == maxAttempts)
+                return RevisionWriteResult.Conflict;
+        }
+        finally
+        {
+            // SaveChanges failure leaves the entity tracked.
+            // Never reuse it during the next transaction.
+            if (record is not null)
+            {
+                EntityEntry<LabRevisionRecord> entry =
+                    context.Entry(record);
+
+                entry.State = EntityState.Detached;
+            }
+        }
+
+        // Backoff reduces collisions between concurrent requests.
+        int delayMs = Math.Min(10 * attempt * attempt, 250);
+
+        try
+        {
+            await Task.Delay(delayMs, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancellation during retry backoff is also controlled.
+            return RevisionWriteResult.Cancelled;
+        }
+    }
+
+    return RevisionWriteResult.Conflict;
+}
+
+
+private static bool IsRevisionConflict(Exception exception)
+{
+    // EF Core can wrap PostgreSQL exceptions in several layers.
+    // Inspect the entire exception chain.
+    for (Exception? current = exception;
+         current is not null;
+         current = current.InnerException)
+    {
+        if (current is not PostgresException postgresException)
+            continue;
+
+        if (postgresException.SqlState ==
+            PostgresErrorCodes.SerializationFailure)
+        {
+            return true;
+        }
+
+        if (postgresException.SqlState ==
+                PostgresErrorCodes.UniqueViolation &&
+            postgresException.ConstraintName ==
+                "IX_lab_revisions_LaboratoryId_Number")
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 
     public async Task<IReadOnlyList<StoredRevision>?> GetRevisionsAsync(Guid laboratoryId, CancellationToken ct = default)
     {

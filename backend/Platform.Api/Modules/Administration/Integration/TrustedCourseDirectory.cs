@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Platform.Api.Modules.Access;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Data;
@@ -18,15 +17,14 @@ public sealed class CatalogCourseDirectory(IServiceScopeFactory scopes) : ITrust
     public async ValueTask<PortResult<TrustedCourse>> FindAsync(Guid id, CancellationToken ct = default)
     {
         if (id == Guid.Empty) return PortResult<TrustedCourse>.Missing();
-        try
+        if (ct.IsCancellationRequested) return PortResult<TrustedCourse>.Offline();
+        return await CourseworkDependency.OrAsync<PortResult<TrustedCourse>>(async () =>
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ICoursesDbContext>();
             var course = await db.Courses.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
             return course is null ? PortResult<TrustedCourse>.Missing()
                 : PortResult<TrustedCourse>.Found(new(course.Id, course.Name, course.Status == CourseStatus.Active));
-        }
-        catch (Exception ex) when (ex is NpgsqlException or DbUpdateException or IOException or TimeoutException or InvalidOperationException)
-        { return PortResult<TrustedCourse>.Offline(); }
+        }, PortResult<TrustedCourse>.Offline);
     }
 }

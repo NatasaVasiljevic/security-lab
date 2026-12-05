@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Services.Audit;
+using Platform.Laboratories.Infrastructure.Persistence;
 namespace Platform.Api.Modules.Identity.RateLimiting;
 
 /// <summary>
@@ -133,38 +134,34 @@ public static class IdentityRateLimitingExtensions
         // The rejection has happened even if the client disconnects. Bound the audit attempt
         // independently of RequestAborted; an unavailable writer must not change the 429.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        Task? write = null;
-        try
+        var scopeResult = await PersistenceOperation.RunAsync(() =>
+            Task.FromResult(http.RequestServices.GetRequiredService<IServiceScopeFactory>()));
+        if (scopeResult is not PersistenceResult<IServiceScopeFactory>.Success scopes)
         {
-            write = WriteInScopeAsync(http.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                audit, correlation, timeout.Token);
-            await write.WaitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-        {
-            logger.LogError("Throttled {Kind} audit timed out. CorrelationId={CorrelationId}", audit.Kind, correlation);
-        }
-        catch (Exception)
-        {
-            // Provider exception text may contain sensitive data.
             logger.LogError("Throttled {Kind} audit unavailable. CorrelationId={CorrelationId}", audit.Kind, correlation);
+            return;
         }
-        finally
+        // This operation observes even a late failure after the response deadline has passed.
+        var write = WriteObservedInScopeAsync(scopes.Value, audit, correlation, timeout.Token);
+        var completion = await PersistenceOperation.RunAsync(() => write.WaitAsync(timeout.Token));
+        if (completion is not PersistenceResult<PersistenceResult<bool>>.Success { Value: PersistenceResult<bool>.Success })
         {
-            if (write is { IsCompleted: false })
-                _ = write.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+            if (timeout.IsCancellationRequested)
+                logger.LogError("Throttled {Kind} audit timed out. CorrelationId={CorrelationId}", audit.Kind, correlation);
+            else
+                logger.LogError("Throttled {Kind} audit unavailable. CorrelationId={CorrelationId}", audit.Kind, correlation);
         }
 
-        static async Task WriteInScopeAsync(IServiceScopeFactory scopes, ThrottledRequestAudit audit,
-            string correlation, CancellationToken ct)
-        {
-            // The task owns its scope until the writer finishes, even if an adapter ignores
-            // cancellation and outlives the response. It never retains the HttpContext.
-            await using var scope = scopes.CreateAsyncScope();
-            await audit.Write(scope.ServiceProvider.GetRequiredService<IdentityAuditProducer>(), correlation, ct);
-        }
+        static Task<PersistenceResult<bool>> WriteObservedInScopeAsync(IServiceScopeFactory scopes, ThrottledRequestAudit audit,
+            string correlation, CancellationToken ct) =>
+            PersistenceOperation.RunAsync(async () =>
+            {
+                // The task owns its scope until the writer finishes, even if an adapter ignores
+                // cancellation and outlives the response. It never retains the HttpContext.
+                await using var scope = scopes.CreateAsyncScope();
+                await audit.Write(scope.ServiceProvider.GetRequiredService<IdentityAuditProducer>(), correlation, ct);
+                return true;
+            });
     }
 
     /// <summary>

@@ -38,6 +38,8 @@ using Platform.Identity.Services.Sessions;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Persistence.Federation;
 using Platform.Identity.Services.Federation;
+using Platform.Identity.Options.PasswordReset;
+using Platform.Identity.Persistence.PasswordReset;
 
 namespace Platform.Identity.Composition;
 
@@ -101,6 +103,18 @@ public static class IdentityModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         services.TryAddSingleton<IResetTokenGenerator, ResetTokenGenerator>();
+        services.AddOptions<PasswordResetLinkOptions>().Bind(configuration.GetSection(PasswordResetLinkOptions.Section));
+        services.TryAddScoped<IPasswordResetRecipientReader, EfPasswordResetRecipientReader>();
+        services.TryAddScoped<IPasswordResetMailTransport, SmtpPasswordResetMailTransport>();
+        services.TryAddScoped<IPasswordResetLinkSender, SmtpPasswordResetLinkSender>();
+        services.TryAddScoped<IPasswordResetTokenStore, EfPasswordResetTokenStore>();
+        services.TryAddScoped<IPasswordResetTokenIssuer, PasswordResetTokenIssuer>();
+        services.TryAddScoped<IPasswordResetAccountReader, EfPasswordResetAccountReader>();
+        services.TryAddSingleton<IPasswordResetRequestQueue, PasswordResetRequestQueue>();
+        services.TryAddScoped<IPasswordResetRequestService, PasswordResetRequestService>();
+        services.AddHostedService<PasswordResetRequestWorker>();
+        services.TryAddScoped<IPasswordResetCompletionStore, EfPasswordResetCompletionStore>();
+        services.TryAddScoped<IPasswordResetCompletionService, PasswordResetCompletionService>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<IAccountEmailReader, EfAccountEmailReader>();

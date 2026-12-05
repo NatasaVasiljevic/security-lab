@@ -6,6 +6,7 @@ using Platform.Access.Domain.Models;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Tests.RevisionAuthorization;
 
@@ -22,8 +23,8 @@ public sealed class RevisionAccessAuditWriterTests
         public Mock<ITrustedAuditWriter> Audit { get; } = new(MockBehavior.Strict);
         public Mock<IRevisionAuditContextProvider> Context { get; } = new(MockBehavior.Strict);
         public Mock<ILogger<RevisionAccessAuditWriter>> Logger { get; } = new();
-        public List<(EventId Id, string Text, Exception? Exception)> Alarms { get; } = [];
-        public List<(EventId Id, string Text, Exception? Exception)> Diagnostics { get; } = [];
+        public List<(EventId Id, string Text, bool HasDiagnostic)> Alarms { get; } = [];
+        public List<(EventId Id, string Text, bool HasDiagnostic)> Diagnostics { get; } = [];
         public RevisionAccessAuditWriter Writer { get; }
 
         public Harness(AuditWriteResult result, bool missingContext = false)
@@ -38,13 +39,13 @@ public sealed class RevisionAccessAuditWriterTests
                 .Callback(new InvocationAction(call =>
                 {
                     var state = call.Arguments[2];
-                    if (call.Arguments[4] is not Delegate formatter)
-                        throw new InvalidOperationException("The test log formatter is required.");
+                    Assert.That(call.Arguments[4], Is.AssignableTo<Delegate>());
+                    var formatter = (Delegate)call.Arguments[4]!;
                     var fields = state is IEnumerable<KeyValuePair<string, object?>> values
                         ? string.Join(" ", values.Select(x => $"{x.Key}={x.Value}")) : "";
                     var entries = (EventId)call.Arguments[1]! == AccessAuditEventIds.Lost ? Alarms : Diagnostics;
                     entries.Add(((EventId)call.Arguments[1]!,
-                        $"{formatter.DynamicInvoke(state, call.Arguments[3])} {fields}", call.Arguments[3] as Exception));
+                        $"{formatter.DynamicInvoke(state, call.Arguments[3])} {fields}", call.Arguments[3] is not null));
                 }));
             Writer = new RevisionAccessAuditWriter(Audit.Object, Context.Object, Logger.Object);
         }
@@ -100,15 +101,15 @@ public sealed class RevisionAccessAuditWriterTests
 
     [TestCase("rejected")]
     [TestCase("unavailable")]
-    [TestCase("throws")]
-    public async Task Write_ProviderFailure_LogsOneLostAuditAlarmWithoutSensitiveException(string failure)
+    [TestCase("faulted")]
+    public async Task Write_ProviderFailure_LogsOneLostAuditAlarmWithoutSensitiveDiagnostic(string failure)
     {
         // Arrange
         var setup = new Harness(failure == "rejected"
             ? AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext) : AuditWriteResult.Unavailable());
-        if (failure == "throws")
+        if (failure == "faulted")
             setup.Audit.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
-                .Throws(new InvalidOperationException("provider-sensitive-content"));
+                .Returns(() => new ValueTask<AuditWriteResult>(FaultedWriteAsync()));
 
         // Act
         await setup.Writer.WriteAsync(Request(), Denied());
@@ -119,7 +120,7 @@ public sealed class RevisionAccessAuditWriterTests
             Assert.That(setup.Alarms, Has.Count.EqualTo(1));
             Assert.That(setup.Alarms[0].Id, Is.EqualTo(AccessAuditEventIds.Lost));
             Assert.That(setup.Alarms[0].Text, Does.Contain("server-result-323").And.Not.Contain("provider-sensitive-content"));
-            Assert.That(setup.Alarms[0].Exception, Is.Null);
+            Assert.That(setup.Alarms[0].HasDiagnostic, Is.False);
         });
     }
 
@@ -158,47 +159,48 @@ public sealed class RevisionAccessAuditWriterTests
     }
 
     [Test]
-    public void WriteResult_CallerCanceled_PropagatesCancellationWithoutWriting()
+    public async Task WriteOperation_CallerCanceled_ReturnsCanceledWithoutWriting()
     {
         // Arrange
         var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        // Act & Assert
-        Assert.ThrowsAsync<OperationCanceledException>(async () =>
-        {
-            await setup.Writer.WriteResultAsync(Request(), Denied(), cancellation.Token);
-        });
+        // Act
+        var result = await setup.Writer.WriteOperationAsync(Request(), Denied(), cancellation.Token);
+
+        // Assert
+        Assert.That(result, Is.TypeOf<PersistenceResult<AuditWriteResult>.Canceled>());
         setup.Audit.VerifyNoOtherCalls();
         setup.Context.VerifyNoOtherCalls();
     }
 
     [Test]
-    public void WriteResult_CallerCanceledDuringWrite_PropagatesCancellation()
+    public async Task WriteResult_CallerCanceledDuringWrite_PreservesCanceledCompletion()
     {
         // Arrange
         var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
         using var cancellation = new CancellationTokenSource();
         setup.Audit.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), cancellation.Token))
             .Callback(() => cancellation.Cancel())
-            .Throws(new OperationCanceledException(cancellation.Token));
+            .Returns(() => new ValueTask<AuditWriteResult>(Task.FromCanceled<AuditWriteResult>(cancellation.Token)));
 
-        // Act & Assert
-        Assert.ThrowsAsync<OperationCanceledException>(async () =>
-        {
-            await setup.Writer.WriteResultAsync(Request(), Denied(), cancellation.Token);
-        });
+        // Act
+        var pending = setup.Writer.WriteResultAsync(Request(), Denied(), cancellation.Token).AsTask();
+        await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        // Assert
+        Assert.That(pending.IsCanceled, Is.True);
         Assert.That(setup.Alarms, Is.Empty);
     }
 
     [Test]
-    public async Task WriteResult_ProviderThrows_LogsOnlyTypeAndCorrelationWithoutSensitiveMessage()
+    public async Task WriteResult_ProviderFaults_LogsOnlyStableDiagnosticAndCorrelation()
     {
         // Arrange
         var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
         setup.Audit.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
-            .Throws(new NullReferenceException("provider-sensitive-content"));
+            .Returns(() => new ValueTask<AuditWriteResult>(FaultedWriteAsync()));
 
         // Act
         var result = await setup.Writer.WriteResultAsync(Request(), Denied());
@@ -208,9 +210,9 @@ public sealed class RevisionAccessAuditWriterTests
         {
             Assert.That(result.Status, Is.EqualTo(AuditWriteStatus.Unavailable));
             Assert.That(setup.Diagnostics, Has.Count.EqualTo(1));
-            Assert.That(setup.Diagnostics[0].Text, Does.Contain(nameof(NullReferenceException))
+            Assert.That(setup.Diagnostics[0].Text, Does.Contain("audit provider failed")
                 .And.Contain("server-result-323").And.Not.Contain("provider-sensitive-content"));
-            Assert.That(setup.Diagnostics[0].Exception, Is.Null);
+            Assert.That(setup.Diagnostics[0].HasDiagnostic, Is.False);
             Assert.That(setup.Alarms, Is.Empty);
         });
     }
@@ -221,12 +223,38 @@ public sealed class RevisionAccessAuditWriterTests
         // Arrange
         var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
         setup.Audit.Setup(x => x.WriteAsync(It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<CancellationToken>()))
-            .Throws(new OperationCanceledException());
+            .Returns(() => new ValueTask<AuditWriteResult>(Task.FromCanceled<AuditWriteResult>(new CancellationToken(true))));
 
         // Act
         var result = await setup.Writer.WriteResultAsync(Request(), Denied());
 
         // Assert
         Assert.That(result, Is.EqualTo(AuditWriteResult.Unavailable()));
+    }
+
+    [Test]
+    public async Task WriteResult_ProviderFailsBeforeReturningTask_ReturnsUnavailable()
+    {
+        // Arrange
+        var setup = new Harness(AuditWriteResult.Recorded(Guid.NewGuid()));
+        setup.Context.Setup(x => x.GetContext()).Returns(() =>
+        {
+            _ = int.Parse("provider-sensitive-content");
+            return new AuditMappingResult<AuditContext>.Failure(AuditRejectionCode.InvalidContext);
+        });
+
+        // Act
+        var result = await setup.Writer.WriteResultAsync(Request(), Denied());
+
+        // Assert
+        Assert.That(result, Is.EqualTo(AuditWriteResult.Unavailable()));
+        setup.Audit.VerifyNoOtherCalls();
+    }
+
+    private static async Task<AuditWriteResult> FaultedWriteAsync()
+    {
+        await Task.Yield();
+        _ = int.Parse("provider-sensitive-content");
+        return AuditWriteResult.Unavailable();
     }
 }
