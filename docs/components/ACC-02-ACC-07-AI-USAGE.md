@@ -25,6 +25,7 @@ commit-ovao svoj kod.
 - `docs/components/ACC-02-ACC-07-pokretanje.md` (uputstvo za pokretanje)
 - odeljak 6 u `README.md`
 - ovaj dokument
+- `docs/components/ACC-02-ACC-07-pretnje.md` (tabela pretnja–kontrola–test–dokaz)
 
 ## Kako smo proverili
 
