@@ -227,7 +227,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Confirm_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsUnauthorized_AndDoesNotEnableMfa()
+    public async Task Confirm_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsSessionInvalid_AndDoesNotEnableMfa()
     {
         var current = DateTimeOffset.UtcNow;
         var secret = TotpHelpers.GenerateSecret();
@@ -239,7 +239,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
 
         var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm-blocked", CancellationToken.None);
 
-        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyLockedSession(AuthLevel.Active);
         VerifyConfirm(Times.Never());
         VerifyCommitted(false);
