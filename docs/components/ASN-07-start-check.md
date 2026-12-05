@@ -137,7 +137,7 @@ Sve što dolazi od klijenta je nepouzdano. Klijent šalje samo ID dodele: identi
 
 ## Evidence of work
 
-- Changed files / commit / pull request: PR #___ (grana `feature/ASN-07-6-start-check`, ka `feature/ASN-02-ASN-07`). Fajlovi: `backend/Platform.AssignmentOverview/Prerequisites/*`, `backend/Platform.AssignmentOverview.Tests/StartCheck/*`, `docs/components/ASN-07-start-check.md`. Svi su novi fajlovi, nijedan postojeći nije menjan.
+- Changed files / commit / pull request: PR #171 (grana `feature/ASN-07-6-start-check`, spojen u `feature/ASN-02-ASN-07`); naknadni PR prebacuje proveru na Result pattern. Fajlovi: `backend/Platform.AssignmentOverview/Prerequisites/*`, `backend/Platform.AssignmentOverview.Tests/StartCheck/*`, `docs/components/ASN-07-start-check.md`. Svi su novi fajlovi, nijedan postojeći nije menjan.
 - Run instructions: `dotnet test backend/Platform.AssignmentOverview.Tests`
-- Tests and results: `StartCheck` testovi: total 20, failed 0, succeeded 20, skipped 0, duration 0.2s (`dotnet test --filter "FullyQualifiedName~StartCheck"`, 4. 12. 2026, lokalno).
+- Tests and results: `StartCheck` testovi: total 23, failed 0, succeeded 23, skipped 0, duration 0.3s (`dotnet test --filter "FullyQualifiedName~StartCheck"`, 5. 12. 2026, lokalno).
 - Next steps (KT2): prava implementacija `IAttemptOutcomeReader` kad ATT/EVAL postoje (ili dogovor ko je pravi); dogovor sa timom 15 o ubacivanju provere u `StartAttemptService` preko interfejsa (da se provera ne može zaobići); registracija u `Program.cs` i endpoint za pokretanje pokušaja; usaglašavanje oblika odgovora sa Tamarom i Lazarom (`isLocked`, `missingAssignmentIds`).

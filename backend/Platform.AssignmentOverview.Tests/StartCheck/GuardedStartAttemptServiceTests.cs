@@ -106,6 +106,19 @@ public sealed class GuardedStartAttemptServiceTests
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
 
+    // Negativan: ID nije prazan, ali ima nedozvoljene znakove. Gate ga odbija (invalid_student), pokusaj se NE pravi.
+    [TestCase("ana marko")]
+    [TestCase("ana;drop")]
+    public async Task Start_WhenStudentIdHasInvalidCharacters_ReturnsInvalidStudent_AndCreatesNoAttempt(string studentId)
+    {
+        var result = await _service.StartAttemptAsync(_locked.Id, studentId, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.InvalidStudent));
+        Assert.That(result.MissingAssignmentIds, Is.Empty);
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
     // Negativan: preduslov je uradio DRUGI student, to ne otkljucava vezbu Ani.
     [Test]
     public async Task Start_WhenOtherStudentCompletedPrerequisite_StillLocked()
