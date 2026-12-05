@@ -15,6 +15,8 @@ public sealed class StudentLabViewController(LabCaller labCaller, IGetStudentLab
     [HttpGet("{id:guid}/student-view")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
     {
+        Response.Headers.CacheControl = "no-store";
+
         var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)

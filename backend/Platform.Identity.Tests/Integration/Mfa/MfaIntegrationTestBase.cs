@@ -21,14 +21,6 @@ public abstract class MfaIntegrationTestBase : IntegrationTestBase
     protected static readonly int MaxFailedAttempts = new MfaLockoutOptions().MaxFailedAttempts;
     protected static readonly int LockoutMinutes = new MfaLockoutOptions().LockoutMinutes;
 
-    protected static async Task<HttpResponseMessage> PostWithSessionAsync(
-        string url, string rawToken, object body, HttpClient? client = null)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
-        request.Headers.Add("Cookie", $"{SessionCookie.Name}={rawToken}");
-        return await (client ?? Client).SendAsync(request);
-    }
-
     protected static async Task<HttpResponseMessage> GetWithSessionAsync(string path, string rawToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
@@ -121,12 +113,4 @@ public abstract class MfaIntegrationTestBase : IntegrationTestBase
         && cookies.Any(cookie =>
             cookie.StartsWith(SessionCookie.Name + "=;", StringComparison.Ordinal)
             && cookie.Contains("1970", StringComparison.Ordinal));
-
-    protected static string SessionTokenFrom(HttpResponseMessage response)
-    {
-        var cookie = response.Headers.GetValues("Set-Cookie")
-            .Single(value => value.StartsWith(SessionCookie.Name + "=", StringComparison.Ordinal))
-            .Split(';')[0];
-        return cookie[(cookie.IndexOf('=') + 1)..];
-    }
 }

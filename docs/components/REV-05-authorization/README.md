@@ -1,185 +1,142 @@
-# REV-05: autorizacija i trajni audit
+# REV-05 / IDN-05 — autorizacija i Audit integracija
 
-Implementacija zatvara tri primjedbe pregleda commita `6e310e9`: povezuje stvarne
-dozvole i sve pomocne politike, uskladjuje samoodobravanje sa politikom kursa i
-cuva audit stvarnog HTTP toka. Odluke su opisane u [ADR-001](ADR-001.md), a
-rezultati i scenariji u [TEST-EVIDENCE](TEST-EVIDENCE.md).
+**Autor:** Luka Kukić · GitHub [`kukicl03`](https://github.com/kukicl03) · Tim 4
 
-Dijagram tokova podataka, granice povjerenja i negativni tokovi prikazani su u
-[DATA-FLOW](DATA-FLOW.md).
+**Obim:** eksplicitna prava nad revizijama i korištenje javnih Audit ugovora.
 
-Sažeti horizontalni prikaz individualnog doprinosa, sa slikom i vektorskim
-izvorom, nalazi se u [DFD: Lukin doprinos](DFD-LUKA.md).
+Ovaj dio povezuje provjeren identitet korisnika, pravo za konkretnu operaciju i
+resurs te evidentiranje poslovnih i bezbjednosnih događaja. Administrator ili
+saradnik ne dobija pravo odobravanja revizije samo na osnovu tehničke uloge.
+Uspješna REV promjena i njen obavezni Audit zapis potvrđuju se u istoj transakciji.
 
-Aktuelni obim i zavisnosti su u [KT2-STATUS](KT2-STATUS.md), a ponovljiva
-demonstracija u [KT2-DEMO](KT2-DEMO.md). TEST-EVIDENCE i ACCESS-ALIGNMENT su
-istorijski izvjestaji za datume i commit-e koje navode.
+## Dokumentacija
 
-## Akcije i provjere
+| Dokument | Sadržaj |
+| --- | --- |
+| [DFD i tokovi podataka](DATA-FLOW.md) | Aktuelni dijagram, granica povjerenja, skladišta i negativni tokovi. |
+| [Status i odgovornosti](KT2-STATUS.md) | Implementirani dio, zajedničke integracije i preostale zavisnosti. |
+| [Pokretanje i demonstracija](KT2-DEMO.md) | Priprema okruženja, komande za provjere i očekivani rezultati. |
+| [Arhitekturne odluke](ADR-001.md) | Razlozi izbora prava, politike kursa i transakcionog Audita; istorijski zapis odluka. |
+| [Result Pattern](RESULT-PATTERN.md) | Obrada neuspjeha, otkazivanje, kompatibilnost i design-time granica. |
+| [AI usage — korištenje AI pomoći](AI-USAGE.md) | Alat, obim pomoći, provjere i odgovornost autora. |
+| [Istorijski dokazi testiranja](TEST-EVIDENCE.md) | Rezultati vezani za navedene datume i commit-e. |
 
-| Akcija | Resurs za IAccessDecision | Dodatni uslov |
-|---|---|---|
-| revision.entry | null (ulazna provjera) | Potvrdjen aktivni korisnik; ne zamjenjuje prava nad konkretnom revizijom |
-| revision.create | course sa GUID-om kursa ucitanog iz laboratorije | Eksplicitno create pravo; autor laboratorije, poznat i podudaran kurs, postojeca politika kursa |
-| revision.read | revision sa GUID-om revizije | Eksplicitno read pravo za kurs ucitan iz revizije |
-| revision.mine | revision | Korisnik je autor i ima mine pravo |
-| revision.pending.reviews | revision | Eksplicitno pravo za kurs te revizije |
-| revision.submit | revision | Korisnik je autor i ima submit i read prava |
-| revision.approve | revision | Approve i read prava; autor se odbija samo ako kurs zahtijeva nezavisno odobrenje |
-| revision.return | revision | Return i read prava |
-| account.unlock | null (System akcija) | Potvrdjen aktivni subjekt i IAdminDirectory pravo; Identity provjerava ciljni nalog |
+## Individualni doprinos i timske veze
 
-Nepoznata akcija, nedostajuca politika, neaktivan subjekt, neispravan resurs i
-nedostajuce pravo daju Deny. Nema automatskog odobravanja na osnovu globalne
-administratorske ili saradnicke uloge. Nedostajuca politika objave ne omogucava
-odobravanje. Promjena sadrzaja/verzije i uslovi masine stanja i dalje se provjeravaju
-u ReviewService i domenu pod transakcijskim zakljucavanjem.
+| Oblast | Lukin doprinos | Povezani dio projekta |
+| --- | --- | --- |
+| REV prava | Politike, eksplicitna kursna prava, provjera resursa i zabrana automatskog approve prava. | Access ugovori i registar politika; REV API i domen. |
+| Audit revizija | Priprema događaja za predaju, odobrenje i vraćanje, uz korištenje transakcionog ugovora. | Markov `ReviewService`, Matijina domenska pravila i Audit modul Tima 12. |
+| Bezbjednosni Audit | Anonimni login throttle, ugovor otključavanja, mapiranje sačuvanog prelaza `account.locked` i provjere sadržaja. | Milanov Identity/lockout tok, Nemanjin limiter i Audit katalog/persistence. |
+| Integracija i provjere | Identitet za REV rute, korištenje status reader-a, negativni testovi i dokumentacija. | Identity javni ugovori, Access i PostgreSQL adapteri. |
 
-## Pouzdani izvori
+Relevantni zahtjevi su REV-05 i IDN-05, uz korištenje ACC-05 i Audit zahtjeva
+AUD-01/AUD-02. Prikaz povezanog modula na DFD-u ne označava autorstvo njegovog
+kompletnog koda. Status zajedničkih zadataka naveden je zasebno.
 
-- RevisionResourceReader cita AuthorId, CourseId i RequiresIndependentApproval iz
-  serverske baze, ukljucujuci odsustvo politike. Klijent ne odredjuje ove vrijednosti.
-- Program registruje PostgresRevisionCoursePermissionReader. Autoritativni izvor
-  su eksplicitni redovi u `revision_security."CoursePermissions"`: UserId, CourseId,
-  Action, IsActive i opcioni ExpiresAt. Provjera cita aktuelno stanje pri svakom pozivu.
-  Prazan, opozvan, istekao ili nedostupan izvor ne daje pravo i ne prelazi na slabiji izvor.
-- Prava se dodjeljuju serverskom administracijom. Web aplikacija nema javnu rutu za
-  njihovu dodjelu, a njen runtime DB nalog treba da ima samo SELECT na toj tabeli.
-  Nema seed-a testnih korisnika niti automatskog davanja prava svim nastavnicima.
-- Za hostove koji nisu ukljucili persistent izvor ostaje adapter javnog Access
-  IMembershipReader ugovora: aktivno clanstvo istog korisnika i kursa, nastavnik ili
-  saradnik sa imenovanom delegacijom. Produkcioni Program koristi persistent prava.
-- Rute `/api/revisions` autentifikuju se preko postojeceg Identity ISessionManager.
-  Access provider i API resolver koriste potvrdjenu sesiju. Nema razvojnog identiteta
-  kao rezerve za nedostajucu, opozvanu ili MfaPending sesiju. Identity middleware
-  ponovo validira sesiju prije endpointa. Javni Identity IAccountStatusReader dodatno
-  provjerava trenutno stanje naloga: Blocked, Archived i nepoznat nalog ne mogu
-  koristiti ranije izdatu sesiju. Opoziv sesija pri blokadi naloga pripada
-  postojecem Identity ugovoru. Ostale rute koriste svoje postojece providere.
+## Arhitektura i izvori podataka
 
-## Samoodobravanje
+Rute revizija koriste potvrđenu Identity sesiju. Serverski izvori određuju status
+naloga, autora revizije, pripadnost kursu i politiku odobravanja. Tijelo zahtjeva,
+proizvoljno zaglavlje ili skriveno dugme u browseru nisu dokaz ovlašćenja.
 
-RevisionApprovalPolicy v2 i permission adapter prate isto pravilo kao domen:
+Produkcioni izvor kursnih prava je `PostgresRevisionCoursePermissionReader`,
+koji čita `revision_security."CoursePermissions"`. Pravo određuju korisnik, kurs,
+akcija, `IsActive` i opcioni `ExpiresAt`. Svaka provjera čita aktuelno stanje:
+nedostajuće, opozvano ili isteklo pravo ne zamjenjuje se administrativnom ulogom.
+Nedostupan autoritativni izvor ne omogućava rezervno odobravanje preko članstva.
 
-| RequiresIndependentApproval | Autor sa potrebnim pravima | Drugi korisnik sa potrebnim pravima |
-|---|---|---|
-| true | Deny | Allow |
-| false | Allow | Allow |
+U hostovima bez persistent reader-a postoji adapter javnog `IMembershipReader`
+ugovora. To je zasebna registracija; nije rezervni izvor nakon odbijenog
+persistent granta. Singleton politike ne zadržavaju scoped bazne servise.
+
+| Akcija | Resurs | Dodatni uslov |
+| --- | --- | --- |
+| `revision.entry` | Bez konkretnog resursa | Aktivan, potvrđen identitet; ne zamjenjuje prava nad revizijom. |
+| `revision.create` | Kurs iz pouzdano učitane laboratorije | Autor laboratorije, poznat i podudaran kurs, create pravo i postojeća politika kursa. |
+| `revision.read` | Revizija | Read pravo za kurs učitan iz revizije. |
+| `revision.mine` | Revizija | Korisnik je autor i ima mine pravo. |
+| `revision.pending.reviews` | Revizija | Pravo za kurs konkretne revizije. |
+| `revision.submit` | Revizija | Autor, submit i read prava. |
+| `revision.approve` | Revizija | Approve i read prava; poštovanje politike nezavisnog odobravanja. |
+| `revision.return` | Revizija | Return i read prava. |
+| `account.unlock` | Sistemska akcija, `resource=null` | Administratorsko ovlašćenje; Identity servis provjerava ciljni nalog i zabranjuje samootključavanje. |
+
+### Nezavisno odobravanje
+
+| Politika kursa | Autor sa potrebnim pravima | Drugi korisnik sa potrebnim pravima |
+| --- | --- | --- |
+| `RequiresIndependentApproval=true` | Deny | Allow |
+| `RequiresIndependentApproval=false` | Allow | Allow |
 | Politika nedostaje | Deny | Deny |
 
-Allow ovdje znaci autorizaciju. Objava i dalje zahtijeva odgovarajuce stanje,
-verziju, hash i validan snapshot. Dozvoljeno samoodobravanje ne daje nedostajuca prava.
+Allow potvrđuje autorizaciju. Poslovni tok zasebno provjerava stanje, verziju,
+hash i validnost sadržaja; dozvoljeno samoodobravanje ne nadoknađuje nedostajuća prava.
 
-## Audit i atomarnost
+## Audit ugovori i ponašanje pri neuspjehu
 
-API host registruje stvarni PostgreSQL Audit writer pozivom
-`AddAudit(builder.Configuration)` u `Program.cs`. Obicni `ITrustedAuditWriter`
-koristi `ConnectionStrings:Audit`, dok `ITransactionalAuditWriter` za REV promjene
-koristi PostgreSQL transakciju koju mu preda pozivalac. Ne treba vracati staru
-API registraciju `AddAuditPersistence` sa Laboratories konekcijom.
-Od ACC-05 integracije u PR-u #197, Program koristi `AddCentralAccessAudit()` i
-`CentralAccessAuditWriter` za odbijene Access odluke, ukljucujuci REV akcije.
-`RevisionAuditForwarder` je stari adapter za izolovane hostove/testove i nije
-registrovan u Program.cs; dodatna registracija uz centralni writer moze duplirati
-zapise. Zaseban scope centralnog writera izbjegava hvatanje scoped writera u singleton
-Access servis. Akter dolazi iz validirane sesije; korelacija iz postojeceg serverskog
-middleware-a. Arbitraran HTTP actor ili correlation header se ne koristi.
+| Tok | Događaj i kontekst | Garancija / granica |
+| --- | --- | --- |
+| Predaja, vraćanje i odobrenje | `revision.submitted`, `revision.returned`, `revision.approved`; potvrđeni akter i serverska korelacija. | Poslovna promjena, odluka, potvrda operacije i Audit upis dijele transakciju. |
+| Odbijen pristup | `access.denied` kroz produkcioni `CentralAccessAuditWriter`. | Pristup ostaje odbijen i pri neuspješnom upisu, uz tehnički alarm. |
+| Prekoračen login IP limit | `auth.login.throttled/Denied`; Anonymous akter, bez resursa naloga i detalja zahtjeva. | Odgovor ostaje 429 sa `Retry-After`; pokušaj Audita ima ograničen rok. |
+| Prijava zaključanog naloga | `auth.login/Failure`, `reasonCode=account_locked`; Anonymous akter i potvrđeni nalog kao cilj. | Dokaz odbijene prijave, ne garantovan zapis trenutka nastanka blokade. |
+| Uspješno administratorsko otključavanje | `account.unlocked/Success`; potvrđeni administrator i ciljni nalog. | Promjena i Audit upis potvrđuju se zajedno; obim password/MFA integracije prati status dokument. |
+| Priprema zapisa nastanka blokade | `account.locked`; `AccountLockoutAuditMapper` koristi već sačuvane činjenice prelaza i Service kontekst. | Katalog, mapiranje i ponovljena isporuka imaju testove; runtime outbox i dispatcher su odvojena zavisnost. |
 
-Ovo ukljucuje i `revision.entry`: odbijanje na ulaznoj provjeri prije poslovnog
-handlera takodje stize u trajni Audit store. Endpoint metadata koristi
-RevisionActions.Entry konstantu, a centralni mapper cuva validnu akciju. Za neautentifikovan zahtjev
-upisuje se jedan `access.denied`, Anonymous akter bez ID-ja, action=revision.entry,
-denialReason=unauthenticated i serverska korelacija. Time se ne dodjeljuju nova
-prava, niti entry postaje kursna akcija ili zamjena za naknadne provjere resursa.
+`Recorded` potvrđuje uspješan Audit upis unutar date transakcije; trajnost nastaje
+zajedničkim commit-om. Bez uspješnog obaveznog upisa REV promjena se poništava i
+vraća se `503 audit_unavailable`. Ponovljen uspješan zahtjev sa istim ključem vraća
+sačuvanu potvrdu bez druge objave i drugog poslovnog događaja; prava se ponovo provjeravaju.
 
-Poslovni tok upisuje dogadjaje `revision.submitted`, `revision.returned` i
-`revision.approved`. Sadrze aktera, serversko UTC vrijeme, kurs, ID revizije, autora,
-ID operacije i content hash. Objava dodatno sadrzi ID laboratorije i broj objavljene
-verzije. Komentar, snapshot, referentni odgovor, cookie i token nisu audit detalji.
-Audit validator zahtijeva obavezna polja i provjerava njihove formate.
+REV događaji nose serversko UTC vrijeme, kurs, ID revizije, autora, ID operacije i
+content hash; odobrenje dodatno nosi ID laboratorije i broj objavljene verzije.
+Komentar, snapshot, referentni odgovor, lozinka, cookie i token nisu Audit detalji.
+Akter i korelacija uzimaju se iz provjerenog serverskog konteksta.
 
-IDN-05 IP odbijanje koristi `auth.login.throttled`/Denied: Anonymous akter,
-serverska korelacija, bez resursa naloga i bez detalja zahtjeva. Zakljucani nalog
-koristi `auth.login`/Failure sa `reasonCode=account_locked`; poznati nalog je cilj,
-a nepotvrdjeni pozivalac Anonymous. Ovaj razlog ne razlikuje novo zakljucavanje
-od narednog pokusaja nad vec zakljucanim nalogom. Granice su u [KT2 statusu](KT2-STATUS.md).
+Host registruje `AddAudit` i `AddCentralAccessAudit`. Kompatibilni REV forwarder
+nije dio produkcione registracije i ne dodaje se paralelno centralnom writer-u.
+Audit modul ostaje vlasnik validacije i skladišta; potrošač koristi njegove javne ugovore.
 
-ReviewService poziva javni ITransactionalAuditWriter iz Audit modula sa svojom
-PostgreSQL transakcijom. Audit modul ostaje vlasnik tabele i validacije; API ne
-pristupa njegovim internim tipovima. Stanje, odluka, potvrda idempotentnosti i audit
-insert se potvrde zajedno. Ako audit upis ne uspije, odgovor je 503 audit_unavailable
-i transakcija se ponistava. Odbijanje pristupa ostaje odbijanje i kada ne uspije
-njegov audit, prema postojecem Access ugovoru, uz tehnicki alarm.
+## Konfiguracija, migracije i prava baze
 
-EventId je ID poslovne operacije. Ponovljen uspjesan zahtjev sa istim kljucem vraca
-vec sacuvanu potvrdu bez druge objave i drugog audit dogadjaja. I pri ponavljanju se
-ponovo provjeravaju dozvole. Poslovna baza i audit schema moraju biti u istoj bazi
-za ovu transakcijsku integraciju; nema alternativnog audit skladista niti outbox-a.
+Pripremu pokretanja opisuje [KT2-DEMO](KT2-DEMO.md), a zajedničke korake
+[Development uputstvo](../../DEVELOPMENT.md#local-audit-database-required-by-identity-login).
+Za transakcioni REV Audit poslovne tabele i Audit schema moraju biti u istoj
+fizičkoj PostgreSQL bazi. `ConnectionStrings__Laboratories` i
+`ConnectionStrings__Audit` ostaju odvojena podešavanja i registracije.
 
-## Priprema baze i prava
+Migracioni i runtime kredencijali imaju odvojene uloge. Runtime za tabelu prava
+koristi SELECT, a za Audit predviđena prava čitanja/upisa bez UPDATE, DELETE,
+TRUNCATE ili DDL ovlašćenja. Migracije se izvršavaju eksplicitno odgovarajućim
+migracionim nalogom; ova komponenta ne daje runtime-u dodatna prava radi pripreme.
 
-REV poslovno skladiste i dozvole koriste `ConnectionStrings__Laboratories`, a
-obicni Audit writer koristi zasebno podesavanje `ConnectionStrings__Audit`.
-Za jedinstvenu REV audit evidenciju i ovu transakcijsku integraciju obje konekcije
-treba da ciljaju istu fizicku PostgreSQL bazu; migracioni i runtime nalozi i dalje
-moraju imati odvojena prava. `ConnectionStrings__Audit` se ne zamjenjuje Laboratories
-registracijom u kodu. Postojece Identity i Authoring konekcije ostaju potrebne za
-njihove funkcije. Migracije se izvrsavaju eksplicitno
-administratorskim/migracionim nalogom; web host ne migrira produkciju automatski.
+[provision-permission.sql](provision-permission.sql) dodjeljuje jedno eksplicitno
+pravo pomoću `user_id`, `course_id` i `action` psql parametara. Pokreće ga
+administrator baze. Autor tipično dobija create/read/mine/submit, a pregledavač
+read/pending.reviews/approve/return prava za konkretan kurs. `account.unlock` je
+sistemsko Identity ovlašćenje i ne dodjeljuje se kursnom tabelom.
 
-Za lokalnu pripremu Audit baze i ogranicene runtime uloge pratiti
-[Local Audit database required by Identity login](../../DEVELOPMENT.md#local-audit-database-required-by-identity-login).
-Postojeci lokalni `.env` treba dopuniti vrijednostima `AUDIT_RUNTIME_PASSWORD` i
-`ConnectionStrings__Audit` iz `.env.example`, izvrsiti migraciju i bootstrap runtime
-uloge, pa restartovati API. Bez uspjesnog trajnog audita ispravna prijava moze vratiti
-`503 login_unavailable`; sama Laboratories konekcija nije dovoljna.
+Stara laboratorija bez pouzdanog kursa ne dobija izmišljenu pripadnost: kreiranje
+revizije se odbija dok vlasnici podataka ne pripreme odgovarajuću vezu.
 
-```powershell
-dotnet tool restore
-dotnet ef database update --project backend/Platform.Laboratories.Infrastructure --context LaboratoriesDbContext
-# Postaviti REVISION_SECURITY_MIGRATION_CONNECTION_STRING na istu fizicku bazu.
-dotnet ef database update --project backend/Platform.Api --context RevisionSecurityDbContext
-# Postaviti AUDIT_MIGRATION_CONNECTION_STRING na istu fizicku bazu.
-dotnet ef database update --project backend/Platform.Audit --context AuditDbContext
-```
+## Kod i dokazi
 
-Novi context ima sopstvenu istoriju migracija u revision_security schemi. Nema
-izmjene postojecih Laboratories migracija ili podataka. Migracioni i runtime nalozi
-moraju biti odvojeni. Runtime treba poslovna prava na laboratories tabelama,
-SELECT na CoursePermissions i SELECT/INSERT na audit.audit_events; ne treba mu
-UPDATE/DELETE/TRUNCATE/DDL nad audit tabelom niti izmjena dozvola. Audit runtime
-ogranicenja provjerava postojeci `scripts/audit/test-postgres.ps1`.
+| Odgovornost | Izvor |
+| --- | --- |
+| Prava i nezavisno odobravanje | [RevisionPermissions](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionPermissions.cs), [RevisionApprovalPolicy](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionApprovalPolicy.cs) |
+| Priprema REV događaja | [RevisionAuditEventFactory](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionAuditEventFactory.cs) |
+| Transakcioni poslovni tok | [ReviewService](../../../backend/Platform.Api/Modules/RevisionReviews/ReviewService.cs) |
+| Audit odbijenog pristupa | [CentralAccessAuditWriter](../../../backend/Platform.Api/Security/AccessAudit/CentralAccessAuditWriter.cs) |
+| Identity Audit i prelaz blokade | [IdentityAuditProducer](../../../backend/Platform.Identity/Services/Audit/IdentityAuditProducer.cs), [AccountLockoutAuditMapper](../../../backend/Platform.Identity/Services/Audit/AccountLockoutAuditMapper.cs) |
+| Otključavanje | [UnlockAccount](../../../backend/Platform.Identity/Services/Accounts/UnlockAccount.cs) |
+| Stvarni HTTP/PostgreSQL REV tok | [RevisionHttpWorkflowTests](../../../backend/Platform.Laboratories.IntegrationTests/RevisionHttpWorkflowTests.cs) |
 
-Dodjela jednog prava: [provision-permission.sql](provision-permission.sql), sa psql
-parametrima user_id, course_id i action. Skripta se izvrsava samo administrativnim
-nalogom nad izabranom bazom. Dodjeljuju se tacno potrebne akcije, bez wildcard-a.
-Za tipican tok autor dobija create/read/mine/submit, a pregledavac
-read/pending.reviews/approve/return za konkretan kurs. IsActive=false ili ExpiresAt
-ukida pravo pri sljedecoj provjeri. account.unlock se ne dodjeljuje ovom tabelom:
-ono ostaje sistemska Identity dozvola, a stvarna lockout operacija dio vlasnika IDN-05.
+Očekivani neuspjesi obrađuju se kroz rezultate. Detalji dozvoljenih tehničkih
+izuzetaka, otkazivanja i preostale design-time provjere opisani su u
+[Result Pattern dokumentu](RESULT-PATTERN.md); ovaj README ne tvrdi da je svaki
+framework izuzetak uklonjen iz repozitorijuma.
 
-Od PR-a #214 `StoredLaboratory` cuva opcioni CourseId. Stari redovi ostaju NULL,
-pa se kreiranje revizije odbija dok LAB vlasnici ne utvrde pripadnost kursu iz
-pouzdanog izvora. Redovna izmjena laboratorije ne moze promijeniti kurs.
-Prije rada sa pravim LAB skladistem primijeniti i `AddLaboratoryCourse` migraciju
-nad njegovom Authoring konekcijom, kroz migracioni postupak LAB/persistence vlasnika.
-Runtime nalog ne dobija DDL prava radi ove pripreme.
-
-## Provjere i granice
-
-Za obradu ocekivanih gresaka bez poslovnih izuzetaka vidjeti
-[Result Pattern i Audit rezultati](RESULT-PATTERN.md) (issue #323).
-
-Pozitivni HTTP test ne zamjenjuje sesije, prava, publication source ili audit writer
-fake servisima: koristi produkcioni host, stvarne PostgreSQL adaptere, validirane
-sesije i testne podatke u izolovanom Docker kontejneru. Provjerava i stvarni upis
-odbijenog pristupa, oba podesavanja politike, opoziv/istek i odbijanje drugog kursa.
-Namjerno nedostupna audit tabela dokazuje rollback, bez fake uspjeha writera.
-
-Ocekivano odbijanje politike se cuva kao `policy_denied`; greska pri provjeri
-politike ostaje `policy_error`. Oba koda su dozvoljena audit ugovorom. Postojeci
-test opozvane dozvole provjerava tacnu sacuvanu vrijednost i jedan denial dogadjaj.
-
-Promjene rjesavaju REV-05 autorizaciju i njenu audit integraciju. Nisu tvrdnja da su
-zavrseni lockout, oporavak lozinke, administrativni interfejs za dodjelu prava ili
-ostali zadaci drugih clanova. Za te operacije postoje navedeni javni ugovori.
+AI pomoć pri implementaciji, provjerama i pisanju dokumentacije evidentirana je u
+[AI-USAGE](AI-USAGE.md). Rezultati testova važe za konkretan commit i izvršavanje;
+istorijski izvještaj nije potvrda prolaska današnjeg main-a.

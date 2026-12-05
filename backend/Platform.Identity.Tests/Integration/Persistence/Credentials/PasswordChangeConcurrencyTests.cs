@@ -19,7 +19,7 @@ public sealed class PasswordChangeConcurrencyTests
     : PasswordChangeIntegrationTestBase
 {
     [Test]
-    public async Task TryChangeAsync_ConcurrentPasswordChanges_ShouldAllowOnlyOneChange()
+    public async Task TryChangeForSessionAsync_ConcurrentPasswordChanges_ShouldAllowOnlyOneChange()
     {
         // Arrange
         UserAccount account =
@@ -37,6 +37,8 @@ public sealed class PasswordChangeConcurrencyTests
             await CreateSessionAsync(
                 account.Id,
                 AuthLevel.MfaPending);
+
+        Guid sessionHandle = await GetSessionHandleAsync(activeSessionId);
 
         using CancellationTokenSource timeout =
             new(TimeSpan.FromSeconds(30));
@@ -102,15 +104,17 @@ public sealed class PasswordChangeConcurrencyTests
 
         // Act
         Task<PasswordChangeOutcome> firstTask =
-            firstStore.TryChangeAsync(
+            firstStore.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 timeout.Token);
 
         Task<PasswordChangeOutcome> secondTask =
-            secondStore.TryChangeAsync(
+            secondStore.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 AnotherPassword,
                 timeout.Token);
@@ -158,7 +162,7 @@ public sealed class PasswordChangeConcurrencyTests
             Assert.That(
                 outcomes.Count(outcome =>
                     outcome ==
-                        PasswordChangeOutcome.InvalidCurrentPassword),
+                        PasswordChangeOutcome.NotAuthenticated),
                 Is.EqualTo(1));
         });
 
@@ -201,7 +205,7 @@ public sealed class PasswordChangeConcurrencyTests
     }
 
     [Test]
-    public async Task TryChangeAsync_ConcurrentPasswordReset_ShouldAllowOnlyOneOperation()
+    public async Task TryChangeForSessionAsync_ConcurrentPasswordReset_ShouldAllowOnlyOneOperation()
     {
         // Arrange
         UserAccount account =
@@ -231,6 +235,8 @@ public sealed class PasswordChangeConcurrencyTests
 
             return;
         }
+
+        Guid sessionHandle = await GetSessionHandleAsync(activeSessionId);
 
         using CancellationTokenSource timeout =
             new(TimeSpan.FromSeconds(30));
@@ -298,8 +304,9 @@ public sealed class PasswordChangeConcurrencyTests
 
         // Act
         Task<PasswordChangeOutcome> changeTask =
-            changeStore.TryChangeAsync(
+            changeStore.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 timeout.Token);
@@ -382,7 +389,7 @@ public sealed class PasswordChangeConcurrencyTests
             Assert.That(
                 changeOutcome,
                 Is.EqualTo(
-                    PasswordChangeOutcome.InvalidCurrentPassword));
+                    PasswordChangeOutcome.NotAuthenticated));
 
             Assert.That(
                 resetCompleted,

@@ -1,6 +1,7 @@
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 using Platform.Assignments.Domain.ValueObjects;
 
 namespace Platform.Assignments.Application;
@@ -10,11 +11,10 @@ namespace Platform.Assignments.Application;
 /// Use case "extend the deadline for one student". Only an authorized instructor of the assignment's
 /// course may do it. The caller must pass the actor ID of the logged-in user as resolved on the server,
 /// never an ID taken from a request body. Every outcome is recorded in the audit log.
+/// Expected failures are returned as <see cref="ExtendDeadlineError"/> values; the service does not throw.
 /// </summary>
 public sealed class ExtendDeadlineService
 {
-    private const string AccessDenied = "Access denied.";
-
     private readonly IAssignmentRepository _assignmentRepository;
     private readonly IDeadlineExtensionAuthorization _authorization;
     private readonly ICourseEnrollmentCheck _enrollment;
@@ -38,19 +38,7 @@ public sealed class ExtendDeadlineService
         _timeProvider = timeProvider;
     }
 
-    /// <exception cref="UnauthorizedAccessException">
-    /// The caller may not extend this assignment. The same error is used when the assignment does not
-    /// exist, so callers cannot probe for assignment IDs.
-    /// </exception>
-    /// <exception cref="ArgumentException">The student ID is invalid.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// The new deadline is not later than the student's current deadline, or is not in the future.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">
-    /// The assignment is archived, the student is not an active member of the course,
-    /// or the deadline was changed concurrently.
-    /// </exception>
-    public async ValueTask<StudentDeadlineOverride> ExtendDeadlineAsync(
+    public async ValueTask<Result<StudentDeadlineOverride, ExtendDeadlineError>> ExtendDeadlineAsync(
         string actorId,
         Guid assignmentId,
         string studentId,
@@ -60,7 +48,7 @@ public sealed class ExtendDeadlineService
         // 1. Authorize first, before any other data is read or changed.
         if (!PrincipalId.IsValid(actorId))
         {
-            throw await DenyAsync(assignmentId, null, studentId);
+            return await DenyAsync(assignmentId, null, studentId);
         }
 
         var assignment = await _assignmentRepository.GetByIdAsync(
@@ -68,37 +56,39 @@ public sealed class ExtendDeadlineService
 
         if (assignment is null)
         {
-            throw await DenyAsync(assignmentId, null, studentId);
+            return await DenyAsync(assignmentId, null, studentId);
         }
 
         if (!await _authorization.CanExtendAsync(
             actorId, assignment.Id, assignment.CourseId, cancellationToken))
         {
-            throw await DenyAsync(assignment.Id, assignment.CourseId, studentId);
+            return await DenyAsync(assignment.Id, assignment.CourseId, studentId);
         }
 
         // 2. Validate. The caller is authorized from here on, so a failure is a "Failure" outcome.
         if (!PrincipalId.IsValid(studentId))
         {
-            await FailAsync(
-                assignment, null, null, null, DeadlineExtensionReasonCodes.InvalidStudent);
-            throw new ArgumentException("Student ID is invalid.", nameof(studentId));
+            return await FailAsync(
+                assignment, null, null, null,
+                DeadlineExtensionReasonCodes.InvalidStudent,
+                ExtendDeadlineError.InvalidStudent);
         }
 
         if (assignment.Status == AssignmentStatus.Archived)
         {
-            await FailAsync(
-                assignment, studentId, null, null, DeadlineExtensionReasonCodes.Archived);
-            throw new InvalidOperationException("Assignment is archived.");
+            return await FailAsync(
+                assignment, studentId, null, null,
+                DeadlineExtensionReasonCodes.Archived,
+                ExtendDeadlineError.Archived);
         }
 
         if (!await _enrollment.IsActiveStudentAsync(
             studentId, assignment.CourseId, cancellationToken))
         {
-            await FailAsync(
-                assignment, studentId, null, null, DeadlineExtensionReasonCodes.NotEnrolled);
-            throw new InvalidOperationException(
-                "Student is not an active member of the course.");
+            return await FailAsync(
+                assignment, studentId, null, null,
+                DeadlineExtensionReasonCodes.NotEnrolled,
+                ExtendDeadlineError.NotEnrolled);
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -110,17 +100,24 @@ public sealed class ExtendDeadlineService
 
         if (newDue <= currentDue || newDue <= now)
         {
-            await FailAsync(
+            return await FailAsync(
                 assignment, studentId, currentDue, newDue,
-                DeadlineExtensionReasonCodes.InvalidDeadline);
-            throw new ArgumentOutOfRangeException(
-                nameof(newDueAtUtc),
-                "The new deadline must be later than the current deadline and in the future.");
+                DeadlineExtensionReasonCodes.InvalidDeadline,
+                ExtendDeadlineError.InvalidDeadline);
         }
 
         // 3. Change and audit record are stored as one unit (fail-closed).
-        var deadlineOverride = new StudentDeadlineOverride(
+        var created = StudentDeadlineOverride.Create(
             assignment.Id, studentId, newDue, currentDue, actorId, now);
+
+        if (created is not Result<StudentDeadlineOverride, OverrideCreationError>.Success success)
+        {
+            // Cannot happen after the checks above; kept so that nothing is stored if it ever does.
+            return await FailAsync(
+                assignment, studentId, currentDue, newDue,
+                DeadlineExtensionReasonCodes.InvalidDeadline,
+                ExtendDeadlineError.InvalidDeadline);
+        }
 
         var successEntry = new DeadlineExtensionAuditEntry(
             DeadlineExtensionAuditOutcome.Success,
@@ -131,23 +128,27 @@ public sealed class ExtendDeadlineService
             newDue,
             ReasonCode: null);
 
-        try
-        {
-            await _store.SaveAsync(
-                deadlineOverride, successEntry, cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            await FailAsync(
-                assignment, studentId, currentDue, newDue,
-                DeadlineExtensionReasonCodes.SaveFailed);
-            throw;
-        }
+        var outcome = await _store.SaveAsync(
+            success.Value, successEntry, cancellationToken);
 
-        return deadlineOverride;
+        return outcome switch
+        {
+            DeadlineSaveOutcome.Saved =>
+                Result<StudentDeadlineOverride, ExtendDeadlineError>.Ok(success.Value),
+
+            DeadlineSaveOutcome.Conflict => await FailAsync(
+                assignment, studentId, currentDue, newDue,
+                DeadlineExtensionReasonCodes.Conflict,
+                ExtendDeadlineError.Conflict),
+
+            _ => await FailAsync(
+                assignment, studentId, currentDue, newDue,
+                DeadlineExtensionReasonCodes.SaveFailed,
+                ExtendDeadlineError.StorageFailed)
+        };
     }
 
-    private async ValueTask<UnauthorizedAccessException> DenyAsync(
+    private async ValueTask<Result<StudentDeadlineOverride, ExtendDeadlineError>> DenyAsync(
         Guid assignmentId,
         string? courseId,
         string? studentId)
@@ -161,16 +162,19 @@ public sealed class ExtendDeadlineService
             NewDueAtUtc: null,
             DeadlineExtensionReasonCodes.Forbidden));
 
-        return new UnauthorizedAccessException(AccessDenied);
+        return Result<StudentDeadlineOverride, ExtendDeadlineError>.Fail(
+            ExtendDeadlineError.Forbidden);
     }
 
-    private ValueTask FailAsync(
+    private async ValueTask<Result<StudentDeadlineOverride, ExtendDeadlineError>> FailAsync(
         Assignment assignment,
         string? studentId,
         DateTimeOffset? previousDueAtUtc,
         DateTimeOffset? newDueAtUtc,
-        string reasonCode)
-        => TryAuditAsync(new DeadlineExtensionAuditEntry(
+        string reasonCode,
+        ExtendDeadlineError error)
+    {
+        await TryAuditAsync(new DeadlineExtensionAuditEntry(
             DeadlineExtensionAuditOutcome.Failure,
             assignment.Id,
             assignment.CourseId,
@@ -179,18 +183,13 @@ public sealed class ExtendDeadlineService
             newDueAtUtc,
             reasonCode));
 
-    // A denial or a failure stays as it is even when its audit record cannot be written;
-    // an audit failure never grants access. The host adapter that implements
-    // IDeadlineExtensionAuditWriter raises the technical alarm (no logger in this module).
+        return Result<StudentDeadlineOverride, ExtendDeadlineError>.Fail(error);
+    }
+
+    // A denial or a failure stays as it is even when its audit record cannot be written
+    // (the writer returns false); an audit failure never grants access. The host adapter that
+    // implements IDeadlineExtensionAuditWriter raises the technical alarm (no logger in this module).
     // CancellationToken.None: a cancelled HTTP request must not lose the record.
     private async ValueTask TryAuditAsync(DeadlineExtensionAuditEntry entry)
-    {
-        try
-        {
-            await _audit.TryWriteAsync(entry, CancellationToken.None);
-        }
-        catch (Exception)
-        {
-        }
-    }
+        => await _audit.TryWriteAsync(entry, CancellationToken.None);
 }

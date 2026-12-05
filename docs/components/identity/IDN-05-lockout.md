@@ -36,15 +36,16 @@ flowchart LR
 
 ## Data flow diagram
 
-```mermaid
-flowchart LR
-  U[Visitor / student] -->|email + password| P1[P1 Login]
-  P1 -->|charge attempt, read account, then reset or set lockout_end| D1[(D1 identity.accounts)]
-  P1 -->|same 401 for unknown, wrong, locked| U
-  P1 -->|account id and reason only, no email or password| D2[(Audit log)]
-```
+![DFD: IDN-05 per-account lockout](diagrams/idn05-lockout-dfd.png)
 
-Trust boundary: the client is untrusted. Every decision (counter, lockout window) is made on the server.
+[Open the SVG to zoom or edit](diagrams/idn05-lockout-dfd.svg).
+
+How to read it:
+
+- The rectangle outside the dashed frame is the external actor, circles are processes and cylinders are logical stores. Arrows show the data and the direction it moves.
+- The dashed frame is the server trust boundary. The client is untrusted: every decision (counter, lockout window) is made on the server.
+- P0 refuses a login without a valid CSRF token before P1, so such a request charges no attempt (rule 7 below).
+- The stores are logical. P2 and D2 are the shared Audit writer and log, not a part of this component.
 
 ## Lockout rules
 

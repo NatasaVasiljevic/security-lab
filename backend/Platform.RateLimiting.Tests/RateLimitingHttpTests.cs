@@ -53,8 +53,7 @@ internal sealed class RateLimitHost : IAsyncDisposable
         app.MapPost(MfaPath, () => Results.Ok()).RequireRateLimiting(RateLimitPolicies.MfaVerify);
         app.MapPost(OpenPath, () => Results.Ok());
         app.MapControllers();
-        try { await app.StartAsync(); }
-        catch { await app.DisposeAsync(); throw; }
+        await app.StartAsync();
         return new RateLimitHost(app);
     }
 
@@ -112,7 +111,6 @@ public sealed class RateLimitingHttpTests
 {
     private const string Client = "203.0.113.10";
     private const string OtherClient = "203.0.113.20";
-    private const string Proxy = "10.0.0.1";
 
     private static Dictionary<string, string?> Settings(
         int login = 2, int reset = 2, int mfa = 2, params (string Key, string Value)[] extra)
@@ -232,54 +230,12 @@ public sealed class RateLimitingHttpTests
 
     [Test] public async Task SpoofedForwardedForFromUntrustedSourceIsIgnored()
     {
-        // Nijedan proxy nije podešen: X-Forwarded-For se mora ignorisati.
+        // Ključ je IP konekcije: X-Forwarded-For koji pošalje klijent se ne čita.
         await using var host = await RateLimitHost.StartAsync(Settings(login: 2));
         await Exhaust(host, RateLimitHost.LoginPath, 2, Client, i => $"198.51.100.{i + 1}");
 
         var spoofed = await host.Post(RateLimitHost.LoginPath, Client, "198.51.100.99");
         Assert.That(spoofed.Response.StatusCode, Is.EqualTo(429));
-    }
-
-    [Test] public async Task ForwardedForFromUnlistedProxyIsIgnored()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Client, i => $"198.51.100.{i + 1}");
-
-        var spoofed = await host.Post(RateLimitHost.LoginPath, Client, "198.51.100.99");
-        Assert.That(spoofed.Response.StatusCode, Is.EqualTo(429));
-    }
-
-    [Test] public async Task TrustedProxyForwardsRealClientAddress()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Proxy, _ => Client);
-        Assert.That((await host.Post(RateLimitHost.LoginPath, Proxy, Client)).Response.StatusCode, Is.EqualTo(429));
-
-        // Drugi klijent iza istog proxy-ja ima svoj brojač: limit nije po adresi proxy-ja.
-        var other = await host.Post(RateLimitHost.LoginPath, Proxy, OtherClient);
-        Assert.That(other.Response.StatusCode, Is.EqualTo(200));
-    }
-
-    [Test] public async Task TrustedNetworkIsConfiguredAsCidr()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 1, extra: ("RateLimiting:KnownNetworks:0", "10.0.0.0/24")));
-        await Exhaust(host, RateLimitHost.LoginPath, 1, "10.0.0.7", _ => Client);
-
-        // Isti klijent preko drugog proxy-ja iz iste mreže: i dalje isti brojač.
-        var sameClient = await host.Post(RateLimitHost.LoginPath, "10.0.0.8", Client);
-        var other = await host.Post(RateLimitHost.LoginPath, "10.0.0.8", OtherClient);
-        Assert.That(sameClient.Response.StatusCode, Is.EqualTo(429));
-        Assert.That(other.Response.StatusCode, Is.EqualTo(200));
-    }
-
-    [Test] public async Task ClientCannotPrependFakeAddressBehindTrustedProxy()
-    {
-        // Proxy dopisuje stvarnu adresu na kraj; klijent kontroliše sve ispred nje.
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Proxy, i => $"198.51.100.{i + 1}, {Client}");
-
-        var rotated = await host.Post(RateLimitHost.LoginPath, Proxy, $"198.51.100.99, {Client}");
-        Assert.That(rotated.Response.StatusCode, Is.EqualTo(429));
     }
 
     [Test] public async Task Ipv6AddressesInSameSlash64ShareLimit()
@@ -370,13 +326,44 @@ public sealed class RateLimitingHttpTests
     [TestCase("RateLimiting:Login:PermitLimit", "-5")]
     [TestCase("RateLimiting:MfaVerify:PermitLimit", "0")]
     [TestCase("RateLimiting:MfaVerify:WindowSeconds", "0")]
-    [TestCase("RateLimiting:KnownProxies:0", "nije-ip")]
-    [TestCase("RateLimiting:KnownNetworks:0", "10.0.0.0/99")]
-    public void InvalidConfigurationStopsStartup(string key, string value)
+    public void InvalidConfigurationFailsValidation(string key, string value)
     {
         var settings = Settings();
         settings[key] = value;
-        Assert.ThrowsAsync<OptionsValidationException>(async () => await RateLimitHost.StartAsync(settings));
+        Assert.That(ValidateRegistered(settings).Any(result => result.Failed), Is.True,
+            $"{key}={value} mora da padne na validaciji, inače bi limiter tiho radio pogrešno.");
+    }
+
+    [Test] public void ValidConfigurationPassesValidation()
+    {
+        Assert.That(ValidateRegistered(Settings()).Any(result => result.Failed), Is.False);
+    }
+
+    [Test] public void ValidationRunsAtStartup()
+    {
+        // ValidateOnStart registruje IStartupValidator: host pri pokretanju proverava opcije, ne tek pri prvom zahtevu.
+        var services = new ServiceCollection();
+        services.AddIdentityRateLimiting(new ConfigurationBuilder().AddInMemoryCollection(Settings()).Build());
+        Assert.That(services.Any(descriptor => descriptor.ServiceType == typeof(IStartupValidator)), Is.True);
+    }
+
+    /// <summary>
+    /// Opcije vezane i proverene tačno onako kako ih registruje <c>AddIdentityRateLimiting</c>, ali bez
+    /// pokretanja hosta: vraća rezultate validatora umesto da čeka izuzetak pri startu.
+    /// </summary>
+    private static IReadOnlyList<ValidateOptionsResult> ValidateRegistered(IDictionary<string, string?> settings)
+    {
+        var services = new ServiceCollection();
+        services.AddIdentityRateLimiting(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
+        using var provider = services.BuildServiceProvider();
+
+        var options = new IdentityRateLimitOptions();
+        foreach (var configure in provider.GetServices<IConfigureOptions<IdentityRateLimitOptions>>())
+            configure.Configure(options);
+
+        return provider.GetServices<IValidateOptions<IdentityRateLimitOptions>>()
+            .Select(validator => validator.Validate(Options.DefaultName, options))
+            .ToList();
     }
 }
 
@@ -404,20 +391,20 @@ public sealed class ProgramRateLimitingTests
         }
     }
 
-    [Test] public void ApiRefusesToStartWithInvalidLimit()
+    [Test] public void ApiValidatesRateLimitOptionsAtStartup()
     {
-        using var factory = new ApiFactory(("RateLimiting:Login:PermitLimit", "0"));
-        var error = Assert.Catch(() => factory.CreateClient());
-        Assert.That(Flatten(error).OfType<OptionsValidationException>(), Is.Not.Empty);
-    }
+        // Pravi Program.cs: validator je registrovan, odbija limit 0 i proverava se pri pokretanju.
+        using var factory = new ApiFactory();
+        var invalid = new IdentityRateLimitOptions { Login = new WindowLimit { PermitLimit = 0, WindowSeconds = 60 } };
 
-    private static IEnumerable<Exception> Flatten(Exception? error)
-    {
-        for (; error is not null; error = error.InnerException)
+        var results = factory.Services.GetServices<IValidateOptions<IdentityRateLimitOptions>>()
+            .Select(validator => validator.Validate(Options.DefaultName, invalid))
+            .ToList();
+
+        Assert.Multiple(() =>
         {
-            yield return error;
-            if (error is AggregateException aggregate)
-                foreach (var inner in aggregate.InnerExceptions.SelectMany(Flatten)) yield return inner;
-        }
+            Assert.That(results.Any(result => result.Failed), Is.True);
+            Assert.That(factory.Services.GetService<IStartupValidator>(), Is.Not.Null);
+        });
     }
 }

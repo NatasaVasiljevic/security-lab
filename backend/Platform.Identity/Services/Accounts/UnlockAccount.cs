@@ -11,8 +11,10 @@ using Platform.Identity.Models.Accounts;
 namespace Platform.Identity.Services.Accounts;
 
 /// <summary>
-/// IDN-05: an administrator clears the lockout of one account. A successful unlock is one transaction: the
-/// cleared counter and lockout end, and the Audit record. If either fails nothing is stored.
+/// IDN-05: an administrator clears the lockout of one account. A successful unlock clears the password lockout,
+/// the MFA lockout (#270) or both (counters and lockout ends) together with the Audit record (lockoutKind
+/// password, mfa or both) in one transaction. If any of it fails nothing is stored. The answer is NotLocked (409)
+/// only when neither lockout is active.
 /// The status and the sessions of the account are not touched. Refusals are recorded in Audit too,
 /// but never change anything. Same structure as <see cref="ChangeAccountStatus"/> (IDN-03).
 /// </summary>
@@ -63,17 +65,27 @@ public sealed partial class UnlockAccount(
             await using var work = await store.BeginAsync(ct);
 
             var account = await work.FindForUpdateAsync(targetId, ct);
+            DateTimeOffset? passwordEnd = null;
+            DateTimeOffset? mfaEnd = null;
+            if (account is not null)
+            {
+                // One time for both clears, so the two lockouts are judged against the same instant.
+                var now = clock.GetUtcNow();
+                passwordEnd = await work.ClearLockoutAsync(account, now, ct);
+                mfaEnd = await work.ClearMfaLockoutAsync(account.Id, now, ct);
+            }
+
             if (account is null)
             {
                 (refusal, reasonCode) = (UnlockAccountOutcome.NotFound, "account_not_found");
             }
-            else if (await work.ClearLockoutAsync(account, clock.GetUtcNow(), ct) is not { } clearedEnd)
+            else if (passwordEnd is null && mfaEnd is null)
             {
                 (refusal, reasonCode) = (UnlockAccountOutcome.NotLocked, "not_locked");
             }
             else
             {
-                var draftResult = IdentityAuditProducer.CreateAccountUnlockedDraft(targetId, clearedEnd, null);
+                var draftResult = IdentityAuditProducer.CreateAccountUnlockedDraft(targetId, passwordEnd, mfaEnd);
                 if (draftResult is not AuditMappingResult<AuditEventDraft>.Success created)
                 {
                     var reason = draftResult is AuditMappingResult<AuditEventDraft>.Failure failure

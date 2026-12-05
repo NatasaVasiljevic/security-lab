@@ -27,6 +27,7 @@ using System.Net.Http.Json;
 using Platform.Api.Modules.Laboratories.Domain;
 
 using Platform.Authoring.Domain;
+using Platform.Authoring.Infrastructure;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text;
@@ -118,6 +119,7 @@ public sealed class AuthoringHttpRequests
     public async Task Author_CreatesDraft_Returns201AndStoresContent()
     {
         var authorId = Guid.NewGuid();
+        var requestedLabId = Guid.NewGuid();
         var repository = new InMemoryDraftRepository();
 
         using var baseFactory = new AuthoringHostFactory();
@@ -145,7 +147,7 @@ public sealed class AuthoringHttpRequests
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
 
         //the client supplies content, the server determines identity and ID
-        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "My new Laboratory", goal = "Practice access control", type = "AccessControl"});
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{labId = requestedLabId, title = "My new Laboratory", goal = "Practice access control", type = "AccessControl"});
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -158,7 +160,7 @@ public sealed class AuthoringHttpRequests
 
         //the API returns the laboratory identity assigned to the stored draft
         var labId = draft.GetProperty("labId").GetGuid();
-        Assert.That(labId, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(labId, Is.EqualTo(requestedLabId));
         Assert.That(labId, Is.EqualTo(storedDraft!.LabId));
 
         Assert.That(draftId, Is.Not.EqualTo(Guid.Empty));
@@ -172,6 +174,127 @@ public sealed class AuthoringHttpRequests
         Assert.That(storedDraft.Content.Title, Is.EqualTo("My new Laboratory"));
         Assert.That(storedDraft.Content.Goal, Is.EqualTo("Practice access control"));
         Assert.That(storedDraft.Content.Type.ToString(), Is.EqualTo("AccessControl"));
+    }
+
+    //an author session whose drafts go to the given repository and whose laboratories come from the given directory
+    private static HttpClient AuthorClient(
+        AuthoringHostFactory baseFactory, Guid authorId, IDraftRepository repository, ILaboratoryDirectory directory)
+    {
+        var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AuthoringTests:SessionUserId"] = authorId.ToString("D"),
+                    ["Authoring:AuthorAccountIds:0"] = authorId.ToString("D")
+                });
+            });
+
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDraftRepository>();
+                services.AddSingleton<IDraftRepository>(repository);
+                services.RemoveAll<ILaboratoryDirectory>();
+                services.AddSingleton(directory);
+            });
+        });
+
+        var client = factory.CreateCsrfClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
+        return client;
+    }
+
+    private static async Task<string> ErrorOf(HttpResponseMessage response)
+    {
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return body.RootElement.GetProperty("error").GetString()!;
+    }
+
+    [Test]
+    public async Task CreatingDraft_ForUnknownLaboratory_Returns404AndStoresNothing()
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        using var baseFactory = new AuthoringHostFactory();
+        using var client = AuthorClient(baseFactory, authorId, repository, FakeLaboratoryDirectory.Empty());
+
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts",
+            new { labId = Guid.NewGuid(), title = "Lab", goal = "Goal", type = "AccessControl" });
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await ErrorOf(response), Is.EqualTo("laboratory_not_found"));
+        Assert.That(repository.Count, Is.Zero);
+    }
+
+    [TestCase(null)]
+    [TestCase("00000000-0000-0000-0000-000000000000")]
+    public async Task CreatingDraft_WithoutAUsableLabId_Returns400AndStoresNothing(string? labId)
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        using var baseFactory = new AuthoringHostFactory();
+        using var client = AuthorClient(baseFactory, authorId, repository, FakeLaboratoryDirectory.AllowAll());
+
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts",
+            new { labId, title = "Lab", goal = "Goal", type = "AccessControl" });
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(repository.Count, Is.Zero);
+    }
+
+    [Test]
+    public async Task CreatingSecondDraft_ForTheSameLaboratory_Returns409()
+    {
+        var authorId = Guid.NewGuid();
+        var labId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        using var baseFactory = new AuthoringHostFactory();
+        using var client = AuthorClient(baseFactory, authorId, repository, FakeLaboratoryDirectory.Empty().Allow(authorId, labId));
+
+        using var first = await client.PostAsJsonAsync("/api/authoring/drafts",
+            new { labId, title = "Lab", goal = "Goal", type = "AccessControl" });
+        using var second = await client.PostAsJsonAsync("/api/authoring/drafts",
+            new { labId, title = "Lab again", goal = "Goal", type = "AccessControl" });
+
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(repository.Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task CopyingTemplate_ForAKnownLaboratory_KeepsThatLabId()
+    {
+        var authorId = Guid.NewGuid();
+        var labId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        using var baseFactory = new AuthoringHostFactory();
+        using var client = AuthorClient(baseFactory, authorId, repository, FakeLaboratoryDirectory.Empty().Allow(authorId, labId));
+
+        using var response = await client.PostAsJsonAsync(
+            $"/api/authoring/templates/{BuiltInTemplates.AccessControlId}/drafts", new { labId });
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.That(body.RootElement.GetProperty("labId").GetGuid(), Is.EqualTo(labId));
+    }
+
+    [Test]
+    public async Task CopyingTemplate_ForUnknownLaboratory_Returns404_AndWithoutBody_Returns400()
+    {
+        var authorId = Guid.NewGuid();
+        var repository = new InMemoryDraftRepository();
+        using var baseFactory = new AuthoringHostFactory();
+        using var client = AuthorClient(baseFactory, authorId, repository, FakeLaboratoryDirectory.Empty());
+        var url = $"/api/authoring/templates/{BuiltInTemplates.AccessControlId}/drafts";
+
+        using var unknown = await client.PostAsJsonAsync(url, new { labId = Guid.NewGuid() });
+        using var noBody = await client.PostAsync(url, null);
+
+        Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await ErrorOf(unknown), Is.EqualTo("laboratory_not_found"));
+        Assert.That(noBody.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(repository.Count, Is.Zero);
     }
 
     [Test]
@@ -196,7 +319,7 @@ public sealed class AuthoringHttpRequests
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
 
         //create the draft through the normal API before reading it
-        using var createResponse = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory to reopen", goal = "Practice access control", type = "AccessControl"});
+        using var createResponse = await client.PostAsJsonAsync("/api/authoring/drafts", new{labId = Guid.NewGuid(), title = "Laboratory to reopen", goal = "Practice access control", type = "AccessControl"});
 
         Assert.That(createResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
 
@@ -359,7 +482,7 @@ public sealed class AuthoringHttpRequests
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
 
         //each test case supplies an invalid title or laboratory type
-        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title, goal = "Practice access control", type});
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{labId = Guid.NewGuid(), title, goal = "Practice access control", type});
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
 
@@ -414,7 +537,7 @@ public sealed class AuthoringHttpRequests
 
         if(method == "POST" || method == "PUT")
         {
-            request.Content = JsonContent.Create(new{title = "Laboratory", goal = "Practice access control", type = "AccessControl", expectedVersion = 1});
+            request.Content = JsonContent.Create(new{labId = Guid.NewGuid(), title = "Laboratory", goal = "Practice access control", type = "AccessControl", expectedVersion = 1});
         }
 
         using var response = await client.SendAsync(request);
@@ -452,7 +575,7 @@ public sealed class AuthoringHttpRequests
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
 
-        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{title = "Laboratory", goal = "Practice access control", type = "AccessControl"});
+        using var response = await client.PostAsJsonAsync("/api/authoring/drafts", new{labId = Guid.NewGuid(), title = "Laboratory", goal = "Practice access control", type = "AccessControl"});
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(repository.Count, Is.Zero);
@@ -478,7 +601,10 @@ public sealed class AuthoringHttpRequests
         });
         using var client = factory.CreateCsrfClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{templateId}/drafts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{templateId}/drafts")
+        {
+            Content = JsonContent.Create(new { labId = Guid.NewGuid() })
+        };
 
         using var response = await client.SendAsync(request);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
@@ -536,7 +662,10 @@ public sealed class AuthoringHttpRequests
 
         using var client = factory.CreateCsrfClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{unknownTemplateId}/drafts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{unknownTemplateId}/drafts")
+        {
+            Content = JsonContent.Create(new { labId = Guid.NewGuid() })
+        };
 
         using var response = await client.SendAsync(request);
 
@@ -572,7 +701,10 @@ public sealed class AuthoringHttpRequests
 
         using var client = factory.CreateCsrfClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{templateId}/drafts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/authoring/templates/{templateId}/drafts")
+        {
+            Content = JsonContent.Create(new { labId = Guid.NewGuid() })
+        };
 
         using var response = await client.SendAsync(request);
         
@@ -613,7 +745,7 @@ public sealed class AuthoringHttpRequests
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
         // US-15: this host refuses every Access decision, also GET /api/auth/csrf, so the pair is issued in the host.
         CsrfPair.Issue(factory.Services, AuthoringHostFactory.SessionToken).ApplyTo(client.DefaultRequestHeaders);
-        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", null);
+        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", JsonContent.Create(new { labId = Guid.NewGuid() }));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(repository.Count, Is.Zero);
@@ -649,7 +781,7 @@ public sealed class AuthoringHttpRequests
 
         using var client = factory.CreateCsrfClient();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={AuthoringHostFactory.SessionToken}");
-        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", null);
+        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", JsonContent.Create(new { labId = Guid.NewGuid() }));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -735,7 +867,7 @@ public sealed class AuthoringHttpRequests
         }
 
         //reuse the same session cookie to attempt draft selection
-        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", null);
+        using var response = await client.PostAsync($"/api/authoring/templates/{templateId}/drafts", JsonContent.Create(new { labId = Guid.NewGuid() }));
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
@@ -946,6 +1078,10 @@ public sealed class AuthoringHttpRequests
             {
                 services.RemoveAll<ISessionManager>();
                 services.AddScoped<ISessionManager, TestSessionManager>();
+
+                //LAB is not under test here: every laboratory exists and belongs to the caller
+                services.RemoveAll<ILaboratoryDirectory>();
+                services.AddSingleton<ILaboratoryDirectory>(FakeLaboratoryDirectory.AllowAll());
             });
         }
     }

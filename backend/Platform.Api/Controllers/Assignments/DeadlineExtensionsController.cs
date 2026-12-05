@@ -5,6 +5,8 @@ using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments.Commands;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
+using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 using Platform.Assignments.Infrastructure;
 using Platform.Audit.Contracts;
 
@@ -49,31 +51,40 @@ public sealed class DeadlineExtensionsController(
 
         try
         {
-            var extended = await extendDeadline.ExtendDeadlineAsync(
+            var result = await extendDeadline.ExtendDeadlineAsync(
                 actor.ActorId!, id, body.StudentId, newDue, cancellationToken);
 
-            // The authoritative record is stored with the change by IDeadlineExtensionStore.SaveAsync; this adds
-            // the correlated line to the security log.
-            await audit.TryWriteAsync(
-                new AssignmentAuditRecord(
-                    AssignmentCommandActions.DeadlineExtend,
-                    AuditOutcome.Success,
-                    extended.AssignmentId,
-                    StudentId: extended.StudentId,
-                    PreviousDueAtUtc: extended.PreviousDueAtUtc,
-                    NewDueAtUtc: extended.DueAtUtc),
-                CancellationToken.None);
+            switch (result)
+            {
+                case Result<StudentDeadlineOverride, ExtendDeadlineError>.Success success:
+                    var extended = success.Value;
 
-            return Ok(ExtendDeadlineResponse.From(extended));
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Already audited as Denied by ExtendDeadlineService.
-            return Error(StatusCodes.Status403Forbidden, AssignmentCommandErrorCodes.AccessDenied);
+                    // The authoritative record is stored with the change by IDeadlineExtensionStore.SaveAsync; this adds
+                    // the correlated line to the security log.
+                    await audit.TryWriteAsync(
+                        new AssignmentAuditRecord(
+                            AssignmentCommandActions.DeadlineExtend,
+                            AuditOutcome.Success,
+                            extended.AssignmentId,
+                            StudentId: extended.StudentId,
+                            PreviousDueAtUtc: extended.PreviousDueAtUtc,
+                            NewDueAtUtc: extended.DueAtUtc),
+                        CancellationToken.None);
+
+                    return Ok(ExtendDeadlineResponse.From(extended));
+
+                case Result<StudentDeadlineOverride, ExtendDeadlineError>.Failure failure:
+                    // Every expected failure is already audited by the use case.
+                    return MapError(failure.Error);
+
+                default:
+                    return Error(StatusCodes.Status503ServiceUnavailable, AssignmentCommandErrorCodes.ServiceUnavailable);
+            }
         }
         catch (Exception exception) when (exception is AssignmentPortUnavailableException
                                                or AssignmentStorageUnavailableException)
         {
+            // A port that is not connected throws before the use case can audit anything.
             await audit.TryWriteAsync(
                 new AssignmentAuditRecord(
                     AssignmentCommandActions.DeadlineExtend,
@@ -84,21 +95,17 @@ public sealed class DeadlineExtensionsController(
                 CancellationToken.None);
             return Error(StatusCodes.Status503ServiceUnavailable, AssignmentCommandErrorCodes.ServiceUnavailable);
         }
-        catch (ArgumentOutOfRangeException)
-        {
-            // Not later than the current deadline, or not in the future. Audited as Failure by the use case.
-            return Error(StatusCodes.Status400BadRequest, AssignmentCommandErrorCodes.InvalidDeadline);
-        }
-        catch (ArgumentException)
-        {
-            return Error(StatusCodes.Status400BadRequest, AssignmentCommandErrorCodes.InvalidStudent);
-        }
-        catch (InvalidOperationException)
-        {
-            // Archived assignment, student not enrolled, or a concurrent change by another instructor.
-            return Error(StatusCodes.Status409Conflict, AssignmentCommandErrorCodes.ExtensionRejected);
-        }
     }
+
+    private ObjectResult MapError(ExtendDeadlineError error) => error switch
+    {
+        ExtendDeadlineError.Forbidden => Error(StatusCodes.Status403Forbidden, AssignmentCommandErrorCodes.AccessDenied),
+        ExtendDeadlineError.InvalidDeadline => Error(StatusCodes.Status400BadRequest, AssignmentCommandErrorCodes.InvalidDeadline),
+        ExtendDeadlineError.InvalidStudent => Error(StatusCodes.Status400BadRequest, AssignmentCommandErrorCodes.InvalidStudent),
+        ExtendDeadlineError.Archived or ExtendDeadlineError.NotEnrolled or ExtendDeadlineError.Conflict
+            => Error(StatusCodes.Status409Conflict, AssignmentCommandErrorCodes.ExtensionRejected),
+        _ => Error(StatusCodes.Status503ServiceUnavailable, AssignmentCommandErrorCodes.ServiceUnavailable)
+    };
 
     // The platform course of the stored assignment, only for the audit record; never from the request.
     private async Task<string?> CourseOfAsync(Guid assignmentId)

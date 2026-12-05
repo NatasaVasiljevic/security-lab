@@ -6,8 +6,8 @@
 
 ## Problem
 
-Finding F9 in [INTEGRATION.md](INTEGRATION.md): correlation IDs came from different places.
-Most code read `HttpContext.TraceIdentifier`, whose default Kestrel format (`0HN...:00000001`)
+Finding F9 in [INTEGRATION.md](INTEGRATION.md), as it was before S-10: correlation IDs came from
+different places. Most code read `HttpContext.TraceIdentifier`, whose default Kestrel format (`0HN...:00000001`)
 contains `:` and is rejected by the audit contract (1 to 64 characters: ASCII letters, digits,
 `-`, `_`, `.`). The Access demo endpoint created its own `Guid.NewGuid()`. One request could not
 be followed from the HTTP call to the decision, the log line and the audit record.
@@ -18,10 +18,10 @@ be followed from the HTTP call to the decision, the log line and the audit recor
 |-|-|-|
 | `ICorrelationContext` | `Platform.Audit/Contracts` | Public, read-only. Any module reads the current request's correlation ID. |
 | `CorrelationContext` | `Platform.Audit/Correlation` | Internal, scoped (one per request). The ID can be assigned once: `TryAssign` returns `false` for a blank value or a second assignment and keeps the first ID (Result pattern, #323). |
-| `CorrelationMiddleware` | `Platform.Audit/Correlation` | Internal. First in the pipeline, before routing and `UseAccessControl()`. Generates the ID, stores it, sets `TraceIdentifier`, a `CorrelationId` log scope and the `X-Correlation-ID` response header. The header is written in `Response.OnStarting`, so it survives a later `Response.Clear()` (for example in the Access problem-details writer). |
+| `CorrelationMiddleware` | `Platform.Audit/Correlation` | Internal. First middleware after routing, before CSRF protection, session checks, `UseAccessControl()` and rate limiting. Generates the ID, stores it, sets `TraceIdentifier`, a `CorrelationId` log scope and the `X-Correlation-ID` response header. The header is written in `Response.OnStarting`, so it survives a later `Response.Clear()` (for example in the Access problem-details writer). |
 | `AddAudit()` | `Platform.Audit/Composition` | Registers the context as scoped, following [DI-GUIDELINES.md](DI-GUIDELINES.md). |
 | `UseCorrelationContext()` | `Platform.Audit/Composition` | The only public way for the host to add the middleware. |
-| `Program.cs` | `Platform.Api` | Calls `app.UseCorrelationContext()` directly after `builder.Build()`, before `UseRouting()` and `UseAccessControl()`, so requests denied by ACC-05 also carry the ID. |
+| `Program.cs` | `Platform.Api` | Calls `app.UseCorrelationContext()` right after `app.UseRouting()` and before all other middleware, so requests refused by CSRF protection, a session check, ACC-05 or a rate limit also carry the ID. |
 
 Rules:
 
@@ -32,18 +32,36 @@ Rules:
 - If the request already has an ID, the middleware keeps it, logs a warning and uses the same value
   for `TraceIdentifier`, the log scope and the response header, so one request keeps one ID (AUD-04).
 - The correlation ID is not a secret, not an authorization token and not a deduplication key.
-- Because `TraceIdentifier` now carries the same value, existing code in Identity, rate limiting,
-  KT1 coursework and Laboratories uses the shared ID without any change to those modules.
+- `TraceIdentifier` carries the same value, so a module that reads `HttpContext.TraceIdentifier`
+  uses the shared ID without a reference to the Audit module.
+
+## Who uses the ID
+
+| Way to read it | Used by |
+|-|-|
+| `ICorrelationContext` | `ServerAuditContextProvider` (S-12), the course audit endpoint and its view record (S-14, S-15), Identity sessions, account creation, status change and unlock, Membership and delegation endpoints |
+| `HttpContext.TraceIdentifier` | For example: `AccessControlMiddleware` (ACC-05), `CsrfProtectionMiddleware`, Identity login, MFA, OIDC and rate limiting, session rotation (`SessionPrivilegeChangeRotation`), administration, revision reviews, laboratories, LabVisibility (student view, preview, evaluator keys, audit mapping), prerequisites, competencies, attempts, KT1, LabLocalization, authoring drafts, Team 21 (its own `ICorrelationContext` returns `TraceIdentifier`) |
+
+An audit record gets the ID in one of two ways:
+
+- **`IAuditWriter`**: the producer sends only the draft. `ServerAuditContextProvider` adds the actor
+  from the validated session and the ID from `ICorrelationContext`. If there is no ID, it returns
+  `null` and the writer rejects the event with `InvalidContext`.
+- **`ITrustedAuditWriter` and `ITransactionalAuditWriter`**: server code sends an `AuditContext` with
+  the ID of the current request. For `access.denied` this is the ID of the Access decision.
 
 ## Component architecture
 
 ```mermaid
 flowchart LR
   subgraph Api["Platform.Api (host)"]
-    PROGRAM["Program.cs\nUseCorrelationContext() first"]
+    PROGRAM["Program.cs\nUseCorrelationContext()\nright after UseRouting()"]
+    CSRF["CsrfProtectionMiddleware"]
+    SESSION["SessionCheckMiddleware\nbefore or after Access,\ndepends on the route"]
+    ACCESS["UseAccessControl() (ACC-05)\nreads TraceIdentifier"]
     RL["Identity rate limiting\nreads TraceIdentifier"]
-    SESSION["SessionValidationMiddleware\nreads TraceIdentifier"]
-    ENDPOINTS["Endpoints and controllers\nKT1, Identity, Laboratories"]
+    ENDPOINTS["Endpoints and controllers"]
+    PROVIDER["ServerAuditContextProvider (S-12)\nimplements IAuditContextProvider"]
   end
 
   subgraph Audit["Platform.Audit"]
@@ -51,20 +69,24 @@ flowchart LR
     MW["CorrelationMiddleware\ninternal"]
     CTX["CorrelationContext\ninternal, scoped"]
     ICTX["ICorrelationContext\npublic contract"]
-    WRITER["AuditWriter\nIAuditContextProvider (S-12)"]
+    WRITER["AuditWriter"]
   end
 
   LOGS[("Structured logs\nCorrelationId scope")]
 
   PROGRAM --> USE --> MW
-  MW -->|Assign once| CTX
+  MW -->|TryAssign once| CTX
   CTX -.implements.-> ICTX
-  MW -->|sets TraceIdentifier| RL
-  RL --> SESSION --> ENDPOINTS
-  ENDPOINTS -->|reads| ICTX
-  WRITER -.planned.-> ICTX
+  MW -->|"next, TraceIdentifier is set"| CSRF
+  CSRF --> SESSION --> ACCESS --> RL --> ENDPOINTS
+  ENDPOINTS -->|read| ICTX
+  PROVIDER -->|reads| ICTX
+  WRITER -->|GetCurrentContext| PROVIDER
+  ENDPOINTS -->|audit draft| WRITER
   MW -->|BeginScope| LOGS
 ```
+
+The diagram shows only the middleware that matters for the ID. The full order is in `Program.cs`.
 
 ## Data flow and trust boundaries
 
@@ -77,7 +99,7 @@ flowchart LR
   subgraph B2["Trust boundary 2: Platform.Api process"]
     MW["P1 CorrelationMiddleware\ngenerate server ID\nignore client header"]
     CTX[("D1 CorrelationContext\nper request, assign once")]
-    APP["P2 Modules\nIdentity, Access, KT1, Laboratories"]
+    APP["P2 Modules\nAccess, Identity, Membership,\nLaboratories, Authoring"]
     AUDIT["P3 Audit writer\nAuditContext.CorrelationId"]
   end
 
@@ -89,15 +111,18 @@ flowchart LR
   CLIENT -->|HTTP request, untrusted headers| MW
   MW -->|server-generated ID| CTX
   MW -->|X-Correlation-ID response header| CLIENT
+  MW -->|"request with TraceIdentifier = server ID"| APP
   CTX -->|read only| APP
-  CTX -->|read only, planned S-12| AUDIT
+  CTX -->|"read only, ServerAuditContextProvider"| AUDIT
+  APP -->|"draft, or draft and AuditContext"| AUDIT
   APP -->|log entries| LOGS
-  AUDIT -->|append| DB
+  AUDIT -->|append with the same ID| DB
 ```
 
 ## Threats, controls and evidence
 
-All tests are in `backend/Platform.Audit.Tests/CorrelationContextTests.cs`.
+The tests are in `backend/Platform.Audit.Tests/CorrelationContextTests.cs`, except in the last row,
+where the test classes of other stories are named.
 
 | Threat / misuse | Control | Test (evidence) |
 |-|-|-|
@@ -107,10 +132,13 @@ All tests are in `backend/Platform.Audit.Tests/CorrelationContextTests.cs`.
 | Correlation ID rejected by the audit contract | Generated format is 32 hex characters | `NewId_MatchesAuditContractFormat`, `Request_CorrelationIdIsAcceptedByAuditValidator` |
 | HTTP response, log and module see different IDs | One value for context, `TraceIdentifier`, header and log scope | `Request_GetsServerIdInContextTraceIdentifierAndHeader`, `Request_LogsWrittenDuringRequestCarryCorrelationScope`, `Health_ResponseCarriesGeneratedCorrelationHeader`, `TwoRequests_GetDifferentCorrelationIds` |
 | A request denied by the Access middleware cannot be traced | Correlation runs before `UseAccessControl()`; header written in `OnStarting` | `DeniedByAccessControl_ResponseStillCarriesCorrelationHeader` (fails if the middleware is moved after `UseAccessControl()`) |
+| The audit record has a different ID than the HTTP response, or an ID from the client | The audit context takes the ID only from server request state; without an ID there is no context | `ServerAuditContextProviderTests.GetCurrentContext_WithAuthenticatedSession_ShouldUseValidatedActor_AndServerCorrelation` and `GetCurrentContext_WithoutServerCorrelation_ShouldReturnNull`; with PostgreSQL: `CourseAuditRoutePostgresTests.TeacherOfK_SeesOnlyKInStableOrder_AndTheViewIsStoredOnce`, `IdentityAuditIntegrationTests.LoginAndRevokeHttpFlow_ValidSession_PersistsSessionRevokedWithRequestCorrelation` and `Login_ThrottledAccount_ShouldPersistOneAnonymousDeniedEventWithoutCredentials` (sends a false client ID) |
 
-Removing `app.UseCorrelationContext()` from `Program.cs` makes the HTTP tests fail, so the tests
-prove the middleware is active in the real host. The test probe is marked `[DelegatedAuthorization]`
-like the existing audit probe; it exists only in the test host and returns only the request's own ID.
+Removing `app.UseCorrelationContext()` from `Program.cs` makes 9 of the 18 test cases fail, so the
+tests prove the middleware is active in the real host. The test probe exists only in the test host
+and returns only the request's own ID. It has a real Access rule, `RequireAccess("audit.events.read")`
+on a test course, and `Request_WithoutTestSession_IsStillRejectedBySessionCheck` proves that the probe
+does not bypass the session check.
 
 ## Demonstration
 
@@ -124,13 +152,21 @@ In a second terminal:
 ```bash
 curl -i http://localhost:5080/api/health
 curl -i -H "X-Correlation-ID: attacker-chosen-id" http://localhost:5080/api/health
+curl -i http://localhost:5080/api/courses/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/audit-events
 curl -i http://localhost:5080/api/access/demo-deny
 ```
 
+These requests do not need a database.
+
 1. Every response has an `X-Correlation-ID` with 32 hex characters, new for every request.
 2. The client value `attacker-chosen-id` never appears in the response.
-3. `demo-deny` still returns its own `correlationId` in the body, different from the header. This
-   is the remaining F9 gap in the Access demo, owned by Team 3 (see the plan below).
+3. The course audit request without a session returns 401, and the `correlationId` in the body is the
+   same as the header.
+4. `demo-deny` still returns its own `correlationId` in the body, different from the header. This
+   is a remaining F9 gap in the Access demo, owned by Team 3 (see the known limits below).
+
+To see the ID in the log scope, start the API with the environment variables
+`Logging__Console__FormatterName=json` and `Logging__Console__FormatterOptions__IncludeScopes=true`.
 
 Tests:
 
@@ -140,24 +176,31 @@ dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj --filter "F
 
 ## Known limits
 
-- Only HTTP requests get a correlation ID. A background job must create its own scope and
-  assign an ID (planned together with the outbox in S-12/S-16).
-- `AccessControlMiddleware` (ACC-05, Team 3), the Access demo endpoint and `AccountEndpoints`
-  still create their own IDs with `Guid.NewGuid()`; the Access problem-details body therefore
-  shows a `correlationId` that differs from the `X-Correlation-ID` header. Under the S11-09 temporary rule each module keeps its current ID until the
-  owner agrees, so there is no claim of end-to-end correlation yet.
-- Logs carry the ID only if the logging provider includes scopes (for example JSON console with
-  `IncludeScopes`).
+- The middleware gives an ID only to HTTP requests. A background job has no `ICorrelationContext`
+  value, so it must send its own ID in the `AuditContext`. Example: `DelegationExpiryRecorder` (ACC-07)
+  creates one `delegation-expiry-<32 hex>` ID per round. The administration relay keeps the ID that was
+  stored with the original request.
+- Three places still create their own ID inside an HTTP request, so that ID differs from the
+  `X-Correlation-ID` header:
+  - `GET /api/access/demo-deny` in `Program.cs` (Development only),
+  - `ListTemplatesAsync` and `CopyTemplateAsync` in `AuthoringEndpoints`,
+  - the Access check in `CompetencyLinkService.CanManageAsync`.
+- The S11-09 agreement is still "Proposed", and its temporary rule lets each module keep its current
+  ID. Because of this and the three places above, there is no claim of full end-to-end correlation.
+- Logs carry the ID only if the logging provider includes scopes, and the repository does not turn
+  this on. The JSON console formatter writes the value. The simple console formatter writes only the
+  type name of the scope, so there the ID is visible only when the message itself contains it.
 
 ## Plan for the remaining work
 
-| Step | Depends on | Target |
+| Step | Depends on | Status |
 |-|-|-|
-| Confirm with the AUD-04 owner that this middleware is the single correlation middleware | AUD-04 owner (S11-09) | before KT2 |
-| Agree whether an incoming `X-Correlation-ID` is accepted, and in which format (open question 5) | AUD-04 owner, member 9 | before KT2 |
-| Use `ICorrelationContext` in the audit context provider together with the trusted actor | S-12 (member 3), D10 | KT2 |
-| Propose to Team 3 that `AccessControlMiddleware`, the Access demo and `AccountEndpoints` read `ICorrelationContext` (or `TraceIdentifier`) | Team 3, Teams 1 and 2 | KT2 |
-| Correlation ID for background jobs and the outbox worker | S-12, S-16 | KT2 |
+| Use `ICorrelationContext` in the audit context provider together with the trusted actor | S-12 | done: `ServerAuditContextProvider` (PR #113) |
+| `AccessControlMiddleware` and `AccountEndpoints` use the shared ID | Team 3, IDN-01 | done: both read `TraceIdentifier` |
+| Correlation ID for background jobs | owner of each job | done for delegation expiry (ACC-07); a new job must follow the same rule |
+| Propose to the owners that the Access demo, the two template endpoints and `CompetencyLinkService` read `TraceIdentifier` or `ICorrelationContext` | Team 3, Authoring and PRG-04 owners | open |
+| Confirm with the AUD-04 owner that this middleware is the single correlation middleware | AUD-04 owner (S11-09) | open |
+| Agree whether an incoming `X-Correlation-ID` is accepted, and in which format (open question 5) | AUD-04 owner, member 9 | open |
 
 ## Change history
 
@@ -166,3 +209,4 @@ dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj --filter "F
 | 2026-11-05 | Correlation context, middleware, tests and documentation (S-10) |
 | 2026-11-05 | Merged main with ACC-05: correlation runs before `UseAccessControl()`, header in `OnStarting`, probe marked `[DelegatedAuthorization]`, denied-request test |
 | 2026-12-03 | `Assign` replaced by `TryAssign`; a repeated assignment is a result, not an exception (#323, #336) |
+| 2026-12-04 | Updated to match the code on `main` (`01e6df69`): position after `UseRouting()`, audit context provider in use, users of the ID, diagrams, remaining own IDs, log formatters |

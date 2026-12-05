@@ -14,15 +14,17 @@ public sealed class PasswordChangeService(
     ILogger<PasswordChangeService> logger)
     : IPasswordChangeService
 {
-    public async Task<PasswordChangeResult> ChangePasswordAsync(
+    public async Task<PasswordChangeResult> ChangePasswordForSessionAsync(
         Guid authenticatedUserId,
+        Guid sessionHandle,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (authenticatedUserId == Guid.Empty)
+        if (authenticatedUserId == Guid.Empty ||
+            sessionHandle == Guid.Empty)
         {
             return new PasswordChangeResult(
                 PasswordChangeOutcome.NotAuthenticated);
@@ -50,8 +52,9 @@ public sealed class PasswordChangeService(
             }
 
             PasswordChangeOutcome outcome =
-                await passwordChangeStore.TryChangeAsync(
+                await passwordChangeStore.TryChangeForSessionAsync(
                     authenticatedUserId,
+                    sessionHandle,
                     currentPassword,
                     newPassword,
                     cancellationToken);

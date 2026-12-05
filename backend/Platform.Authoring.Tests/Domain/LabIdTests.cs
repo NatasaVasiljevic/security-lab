@@ -18,7 +18,7 @@ public class LabIdTests
     private static LabContent Content(string title = "Lab one") => LabContent.Create(title, "Goal", LabType.AccessControl).Value();
 
     private static DraftService NewService(IDraftRepository drafts) =>
-        new(drafts, new BuiltInTemplateRepository(), new AllowAllAccess());
+        new(drafts, new BuiltInTemplateRepository(), new AllowAllAccess(), FakeLaboratoryDirectory.AllowAll());
 
     [Test]
     public void A_new_draft_gets_a_lab_id_different_from_its_own_id()
@@ -79,7 +79,7 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
 
-        var created = (await service.CreateDraftAsync(_author, Content())).Value();
+        var created = (await service.CreateDraftAsync(_author, Guid.NewGuid(), Content())).Value();
         var edited = (await service.EditDraftAsync(
             _author, created.Id, 1, Content("Edited"))).Value();
         var read = (await store.GetAsync(created.Id)).Value();
@@ -95,8 +95,8 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
 
-        var first = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId)).Value();
-        var second = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId)).Value();
+        var first = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId, Guid.NewGuid())).Value();
+        var second = (await service.CreateDraftFromTemplateAsync(_author, BuiltInTemplates.AccessControlId, Guid.NewGuid())).Value();
 
         Assert.That(first.LabId, Is.Not.EqualTo(second.LabId));
         Assert.That(first.LabId, Is.Not.EqualTo(BuiltInTemplates.AccessControlId));
@@ -110,8 +110,8 @@ public class LabIdTests
         var store = new InMemoryDraftStore();
         var service = NewService(store);
         var other = Guid.NewGuid();
-        var mine = (await service.CreateDraftAsync(_author, Content("Mine"))).Value();
-        await service.CreateDraftAsync(other, Content("Not mine"));
+        var mine = (await service.CreateDraftAsync(_author, Guid.NewGuid(), Content("Mine"))).Value();
+        await service.CreateDraftAsync(other, Guid.NewGuid(), Content("Not mine"));
 
         var list = (await store.ListByOwnerAsync(_author)).Value();
 

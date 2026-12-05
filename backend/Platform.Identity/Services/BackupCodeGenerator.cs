@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Platform.Identity.Interfaces;
 
 namespace Platform.Identity.Services;
@@ -9,15 +8,25 @@ public sealed class BackupCodeGenerator : IBackupCodeGenerator
     private const int CodeByteCount = 16;
     private const int CodeLength = 35;
     private const int HashLength = 64;
+    private const int HashByteCount = 32;
 
     public string GenerateCode()
     {
-        byte[] randomBytes =
-            RandomNumberGenerator.GetBytes(CodeByteCount);
+        Span<byte> randomBytes =
+            stackalloc byte[CodeByteCount];
 
-        string hex = Convert.ToHexString(randomBytes);
+        try
+        {
+            RandomNumberGenerator.Fill(randomBytes);
 
-        return $"{hex[..8]}-{hex[8..16]}-{hex[16..24]}-{hex[24..]}";
+            string hex = Convert.ToHexString(randomBytes);
+
+            return $"{hex[..8]}-{hex[8..16]}-{hex[16..24]}-{hex[24..]}";
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(randomBytes);
+        }
     }
 
     public bool TryComputeHash(string code, out string codeHash)
@@ -29,14 +38,31 @@ public sealed class BackupCodeGenerator : IBackupCodeGenerator
             return false;
         }
 
-        string normalizedCode = code.ToUpperInvariant();
+        Span<byte> codeBytes =
+            stackalloc byte[CodeLength];
 
-        byte[] codeBytes = Encoding.ASCII.GetBytes(normalizedCode);
-        byte[] hashBytes = SHA256.HashData(codeBytes);
+        Span<byte> hashBytes =
+            stackalloc byte[HashByteCount];
 
-        codeHash = Convert.ToHexString(hashBytes);
+        try
+        {
+            for (int index = 0; index < code.Length; index++)
+            {
+                codeBytes[index] =
+                    (byte)char.ToUpperInvariant(code[index]);
+            }
 
-        return true;
+            SHA256.HashData(codeBytes, hashBytes);
+
+            codeHash = Convert.ToHexString(hashBytes);
+
+            return true;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(codeBytes);
+            CryptographicOperations.ZeroMemory(hashBytes);
+        }
     }
 
     public bool VerifyHash(string code, string storedHash)
@@ -51,12 +77,23 @@ public sealed class BackupCodeGenerator : IBackupCodeGenerator
             return false;
         }
 
-        byte[] computedBytes = Convert.FromHexString(computedHash);
-        byte[] storedBytes = Convert.FromHexString(storedHash);
+        byte[] computedBytes =
+            Convert.FromHexString(computedHash);
 
-        return CryptographicOperations.FixedTimeEquals(
-            computedBytes,
-            storedBytes);
+        byte[] storedBytes =
+            Convert.FromHexString(storedHash);
+
+        try
+        {
+            return CryptographicOperations.FixedTimeEquals(
+                computedBytes,
+                storedBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(computedBytes);
+            CryptographicOperations.ZeroMemory(storedBytes);
+        }
     }
 
     private static bool IsValidCode(string code)
