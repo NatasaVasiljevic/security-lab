@@ -33,16 +33,24 @@ public class UnlockAccountTests
     private const string StudentEmail = "student@example.com";
     private const int StudentFailures = 4;
 
+    // IDN-05 (#270): MFA lockout of the student, used only by the tests that set it.
+    private static readonly DateTimeOffset StudentMfaLockoutEnd = Now.AddMinutes(20);
+    private const string StudentMfaLockoutEndInAudit = "2026-11-23T10:20:00Z";
+    private const int StudentMfaFailures = 5;
+
     // State belongs to this test harness; every production dependency is a Moq mock.
     private sealed class UnlockTestState
     {
         public Dictionary<Guid, UserAccount> Accounts { get; } = new();
         public Dictionary<Guid, DateTimeOffset?> LockoutEnds { get; } = new();
         public Dictionary<Guid, int> FailedLogins { get; } = new();
+        public Dictionary<Guid, DateTimeOffset?> MfaLockoutEnds { get; } = new();
+        public Dictionary<Guid, int> MfaFailedAttempts { get; } = new();
         public List<(AuditEventDraft Draft, AuditContext Context)> Audit { get; } = new();
         public List<(AuditEventDraft Draft, AuditContext Context)> PendingAudit { get; } = new();
         public int Commits { get; private set; }
         public bool FailOnClear { get; set; }
+        public bool FailOnMfaClear { get; set; }
         public Mock<IAccountStatusStore> Store { get; } = new(MockBehavior.Strict);
         public Mock<IAccountStatusUnitOfWork> Work { get; } = new(MockBehavior.Strict);
         public Mock<DbTransaction> Transaction { get; } = new();
@@ -50,6 +58,7 @@ public class UnlockAccountTests
         public UnlockTestState()
         {
             var pendingClears = new HashSet<Guid>();
+            var pendingMfaClears = new HashSet<Guid>();
             Store.Setup(x => x.BeginAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Work.Object);
             Work.SetupGet(x => x.Transaction).Returns(Transaction.Object);
             Work.Setup(x => x.FindForUpdateAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -67,6 +76,19 @@ public class UnlockAccountTests
                     pendingClears.Add(account.Id);
                     return end;
                 });
+            Work.Setup(x => x.ClearMfaLockoutAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+                .Returns(async (Guid id, DateTimeOffset now, CancellationToken token) =>
+                {
+                    if (FailOnMfaClear)
+                    {
+                        await Task.Yield();
+                        _ = int.Parse("simulated database failure");
+                    }
+                    if (MfaLockoutEnds.GetValueOrDefault(id) is not { } end || end <= now)
+                        return (DateTimeOffset?)null;
+                    pendingMfaClears.Add(id);
+                    return end;
+                });
             Work.Setup(x => x.CommitAsync(It.IsAny<CancellationToken>())).Callback(() =>
             {
                 foreach (var id in pendingClears)
@@ -74,7 +96,13 @@ public class UnlockAccountTests
                     LockoutEnds[id] = null;
                     FailedLogins[id] = 0;
                 }
+                foreach (var id in pendingMfaClears)
+                {
+                    MfaLockoutEnds[id] = null;
+                    MfaFailedAttempts[id] = 0;
+                }
                 pendingClears.Clear();
+                pendingMfaClears.Clear();
                 Audit.AddRange(PendingAudit);
                 PendingAudit.Clear();
                 Commits++;
@@ -82,6 +110,7 @@ public class UnlockAccountTests
             Work.Setup(x => x.DisposeAsync()).Callback(() =>
             {
                 pendingClears.Clear();
+                pendingMfaClears.Clear();
                 PendingAudit.Clear();
             }).Returns(ValueTask.CompletedTask);
         }
@@ -121,6 +150,8 @@ public class UnlockAccountTests
         store.Accounts[AdminId] = new UserAccount(AdminId, "admin@example.com", role: AccountRole.Administrator);
         store.LockoutEnds[StudentId] = StudentLockoutEnd;
         store.FailedLogins[StudentId] = StudentFailures;
+        store.MfaLockoutEnds[StudentId] = null;
+        store.MfaFailedAttempts[StudentId] = 0;
         // The administrator is locked too, so a self-unlock would have something to clear.
         store.LockoutEnds[AdminId] = Now.AddMinutes(10);
         store.FailedLogins[AdminId] = 0;
@@ -349,6 +380,156 @@ public class UnlockAccountTests
         Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
         Assert.That(draft.Details, Is.EqualTo(new Dictionary<string, string> { ["reasonCode"] = "not_locked" }));
         Assert.That(context.Actor, Is.EqualTo(AuditActor.ForUser(AdminId)));
+    }
+
+    [Test]
+    public async Task Execute_OnlyMfaLocked_ClearsMfaLockout_AndAuditsKindMfa()
+    {
+        // Arrange
+        var (sut, store, _) = Build(Admin);
+        store.LockoutEnds[StudentId] = null;
+        store.MfaLockoutEnds[StudentId] = StudentMfaLockoutEnd;
+        store.MfaFailedAttempts[StudentId] = StudentMfaFailures;
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.Success));
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.Null);
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.Zero);
+        Assert.That(store.LockoutEnds[StudentId], Is.Null, "the password lockout stays as it was");
+        Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures), "the password counter is not reset");
+        Assert.That(store.Commits, Is.EqualTo(1));
+
+        var (draft, context) = store.Audit.Single();
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Success));
+        Assert.That(draft.Details, Is.EqualTo(new Dictionary<string, string>
+        {
+            ["lockoutEnd"] = StudentMfaLockoutEndInAudit,
+            ["lockoutKind"] = "mfa"
+        }));
+        Assert.That(context.Actor, Is.EqualTo(AuditActor.ForUser(AdminId)));
+    }
+
+    // The password lockout ends at 10:15 UTC; the audit carries whichever end is later.
+    [TestCase(30, "2026-11-23T10:30:00Z", Description = "MFA lockout ends later")]
+    [TestCase(5, "2026-11-23T10:15:00Z", Description = "password lockout ends later")]
+    public async Task Execute_PasswordAndMfaLocked_ClearsBoth_AndAuditsKindBothWithLatestEnd(
+        int mfaEndMinutesFromNow, string expectedEnd)
+    {
+        // Arrange
+        var (sut, store, _) = Build(Admin);
+        store.MfaLockoutEnds[StudentId] = Now.AddMinutes(mfaEndMinutesFromNow);
+        store.MfaFailedAttempts[StudentId] = StudentMfaFailures;
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.Success));
+        Assert.That(store.LockoutEnds[StudentId], Is.Null);
+        Assert.That(store.FailedLogins[StudentId], Is.Zero);
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.Null);
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.Zero);
+        Assert.That(store.Commits, Is.EqualTo(1));
+        Assert.That(store.Audit.Single().Draft.Details, Is.EqualTo(new Dictionary<string, string>
+        {
+            ["lockoutEnd"] = expectedEnd,
+            ["lockoutKind"] = "both"
+        }));
+        store.Work.Verify(x => x.ClearLockoutAsync(
+            It.Is<UserAccount>(a => a.Id == StudentId), Now, It.IsAny<CancellationToken>()), Times.Once());
+        store.Work.Verify(x => x.ClearMfaLockoutAsync(StudentId, Now, It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [Test]
+    public async Task Execute_MfaClearFailsAfterPasswordClear_ReturnsUnavailable_AndStoresNothing()
+    {
+        // Arrange
+        var (sut, store, _) = Build(Admin);
+        store.MfaLockoutEnds[StudentId] = StudentMfaLockoutEnd;
+        store.MfaFailedAttempts[StudentId] = StudentMfaFailures;
+        store.FailOnMfaClear = true;
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.Unavailable));
+        Assert.That(store.LockoutEnds[StudentId], Is.EqualTo(StudentLockoutEnd));
+        Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures));
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.EqualTo(StudentMfaLockoutEnd));
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.EqualTo(StudentMfaFailures));
+        Assert.That(store.Commits, Is.Zero);
+        Assert.That(store.Audit, Is.Empty);
+    }
+
+    [Test]
+    public async Task Execute_OnlyPasswordLocked_KeepsMfaCounter_AndAuditsKindPassword()
+    {
+        // Arrange
+        var (sut, store, _) = Build(Admin);
+        store.MfaFailedAttempts[StudentId] = 3;
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.Success));
+        Assert.That(store.LockoutEnds[StudentId], Is.Null);
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.Null);
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.EqualTo(3), "an MFA counter without a lockout is not reset");
+        Assert.That(store.Audit.Single().Draft.Details!["lockoutKind"], Is.EqualTo("password"));
+    }
+
+    [TestCase(-60, Description = "MFA lockout already expired")]
+    [TestCase(0, Description = "MFA lockout ends exactly now")]
+    public async Task Execute_MfaLockoutExpiredOrEndsNow_ReturnsNotLocked_NothingChanges(int mfaEndSecondsFromNow)
+    {
+        // Arrange
+        var mfaEnd = Now.AddSeconds(mfaEndSecondsFromNow);
+        var (sut, store, _) = Build(Admin);
+        store.LockoutEnds[StudentId] = null;
+        store.MfaLockoutEnds[StudentId] = mfaEnd;
+        store.MfaFailedAttempts[StudentId] = StudentMfaFailures;
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.NotLocked));
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.EqualTo(mfaEnd));
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.EqualTo(StudentMfaFailures), "the MFA counter is not reset");
+        Assert.That(store.FailedLogins[StudentId], Is.EqualTo(StudentFailures));
+
+        var (draft, _) = store.Audit.Single();
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+        Assert.That(draft.Details, Is.EqualTo(new Dictionary<string, string> { ["reasonCode"] = "not_locked" }));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Execute_OnlyMfaLocked_AuditNotRecorded_RollsBackTheMfaClear(bool rejected)
+    {
+        // Arrange
+        var (sut, store, audit) = Build(Admin);
+        store.LockoutEnds[StudentId] = null;
+        store.MfaLockoutEnds[StudentId] = StudentMfaLockoutEnd;
+        store.MfaFailedAttempts[StudentId] = StudentMfaFailures;
+        audit.Result = rejected
+            ? AuditWriteResult.Rejected(AuditRejectionCode.InvalidContext)
+            : AuditWriteResult.Unavailable();
+
+        // Act
+        var outcome = await sut.ExecuteAsync(StudentId);
+
+        // Assert
+        Assert.That(outcome, Is.EqualTo(UnlockAccountOutcome.Unavailable));
+        Assert.That(store.MfaLockoutEnds[StudentId], Is.EqualTo(StudentMfaLockoutEnd));
+        Assert.That(store.MfaFailedAttempts[StudentId], Is.EqualTo(StudentMfaFailures));
+        Assert.That(store.Commits, Is.Zero);
+        Assert.That(store.Audit, Is.Empty);
     }
 
     [TestCase(false)]
