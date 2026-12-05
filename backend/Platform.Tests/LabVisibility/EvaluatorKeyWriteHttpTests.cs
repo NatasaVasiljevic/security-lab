@@ -183,31 +183,7 @@ public sealed class EvaluatorKeyWriteHttpTests
     }
 
     [Test]
-    public async Task TooManyAnswers_Returns413WithoutCallingUseCase()
-    {
-        var json = JsonSerializer.Serialize(new
-        {
-            answers = Enumerable.Range(1, 129).Select(i => new
-            {
-                taskId = $"t{i}",
-                expectedAnswer = Secret
-            })
-        });
-
-        using var response = await PutAsync(Teacher, json: json);
-        var body = await response.Content.ReadAsStringAsync();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That((int)response.StatusCode, Is.EqualTo(413));
-            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
-            Assert.That(fake.Calls, Is.Zero);
-            Assert.That(body, Does.Not.Contain(Secret));
-        });
-    }
-
-    [Test]
-    public void EvaluatorKeyPut_HasOneMiBRequestSizeLimit()
+    public void EvaluatorKeyPut_HasFourMiBRequestSizeLimit()
     {
         var limit = typeof(Platform.Api.Controllers.LabVisibility.EvaluatorKeyWriteController)
             .GetMethod("Put")!
@@ -215,7 +191,60 @@ public sealed class EvaluatorKeyWriteHttpTests
             .Cast<Microsoft.AspNetCore.Http.Metadata.IRequestSizeLimitMetadata>()
             .Single();
 
-        Assert.That(limit.MaxRequestBodySize, Is.EqualTo(1024 * 1024));
+        Assert.That(limit.MaxRequestBodySize, Is.EqualTo(4 * 1024 * 1024));
+    }
+
+    [Test]
+    public async Task LargeValidCyrillicKey_RealKestrel_ReachesUseCase()
+    {
+        using var kestrelRoot = new LabPreviewHostFactory();
+        using var kestrelFactory = kestrelRoot.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ISaveEvaluatorKey>();
+                services.AddSingleton<FakeSaveEvaluatorKey>();
+                services.AddScoped<ISaveEvaluatorKey>(
+                    sp => sp.GetRequiredService<FakeSaveEvaluatorKey>());
+            }));
+
+        kestrelFactory.UseKestrel(0);
+        kestrelFactory.ClientOptions.HandleCookies = false;
+        using var kestrelClient = kestrelFactory.CreateClient();
+        kestrelClient.BaseAddress = new UriBuilder(kestrelClient.BaseAddress!)
+        {
+            Host = "127.0.0.1"
+        }.Uri;
+
+        var kestrelFake = kestrelFactory.Services.GetRequiredService<FakeSaveEvaluatorKey>();
+        var answer = new string('\u0416', 4096);
+
+        var json = JsonSerializer.Serialize(new
+        {
+            answers = Enumerable.Range(1, 128).Select(i => new
+            {
+                taskId = $"t{i}",
+                expectedAnswer = answer
+            }).ToArray()
+        }, new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
+
+        var bodyBytes = Encoding.UTF8.GetByteCount(json);
+
+        Assert.That(bodyBytes, Is.GreaterThan(1024 * 1024));
+        Assert.That(bodyBytes, Is.LessThan(4 * 1024 * 1024));
+
+        using var response = await PutAsync(Teacher, json: json, targetClient: kestrelClient);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(kestrelFake.Calls, Is.EqualTo(1));
+            Assert.That(kestrelFake.LastCommand?.Answers.Count, Is.EqualTo(128));
+            Assert.That(kestrelFake.LastCommand?.Answers.All(a => a.ExpectedAnswer.Length == 4096), Is.True);
+        });
     }
 
     [Test]
@@ -244,11 +273,11 @@ public sealed class EvaluatorKeyWriteHttpTests
         {
             answers = new[]
             {
-                new { taskId = "t1", expectedAnswer = Secret + new string('X', 1024 * 1024) }
+                new { taskId = "t1", expectedAnswer = Secret + new string('X', 4 * 1024 * 1024) }
             }
         });
 
-        using var response = await PutAsync(Teacher, json: json, targetClient: kestrelClient);
+        using var response = await PutAsync(Teacher, json: json, targetClient: kestrelClient, expectContinue: true);
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Multiple(() =>
@@ -261,7 +290,7 @@ public sealed class EvaluatorKeyWriteHttpTests
     }
 
     private async Task<HttpResponseMessage> PutAsync(string? session, bool attachCsrf = true, string? json = null,
-        string? csrfTokenOverride = null, string? csrfSession = null, HttpClient? targetClient = null)
+        string? csrfTokenOverride = null, string? csrfSession = null, HttpClient? targetClient = null, bool expectContinue = false)
     {
         json ??= JsonSerializer.Serialize(new
         {
@@ -275,6 +304,9 @@ public sealed class EvaluatorKeyWriteHttpTests
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
+
+        if (expectContinue)
+            request.Headers.ExpectContinue = true;
 
         if (session is not null)
         {

@@ -12,7 +12,8 @@ namespace Platform.Api.Controllers.LabVisibility;
 public sealed class EvaluatorKeyWriteController(ISaveEvaluatorKey saveEvaluatorKey, LabCaller labCaller) : ControllerBase
 {
     [HttpPut("{id:guid}/evaluator-key")]
-    [RequestSizeLimit(1024 * 1024)]
+    // 4 MiB ostavlja rezervu za kompletne kljuceve sa dugim UTF-8 odgovorima, ukljucujuci cirilicu.
+    [RequestSizeLimit(4 * 1024 * 1024)]
     public async Task<IActionResult> Put(Guid id, [FromBody] EvaluatorKeyWriteRequest? request, CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
@@ -28,9 +29,6 @@ public sealed class EvaluatorKeyWriteController(ISaveEvaluatorKey saveEvaluatorK
                 new SaveEvaluatorKeyResult(
                     SaveEvaluatorKeyOutcome.Invalid,
                     SaveEvaluatorKeyErrors.MissingTask));
-
-        if (request.Answers.Count > 128)
-            return StatusCode(StatusCodes.Status413PayloadTooLarge);
 
         var command = new SaveEvaluatorKeyCommand(id, request.Answers);
 
