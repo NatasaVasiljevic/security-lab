@@ -93,7 +93,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
           <tbody>
             {items.map(a => (
               <tr key={a.assignmentId}>
-                <td>{a.courseId}</td>
+                <td>{a.courseName ?? <span className="muted">Naziv kursa nije dostupan</span>}</td>
                 <td>{a.publishedLabRevisionId}</td>
                 <td>{a.availableFromUtc ? formatUtcForDisplay(a.availableFromUtc) : 'Odmah'}</td>
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>

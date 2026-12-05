@@ -18,6 +18,8 @@ export type MyAssignment = {
   missingAssignmentIds: string[]
   // ASN-10: basic reason computed by the server. Values the client does not know are shown as unavailable.
   availability: string
+  // Display only; null when the course name is not available.
+  courseName: string | null
 }
 
 type MyAssignmentsResponse = {
@@ -38,6 +40,7 @@ function isMyAssignment(value: unknown): value is MyAssignment {
     && Array.isArray(a.missingAssignmentIds)
     && a.missingAssignmentIds.every(id => typeof id === 'string')
     && typeof a.availability === 'string'
+    && (a.courseName === null || typeof a.courseName === 'string')
 }
 
 // Only the documented fields are kept, so anything extra the server might add is never rendered.
@@ -52,6 +55,7 @@ function toMyAssignment(a: MyAssignment): MyAssignment {
     isLocked: a.isLocked,
     missingAssignmentIds: [...a.missingAssignmentIds],
     availability: a.availability,
+    courseName: a.courseName,
   }
 }
 
