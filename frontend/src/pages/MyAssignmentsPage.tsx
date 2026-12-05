@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiError, ApiResult } from '../api/http'
-import { formatUtcForDisplay, getMyAssignments, type MyAssignment } from '../api/myAssignments'
+import {
+  formatUtcForDisplay, getMyAssignments, startAttempt, startAttemptErrorMessage,
+  type MyAssignment, type StartedAttempt,
+} from '../api/myAssignments'
 
 type Props = {
   load?: () => Promise<ApiResult<MyAssignment[]>>
+  start?: (assignmentId: string) => Promise<ApiResult<StartedAttempt>>
 }
+
+type Notice = { ok: boolean; text: string }
 
 // ASN-10: the server decides availability and its basic reason; the page only translates it.
 // Anything else, including a value added later, is shown as unavailable and never as available.
@@ -38,10 +44,14 @@ function AvailabilityStatus({ assignment, byId }: { assignment: MyAssignment; by
 
 // ASN-02 (team 16): "Moji zadaci". Shows exactly what the server returned for the session's student.
 // No filtering or deadline decisions here: the browser is outside the trust boundary (OPS-09, SEC-01).
-export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
+export default function MyAssignmentsPage({ load = getMyAssignments, start = startAttempt }: Props) {
   const [items, setItems] = useState<MyAssignment[] | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [loading, setLoading] = useState(true)
+  const [starting, setStarting] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  // Blocks a second start before React re-renders the disabled button (double click).
+  const startInFlight = useRef(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -56,6 +66,22 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
   }, [load])
 
   useEffect(() => { void refresh() }, [refresh])
+
+  // ASN-04: the button is only a shortcut. The server decides again whether the start is allowed.
+  async function handleStart(assignmentId: string) {
+    if (startInFlight.current) return
+    startInFlight.current = true
+    setStarting(assignmentId)
+    setNotice(null)
+    const r = await start(assignmentId)
+    setNotice(r.ok
+      ? { ok: true, text: 'Pokušaj je pokrenut.' }
+      : { ok: false, text: startAttemptErrorMessage(r.error) })
+    setStarting(null)
+    startInFlight.current = false
+    // Status and attempts may have changed on the server.
+    await refresh()
+  }
 
   const byId = useMemo(() => new Map((items ?? []).map(a => [a.assignmentId, a])), [items])
 
@@ -76,6 +102,12 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
         </div>
       )}
 
+      {notice && (
+        <div className={`alert ${notice.ok ? 'alert-ok' : 'alert-error'}`} role={notice.ok ? 'status' : 'alert'}>
+          <p>{notice.text}</p>
+        </div>
+      )}
+
       {items != null && items.length === 0 && <p className="muted">Trenutno nemate dodeljenih zadataka.</p>}
 
       {items != null && items.length > 0 && (
@@ -88,6 +120,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
               <th scope="col">Rok</th>
               <th scope="col">Najviše pokušaja</th>
               <th scope="col">Status</th>
+              <th scope="col">Akcija</th>
             </tr>
           </thead>
           <tbody>
@@ -99,6 +132,18 @@ export default function MyAssignmentsPage({ load = getMyAssignments }: Props) {
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>
                 <td>{a.maxAttempts}</td>
                 <td><AvailabilityStatus assignment={a} byId={byId} /></td>
+                <td>
+                  {a.availability === 'available' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStart(a.assignmentId)}
+                      disabled={starting !== null}
+                      aria-label={`Započni pokušaj: ${a.publishedLabRevisionId}`}
+                    >
+                      {starting === a.assignmentId ? 'Pokretanje…' : 'Započni pokušaj'}
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
