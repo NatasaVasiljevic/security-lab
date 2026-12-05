@@ -84,7 +84,9 @@ public class LoginTests
 
     private void GivenCredentials(CredentialResult result) =>
         _verifier.Setup(v => v.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(result);
+            .ReturnsAsync(result.IsValid && result.CredentialStamp is null
+                ? result with { CredentialStamp = VerifiedCredentialStamp.From(result.AccountId, "synthetic-password-hash") }
+                : result);
 
     private void GivenSession(IssuedSession? session) =>
         GivenSessionCreation(session is null
@@ -92,14 +94,14 @@ public class LoginTests
             : SessionCreationResult.Issued(session));
 
     private void GivenSessionCreation(SessionCreationResult result) =>
-        _sessions.Setup(s => s.CreateAsync(It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()))
+        _sessions.Setup(s => s.CreateForVerifiedCredentialsAsync(It.IsAny<VerifiedCredentialStamp>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result);
 
     private void VerifyNothingChecked() =>
         _verifier.Verify(v => v.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never());
 
     private void VerifyNoSessionCreated() =>
-        _sessions.Verify(s => s.CreateAsync(It.IsAny<Guid>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()), Times.Never());
+        _sessions.Verify(s => s.CreateForVerifiedCredentialsAsync(It.IsAny<VerifiedCredentialStamp>(), It.IsAny<AuthLevel>(), It.IsAny<CancellationToken>()), Times.Never());
 
     [TestCaseSource(nameof(Passwords))]
     public async Task ValidCredentials_ActiveAccount_CreatesActiveSession_AndAuditsSuccess(string password)
@@ -113,7 +115,7 @@ public class LoginTests
         Assert.That(result.UserId, Is.EqualTo(id));
         Assert.That(result.Session!.Token, Is.EqualTo(Token));
         _verifier.Verify(v => v.VerifyAsync(Email, password, It.IsAny<CancellationToken>()), Times.Once());
-        _sessions.Verify(s => s.CreateAsync(id, AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once());
+        _sessions.Verify(s => s.CreateForVerifiedCredentialsAsync(It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once());
         _sessionManager.Verify(manager => manager.RevokeSession(
             It.IsAny<Guid>(),
             It.IsAny<Guid>(),
@@ -134,8 +136,8 @@ public class LoginTests
         var result = await _login.ExecuteAsync(Email, Password, "corr-mfa-pending");
 
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
-        _sessions.Verify(store => store.CreateAsync(
-            id, AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
+        _sessions.Verify(store => store.CreateForVerifiedCredentialsAsync(
+            It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
@@ -151,8 +153,8 @@ public class LoginTests
 
         // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
-        _sessions.Verify(store => store.CreateAsync(
-            id, AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
+        _sessions.Verify(store => store.CreateForVerifiedCredentialsAsync(
+            It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.MfaPending, It.IsAny<CancellationToken>()), Times.Once);
         Assert.That(result.MfaEnrollmentRequired, Is.True);
     }
 
@@ -187,8 +189,8 @@ public class LoginTests
 
         // Assert
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
-        _sessions.Verify(store => store.CreateAsync(
-            id, AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
+        _sessions.Verify(store => store.CreateForVerifiedCredentialsAsync(
+            It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
@@ -202,8 +204,8 @@ public class LoginTests
         var result = await _login.ExecuteAsync(Email, Password, "corr-active");
 
         Assert.That(result.Outcome, Is.EqualTo(LoginOutcome.Success));
-        _sessions.Verify(store => store.CreateAsync(
-            id, AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
+        _sessions.Verify(store => store.CreateForVerifiedCredentialsAsync(
+            It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.Active, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Test]
@@ -396,7 +398,7 @@ public class LoginTests
         var id = Guid.NewGuid();
         GivenCredentials(new CredentialResult(true, AccountRole.Student, id, AccountStatus.Active));
         _sessions
-            .Setup(s => s.CreateAsync(id, AuthLevel.Active, It.IsAny<CancellationToken>()))
+            .Setup(s => s.CreateForVerifiedCredentialsAsync(It.Is<VerifiedCredentialStamp>(st => st.AccountId == id), AuthLevel.Active, It.IsAny<CancellationToken>()))
             .ReturnsAsync(SessionCreationResult.AccountNotActive);
 
         var result = await _login.ExecuteAsync(Email, Password, "corr-raced");
