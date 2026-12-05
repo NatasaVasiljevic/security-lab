@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.AssignmentOverview.Application;
+using Platform.AssignmentOverview.Contracts;
+using Platform.AssignmentOverview.Domain;
 using Platform.AssignmentOverview.Prerequisites;
 using Platform.AssignmentOverview.Tests.Support;
 using Platform.AssignmentPrerequisites.Contracts;
@@ -39,7 +41,7 @@ public sealed class GuardedStartSecurityTests
     private SpyPrerequisiteStore _store = null!;
     private SpyOutcomeReader _outcomes = null!;
     private CountingStartAuthorization _innerAuthorization = null!;
-    private StartCheckAttemptStore _attempts = null!;
+    private CountingAttemptStore _attempts = null!;
 
     [SetUp]
     public async Task SetUp()
@@ -71,7 +73,7 @@ public sealed class GuardedStartSecurityTests
 
         _outcomes = new SpyOutcomeReader();
         _innerAuthorization = new CountingStartAuthorization();
-        _attempts = new StartCheckAttemptStore();
+        _attempts = new CountingAttemptStore();
     }
 
     // P1-T01: student kursa van grupe, preduslov nije ispunjen.
@@ -391,10 +393,259 @@ public sealed class GuardedStartSecurityTests
     private static LoggingAssignmentVisibilityLog SilentLog()
         => new(NullLogger<LoggingAssignmentVisibilityLog>.Instance);
 
+    // ===================================================================================
+    // P4: otkazivanje zavisnosti i neuspešno pokretanje (fail closed).
+    // Postojeći ugovor (#543): očekivana odbijanja su StartAttemptResult, a izuzeci zavisnosti i
+    // StartAttemptService tima 15 prolaze netaknuti (tim 15 ih u kontroleru mapira u 403/409/503).
+    // Zato ovi testovi traže: isti izuzetak (nije umotan, nije pretvoren u "uspeh" ili "otključano"),
+    // nijedan pokušaj, i nijedan poziv zavisnosti posle mesta pada.
+    // ===================================================================================
+
+    // P4-T01: skladište preduslova pukne. Nema ishoda, nema unutrašnjeg servisa, nema pokušaja.
+    [Test]
+    public async Task Start_WhenPrerequisiteStoreThrows_CreatesNoAttempt()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var error = new InvalidOperationException("prerequisite store down");
+        _store.ReadError = error;
+        var service = Build(_groups);
+
+        var thrown = Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda");
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T02: čitač ishoda (ATT/EVAL) pukne usred provere. Dodela se ne smatra otključanom.
+    [Test]
+    public async Task Start_WhenOutcomeReaderThrows_CreatesNoAttempt()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var error = new TimeoutException("attempt outcomes unavailable");
+        _outcomes.Error = error;
+        var service = Build(_groups);
+
+        var thrown = Assert.ThrowsAsync<TimeoutException>(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T03: čitač ishoda nema podatke (null). To nije "urađeno": gate i pokretanje ostaju zaključani.
+    // Domen to već pokriva (CompletionPolicyTests.MissingAttemptSource_UnlocksNothing); ovde se proverava spoj u gate-u.
+    [Test]
+    public async Task Gate_WhenOutcomeReaderReturnsNull_StaysLocked()
+    {
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(target);
+        await RequireAsync(target, _prerequisite.Id);
+        _outcomes.Inner.AddPassed(Ana, _prerequisite.Id); // postoji uspeh, ali čitač ga ne vraća
+        _outcomes.ReturnNull = true;
+
+        var check = await new AssignmentPrerequisiteGate(_store, _outcomes).CheckAsync(Ana, target);
+        var result = await Build(_groups).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(check.IsUnlocked, Is.False);
+            Assert.That(check.MissingAssignmentIds, Is.EqualTo(new[] { _prerequisite.Id }));
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T04: autorizacija ne može da odluči (pukne). Preduslovi se ne čitaju, pokušaj se ne pravi.
+    [Test]
+    public async Task Start_WhenAuthorizationThrows_GateAndStoreAreNotCalled()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var error = new InvalidOperationException("access decision unavailable");
+        var list = new FailingStudentAssignments(error: null);
+        var service = Build(_groups, authorization: new ThrowingStartAuthorization(error), studentAssignments: list);
+
+        var thrown = Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(_store.ReadCalls, Is.EqualTo(0), "skladište preduslova");
+            Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda");
+            Assert.That(list.Calls, Is.EqualTo(0), "ASN-02 lista");
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T05: ASN-02 lista pukne dok se filtriraju ID-jevi (P2). Ne vraća se nikakav rezultat sa ID-jevima
+    // (ni skriveni ni nefiltriran spisak), a pokušaj se ne pravi.
+    [Test]
+    public async Task Start_WhenStudentAssignmentListThrows_DoesNotRevealMissingIds_OrCreateAttempt()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var error = new InvalidOperationException("membership reader down");
+        var list = new FailingStudentAssignments(error);
+        var service = Build(_groups, studentAssignments: list);
+
+        var thrown = Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(list.Calls, Is.EqualTo(1));
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T05b: ASN-02 lista vrati "nedostupno" (van Developmenta danas uvek). Dodela ostaje zaključana,
+    // a ne navodi se nijedan ID, ni vidljivi ni skriveni.
+    [Test]
+    public async Task Start_WhenStudentAssignmentListUnavailable_StaysLocked_AndRevealsNoIds()
+    {
+        var (target, hidden) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var list = new FailingStudentAssignments(error: null);
+
+        var result = await Build(_groups, studentAssignments: list).StartAttemptAsync(target.Id, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.Empty);
+            Assert.That(result.MissingAssignmentIds, Does.Not.Contain(hidden.Id));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T06: limit pokušaja (pravilo tima 15, ne menjamo ga). Nema "Started" rezultata, ništa novo nije upisano.
+    [Test]
+    public void Start_WhenAttemptLimitReached_ReturnsNoStartedResult()
+    {
+        _attempts.LimitReached = true;
+        var service = Build(_groups);
+
+        Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await service.StartAttemptAsync(_prerequisite.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_attempts.StartCalls, Is.EqualTo(1), "limit odlučuje skladište tima 15");
+            Assert.That(_attempts.Persisted, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T07: skladište pokušaja pukne. Izuzetak izlazi netaknut, nema lažnog uspeha.
+    // Napomena: lažnjak ne može da dokaže rollback prave baze; to je posao testa nad PostgreSQL-om (celina 5).
+    [Test]
+    public void Start_WhenAttemptStoreThrows_DoesNotReportStarted()
+    {
+        var error = new TimeoutException("attempt store down");
+        _attempts.Error = error;
+        var service = Build(_groups);
+
+        var thrown = Assert.ThrowsAsync<TimeoutException>(
+            async () => await service.StartAttemptAsync(_prerequisite.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(1));
+            Assert.That(_attempts.Persisted, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T08: otkazan zahtev. Token stiže do skladišta preduslova, OperationCanceledException izlazi
+    // (ne postaje "odbijeno" ni "nedostupno"), a ishodi i pokušaj se ne diraju.
+    [Test]
+    public async Task Start_WhenCancelled_CreatesNoAttempt()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var service = Build(_groups);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        Assert.That(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid(), cancellation.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.ReadCalls, Is.EqualTo(1), "token je stigao do skladišta preduslova");
+            Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda");
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // P4-T08b: otkazivanje tokom P2 filtera takođe izlazi kao OperationCanceledException, bez ID-jeva.
+    [Test]
+    public async Task Start_WhenCancelledDuringVisibilityFilter_PropagatesCancellation()
+    {
+        var (target, _) = await LockedTargetWithHiddenPrerequisiteAsync();
+        var list = new FailingStudentAssignments(new OperationCanceledException());
+        var service = Build(_groups, studentAssignments: list);
+
+        Assert.That(
+            async () => await service.StartAttemptAsync(target.Id, Ana, Guid.NewGuid()),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // P4-T10: preduslovi su ispunjeni, ali StartAttemptService tima 15 odbije (npr. pravo je u međuvremenu
+    // oduzeto). Odbijanje ostaje odbijanje: nema izmišljenog AttemptId-a ni "Started" rezultata.
+    // (Nedostupna dodela je već pokrivena testom
+    // GuardedStartAttemptServiceTests.Start_WhenPrerequisiteMetButAssignmentNotYetAvailable_InnerServiceStillDenies.)
+    [Test]
+    public void Start_WhenInnerServiceRejects_DoesNotReportStarted()
+    {
+        _innerAuthorization.Allow = false;
+        var service = Build(_groups);
+
+        Assert.ThrowsAsync<UnauthorizedAccessException>(
+            async () => await service.StartAttemptAsync(_prerequisite.Id, Ana, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(1));
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+            Assert.That(_attempts.Persisted, Is.EqualTo(0));
+        });
+    }
+
+    // Dodela za ceo kurs (Ana je vidi), zaključana vidljivim (_prerequisite) i skrivenim (grupa g2) preduslovom.
+    private async Task<(Assignment Target, Assignment Hidden)> LockedTargetWithHiddenPrerequisiteAsync()
+    {
+        var hidden = NewAssignment(AssignmentScope.Group, GroupG2);
+        var target = NewAssignment(AssignmentScope.Course, groupId: null);
+        _assignments.Add(hidden, target);
+        await RequireAsync(target, _prerequisite.Id);
+        await RequireAsync(target, hidden.Id);
+        return (target, hidden);
+    }
+
     // Kanonski kod za dodelu koju student ne vidi: isti kao za nepostojeću (ASN-05, AssignmentLookupService).
     private const string HiddenAssignmentCode = PrerequisiteReasonCodes.AssignmentNotFound;
 
-    private GuardedStartAttemptService Build(IGroupMembership groups)
+    // authorization i studentAssignments se zadaju samo u P4 testovima (zavisnost koja pukne).
+    private GuardedStartAttemptService Build(
+        IGroupMembership groups,
+        IStartAttemptAuthorization? authorization = null,
+        IMyAssignmentsService? studentAssignments = null)
     {
         var gate = new AssignmentPrerequisiteGate(_store, _outcomes);
         var inner = new StartAttemptService(_assignments, _attempts, _innerAuthorization, groups);
@@ -408,7 +659,12 @@ public sealed class GuardedStartSecurityTests
 
         // Autorizacija na nivou kursa (IStartAttemptAuthorization) prolazi; ovi testovi gađaju grupu.
         return new GuardedStartAttemptService(
-            _assignments, new StartCheckAuthorization(true), visibility, StudentList(groups), gate, inner);
+            _assignments,
+            authorization ?? new StartCheckAuthorization(true),
+            visibility,
+            studentAssignments ?? StudentList(groups),
+            gate,
+            inner);
     }
 
     private static Assignment NewAssignment(AssignmentScope scope, string? groupId)
@@ -423,9 +679,12 @@ public sealed class GuardedStartSecurityTests
             groupId: groupId);
 
     // Broji pozive autorizacije unutrašnjeg StartAttemptService: tako se vidi da li je on uopšte pozvan.
+    // Allow = false glumi da tim 15 u svom servisu odbije zahtev koji je naša provera propustila.
     private sealed class CountingStartAuthorization : IStartAttemptAuthorization
     {
         public int Calls { get; private set; }
+
+        public bool Allow { get; set; } = true;
 
         public ValueTask<bool> CanStartAsync(
             string studentId,
@@ -434,16 +693,98 @@ public sealed class GuardedStartSecurityTests
             CancellationToken cancellationToken = default)
         {
             Calls++;
-            return ValueTask.FromResult(true);
+            return ValueTask.FromResult(Allow);
+        }
+    }
+
+    // Spoljna autorizacija koja pukne (npr. nedostupan Access/Identity).
+    private sealed class ThrowingStartAuthorization : IStartAttemptAuthorization
+    {
+        private readonly Exception _error;
+
+        public ThrowingStartAuthorization(Exception error)
+        {
+            _error = error;
+        }
+
+        public ValueTask<bool> CanStartAsync(
+            string studentId,
+            Guid assignmentId,
+            string courseId,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromException<bool>(_error);
+    }
+
+    // Skladište pokušaja: broji pozive i upise. Result = null znači "limit dostignut, ništa nije upisano"
+    // (ugovor IAttemptStore tima 15); Error glumi pad baze. Ovo je lažnjak: ne dokazuje rollback prave baze.
+    private sealed class CountingAttemptStore : IAttemptStore
+    {
+        public int StartCalls { get; private set; }
+
+        public int Persisted { get; private set; }
+
+        public bool LimitReached { get; set; }
+
+        public Exception? Error { get; set; }
+
+        public ValueTask<Guid?> TryStartAsync(
+            Guid assignmentId,
+            string studentId,
+            string publishedLabRevisionId,
+            int maxAttempts,
+            Guid requestId,
+            CancellationToken cancellationToken = default)
+        {
+            StartCalls++;
+
+            if (Error is not null)
+            {
+                return ValueTask.FromException<Guid?>(Error);
+            }
+
+            if (LimitReached)
+            {
+                return ValueTask.FromResult<Guid?>(null);
+            }
+
+            Persisted++;
+            return ValueTask.FromResult<Guid?>(Guid.NewGuid());
+        }
+    }
+
+    // ASN-02 lista koja pukne ili vrati "nedostupno": za P2 filter u P4 testovima.
+    private sealed class FailingStudentAssignments : IMyAssignmentsService
+    {
+        private readonly Exception? _error;
+
+        public FailingStudentAssignments(Exception? error)
+        {
+            _error = error;
+        }
+
+        public int Calls { get; private set; }
+
+        public ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
+            string studentId,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return _error is not null
+                ? ValueTask.FromException<OverviewResult<IReadOnlyList<StudentAssignmentView>>>(_error)
+                : ValueTask.FromResult(
+                    OverviewResult<IReadOnlyList<StudentAssignmentView>>.Unavailable(nameof(IMyAssignmentsService)));
         }
     }
 
     // Pravo memorijsko skladište preduslova, uz brojanje čitanja.
+    // Poštuje otkazivanje; ReadError glumi nedostupnu bazu preduslova.
     private sealed class SpyPrerequisiteStore : IAssignmentPrerequisiteStore
     {
         private readonly InMemoryAssignmentPrerequisiteStore _inner = new();
 
         public int ReadCalls { get; private set; }
+
+        public Exception? ReadError { get; set; }
 
         public void ResetCounters() => ReadCalls = 0;
 
@@ -452,7 +793,10 @@ public sealed class GuardedStartSecurityTests
             CancellationToken cancellationToken = default)
         {
             ReadCalls++;
-            return _inner.GetForCourseAsync(courseId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ReadError is not null
+                ? ValueTask.FromException<IReadOnlyList<AssignmentPrerequisite>>(ReadError)
+                : _inner.GetForCourseAsync(courseId, cancellationToken);
         }
 
         public ValueTask<IReadOnlyList<AssignmentPrerequisite>> GetForAssignmentAsync(
@@ -460,7 +804,10 @@ public sealed class GuardedStartSecurityTests
             CancellationToken cancellationToken = default)
         {
             ReadCalls++;
-            return _inner.GetForAssignmentAsync(assignmentId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ReadError is not null
+                ? ValueTask.FromException<IReadOnlyList<AssignmentPrerequisite>>(ReadError)
+                : _inner.GetForAssignmentAsync(assignmentId, cancellationToken);
         }
 
         public ValueTask<AddPrerequisiteOutcome> AddAsync(
@@ -476,6 +823,7 @@ public sealed class GuardedStartSecurityTests
     }
 
     // Pravi memorijski čitač ishoda, uz brojanje poziva i pamćenje traženih studenata.
+    // Error glumi nedostupan ATT/EVAL, ReturnNull izvor koji nema podatke.
     private sealed class SpyOutcomeReader : IAttemptOutcomeReader
     {
         public InMemoryAttemptOutcomeReader Inner { get; } = new();
@@ -484,6 +832,10 @@ public sealed class GuardedStartSecurityTests
 
         public List<string> RequestedStudentIds { get; } = new();
 
+        public Exception? Error { get; set; }
+
+        public bool ReturnNull { get; set; }
+
         public ValueTask<IReadOnlyList<AttemptOutcomeSnapshot>> GetForStudentAsync(
             string studentId,
             IReadOnlyCollection<Guid> assignmentIds,
@@ -491,7 +843,16 @@ public sealed class GuardedStartSecurityTests
         {
             Calls++;
             RequestedStudentIds.Add(studentId);
-            return Inner.GetForStudentAsync(studentId, assignmentIds, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (Error is not null)
+            {
+                return ValueTask.FromException<IReadOnlyList<AttemptOutcomeSnapshot>>(Error);
+            }
+
+            return ReturnNull
+                ? ValueTask.FromResult<IReadOnlyList<AttemptOutcomeSnapshot>>(null!)
+                : Inner.GetForStudentAsync(studentId, assignmentIds, cancellationToken);
         }
     }
 
