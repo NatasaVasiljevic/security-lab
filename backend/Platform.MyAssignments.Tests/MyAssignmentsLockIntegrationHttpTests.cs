@@ -27,7 +27,9 @@ namespace Platform.MyAssignments.Tests;
 // PostgreSQL skladištem preduslova, registrovanim Jovanovim AddAssignmentPrerequisites(connectionString).
 // Zamenjeni su samo: sesija (FixedSession, isti obrazac kao MyAssignmentsWithDataTests) i, u jednom testu,
 // čitač ishoda koji pukne. Ostali izvori su razvojni (Development), kao u ostalim testovima ovog projekta.
-// Ovo je testni host; u Program.cs se ništa ne registruje (skladište preduslova u API još nije povezano).
+// Testni host sam registruje PostgreSQL skladište (jednokratni Testcontainers kontejner), nezavisno od
+// podešavanja AssignmentPrerequisites:UseDatabase. Pravi API od #564 bira PostgreSQL samo u Developmentu
+// uz UseDatabase=true (inače memorija); taj izbor pri pokretanju proverava MyAssignmentsPrerequisiteDatabaseTests.
 [TestFixture]
 [Category("Integration")]
 [NonParallelizable]

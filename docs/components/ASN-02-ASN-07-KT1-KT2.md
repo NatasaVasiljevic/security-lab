@@ -1,6 +1,6 @@
 # ASN-02 / ASN-07 — tehnički pregled za KT1 i KT2
 
-Stanje provereno 05.12.2026. na grani `feature/ASN-02-ASN-07`, revizija `6b9adfdd` (posle PR-ova #560, #564, #570 i #571), uz PR-ove #583–#586 koji su otvoreni ka istoj grani: API nastavnika za preduslove (#583), test celog toka (#584), lista nad modulom kurseva i članstvima (#585) i naziv vežbe u listi (#586). Pregled opisuje kod te revizije zajedno sa tim PR-ovima. Opis za KT1 (revizija `b7be493`) i međustanja od 04. i 05.12.2026. ostaju u Git istoriji ovog dokumenta.
+Stanje provereno 05.12.2026. na grani `feature/ASN-02-ASN-07`, revizija `6a2f9dba` (posle PR-ova #560, #564, #571 i #583 — API nastavnika za preduslove), uz PR-ove #584–#586 koji su još otvoreni ka istoj grani: test celog toka (#584), lista nad modulom kurseva i članstvima (#585) i naziv vežbe u listi (#586). Pregled opisuje kod te revizije zajedno sa tim PR-ovima; delovi koji postoje samo u otvorenom PR-u su označeni njegovim brojem. Opis za KT1 (revizija `b7be493`) i međustanja od 04. i 05.12.2026. ostaju u Git istoriji ovog dokumenta.
 
 ## 1. Pregled
 
@@ -39,9 +39,9 @@ Modul kurseva tima 21 traži PostgreSQL, pa je `MyAssignments:UseCourseMembershi
 | Pokretanje pokušaja | `POST /api/assignments/{id}/attempts` (kontroler tima 15) ide kroz [`GuardedStartAttemptService`](../../backend/Platform.AssignmentOverview/Prerequisites/GuardedStartAttemptService.cs) (#571): dodela, pravo pokretanja, vidljivost (tim 13), preduslovi, pa tek onda `StartAttemptService` tima 15. |
 | Spoljni podaci | [`IAttemptOutcomeReader`](../../backend/Platform.AssignmentPrerequisites/Contracts/IAttemptOutcomeReader.cs) i `AttemptOutcomeSnapshot` definišu ugovor za ATT/EVAL. Stvarna implementacija ne postoji; u Developmentu ishode daje `DevelopmentAttemptOutcomeReader`, a van njega lista, start i API nastavnika vraćaju `503`. |
 
-Za ispunjen preduslov dovoljan je jedan odgovarajući uspešan pokušaj; kasniji neuspešan pokušaj ne poništava prethodni uspeh. Pokušaji drugih studenata ili zadataka ne računaju se. To je provereno i na domenskim ulazima i kroz javni HTTP tok ([test celog toka](ASN-07-full-flow.md)).
+Za ispunjen preduslov dovoljan je jedan odgovarajući uspešan pokušaj; kasniji neuspešan pokušaj ne poništava prethodni uspeh. Pokušaji drugih studenata ili zadataka ne računaju se. To je provereno na domenskim ulazima, a kroz javni HTTP tok u [testu celog toka](ASN-07-full-flow.md) (PR #584; izvor ishoda je testna zamena, jer ATT/EVAL ne postoji).
 
-Lista, pokretanje i API nastavnika koriste isto skladište preduslova i isti izvor ishoda. Veza dodata kroz API nastavnika zato odmah zaključava dodelu u studentovoj listi i odbija start. Neispunjen preduslov pri startu daje `409 prerequisite_not_met` bez spiska preduslova, audit `access.denied` i nijedan pokušaj; nepostojeća, skrivena i nedozvoljena dodela daju isti `403 access_denied`.
+Lista, pokretanje i API nastavnika koriste isto skladište preduslova i isti izvor ishoda. Veza dodata kroz API nastavnika zato odmah zaključava dodelu u studentovoj listi i odbija start. Neispunjen preduslov pri startu daje `409 prerequisite_not_met` bez spiska preduslova, audit `access.denied` i nijedan pokušaj; nepostojeća, skrivena i nedozvoljena dodela daju isti `403 access_denied`. Otkaz zavisnosti se po ruti različito vidi: lista vraća `503` bez detalja, a start i API nastavnika ga još ne mapiraju ispravno (otvoreni nalazi R-1, R-2 i R-3, odeljak 6.1); ni tada se ne pravi pokušaj ni veza.
 
 ## 3. Dijagram arhitekture
 
@@ -82,7 +82,7 @@ flowchart TB
     REPO[["IAssignmentRepository<br/>razvojne dodele u memoriji"]]
     VIS["VisibleAssignmentsService<br/>AssignmentLookupService"]
     DL[["IDeadlineExtensionStore"]]
-    START["StartAttemptService<br/>IStartAttemptAuthorization + IAttemptStore"]
+    START["StartAttemptService<br/>IStartAttemptAuthorization + IAttemptStore<br/>(pokušaji u memoriji, samo Development)"]
   end
 
   COURSES["Kursevi tima 21 (ACC-01)<br/>ICourseService"]
@@ -122,8 +122,10 @@ flowchart TB
   GATE --> STORE
   GATE --> POLICY
   GATE --> READER
+  GUARD -->|"vidljivi ID-jevi (P2)"| LIST
   GUARD -->|"samo otključano"| START
   START --> REPO
+  START -->|"upis studenta"| MEMB
 
   STORE -->|"EF Core, uz UseDatabase"| DB
   READER -. "Development" .-> DEVOUT
@@ -168,7 +170,7 @@ flowchart LR
 
   STUDENT <-->|"otvaranje / tabela ili greška"| WEB
   WEB <-->|"GET + kolačić /<br/>JSON ili 401 ili 503"| ACCESS
-  WEB <-->|"POST start + kolačić + CSRF /<br/>201, 403, 409 ili 503"| ACCESS
+  WEB <-->|"POST start + kolačić + CSRF /<br/>201, 400, 401, 403, 409 ili 503;<br/>otkaz zavisnosti: 409 ili 500 (R-1, R-2)"| ACCESS
   TEACHER <-->|"GET/POST/DELETE + kolačić + CSRF /<br/>rezultat ili odbijanje"| ACCESS
   ACCESS <-->|"hash tokena /<br/>sesija ili odbijanje"| SESS
   ACCESS <-->|"nalog i kurs /<br/>uloga nastavnika"| D2
@@ -181,13 +183,14 @@ flowchart LR
   P2 <-->|"dodele / veze"| PREDB
   P2 <-->|"student i dodele / ishodi"| D3
 
-  ACCESS <-->|"nastavnik iz sesije, kurs iz rute /<br/>201, 204, 400, 404 ili 409"| P3
+  ACCESS <-->|"nastavnik iz sesije, kurs iz rute /<br/>200, 201, 204, 400, 404, 409 ili 503;<br/>otkaz skladišta: 500 (R-3)"| P3
   P3 <-->|"ID-jevi / postojanje i kurs"| D1
   P3 <-->|"veza / upis, brisanje ili odbijanje"| PREDB
 
   ACCESS <-->|"student iz sesije, ID dodele /<br/>ishod starta"| P4
   P4 <-->|"dodela / vidljivost i pravo"| D1
   P4 <-->|"dodela / preduslovi"| PREDB
+  P4 <-->|"student / vidljivi ID-jevi (P2)"| P1
   P4 <-->|"student i dodele / ishodi"| D3
   P4 -->|"samo ako je otključano"| D4
   P4 -->|"odbijen start"| AUDIT
@@ -195,7 +198,7 @@ flowchart LR
 
 Kod ASN-02, nepoznata/opozvana/istekla sesija ili čekanje na MFA dovode do `401` pre poziva servisa. Dodele tuđeg kursa, arhivirane dodele i dodele tuđe grupe se odbacuju na serveru. Izvan Development režima servisi vraćaju ishod „nedostupno“, a endpoint `503 service_unavailable` bez liste i bez detalja greške; to nije autorizacioni odgovor `403`. Svako odbijanje ostavlja trag u logu sa istim `correlationId` kao `X-Correlation-ID`, bez sesijskog tokena.
 
-Kod ASN-07, katalog vraća `AssignmentNotInCourse`, `Duplicate`, `WouldCreateCycle` ili `InvalidInput` bez upisa, a API nastavnika ih vraća kao `400` ili `409`. Student, asistent i nastavnik drugog kursa dobijaju `403` od Access-a pre kataloga. Pri pokretanju, provera prava i vidljivosti ide pre preduslova, da student bez pristupa ne sazna šta je zaključano. Odgovor `409 prerequisite_not_met` sadrži samo kod; ID-jevi preduslova idu samo kroz listu i samo za dodele koje student vidi. Otkaz baze preduslova ili izvora ishoda nikad ne otključava dodelu: lista vraća `503`, a start ne pravi pokušaj. `CompletionPolicy` ne čita bazu samostalno: prima snapshot-e, proverava vlasništvo i vraća odluku bez studentskih odgovora.
+Kod ASN-07, katalog vraća `AssignmentNotInCourse`, `Duplicate`, `WouldCreateCycle` ili `InvalidInput` bez upisa, a API nastavnika ih vraća kao `400` ili `409`. Student, asistent i nastavnik drugog kursa dobijaju `403` od Access-a pre kataloga. Pri pokretanju, provera prava i vidljivosti ide pre preduslova, da student bez pristupa ne sazna šta je zaključano. Odgovor `409 prerequisite_not_met` sadrži samo kod; ID-jevi preduslova idu samo kroz listu i samo za dodele koje student vidi. Otkaz baze preduslova ili izvora ishoda nikad ne otključava dodelu i ne pravi pokušaj, ali HTTP odgovor zavisi od rute (provereno 05.12.2026. u Developmentu): lista vraća `503 service_unavailable` bez detalja; start za nedostupnu bazu preduslova ili `InvalidOperationException` vraća `409 assignment_unavailable` (R-2), a za drugi izuzetak, npr. `TimeoutException`, `500` sa stack trace-om (R-1); API nastavnika za nedostupnu bazu vraća `500` sa porukom `Npgsql`, hostom i portom (R-3). Van Developmenta start i API nastavnika do skladišta ne dolaze (`UnavailablePrerequisiteGate`, `UnavailablePrerequisiteManagement`) i vraćaju `503`. `CompletionPolicy` ne čita bazu samostalno: prima snapshot-e, proverava vlasništvo i vraća odluku bez studentskih odgovora.
 
 ## 5. Perzistencija
 
@@ -210,22 +213,22 @@ ASN-07 koristi EF entitet `AssignmentPrerequisiteRow`, [`AssignmentPrerequisiteC
 | Obavezne kolone i indeksi | Kurs, autor i vreme veze; indeksi po `course_id` i `required_assignment_id`. Ne skladište se odgovori ni bodovi studenta. |
 | Integritet prema dodelama | Nema stranog ključa ka tabeli dodela, jer dodele nemaju tabelu. Postojanje i pripadnost istom kursu proverava katalog. |
 
-`AddAssignmentPrerequisites` registruje katalog, kontekst i PostgreSQL store; API ga poziva iz `AddMyAssignments` kada je `AssignmentPrerequisites__UseDatabase=true`, a pri pokretanju u Developmentu primenjuje migraciju i upisuje razvojne preduslove (ponovno pokretanje ne pravi duplikate). Nedostupna baza ne ruši pokretanje: upozorenje ide u log, a zahtevi vraćaju kontrolisan `503`. PostgreSQL store proverava duplikat i ciklus i upisuje vezu u jednoj transakciji, pod zaključavanjem kursa (`pg_advisory_xact_lock`); odbijen ili otkazan upis ne ostavlja red ni zaključan kurs, a istovremeni upisi ne ostavljaju ciklus. Uputstvo za pokretanje sa bazom: [dokument modela](ASN-07-prerequisite-model.md#pokretanje-i-demonstracija) i README.
+`AddAssignmentPrerequisites` registruje katalog, kontekst i PostgreSQL store; API ga poziva iz `AddMyAssignments` kada je `AssignmentPrerequisites__UseDatabase=true`, a pri pokretanju u Developmentu primenjuje migraciju i upisuje razvojne preduslove (ponovno pokretanje ne pravi duplikate). Nedostupna baza ne ruši pokretanje: upozorenje ide u log (greška same migracije ipak zaustavlja pokretanje u Developmentu). Kontrolisan `503` posle toga vraća samo lista; start i API nastavnika daju `409` ili `500` (R-1–R-3, odeljak 6.1). PostgreSQL store proverava duplikat i ciklus i upisuje vezu u jednoj transakciji, pod zaključavanjem kursa (`pg_advisory_xact_lock`); odbijen ili otkazan upis ne ostavlja red ni zaključan kurs, a istovremeni upisi ne ostavljaju ciklus. Uputstvo za pokretanje sa bazom: [dokument modela](ASN-07-prerequisite-model.md#pokretanje-i-demonstracija) i README.
 
 ## 6. Verifikacija i testovi
 
-Sledeći rezultati su **izvršeni lokalno 05.12.2026.** na spoju revizije `6b9adfdd` sa PR-ovima #583–#586, u Debug konfiguraciji i sa pokrenutim Docker-om, pa su izvršeni i Testcontainers i PostgreSQL integracioni testovi.
+Sledeći rezultati su **izvršeni lokalno 05.12.2026.** u Debug konfiguraciji i sa pokrenutim Docker-om, pa su izvršeni i Testcontainers i PostgreSQL integracioni testovi. Prvi broj je timska grana `6a2f9dba`; drugi broj („spoj“) je grana sa primenjenim PR-ovima #584–#586 u izolovanoj kopiji (nije pravi merge i nije CI) i postoji samo gde je taj spoj izvršen.
 
-| Paket / izvor | Šta proverava | Dostupan rezultat |
+| Paket / izvor | Šta proverava | Rezultat (grana / spoj) |
 |---|---|---|
-| [`Platform.AssignmentOverview.Tests`](../../backend/Platform.AssignmentOverview.Tests/MyAssignmentsServiceTests.cs) | Sopstveni/tuđi kurs, nepouzdan rezultat repozitorijuma, prazan ID, arhivirane dodele, duplikati, rokovi (individualni i granični trenuci), grupe i fail-closed bez provere grupa; `AssignmentLockService`; gate i guarded start; bezbednosni testovi P1, P1b, P2 i P4 (`GuardedStartSecurityTests`, `AssignmentLockServiceFailureTests`). | 83 prošlo, 0 neuspešnih. |
-| [`Platform.MyAssignments.Tests`](../../backend/Platform.MyAssignments.Tests/) | HTTP lista: sesijski identitet, odbijene sesije/MFA, ignorisanje klijentskog ID-ja, polja odgovora i stabilne vrednosti `availability`, `503` izvan Development režima, isti `correlationId`; prava prijava i odjava (Testcontainers); trag odbijenog zahteva u logu i auditu; grupe; PostgreSQL skladište preduslova kroz HTTP; API nastavnika (#583); test celog toka (#584); lista nad modulom kurseva (#585); naziv laboratorije (#586). | 81 prošlo, 0 neuspešnih. |
-| [`Platform.AssignmentPrerequisites.Tests`](../../backend/Platform.AssignmentPrerequisites.Tests/) | Model, graf, katalog, `CompletionPolicy`, EF model, migracija na čistoj bazi, PostgreSQL skladište (trajnost, duplikat, ciklus, istovremeni upisi, otkazivanje, nedostupna baza). | 99 prošlo, 0 preskočeno, 0 neuspešnih (Testcontainers). |
-| `Platform.Tests` (filter `Assignments`) | Komande tima 15 i pokretanje kroz HTTP sa proverom preduslova (`AssignmentStartPrerequisiteHttpTests`). | 278 prošlo, 0 neuspešnih. |
-| `Platform.Access.Tests` | Katalog radnji i da svaka ruta ima tačno jedan Access zahtev (uključujući nove rute API-ja nastavnika). | 861 prošlo, 2 preskočena, 0 neuspešnih. |
-| [`myAssignments.test.tsx`](../../frontend/src/__tests__/myAssignments.test.tsx) i ceo frontend | Zahtev bez ID-ja studenta, oblik i polja odgovora, lista/prazno stanje, greške, status i „Prvo uradite“ sa nazivom, start, tekst bez HTML-a (SEC-05). | Ceo frontend 891 prošlo; `tsc` bez grešaka. |
+| [`Platform.AssignmentOverview.Tests`](../../backend/Platform.AssignmentOverview.Tests/MyAssignmentsServiceTests.cs) | Sopstveni/tuđi kurs, nepouzdan rezultat repozitorijuma, prazan ID, arhivirane dodele, duplikati, rokovi (individualni i granični trenuci), grupe i fail-closed bez provere grupa; `AssignmentLockService`; gate i guarded start; bezbednosni testovi P1, P1b, P2 i P4 (`GuardedStartSecurityTests`, `AssignmentLockServiceFailureTests`). | 83 / 83 prošlo, 0 neuspešnih. |
+| [`Platform.MyAssignments.Tests`](../../backend/Platform.MyAssignments.Tests/) | HTTP lista: sesijski identitet, odbijene sesije/MFA, ignorisanje klijentskog ID-ja, polja odgovora i stabilne vrednosti `availability`, `503` izvan Development režima, isti `correlationId`; prava prijava i odjava (Testcontainers); trag odbijenog zahteva u logu i auditu; grupe; PostgreSQL skladište preduslova kroz HTTP; API nastavnika (#583, 16 testova); test celog toka (#584, 8 testova); lista nad modulom kurseva (#585); naziv laboratorije (#586). | 67 / 81 prošlo, 0 neuspešnih. |
+| [`Platform.AssignmentPrerequisites.Tests`](../../backend/Platform.AssignmentPrerequisites.Tests/) | Model, graf, katalog, `CompletionPolicy`, EF model, migracija na čistoj bazi, PostgreSQL skladište (trajnost, duplikat, ciklus, istovremeni upisi, otkazivanje, nedostupna baza). | 99 prošlo, 0 preskočeno, 0 neuspešnih (Testcontainers; grana i kod PR-a #584). |
+| `Platform.Tests` (filter `Assignments`) | Komande tima 15 i pokretanje kroz HTTP sa proverom preduslova (`AssignmentStartPrerequisiteHttpTests`, 8 testova). | 278 prošlo na grani, 0 neuspešnih; na kodu PR-a #584 uži filter: 72 / 72. |
+| `Platform.Access.Tests` | Katalog radnji i da svaka ruta ima tačno jedan Access zahtev (uključujući nove rute API-ja nastavnika). | 861 prošlo, 2 preskočena, 0 neuspešnih (grana). |
+| [`myAssignments.test.tsx`](../../frontend/src/__tests__/myAssignments.test.tsx) i ceo frontend | Zahtev bez ID-ja studenta, oblik i polja odgovora, lista/prazno stanje, greške, status i „Prvo uradite“ sa nazivom, start, tekst bez HTML-a (SEC-05). | Ceo frontend 891 prošlo i `tsc` bez grešaka, prema autoru PR-a #586; u ovom pregledu nije ponovo izvršeno. |
 
-Većina ASN-02 HTTP testova koristi testni `ISessionManager`; `MyAssignmentsRealSessionTests` koristi pravu prijavu, sesiju u PostgreSQL-u i odjavu (posle odjave ista sesija dobija `401`). Dodele su i dalje privremeni podaci, pa to nije dokaz toka nad trajnim dodelama.
+Većina ASN-02 HTTP testova koristi testni `ISessionManager`; `MyAssignmentsRealSessionTests` koristi pravu prijavu, sesiju u PostgreSQL-u i odjavu (posle odjave ista sesija dobija `401`). Dodele su i dalje privremeni podaci, pa to nije dokaz toka nad trajnim dodelama. Ceo backend (`SecurityLab.slnx`, Release) izvršen je na kodu PR-a #584 (sadrži #583): 7274 prošlo, 0 neuspešnih, 348 preskočenih (preskočeni nisu ASN-02/ASN-07 testovi).
 
 Za ponavljanje backend provera iz korena repozitorijuma (Docker mora da radi za testove sa pravom bazom):
 
@@ -236,7 +239,7 @@ dotnet test backend/Platform.AssignmentPrerequisites.Tests
 dotnet test backend/Platform.Tests --filter "FullyQualifiedName~Assignments"
 ```
 
-Za demonstraciju: na pripremljenoj razvojnoj instalaciji (README) prijaviti `student@example.com` i otvoriti „Moji zadaci“. Očekuju se četiri dodele sa dva kursa, bez trećeg kursa; „SQL injection: napredno“ je zaključano sa „Prvo uradite: SQL injection: osnove“. Direktan `POST /api/assignments/{id}/attempts` za zaključanu dodelu vraća `409 prerequisite_not_met` bez pokušaja. Ceo tok sa nastavnikom pokreće `dotnet test backend/Platform.MyAssignments.Tests --filter "FullyQualifiedName~PrerequisiteFullFlowTests"`.
+Za demonstraciju: na pripremljenoj razvojnoj instalaciji (README) prijaviti `student@example.com` i otvoriti „Moji zadaci“. Očekuju se četiri dodele sa dva kursa, bez trećeg kursa; „SQL injection: napredno“ je zaključano sa „Prvo uradite: SQL injection: osnove“. Direktan `POST /api/assignments/{id}/attempts` za zaključanu dodelu vraća `409 prerequisite_not_met` bez pokušaja. Ceo tok sa nastavnikom pokreće `dotnet test backend/Platform.MyAssignments.Tests --filter "FullyQualifiedName~PrerequisiteFullFlowTests"` (posle spajanja PR-a #584).
 
 ### 6.1 ASN-07 bezbednosna verifikacija (Tim 16)
 
@@ -247,15 +250,17 @@ Oznake: **IMPLEMENTED** (kod postoji), **TESTED** (izvršen automatski test), **
 | Student pri pokretanju pogađa ID-jeve i po odgovoru sazna da dodela postoji | isti `403 access_denied` za nepostojeću, skrivenu i nedozvoljenu dodelu; preduslovi se tada ne čitaju | `Start_NonexistentHiddenAndUnauthorizedAssignments_GiveIdenticalDenial`; HTTP: `ForeignCourseAndUnknownAssignment_GetSame403` | IMPLEMENTED, TESTED (servis i HTTP) |
 | Student van grupe ili kursa sazna preduslove dodele (P1) | vidljivost (ASN-05) pre gate-a; greška provere članstva je odbijanje | P1-T01…T07 u `GuardedStartSecurityTests`; HTTP: `NotEnrolled_LockedAssignment_Gets403_NotPrerequisiteNotMet` | IMPLEMENTED, TESTED |
 | Odgovor otkrije ID-jeve skrivenih preduslova (P2) | u odgovor idu samo ID-jevi iz studentove liste; `409` pri startu sadrži samo kod | P2-T01…T06; HTTP: `RealPrerequisiteStore_LockedAssignmentIsLocked_AndHiddenPrerequisiteIsNotListed`, `LockedAssignment_BodyHasOnlyTheCode` | IMPLEMENTED, TESTED |
-| Zaključana dodela se pokrene kroz javnu rutu (P3) | ruta ide kroz `GuardedStartAttemptService` | `LockedAssignment_Returns409PrerequisiteNotMet_AndCreatesNoAttempt`, `TeacherSetsPrerequisite_StudentIsLocked_CompletesRequired_AndAssignmentUnlocks` | IMPLEMENTED, TESTED (HTTP) |
-| Tuđi, neuspešan ili neocenjen pokušaj otključa dodelu | `CompletionPolicy`: isti student, završen, ocenjen, uspešan | `OtherStudentPassedRequired_AssignmentStaysLocked`, `RequiredNotPassed_AssignmentStaysLocked_AndStartIsRejected` | IMPLEMENTED, TESTED (HTTP) |
-| Otkaz zavisnosti otključa dodelu ili napravi pokušaj (P4) | fail-closed: lista `503` bez podataka, start bez pokušaja | `AssignmentLockServiceFailureTests`, P4-T01…T11; HTTP: `PrerequisiteDatabaseUnreachable_Returns503_WithoutDataOrErrorDetails`, `OutcomeReaderThrows_Returns503_WithoutDataOrErrorDetails` | IMPLEMENTED, TESTED |
-| Student ili nastavnik drugog kursa menja preduslove | Access: samo aktivni nastavnik kursa iz rute; autor iz sesije | `Student_IsDenied_AndNothingIsStored`, `TeacherOfAnotherCourse_IsDenied_AndNothingIsStored`, `Teacher_AuthorIsTakenFromSession` | IMPLEMENTED, TESTED (HTTP) |
+| Student direktnim HTTP pozivom pokrene zaključanu dodelu (P3) | ruta ide kroz `GuardedStartAttemptService` i gate preduslova | HTTP: `AssignmentStartPrerequisiteHttpTests.LockedAssignment_Returns409PrerequisiteNotMet_AndCreatesNoAttempt` (grana): `409 prerequisite_not_met`, 0 pokušaja; `PrerequisiteFullFlowTests.TeacherSetsPrerequisite_StudentIsLocked_CompletesRequired_AndAssignmentUnlocks` (PR #584): isto, pa posle uspešne prethodne dodele `201` | IMPLEMENTED, TESTED (HTTP, Development). Sesija, CSRF i izvor ishoda su testne zamene; pokušaj se zaista pokreće kroz HTTP, ali ATT/EVAL ne postoji, pa ovo nije produkcioni tok |
+| Tuđi, neuspešan ili neocenjen pokušaj otključa dodelu | `CompletionPolicy`: isti student, završen, ocenjen, uspešan | servis: `AttemptOfAnotherStudent_DoesNotUnlock`, `Start_WhenOtherStudentCompletedPrerequisite_StillLocked`; HTTP (PR #584): `OtherStudentPassedRequired_AssignmentStaysLocked`, `RequiredNotPassed_AssignmentStaysLocked_AndStartIsRejected` | IMPLEMENTED, TESTED (servis; HTTP u #584) |
+| Otkaz zavisnosti liste vrati podatke ili otključa dodelu (P4, lista) | `503` bez podataka i detalja | `AssignmentLockServiceFailureTests`; HTTP: `PrerequisiteDatabaseUnreachable_Returns503_WithoutDataOrErrorDetails`, `OutcomeReaderThrows_Returns503_WithoutDataOrErrorDetails`, `RegisteredDeadlineStoreUnavailable_Returns503_WithoutDataOrErrorDetails` | IMPLEMENTED, TESTED (HTTP) |
+| Otkaz zavisnosti pri startu otključa dodelu ili napravi pokušaj (P4, start) | izuzetak zavisnosti ne otključava; `StartAttemptService` se ne poziva | servis: P4-T01…T11 (`GuardedStartSecurityTests`); HTTP: nema stalnog testa, probni HTTP test 05.12.2026.: 0 pokušaja | IMPLEMENTED, TESTED (servis); HTTP PARTIAL |
+| Otkaz zavisnosti otkrije interne detalje ili se prikaže kao poslovni konflikt | kontrolisan `503` bez detalja | lista: HTTP testovi iz reda P4; start i API nastavnika: reprodukovano probnim HTTP testovima 05.12.2026. (R-1: `500` sa stack trace-om; R-2: `409 assignment_unavailable`; R-3: `500` sa `Npgsql`, hostom i portom). Regresioni testovi su pripremljeni i padaju do ispravke | lista TESTED; start i API nastavnika **OPEN** (R-1, R-2, R-3) |
+| Student ili nastavnik drugog kursa menja ili briše preduslove | Access: samo aktivni nastavnik kursa iz rute; autor iz sesije; brisanje samo veze kursa iz rute | `Student_IsDenied_AndNothingIsStored`, `TeacherOfAnotherCourse_IsDenied_AndNothingIsStored`, `WithoutSession_Returns401_AndNothingIsStored`, `Teacher_AuthorIsTakenFromSession`, `Remove_LinkOfAnotherCourse_ReturnsNotFound_AndLinkStays`; PR #584: `StudentCannotRemovePrerequisite_AssignmentStaysLocked` | IMPLEMENTED, TESTED (HTTP) |
 | Preduslov sa drugog kursa, samoreferenca, ciklus ili duplikat | katalog i skladište, CHECK i PK u bazi | `PrerequisiteFromAnotherCourse_IsRejected`, `AssignmentCannotDependOnItself`, `Cycle_IsRejected`, `Duplicate_IsRejected`; `PostgresStoreIntegrationTests` | IMPLEMENTED, TESTED |
 | Izmena preduslova bez CSRF tokena | globalna CSRF provera | `Add_WithoutCsrfToken_IsRejected_AndNothingIsStored` | IMPLEMENTED, TESTED |
 | Prekoračen limit ili dupli pokušaj pri istovremenom startu | atomično `IAttemptStore` (tim 15) | samo razvojno skladište | BLOCKED (nema pravog skladišta) |
 
-**CI (PR #535, GitHub Actions):** CI za `pull_request` gradi spoj grane sa `main`. Backend posao je padao zbog `AssignmentPortUnavailableException: Assignment port 'IDeadlineExtensionStore' is not available`: na `main` je `UnavailableDeadlineExtensionStore` bio registrovan u svim okruženjima, pa lista nikad nije vraćala podatke. Rešeno kroz #570 (`DevelopmentDeadlineExtensionStore` u Developmentu, fail-closed van njega); posle toga backend i frontend CI za PR #535 prolaze.
+**CI (PR #535, GitHub Actions):** CI za `pull_request` gradi spoj grane sa `main`. Backend posao je padao zbog `AssignmentPortUnavailableException: Assignment port 'IDeadlineExtensionStore' is not available`: na `main` je `UnavailableDeadlineExtensionStore` bio registrovan u svim okruženjima, pa lista nikad nije vraćala podatke. Rešeno kroz #571 (`f5b633bc`: `DevelopmentDeadlineExtensionStore` u Developmentu, fail-closed van njega); posle toga backend i frontend CI za PR #535 prolaze (revizija `6b9adfdd`). Stanje 05.12.2026. u 22:40 UTC (javna stranica provera, bez logova): PR #535 na `6a2f9dba` — frontend i REV-05 uspešni, backend u toku; PR #584 (`12f12be9`) — backend, frontend i REV-05 uspešni. Lokalno su na `6a2f9dba` svi ASN-02/ASN-07 paketi prošli (tabela iznad).
 
 **Šta ovi testovi ne dokazuju:** atomičnost upisa pokušaja (ne postoji pravi `IAttemptStore`), rad sa pravim ATT/EVAL modulom i trajnim dodelama, i listu nad pravom bazom tima 21 (testovi zamenjuju modul kurseva). Završni bezbednosni pregled i stanje njegovih nalaza: [ASN-07-final-security-audit.md](ASN-07-final-security-audit.md).
 
@@ -267,7 +272,8 @@ Oznake: **IMPLEMENTED** (kod postoji), **TESTED** (izvršen automatski test), **
 - **Pravilo O7 (PENDING TEAM DECISION):** neurađen preduslov koji je kasnije arhiviran trajno drži zavisnu dodelu zaključanom dok nastavnik ne ukloni vezu; arhivirana dodela nije u studentovoj listi, pa student ne vidi koji preduslov fali, a upozorenje nastavniku (ASN-13) je samo planirano.
 - **Dizajn (prihvaćen kompromis):** svako odbijeno pokretanje zbog preduslova jednom učitava celu studentovu ASN-02 listu da bi odredilo koje ID-jeve sme da prikaže.
 - **Frontend za nastavnika:** ne postoji; nastavnik koristi API.
-- **Naziv laboratorije:** postoji samo za razvojne revizije; van Developmenta je `null`.
+- **Naziv laboratorije:** postoji samo za razvojne revizije; van Developmenta je `null` (PR #586).
+- **Obrada grešaka (OPEN):** start pokušaja i API nastavnika ne mapiraju otkaz zavisnosti na `503` bez detalja (R-1, R-2, R-3 u [završnom bezbednosnom pregledu](ASN-07-final-security-audit.md)). Pokušaj ni veza se pri tome ne prave; problem je pogrešan kod i, u Developmentu, curenje internih detalja.
 
 ## 8. Planirani rad
 
@@ -280,5 +286,6 @@ Oznake: **IMPLEMENTED** (kod postoji), **TESTED** (izvršen automatski test), **
 | Sprovođenje pri startu | Provera unutar samog `StartAttemptService` preko interfejsa tima 15, da ne zavisi od toga što je ruta povezana kroz omotač. |
 | Upravljanje preduslovima | Audit uspešnih promena, upozorenje nastavniku (ASN-13) i odluka o pravilu O7; strani ključ ka tabeli dodela kad ona postoji. |
 | Frontend | Prikaz za nastavnika; vremenska zona kursa kad je backend doda. |
+| Obrada grešaka | `503` bez detalja pri otkazu zavisnosti u `AssignmentAttemptsController` (R-1, R-2; tim 15) i u API-ju nastavnika (R-3); zatim dodati pripremljene HTTP regresione testove. |
 
 Detalji pojedinačnih delova: [ASN-02 filtriranje](ASN-02-filtering.md), [ASN-02 frontend](ASN-02-frontend.md), [ASN-07 model](ASN-07-prerequisite-model.md), [prikaz „zaključano“](ASN-07-locked-view.md), [provera pri startu](ASN-07-start-check.md), [API nastavnika](ASN-07-teacher-prerequisites-api.md), [test celog toka](ASN-07-full-flow.md) i [završni bezbednosni pregled](ASN-07-final-security-audit.md).

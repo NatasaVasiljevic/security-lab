@@ -156,9 +156,9 @@ In Bash, for example: `AssignmentPrerequisites__UseDatabase=true dotnet run --pr
 1. Log in as **student@example.com** and open "Moji zadaci". Expected: four assignments from "Osnove informacione bezbednosti" and "Bezbednost veb aplikacija", none from the third course. "SQL injection: napredno" is "Zaključano" with "Prvo uradite: SQL injection: osnove".
 2. "Započni pokušaj" on an available assignment starts an attempt. The locked assignment has no button, and a direct `POST /api/assignments/{id}/attempts` for it returns `409 prerequisite_not_met` without creating an attempt.
 3. Teacher API: `GET/POST/DELETE /api/courses/{courseId}/assignment-prerequisites` (session cookie and CSRF token of **teacher@example.com**, who must use MFA). A new link locks the assignment in the student's list at once; the same request as a student returns `403`. See [docs/components/ASN-07-teacher-prerequisites-api.md](docs/components/ASN-07-teacher-prerequisites-api.md).
-4. The whole flow (teacher sets a prerequisite → student is locked → student passes the required assignment → unlocked) runs automatically in `PrerequisiteFullFlowTests`.
+4. The whole flow (teacher sets a prerequisite → student is locked → student passes the required assignment → unlocked) runs automatically in `PrerequisiteFullFlowTests` (PR #584). The test replaces the session, CSRF and the attempt outcome source with test doubles, because ATT/EVAL does not exist.
 
-Outside Development the list, the start and the teacher API answer `503` without data, because assignments, attempts and their outcomes do not have real storage yet.
+Outside Development the list, the start and the teacher API (after the access check) answer `503` without data, because assignments, attempts and their outcomes do not have real storage yet.
 
 ### Tests
 
@@ -176,6 +176,7 @@ Tests with a real PostgreSQL (real login and logout, prerequisite store, migrati
 - Assignments, attempts and attempt outcomes are development data in memory: they are lost when the API restarts.
 - The attempt and evaluation modules (ATT/EVAL) do not exist, so in Development the outcome of the required assignment is fixed development data.
 - Lab titles exist only for the development lab revisions.
+- Open security findings R-1, R-2 and R-3 ([final ASN-07 audit](docs/components/ASN-07-final-security-audit.md)): in Development, when the prerequisite database or the outcome source fails, the attempt start answers `409 assignment_unavailable` or `500` with a stack trace, and the teacher API answers `500` with database connection details, instead of `503` without details. The list already answers `503`. No attempt and no prerequisite link is created in these cases.
 
 ## Running the checks
 
