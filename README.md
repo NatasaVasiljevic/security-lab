@@ -133,6 +133,51 @@ Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. D
 - The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
 - A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
 
+## My assignments and prerequisites – running and demo (ASN-02 / ASN-07, Team 16)
+
+The student page "Moji zadaci" (`/my-assignments`) lists the active assignments of the student's courses (ASN-02). A teacher can require that an assignment is unlocked only after another one is done (ASN-07). The server enforces this in the list and when an attempt starts. Technical overview, architecture and DFD: [docs/components/ASN-02-ASN-07-KT1-KT2.md](docs/components/ASN-02-ASN-07-KT1-KT2.md).
+
+### Setup
+
+1. Follow steps 1–4 of the LAB setup above (`.env`, PostgreSQL, Audit role). Login needs them.
+2. Start the API in Development and the frontend as in "Getting started". On start the API loads the development assignments, enrolls `student@example.com` in both development courses and makes `teacher@example.com` their teacher. Nothing else has to be seeded.
+
+Optional settings (environment variables, Development only):
+
+| Setting | Effect |
+| --- | --- |
+| `AssignmentPrerequisites__UseDatabase=true` | Prerequisites are stored in PostgreSQL (`assignment_prerequisites` schema). The API applies the migration and seeds the development prerequisites on start. Default: in memory. |
+| `MyAssignments__UseCourseMembership=true` | The student's courses come from the Team 21 course module and the central memberships instead of the development data. The course module needs its own database (`ConnectionStrings__Team21`). |
+
+In Bash, for example: `AssignmentPrerequisites__UseDatabase=true dotnet run --project backend/Platform.Api --launch-profile Platform.Api`.
+
+### Demo steps
+
+1. Log in as **student@example.com** and open "Moji zadaci". Expected: four assignments from "Osnove informacione bezbednosti" and "Bezbednost veb aplikacija", none from the third course. "SQL injection: napredno" is "Zaključano" with "Prvo uradite: SQL injection: osnove".
+2. "Započni pokušaj" on an available assignment starts an attempt. The locked assignment has no button, and a direct `POST /api/assignments/{id}/attempts` for it returns `409 prerequisite_not_met` without creating an attempt.
+3. Teacher API: `GET/POST/DELETE /api/courses/{courseId}/assignment-prerequisites` (session cookie and CSRF token of **teacher@example.com**, who must use MFA). A new link locks the assignment in the student's list at once; the same request as a student returns `403`. See [docs/components/ASN-07-teacher-prerequisites-api.md](docs/components/ASN-07-teacher-prerequisites-api.md).
+4. The whole flow (teacher sets a prerequisite → student is locked → student passes the required assignment → unlocked) runs automatically in `PrerequisiteFullFlowTests` (T-28, PR #584). The test replaces the session manager, account status reader, CSRF (antiforgery) and the attempt outcome reader (`InMemoryAttemptOutcomeReader`) with test doubles, and prerequisites and attempts use the in-memory Development stores, because ATT/EVAL and Team 15 storage do not exist yet.
+
+Outside Development the list, the start and the teacher API (after the access check) answer `503` without data, because assignments, attempts and their outcomes do not have real storage yet.
+
+### Tests
+
+```
+dotnet test backend/Platform.MyAssignments.Tests
+dotnet test backend/Platform.AssignmentOverview.Tests
+dotnet test backend/Platform.AssignmentPrerequisites.Tests
+dotnet test backend/Platform.Tests --filter "FullyQualifiedName~Assignments"
+```
+
+Tests with a real PostgreSQL (real login and logout, prerequisite store, migration on an empty database) start their own database through Testcontainers and need Docker. Frontend tests: `npm test` in `frontend/` (`myAssignments.test.tsx`).
+
+### Known limitations
+
+- Assignments, attempts and attempt outcomes are development data in memory: they are lost when the API restarts.
+- The attempt and evaluation modules (ATT/EVAL) do not exist, so in Development the outcome of the required assignment is fixed development data.
+- Lab titles exist only for the development lab revisions.
+- Open security findings R-1, R-2 and R-3 ([final ASN-07 audit](docs/components/ASN-07-final-security-audit.md)): in Development, when the prerequisite database or the outcome source fails, the attempt start answers `409 assignment_unavailable` or `500` with a stack trace, and the teacher API answers `500` with database connection details, instead of `503` without details. The list already answers `503`. No attempt and no prerequisite link is created in these cases.
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
@@ -253,6 +298,7 @@ The script runs the LAB-03 tests and the live flow against `http://localhost:508
 - `backend/Platform.Access/` — access control module (ACC-05, ACC-08).
 - `backend/Platform.Assignments/` — assignments module: assignment model, attempt limit and individual deadline extension (ASN-04, ASN-06). Its tests are in `backend/Platform.Tests/Assignments/`.
 - `backend/Platform.AssignmentPrerequisites/` and `backend/Platform.AssignmentPrerequisites.Tests/` — assignment prerequisites module and its tests (ASN-07).
+- `backend/Platform.AssignmentOverview/` and `backend/Platform.AssignmentOverview.Tests/` — the student's assignment list, lock status and the prerequisite check at attempt start (ASN-02, ASN-07). HTTP tests of these routes and of the teacher prerequisite API are in `backend/Platform.MyAssignments.Tests/`.
 - `backend/Platform.Audit/` and `backend/Platform.Audit.Tests/` — audit module skeleton and its tests (AUD-01).
 - `backend/Platform.Authoring/` — authoring module: laboratory drafts and templates (AUT-01, AUT-06).
 - `backend/Platform.Authoring.Tests/` — NUnit tests for the authoring module.
