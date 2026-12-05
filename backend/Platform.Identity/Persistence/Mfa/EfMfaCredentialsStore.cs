@@ -5,6 +5,7 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services.Sessions;
+using Platform.Identity.Enums.Mfa;
 
 namespace Platform.Identity.Persistence.Mfa;
 
@@ -175,6 +176,77 @@ public class EfMfaCredentialsStore(PlatformIdentityDbContext db) : IMfaCredentia
                     .SetProperty(c => c.MfaFailedAttempts, 0)
                     .SetProperty(c => c.MfaLockedUntil, (DateTimeOffset?)null), ct);
             return rows == 1;
+        }
+                public async Task<MfaOutcome> LockBackupCodeVerificationAsync(
+            Guid userId,
+            DateTimeOffset now,
+            CancellationToken ct)
+        {
+            if (userId == Guid.Empty || now == default)
+            {
+                return MfaOutcome.InvalidRequest;
+            }
+
+            List<MfaCredentials> records =
+                await db.MfaCredentials
+                    .FromSqlInterpolated(
+                        $"""
+                        SELECT *
+                        FROM identity.mfa_credentials
+                        WHERE user_id = {userId}
+                        FOR UPDATE
+                        """)
+                    .AsNoTracking()
+                    .ToListAsync(ct);
+
+            if (records.Count != 1 ||
+                !records[0].MfaEnabled)
+            {
+                return MfaOutcome.Unauthorized;
+            }
+
+            MfaCredentials credentials = records[0];
+
+            if (credentials.MfaLockedUntil is { } lockedUntil &&
+                lockedUntil > now)
+            {
+                return MfaOutcome.InvalidCode;
+            }
+
+            return MfaOutcome.Success;
+        }
+
+        public async Task<bool> TryResetBackupCodeAttemptsAsync(
+            Guid userId,
+            DateTimeOffset now,
+            CancellationToken ct)
+        {
+            if (userId == Guid.Empty || now == default)
+            {
+                return false;
+            }
+
+            int updatedRows =
+                await db.MfaCredentials
+                    .Where(credentials =>
+                        credentials.UserId == userId &&
+                        credentials.MfaEnabled &&
+                        (credentials.MfaLockedUntil ==
+                            default(DateTimeOffset?) ||
+                         credentials.MfaLockedUntil <= now))
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                credentials =>
+                                    credentials.MfaFailedAttempts,
+                                0)
+                            .SetProperty(
+                                credentials =>
+                                    credentials.MfaLockedUntil,
+                                default(DateTimeOffset?)),
+                        ct);
+
+            return updatedRows == 1;
         }
 
         public async Task<(string RawToken, Session Session)?> TryReplaceWithActiveSessionAsync(
