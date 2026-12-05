@@ -191,6 +191,27 @@ public sealed class AssignmentCommandsHttpTests
         Assert.That(_factory.Attempts.CountFor(foreign, StudentAId), Is.EqualTo(0));
     }
 
+    // ASN-05 acceptance on a direct call: knowing the ID of another group's assignment does not allow starting it.
+    [Test]
+    public async Task Start_GroupAssignment_AnotherGroupGetsSame403AsMissing_MemberStarts()
+    {
+        var group = Guid.NewGuid().ToString("D");
+        var assignment = Guid.NewGuid();
+        await _repository.AddAsync(new Assignment(
+            assignment, CourseX.ToString("D"), "revision-1", null, Due, 3, AssignmentScope.Group, groupId: group));
+        var membership = _factory.Services.GetRequiredService<InMemoryGroupMembership>();
+        Assert.That(membership.Add(CourseX.ToString("D"), group, StudentAId).IsSuccess, Is.True);
+
+        var otherGroup = await _client.SendAsync(Start(StudentBId, assignment, Guid.NewGuid()));
+        var missing = await _client.SendAsync(Start(StudentBId, Guid.NewGuid(), Guid.NewGuid()));
+        var member = await _client.SendAsync(Start(StudentAId, assignment, Guid.NewGuid()));
+
+        Assert.That(otherGroup.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(await otherGroup.Content.ReadAsStringAsync(), Is.EqualTo(await missing.Content.ReadAsStringAsync()));
+        Assert.That(_factory.Attempts.CountFor(assignment, StudentBId), Is.EqualTo(0));
+        Assert.That(member.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+    }
+
     [TestCase(TeacherId)]
     [TestCase(OutsiderId)]
     public async Task Start_NotAStudentOfTheCourse_Gets403(string user)
