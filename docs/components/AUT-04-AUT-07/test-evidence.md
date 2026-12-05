@@ -6,9 +6,9 @@ Struktura prati spec, poglavlje 8.1: zahtev, preduslov i akcija, očekivano, dok
 
 | Stavka | Vrednost |
 |---|---|
-| Datum | 2026-12-05 |
-| Verzija koda | `main` `3fcf23d2` sa #569 (`33fd64e4`, B07), posle svih popravki iz bezbednosnog pregleda |
-| Okruženje | .NET 10, PostgreSQL 17 (`postgres:17-alpine`, docker compose i test skripta), Docker, Node 20 |
+| Datum | 2026-12-06 |
+| Verzija koda | `main` `5c8c66e1`, posle spajanja svih popravki iz bezbednosnog pregleda (poslednja B07, #569) i završne dokumentacije (#580) |
+| Okruženje | .NET 10, PostgreSQL 17 (`postgres:17-alpine`, docker compose, test skripta i CI; lokalno ponovljeno i na PostgreSQL 16), Docker, Node 22 |
 | Backend, LabVisibility | **340 / 340 prošlo, 0 preskočeno** (uključujući testove nad PostgreSQL-om i T27) |
 | Audit, LabVisibility nad PostgreSQL-om | **2 / 2 prošlo** (prvo pokretanje na hladnoj bazi imalo je jedan pad zbog roka od 1 s, a ponovljeno je prošlo; vidi [Poznata ograničenja](../AUT-04-AUT-07.md#poznata-ograničenja)) |
 | Frontend, `src/labs` (Vitest) | **86 / 86 prošlo** (4 fajla) |
