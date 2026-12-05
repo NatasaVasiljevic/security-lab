@@ -259,6 +259,16 @@ The source includes a real-session consumer API and adapters:
 | GET `/{id}/review` | existing `attempt.read.course` | Active teacher and active student owner in the same course; `AwaitingManualReview`; exact ACC-08-approved snapshot including version |
 | PUT `/{id}/answer` | `attempt.draft.update` concrete policy | Student owner, InProgress, valid answer, exact snapshot/CAS and provider audit receipt |
 
+The teacher is the actor on the review route, so the teacher's Identity account and
+session are validated. The owner's Identity account status is deliberately not checked
+separately: `BLOCKED` or `ARCHIVED` does not by itself deny review if the owner still
+has active student membership in that course and the other review checks pass.
+
+If the owner is no longer an active student in that course, teacher review returns
+the generic HTTP 404. The denied request does not grade the attempt or change its
+`AwaitingManualReview` state. This route can return the answer again once active
+student membership is restored and the other review checks pass.
+
 The shared read policies are preserved. The ATT attribute resolver supplies the
 trusted course, owner, state and version. The course review service requires the
 snapshot from the same ACC-08 decision to match its initial metadata before
@@ -309,6 +319,11 @@ The `Acc04TeacherCannotReviewAfterStudentLeavesCourse` test covers the teacher's
 existing session separately. Once the owner leaves the course, review returns
 HTTP 404 without fetching the answer. A new enrollment allows the teacher to read
 the same answer and version; the review flow never writes to the attempt.
+
+The `Acc04CourseReviewWithholdsAnswerWhenOwnerLeavesDuringRead` test covers the
+second membership check. Its membership double reports the owner as withdrawn
+after the ATT double prepares the answer. The API withholds the answer, returns
+the same generic HTTP 404 and records an `AUTHORIZATION_CHANGED` denial.
 
 The ATT implementation for reading and saving drafts is still pending. The live
 ACC-04 demo continues to use the ATT and membership doubles. The real ADM live
