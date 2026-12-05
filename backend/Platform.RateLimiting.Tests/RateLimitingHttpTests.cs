@@ -111,7 +111,6 @@ public sealed class RateLimitingHttpTests
 {
     private const string Client = "203.0.113.10";
     private const string OtherClient = "203.0.113.20";
-    private const string Proxy = "10.0.0.1";
 
     private static Dictionary<string, string?> Settings(
         int login = 2, int reset = 2, int mfa = 2, params (string Key, string Value)[] extra)
@@ -231,54 +230,12 @@ public sealed class RateLimitingHttpTests
 
     [Test] public async Task SpoofedForwardedForFromUntrustedSourceIsIgnored()
     {
-        // Nijedan proxy nije podešen: X-Forwarded-For se mora ignorisati.
+        // Ključ je IP konekcije: X-Forwarded-For koji pošalje klijent se ne čita.
         await using var host = await RateLimitHost.StartAsync(Settings(login: 2));
         await Exhaust(host, RateLimitHost.LoginPath, 2, Client, i => $"198.51.100.{i + 1}");
 
         var spoofed = await host.Post(RateLimitHost.LoginPath, Client, "198.51.100.99");
         Assert.That(spoofed.Response.StatusCode, Is.EqualTo(429));
-    }
-
-    [Test] public async Task ForwardedForFromUnlistedProxyIsIgnored()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Client, i => $"198.51.100.{i + 1}");
-
-        var spoofed = await host.Post(RateLimitHost.LoginPath, Client, "198.51.100.99");
-        Assert.That(spoofed.Response.StatusCode, Is.EqualTo(429));
-    }
-
-    [Test] public async Task TrustedProxyForwardsRealClientAddress()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Proxy, _ => Client);
-        Assert.That((await host.Post(RateLimitHost.LoginPath, Proxy, Client)).Response.StatusCode, Is.EqualTo(429));
-
-        // Drugi klijent iza istog proxy-ja ima svoj brojač: limit nije po adresi proxy-ja.
-        var other = await host.Post(RateLimitHost.LoginPath, Proxy, OtherClient);
-        Assert.That(other.Response.StatusCode, Is.EqualTo(200));
-    }
-
-    [Test] public async Task TrustedNetworkIsConfiguredAsCidr()
-    {
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 1, extra: ("RateLimiting:KnownNetworks:0", "10.0.0.0/24")));
-        await Exhaust(host, RateLimitHost.LoginPath, 1, "10.0.0.7", _ => Client);
-
-        // Isti klijent preko drugog proxy-ja iz iste mreže: i dalje isti brojač.
-        var sameClient = await host.Post(RateLimitHost.LoginPath, "10.0.0.8", Client);
-        var other = await host.Post(RateLimitHost.LoginPath, "10.0.0.8", OtherClient);
-        Assert.That(sameClient.Response.StatusCode, Is.EqualTo(429));
-        Assert.That(other.Response.StatusCode, Is.EqualTo(200));
-    }
-
-    [Test] public async Task ClientCannotPrependFakeAddressBehindTrustedProxy()
-    {
-        // Proxy dopisuje stvarnu adresu na kraj; klijent kontroliše sve ispred nje.
-        await using var host = await RateLimitHost.StartAsync(Settings(login: 2, extra: ("RateLimiting:KnownProxies:0", Proxy)));
-        await Exhaust(host, RateLimitHost.LoginPath, 2, Proxy, i => $"198.51.100.{i + 1}, {Client}");
-
-        var rotated = await host.Post(RateLimitHost.LoginPath, Proxy, $"198.51.100.99, {Client}");
-        Assert.That(rotated.Response.StatusCode, Is.EqualTo(429));
     }
 
     [Test] public async Task Ipv6AddressesInSameSlash64ShareLimit()
@@ -369,8 +326,6 @@ public sealed class RateLimitingHttpTests
     [TestCase("RateLimiting:Login:PermitLimit", "-5")]
     [TestCase("RateLimiting:MfaVerify:PermitLimit", "0")]
     [TestCase("RateLimiting:MfaVerify:WindowSeconds", "0")]
-    [TestCase("RateLimiting:KnownProxies:0", "nije-ip")]
-    [TestCase("RateLimiting:KnownNetworks:0", "10.0.0.0/99")]
     public void InvalidConfigurationFailsValidation(string key, string value)
     {
         var settings = Settings();
