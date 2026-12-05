@@ -1,7 +1,7 @@
 # Upotreba AI alata (Tim 12, Audit: AUD-01, AUD-06)
 
 Prema pravilu 10.1, ovde piše za šta je tim koristio AI. Za sve što je urađeno uz AI odgovaraju
-članovi tima i na odbrani to objašnjavaju sami. Zadaci su sa Tapiz Boards-a (TODO: naziv table).
+članovi tima i na odbrani to objašnjavaju sami.
 AI nije korišćen tokom kontrolnih tačaka ni odbrane.
 
 Svaki član je svoj red napisao sam, u komentaru na [PR #550](https://github.com/owlCoder/security-lab/pull/550);
