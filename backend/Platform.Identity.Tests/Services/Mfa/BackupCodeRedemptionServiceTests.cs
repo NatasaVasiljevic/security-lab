@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -336,6 +337,48 @@ public sealed class BackupCodeRedemptionServiceTests
             result.Outcome,
             Is.EqualTo(
                 BackupCodeRedemptionOutcome.Unavailable));
+    }
+
+    [Test]
+    public async Task RedeemAsync_CryptographicFailure_ShouldReturnUnavailable()
+    {
+        // Arrange
+        string hash = string.Empty;
+
+        _generator
+            .Setup(generator =>
+                generator.TryComputeHash(
+                    ValidCode,
+                    out hash))
+            .Throws(new CryptographicException(
+                "Simulated cryptographic provider failure."));
+
+        BackupCodeRedemptionService service =
+            CreateService();
+
+        // Act
+        BackupCodeRedemptionResult result =
+            await service.RedeemAsync(
+                UserId,
+                ValidCode);
+
+        // Assert
+        Assert.That(result.IsSuccessful, Is.False);
+
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(
+                BackupCodeRedemptionOutcome.Unavailable));
+
+        _generator.Verify(
+            generator => generator.TryComputeHash(
+                ValidCode,
+                out hash),
+            Times.Once);
+
+        _generator.VerifyNoOtherCalls();
+        _consumption.VerifyNoOtherCalls();
+        _clock.VerifyNoOtherCalls();
     }
 
     [Test]
