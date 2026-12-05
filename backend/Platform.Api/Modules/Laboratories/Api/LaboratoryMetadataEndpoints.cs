@@ -38,9 +38,20 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory is null)
                     return Results.NotFound();
 
-                var metadata = await metadataRepository.GetByLaboratoryIdAsync(id, cancellationToken);
-                if (metadata is null)
+                var readResult = await metadataRepository
+                    .ReadMetadataAsync(id, cancellationToken);
+
+                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Laboratory metadata could not be read.");
+
+                if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound();
+
+                if (readResult.Metadata is not { } metadata)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
                 return Results.Ok(new LaboratoryMetadataDetailResponse(
                     metadata.LaboratoryId,
@@ -72,35 +83,53 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory.Status == LabStatus.Archived)
                     return Results.Conflict(new { error = "laboratory_archived" });
 
-                var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
+                var (request, error) = await ReadRequestAsync(
+                    httpContext, cancellationToken);
                 if (error is not null)
                     return error;
-                // Validacija metapodataka
-                var validator = new LaboratoryMetadataValidator();
 
-                var validation = validator.Validate(
+                if (request is null)
+                    return Results.BadRequest(new
+                    {
+                        error = "Request body is required."
+                    });
+
+                var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request!.Objective,
+                    request.Objective,
                     request.Difficulty,
                     request.Type,
                     request.Tags);
 
-                if (!validation.IsValid)
-                    return Results.ValidationProblem(validation.Errors);
+                if (!creationResult.IsSuccess)
+                    return Results.ValidationProblem(
+                        creationResult.Validation.Errors);
 
-                // Kreiranje mora biti atomsko i pri paralelnim POST zahtevima.
-                var metadata = new LaboratoryMetadata(
-                    id,
-                    request.Objective!,
-                    request.Difficulty,
-                    request.Type,
-                    request.Tags!);
+                if (creationResult.Value is not { } metadata)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
-                if (!await metadataRepository.TryAddAsync(metadata, cancellationToken))
+                var writeResult = await metadataRepository.TryAddAsync(
+                    metadata, cancellationToken);
+
+                if (writeResult.Status == MetadataWriteStatus.AlreadyExists)
+                {
+                    var readResult = await metadataRepository
+                        .ReadMetadataAsync(id, cancellationToken);
+
+                    if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                        return Results.Problem(
+                            statusCode: StatusCodes.Status500InternalServerError,
+                            title: "Laboratory metadata could not be read.");
+
                     return Results.Conflict(new
                     {
                         error = "Laboratory metadata already exists."
                     });
+                }
+
+                if (!writeResult.IsSuccess)
+                    return MapWriteFailure(writeResult);
 
                 // Uspesan odgovor
                 var response = new LaboratoryMetadataResponse(
@@ -136,40 +165,57 @@ public static class LaboratoryMetadataEndpoints
                 if (laboratory.Status == LabStatus.Archived)
                     return Results.Conflict(new { error = "laboratory_archived" });
 
-                var existing = await metadataRepository
-                    .GetByLaboratoryIdAsync(id, cancellationToken);
+                var readResult = await metadataRepository
+                    .ReadMetadataAsync(id, cancellationToken);
 
-                if (existing is null)
+                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Laboratory metadata could not be read.");
+
+                if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound(new
                     {
                         error = "Laboratory metadata was not found."
                     });
 
-                var (request, error) = await ReadRequestAsync(httpContext, cancellationToken);
+                if (readResult.Metadata is null)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
+
+                var (request, error) = await ReadRequestAsync(
+                    httpContext, cancellationToken);
+
                 if (error is not null)
                     return error;
-                var validator = new LaboratoryMetadataValidator();
 
-                var validation = validator.Validate(
+                if (request is null)
+                    return Results.BadRequest(new
+                    {
+                        error = "Request body is required."
+                    });
+
+                var creationResult = LaboratoryMetadata.Create(
                     id,
-                    request!.Objective,
+                    request.Objective,
                     request.Difficulty,
                     request.Type,
                     request.Tags);
 
-                if (!validation.IsValid)
-                    return Results.ValidationProblem(validation.Errors);
+                if (!creationResult.IsSuccess)
+                    return Results.ValidationProblem(
+                        creationResult.Validation.Errors);
 
-                var updated = new LaboratoryMetadata(
-                    id,
-                    request.Objective!,
-                    request.Difficulty,
-                    request.Type,
-                    request.Tags!);
+                if (creationResult.Value is not { } updated)
+                    return Results.StatusCode(
+                        StatusCodes.Status500InternalServerError);
 
-                await metadataRepository.SaveAsync(
+                var writeResult = await metadataRepository.SaveAsync(
                     updated,
                     cancellationToken);
+
+                if (!writeResult.IsSuccess)
+                    return MapWriteFailure(writeResult);
 
                 return Results.Ok(new LaboratoryMetadataResponse(
                     updated.LaboratoryId,
@@ -182,6 +228,39 @@ public static class LaboratoryMetadataEndpoints
 
 
         return app;
+    }
+
+    private static IResult MapWriteFailure(
+    MetadataWriteResult result)
+    {
+        return result.Status switch
+        {
+            MetadataWriteStatus.AlreadyExists =>
+                Results.Conflict(new
+                {
+                    error = "Laboratory metadata already exists."
+                }),
+
+            MetadataWriteStatus.InvalidMetadata =>
+                Results.BadRequest(new
+                {
+                    error = "Invalid laboratory metadata."
+                }),
+
+            MetadataWriteStatus.LaboratoryNotFound =>
+                Results.NotFound(),
+
+            MetadataWriteStatus.Cancelled =>
+                Results.StatusCode(499),
+
+            MetadataWriteStatus.StorageUnavailable =>
+                Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Laboratory metadata storage is unavailable."),
+
+            _ => Results.StatusCode(
+                StatusCodes.Status500InternalServerError)
+        };
     }
     // Bound bytes before deserializing, including requests without Content-Length.
     private static async Task<(LaboratoryMetadataRequest? Request, IResult? Error)> ReadRequestAsync(

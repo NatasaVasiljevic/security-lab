@@ -48,9 +48,13 @@ public static class ReviewEndpoints
         {
             if (Resolve(http, subjects) is not { } caller)
                 return Task.FromResult(ReviewService.Error(401, "unauthenticated"));
-            if (courseId is not null && !Guid.TryParse(courseId, out _))
-                return Task.FromResult(ReviewService.Error(400, "invalid_input"));
-            Guid? course = courseId is null ? null : Guid.Parse(courseId);
+            Guid? course = null;
+            if (courseId is not null)
+            {
+                if (!Guid.TryParse(courseId, out var parsed))
+                    return Task.FromResult(ReviewService.Error(400, "invalid_input"));
+                course = parsed;
+            }
             return service.ListAsync(course, caller.Id, caller.Subject, true, http.TraceIdentifier, ct);
         });
         group.MapGet("/mine", (HttpContext http, IRequestSubjectResolver subjects, ReviewService service, CancellationToken ct) =>

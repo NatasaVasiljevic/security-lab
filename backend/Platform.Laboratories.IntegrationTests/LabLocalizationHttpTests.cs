@@ -15,7 +15,6 @@ using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;

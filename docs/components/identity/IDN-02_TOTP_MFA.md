@@ -166,6 +166,12 @@ Uključivanje je jedan uslovni `UPDATE` (`mfa_enabled = false`, isti pending cip
 transakciji sa audit zapisom `auth.mfa.enabled`. Od dve paralelne potvrde prolazi samo jedna. Ako audit
 zapis nije upisan, transakcija se ne commit-uje: MFA ostaje isključen, a odgovor je `503 mfa_unavailable`.
 
+IDN-11 / IDN-18 (Tim 09): uključivanje MFA posle ponovnog unosa lozinke je osetljiva izmena, pa posle uspešne
+potvrde `AuthController` poziva `ISessionPrivilegeChangeRotation`. Sesija dobija nov token i nov CSRF token,
+a stari cookie se posle toga odbija (`401`). Rotacija se upisuje kao `session.rotated` sa trigger-om
+`reauth_for_sensitive_change`, bez tokena i handle-a. Ako rotacija ne uspe (na primer, njen audit zapis nije
+upisan), cookie se briše, odgovor je `401 session_invalid`, a korisnik se prijavljuje ponovo (MFA ostaje uključen).
+
 ### 4.1 Sesija i nalog u trenutku upisa (IDN-03, IDN-07)
 
 Servis čita sesiju i nalog bez lock-a na početku zahteva. Blokiranje naloga ili opoziv sesije posle tog čitanja

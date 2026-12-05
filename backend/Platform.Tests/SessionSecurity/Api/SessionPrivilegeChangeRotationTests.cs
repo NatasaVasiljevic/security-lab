@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using Platform.Api.Modules.SessionSecurity.Rotation;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using Platform.SessionSecurity.Application;
 using Platform.SessionSecurity.Contracts;

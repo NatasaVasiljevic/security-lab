@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Platform.Api.Development;
+using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Laboratories.Infrastructure.Composition;
 using Platform.Laboratories.Domain.Enums;
 using Platform.Laboratories.Domain.Models;
@@ -94,6 +97,37 @@ public partial class PublicationDatabaseTests
             Assert.That(saved.CourseId, Is.EqualTo(courseId));
             Assert.That(saved.RequiresIndependentApproval, Is.EqualTo(requiresIndependentApproval));
         });
+    }
+
+    [Test]
+    public async Task DemoPolicySeed_AddsBothPoliciesAndPreservesExistingValuesOnRestart()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development
+        });
+        var connectionString = database.GetConnectionString();
+        builder.Configuration["ConnectionStrings:Laboratories"] = connectionString;
+        builder.Configuration[LaboratoryDemoSeed.EnabledSetting] = "true";
+        builder.Services.AddLaboratoriesPersistence(connectionString);
+        using var host = builder.Build();
+
+        var firstCourse = LaboratoryDemoSeed.DemoCourseId;
+        var secondCourse = LaboratoryDemoSeed.SecondDemoCourseId;
+        await host.Services.SeedCoursePublishPoliciesAsync();
+
+        await using var db = CreateContext();
+        var policies = db.CoursePublishPolicies.AsNoTracking().Where(policy =>
+            policy.CourseId == firstCourse || policy.CourseId == secondCourse);
+        Assert.That(await policies.ToDictionaryAsync(policy => policy.CourseId, policy => policy.RequiresIndependentApproval),
+            Is.EquivalentTo(new Dictionary<Guid, bool> { [firstCourse] = true, [secondCourse] = false }));
+
+        await policies.Where(policy => policy.CourseId == firstCourse)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(policy => policy.RequiresIndependentApproval, false));
+        await host.Services.SeedCoursePublishPoliciesAsync();
+
+        Assert.That(await policies.ToDictionaryAsync(policy => policy.CourseId, policy => policy.RequiresIndependentApproval),
+            Is.EquivalentTo(new Dictionary<Guid, bool> { [firstCourse] = false, [secondCourse] = false }));
     }
 
     [TestCase(RevisionReviewDecision.Approved)]

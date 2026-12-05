@@ -14,7 +14,6 @@ using Npgsql;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Security.RevisionAuthorization;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;

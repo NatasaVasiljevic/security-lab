@@ -19,6 +19,7 @@ D3 and D6 in [DECISIONS.md](DECISIONS.md) and the contract in [CONTRACTS.md](CON
 | Team 2, Identity account status | IDN-03 | Moving `account.status.change` to the shared contract, reason codes instead of free text, transaction | Members 9, 3 and 2 |
 | IDN-05 owner (rate limiting) | IDN-05 | Whether and how often `auth.login.throttled` is written | Member 9 |
 | IDN-05 owners (#270) | IDN-05, SEC-04 | Contract agreed (#278; accepted in #301, status row S11-12). Still to do in #270: call `MfaThrottledAsync` from the MFA HTTP limiter and clear the MFA lockout at unlock with `lockoutKind` | Member 9 |
+| Team 21, courses and groups | ACC-01, ACC-06 | Catalog entries for course and group changes, mapping of service denials (S11-14, #321) | Members 4, 2 and 3 |
 | Membership and delegation owner | ACC-03, ACC-07 | Who owns them; a reader for current membership and delegation (AUD-06); producing `course.*` events | Members 9 and 5 |
 | Owners of AUD-02..05, AUD-07 and ADM-01, ADM-05, ADM-07 | AUD, ADM | Who owns them; correlation (AUD-04); retention and archive | Members 9, 10, 2 and 7 |
 | Course assistant | | Events without a course, administrator view, KT1/KT2 dates | Member 1 (dates), member 9 (scope) |
@@ -281,6 +282,37 @@ leaves no `auth.login` record.
   teacher API shows only events of course K, and that events without a course are not shown
   there.
 
+### S11-14 Course and group events (Team 21, ACC-01 and ACC-06; members 4, 2 and 3)
+
+Agreed in [#321](https://github.com/owlCoder/security-lab/issues/321); status row S11-14.
+
+- **Catalog.** Five new types, schema version 1: `course.created`, `course.archived`,
+  `course.group.created`, `course.group.member.added` and `course.group.member.removed`. Each needs
+  a `CourseId` that the server has established, and a successful change also needs its resource.
+  The two member events need `groupId`. The new resource type `Group` is accepted only by the
+  schemas that list it. Team 21 adds the catalog entries, the validator tests and the `CONTRACTS.md`
+  rows in its own pull request, and Team 12 reviews it. The entries are on Team 21's branch (#386,
+  merged into `feature/acc-integration-member1`), not yet on `main`.
+- **Successful changes** go through `ITransactionalAuditWriter` in the business transaction. The
+  change is committed only after `IsRecorded`; otherwise it is rolled back and the API answers 503.
+- **Denials by the Team 21 service after an Access Allow** (`course.archive`, `group.create`,
+  `group.member.add`, `group.member.remove`, `material.read`) write one `access.denied` with that
+  `action`. Identifiers that come only from the route or the body are left out. A denial already
+  recorded by the central Access module is not written again. If the denial record fails, a
+  technical trace is logged and the HTTP answer does not change.
+- **Refused `course.create`:** `access.denied` with `action=course.create`, without `CourseId` and
+  resource (never a route value or `Guid.Empty`).
+- **`material.read`:** confirmed `NotCourseMember`, `NotInGroup` and `CourseArchived` become
+  `policy_denied`, and `AccountNotActive` becomes `account_not_active`. `NoRule` (a valid reference
+  whose rule is confirmed absent) is `access.denied` without `CourseId`, resource and reason.
+  `UnknownAction`, `UnknownCourse` and `UnknownVisibility` are not mapped to `policy_denied`. A
+  failure of the Membership source is a technical alarm, not a denial, even when the client gets
+  the same 404. `CourseId` comes only from the stored rule.
+- **Database.** The business connection must reach the database that has the Audit migration. The
+  Team 21 runtime role needs `CONNECT`, `USAGE` on schema `audit` and `SELECT`, `INSERT` on
+  `audit.audit_events`, and nothing more. The owners of the shared environment still have to name
+  that database and the roles.
+
 ## Status of each agreement
 
 A row becomes **Accepted** only with a link. "Sent" means the request was delivered; it is not
@@ -298,9 +330,10 @@ acceptance.
 | S11-08 | Membership and delegation reader | ACC-03/07 owner (unknown) | D1 | Owner not found | | Test doubles only, labelled as such. |
 | S11-09 | Correlation context | AUD-04 owner | | Proposed | | Each module keeps its current ID; no claim of end-to-end correlation. |
 | S11-10 | Owners, retention, course view | AUD/ADM owners, assistant | D4, D8 | Proposed | | Course view only; no delete or export. |
-| S11-11 | Team 12 row in `PROJECT_COMPONENTS.md` | Repository maintainer | | In this pull request | | |
+| S11-11 | Team 12 row in `PROJECT_COMPONENTS.md` | Repository maintainer | | Done | Added by [PR #53](https://github.com/owlCoder/security-lab/pull/53), merged | |
 | S11-12 | `auth.mfa.throttled` and `account.unlocked.lockoutKind` (#278) | IDN-05 owners | | Accepted | Team 12: PR #301; IDN-05: [comment on #301](https://github.com/owlCoder/security-lab/pull/301#issuecomment-7260703828) | HTTP callback and MFA unlock still pending in #270. |
 | S11-13 | Account login history reader, index and required fixtures (IDN-22) | Team 09 / Team 12 | #326 | Reader placement agreed; index and runner changes in [#374](https://github.com/owlCoder/security-lab/pull/374) | [Team 12 confirmation](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066) | Caller derives account from validated session and masks address; Team 09 owns upper page bound and Unavailable handling. |
+| S11-14 | Course and group events, service denials (ACC-01, ACC-06) | Team 21 | D3 | Accepted | Team 12: [catalog and `course.archive`](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7322110899), [`course.create` and `material.read`](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7297676641), [group denials and `material.read` reasons](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7357193135); Team 21: [acceptance](https://github.com/owlCoder/security-lab/issues/321#issuecomment-7357475115) | The five event types are not on `main` until Team 21's pull request with the catalog is reviewed by Team 12 and merged. The shared database and runtime roles are not confirmed yet. |
 
 ## Requests to send
 
@@ -340,3 +373,4 @@ Short texts that member 9 can send. Each answer is linked in the status table.
 | 2026-11-29 | F10 after #265 (#281); F7 and F8 marked resolved; S11-07 outcome tables for `account.status.changed`, `account.unlocked` and `auth.login` aligned with the code |
 | 2026-11-29 | Team 12 accepts the #278 contract (status row S11-12, PR #301): `auth.mfa.throttled` (one write attempt per refused MFA HTTP request) and `account.unlocked.lockoutKind`; the latest cleared `lockoutEnd` is used for `both` |
 | 2026-11-29 | Review of #301: HTTP path of the administrator refusals, login refusal answers and verifier failure, best-effort MFA lock record; outdated S11-07 status text and the historical Identity request marked |
+| 2026-12-04 | S11-14: agreement with Team 21 on course and group events and service denials (#321), confirmed by members 2 and 3 and accepted by Team 21; Team 21 added to the counterparts; S11-11 marked done (Team 12 row added by PR #53) |

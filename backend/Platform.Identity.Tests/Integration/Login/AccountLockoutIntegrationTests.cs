@@ -18,7 +18,8 @@ namespace Platform.Identity.Tests.Integration.Login;
 
 // IDN-05: lockout on the real login store (identity.accounts), in the shared test database.
 // The class host replaces only the clock and the password hasher, both with Moq mocks: the clock so a test
-// can move time, the hasher so a test can count, hold or abandon hash checks while the real BCrypt runs.
+// can move time, the hasher so a test can count or hold hash checks, or cancel a request during its hash check
+// (the check itself finishes), while the real BCrypt runs.
 [TestFixture]
 [Category("IDN-05")]
 [NonParallelizable]
@@ -40,11 +41,12 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
     private IPasswordHasher _hasher => _hasherMock.Object;
     private DateTimeOffset _now;
 
-    // Hash checks held inside Verify (HoldHashChecks) and checks abandoned midway (AbandonAsync).
+    // Hash checks held inside Verify (HoldHashChecks), and the request that hangs up during its hash check
+    // (AbandonAsync): its token is canceled from inside Verify.
     private CountdownEvent? _entered;
     private ManualResetEventSlim? _open;
     private int _holds;
-    private int _abandon;
+    private CancellationTokenSource? _abandoning;
 
     [OneTimeSetUp]
     public void CreateLockoutHost()
@@ -79,7 +81,7 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
     public void ResetDoubles()
     {
         ReleaseHashChecks();
-        Volatile.Write(ref _abandon, 0);
+        Volatile.Write(ref _abandoning, null);
         _hasherMock.Invocations.Clear();
         SetNow(Start);
     }
@@ -503,7 +505,7 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
     private void Advance(TimeSpan by) => SetNow(_now + by);
 
     // The real BCrypt check, with optional holds (so a test can act while checks are in flight) and abandons
-    // (requests interrupted during the hash).
+    // (the request is canceled during the hash; the hash check itself finishes).
     private bool VerifyHash(string password, string? passwordHash)
     {
         if (Volatile.Read(ref _entered) is { } entered && Interlocked.Decrement(ref _holds) >= 0)
@@ -512,8 +514,8 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
             _open!.Wait(HoldTimeout);
         }
 
-        if (Volatile.Read(ref _abandon) > 0 && Interlocked.Decrement(ref _abandon) >= 0)
-            throw new OperationCanceledException();
+        // The client hangs up during the hash: the verifier's next store call gets a canceled token.
+        Interlocked.Exchange(ref _abandoning, null)?.Cancel();
 
         return _bcrypt.Verify(password, passwordHash);
     }
@@ -609,18 +611,24 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
         return last;
     }
 
-    // Requests interrupted during the hash: each attempt stays charged, and none of them reaches the lockout check.
+    // Requests canceled during the hash: each attempt stays charged, and none of them reaches the lockout check.
     private async Task AbandonAsync(string email, int attempts)
     {
-        Volatile.Write(ref _abandon, attempts);
         for (var i = 0; i < attempts; i++)
-            await Assert.CatchAsync<OperationCanceledException>(() => VerifyAsync(email, WrongPassword));
+        {
+            using var request = new CancellationTokenSource();
+            Volatile.Write(ref _abandoning, request);
+            var attempt = VerifyAsync(email, WrongPassword, request.Token);
+            await ((Task)attempt).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Interlocked.CompareExchange(ref _abandoning, null, request);
+            Assert.That(attempt.Status, Is.EqualTo(TaskStatus.Canceled), "the abandoned request ends canceled");
+        }
     }
 
-    private async Task<CredentialResult> VerifyAsync(string email, string password)
+    private async Task<CredentialResult> VerifyAsync(string email, string password, CancellationToken ct = default)
     {
         using var scope = _host.Services.CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<ICredentialVerifier>().VerifyAsync(email, password);
+        return await scope.ServiceProvider.GetRequiredService<ICredentialVerifier>().VerifyAsync(email, password, ct);
     }
 
     private static async Task<UserAccount> FindAsync(Guid id) => (await UserTestData.GetAsync(Factory, id))!;

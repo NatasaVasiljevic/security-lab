@@ -22,6 +22,7 @@ using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
+using Platform.SessionSecurity.Contracts;
 
 namespace Platform.RateLimiting.Tests;
 
@@ -320,9 +321,23 @@ public sealed class MfaEndpointRateLimitingTests
                 services.AddSingleton<IMfaCredentialsStore, NoMfaCredentialsStore>();
                 services.RemoveAll<ITrustedAuditWriter>();
                 services.AddSingleton<ITrustedAuditWriter>(auditWriter ?? new SuccessfulAuditWriter());
+                // IDN-11 (Team 09, #479): a confirmed enrollment rotates the session. This host has no database, so
+                // the rotation is replaced as well; these tests check only the limiter.
+                services.RemoveAll<IRotateSessionUseCase>();
+                services.AddSingleton<IRotateSessionUseCase, AlwaysRotatingSessionUseCase>();
             });
         }
     }
+}
+
+/// <summary>IDN-11 (Team 09): a session rotation that always succeeds, for a host without the session database.</summary>
+internal sealed class AlwaysRotatingSessionUseCase : IRotateSessionUseCase
+{
+    private static readonly DateTimeOffset AbsoluteExpiry = new(2100, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    public ValueTask<SessionRotationResult> RotateAsync(
+        RotateSessionRequest? request, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(SessionRotationResult.Rotated("rotated-session-token", AbsoluteExpiry));
 }
 
 /// <summary>Accepts one code and counts how many times a code really reached the MFA check.</summary>

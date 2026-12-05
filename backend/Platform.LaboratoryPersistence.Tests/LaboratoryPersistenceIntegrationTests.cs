@@ -5,6 +5,7 @@ using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
+using Platform.LaboratoryPersistence.Infrastructure.Persistence.Entities;
 
 namespace Platform.LaboratoryPersistence.Tests;
 
@@ -103,8 +104,8 @@ public class LaboratoryPersistenceIntegrationTests
         {
             await using (var db = CreateContext())
                 await new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db)).AddAsync(lab);
-            var metadata = new LaboratoryMetadata(lab.Id, "Learn access checks",
-                LaboratoryDifficulty.Medium, LaboratoryType.AccessControl, new[] { "security", "access" });
+            var metadata = LaboratoryMetadata.Create(lab.Id, "Learn access checks",
+                LaboratoryDifficulty.Medium, LaboratoryType.AccessControl, new[] { "security", "access" }).Value!;
             await using (var db = CreateContext())
                 await new PostgresLaboratoryStore(db).SaveAsync(metadata);
             await using (var db = CreateContext())
@@ -174,8 +175,14 @@ public class LaboratoryPersistenceIntegrationTests
             await using var db = CreateContext();
             var repo = new PostgresLaboratoryRepository(new PostgresLaboratoryStore(db));
             await repo.AddAsync(lab);
-            Assert.ThrowsAsync<ArgumentException>(async () =>
-                await new PostgresLaboratoryStore(db).AddAsync(lab.Id, lab.Id));
+            var result = await new PostgresLaboratoryStore(db).AddAsync(lab.Id, lab.Id);
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(db.ChangeTracker.Entries<LabPrerequisiteRecord>(), Is.Empty);
+            });
+            await using var reader = CreateContext();
+            Assert.That(await reader.LabPrerequisites.AnyAsync(x => x.LaboratoryId == lab.Id), Is.False);
         }
         finally { await DeleteLabs(lab.Id); }
     }

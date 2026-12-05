@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;

@@ -16,6 +16,7 @@ const unauthenticatedContext: AuthContextValue = {
   user: null,
   isLoading: false,
   isAuthenticated: false,
+  sessionExpired: false,
   initializationError: null,
   refreshUser: async () => ({ ok: false, error: unavailableError }),
   login: async () => ({ ok: false, error: unavailableError }),
@@ -24,6 +25,9 @@ const unauthenticatedContext: AuthContextValue = {
 }
 
 const AuthContext = createContext<AuthContextValue>(unauthenticatedContext)
+
+type SessionState = { user: AuthUser | null; sessionExpired: boolean }
+const signedOutSession: SessionState = { user: null, sessionExpired: false }
 
 function sessionErrorMessage(error: ApiError): string {
   if (error.status === 0) {
@@ -36,7 +40,7 @@ function sessionErrorMessage(error: ApiError): string {
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
-  const [user, setUser] = useState<AuthUser | null>(null)
+  const [{ user, sessionExpired }, setSession] = useState(signedOutSession)
   const [isLoading, setIsLoading] = useState(true)
   const [initializationError, setInitializationError] = useState<string | null>(null)
 
@@ -48,10 +52,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
       .then(result => {
         if (active) {
           if (result.ok) {
-            setUser(result.data)
+            setSession({ user: result.data, sessionExpired: false })
             setInitializationError(null)
           } else {
-            setUser(null)
+            setSession(signedOutSession)
             setInitializationError(sessionErrorMessage(result.error))
           }
         }
@@ -63,7 +67,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => { active = false }
   }, [])
 
-  const handleUnauthorized = useCallback(() => setUser(null), [])
+  const handleUnauthorized = useCallback(() => {
+    setSession(current => current.user ? { user: null, sessionExpired: true } : current)
+  }, [])
 
   const refreshUser = useCallback(async (): Promise<ApiResult<AuthUser>> => {
     const result = await getCurrentUser()
@@ -78,7 +84,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       }
     }
-    setUser(result.data)
+    setSession({ user: result.data, sessionExpired: false })
     setInitializationError(null)
     return { ok: true, data: result.data }
   }, [])
@@ -93,7 +99,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const logout = useCallback(async (): Promise<AuthActionResult> => {
     const result = await logoutRequest()
     if (!result.ok) return result
-    setUser(null)
+    setSession(signedOutSession)
     // US-15: logout removes the CSRF cookies of the ended session; get a new pair for the next login.
     void refreshCsrfToken()
     return { ok: true }
@@ -108,12 +114,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     user,
     isLoading,
     isAuthenticated: user !== null,
+    sessionExpired,
     initializationError,
     refreshUser,
     login,
     logout,
     request
-  }), [user, isLoading, initializationError, refreshUser, login, logout, request])
+  }), [user, isLoading, sessionExpired, initializationError, refreshUser, login, logout, request])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

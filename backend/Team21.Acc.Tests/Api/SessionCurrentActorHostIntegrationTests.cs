@@ -19,10 +19,8 @@ using Microsoft.Extensions.Options;
 using Platform.Audit.Contracts;
 using AuditCorrelationContext = Platform.Audit.Contracts.ICorrelationContext;
 using IdentitySessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Team21.Integration;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Mfa;
@@ -49,6 +47,7 @@ using AccountStatus = Team21.Acc.Core.Groups.Visibility.AccountStatus;
 using IAccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
 using CourseRole = Team21.Acc.Core.Groups.Visibility.CourseRole;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 
 namespace Team21.Acc.Tests.Api;

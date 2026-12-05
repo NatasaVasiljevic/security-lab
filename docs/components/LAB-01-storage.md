@@ -140,9 +140,19 @@ Ako obe implementacije prodju iste testove, ponasaju se isto i mogu se zameniti 
 | `GetById_ForMissingLaboratory_ReturnsNull` | nepostojeca laboratorija nije nadjena |
 | `Add_WithNull_ReturnsInvalidInput`, `Update_WithNull_ReturnsInvalidInput` | neispravan ulaz se odbija |
 
-## Poznata ogranicenja
 
-- **Poznato ogranicenje (istovremene revizije u PostgreSQL-u):** provereno je da 10 istovremenih zahteva za reviziju iste laboratorije ne moze da dobije dupli broj, jer `PostgresLaboratoryStore` (Tim 20) broj dodeljuje u serijalizovanoj transakciji uz jedinstveni indeks `(laboratory_id, number)`. Zahtev koji izgubi trku medjutim ne dobija rezultat, nego PostgreSQL gresku serijalizacije (`40001`) koja se propusta kao izuzetak, bez ponovnog pokusaja. Integritet je sacuvan, ali takav zahtev ne uspeva. Ispravka (ponovni pokusaj ili `RepositoryResult` za konflikt) pripada vlasniku adaptera (Tim 20) i prijavljena im je; LAB-01 kod se ne menja. Test istovremenih revizija za PostgreSQL bice dodat u ugovor kada ispravka bude u `main`-u. U memoriji isti scenario pokriva `ConcurrentRevisions_GetUniqueConsecutiveNumbers` (`Laboratories.Tests`).
+## Istovremeno dodavanje revizija
+
+PostgresLaboratoryStore koristi Serializable transakcije i jedinstveni indeks za broj revizije po laboratoriji.
+
+Kod PostgreSQL konflikata 40001 i odgovarajuceg 23505 ponavlja se cela transakcija, ukljucujuci ponovno citanje poslednjeg broja revizije.
+
+Broj pokusaja je ogranicen na 20. Nakon iscrpljenih pokusaja skladiste vraca Conflict, koji PostgresLaboratoryRepository prevodi u RepositoryResult.Unavailable. Nepostojeca laboratorija i dalje vraca NotFound.
+
+Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen proverava da deset istovremenih zahteva uspesno kreira revizije 1-10, bez duplikata i rupa, i proverava zapise u PostgreSQL bazi.
+
+Lokalna provera: LAB-01 testovi 29/29 uspesno.
+
 
 ## Dokaz rada
 
