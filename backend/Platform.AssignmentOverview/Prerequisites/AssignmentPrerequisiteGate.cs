@@ -37,7 +37,10 @@ public sealed class AssignmentPrerequisiteGate : IAssignmentPrerequisiteGate
         Assignment assignment,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(assignment);
+        if (assignment is null)
+        {
+            return PrerequisiteCheckResult.Denied(PrerequisiteReasonCodes.InvalidAssignment);
+        }
  
         // CompletionPolicy baca izuzetak za nevalidan ID, pa ga odbijamo unapred.
         if (!Identifiers.IsValidPrincipalId(studentId))

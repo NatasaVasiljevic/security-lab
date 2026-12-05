@@ -27,7 +27,7 @@ public sealed class GuardedStartAttemptService
         _inner = inner;
     }
  
-    public async ValueTask<Guid> StartAttemptAsync(
+    public async ValueTask<StartAttemptResult> StartAttemptAsync(
         Guid assignmentId,
         string studentId,
         Guid requestId,
@@ -37,12 +37,12 @@ public sealed class GuardedStartAttemptService
  
         if (assignment == null)
         {
-            throw new KeyNotFoundException("Assignment not found.");
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AssignmentNotFound);
         }
  
         if (string.IsNullOrWhiteSpace(studentId))
         {
-            throw new UnauthorizedAccessException("Access denied.");
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AccessDenied);
         }
  
         if (!await _authorization.CanStartAsync(
@@ -51,22 +51,25 @@ public sealed class GuardedStartAttemptService
             assignment.CourseId,
             cancellationToken))
         {
-            throw new UnauthorizedAccessException("Access denied.");
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AccessDenied);
         }
  
         var check = await _gate.CheckAsync(studentId, assignment, cancellationToken);
  
         if (!check.IsUnlocked)
         {
-            throw new PrerequisitesNotMetException(
-                check.ReasonCode ?? PrerequisiteReasonCodes.NotMet,
-                check.MissingAssignmentIds);
+            return check.ReasonCode is null || check.ReasonCode == PrerequisiteReasonCodes.NotMet
+                ? StartAttemptResult.NotMet(check.MissingAssignmentIds)
+                : StartAttemptResult.Failed(check.ReasonCode);
         }
  
-        return await _inner.StartAttemptAsync(
+        // Izuzeci iz tudjeg StartAttemptService (npr. dodela jos nije dostupna) prolaze netaknuti.
+        var attemptId = await _inner.StartAttemptAsync(
             assignmentId,
             studentId,
             requestId,
             cancellationToken);
+
+        return StartAttemptResult.Started(attemptId);
     }
 }
