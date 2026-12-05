@@ -166,11 +166,56 @@ Uključivanje je jedan uslovni `UPDATE` (`mfa_enabled = false`, isti pending cip
 transakciji sa audit zapisom `auth.mfa.enabled`. Od dve paralelne potvrde prolazi samo jedna. Ako audit
 zapis nije upisan, transakcija se ne commit-uje: MFA ostaje isključen, a odgovor je `503 mfa_unavailable`.
 
-IDN-11 / IDN-18 (Tim 09): uključivanje MFA posle ponovnog unosa lozinke je osetljiva izmena, pa posle uspešne
-potvrde `AuthController` poziva `ISessionPrivilegeChangeRotation`. Sesija dobija nov token i nov CSRF token,
-a stari cookie se posle toga odbija (`401`). Rotacija se upisuje kao `session.rotated` sa trigger-om
-`reauth_for_sensitive_change`, bez tokena i handle-a. Ako rotacija ne uspe (na primer, njen audit zapis nije
-upisan), cookie se briše, odgovor je `401 session_invalid`, a korisnik se prijavljuje ponovo (MFA ostaje uključen).
+IDN-11 / IDN-18 (Tim 09): uključivanje MFA posle ponovnog unosa lozinke je osetljiva izmena, pa uspešna potvrda
+rotira sesiju kroz port `ISensitiveChangeSessionRotation` (u istoj transakciji, vidi 4.0). Sesija dobija nov
+token i nov CSRF token, a stari cookie se posle toga odbija (`401`). Rotacija se upisuje kao `session.rotated` sa
+trigger-om `reauth_for_sensitive_change`, bez tokena i handle-a. Ako rotacija ne uspe (na primer, njen audit zapis
+nije upisan), ništa se ne menja: MFA ostaje isključen, odgovor je `503 mfa_unavailable`, a cookie i CSRF token ostaju
+isti, pa korisnik može da ponovi potvrdu sa novim kodom.
+
+Odgovori potvrde:
+
+| Slučaj | Status | `code` |
+|-|-|-|
+| uspeh: MFA uključen i sesija rotirana | 200 | (bez tela), nov session cookie i CSRF token |
+| kod nedostaje | 400 | `invalid_request` |
+| pogrešan ili ponovljen kod, nema važećeg enrollment-a, MFA već uključen, neaktivna sesija | 401 | `invalid_mfa` |
+| problem persistence-a, audit zapis `auth.mfa.enabled` nije upisan, ili rotacija sesije odbijena ili nije auditovana | 503 | `mfa_unavailable`; cookie i CSRF ostaju isti |
+
+### 4.0 Potvrda i rotacija sesije su jedna transakcija (IDN-11)
+
+Uključivanje MFA posle step-up-a lozinkom je osetljiva promena potvrđena ponovnom autentifikacijom, pa se
+sesija rotira (IDN-11 / IDN-18, okidač `reauth_for_sensitive_change`): stari cookie se od tada odbija, a klijent
+dobija nov token i CSRF token vezan za novu sesiju. Uključivanje i rotacija su **jedna transakcija baze** na istoj
+konekciji:
+
+1. `MfaService.ConfirmEnrollAsync` otvara transakciju (`IMfaCredentialsStore.BeginAsync`), zaključava nalog i
+   sesiju, radi uslovni `UPDATE` i upisuje `auth.mfa.enabled` (Success) kroz `ITransactionalAuditWriter`;
+2. u istoj transakciji poziva port `ISensitiveChangeSessionRotation` (Identity interfejs) i prosleđuje mu otvorenu
+   transakciju. Implementaciju porta daje SessionSecurity modul (Tim 09). Ugovor porta: zamena tokena i zapis
+   `session.rotated` upisuju se u prosleđenu transakciju, a `null` znači da je rotacija odbijena i da pozivalac mora da
+   uradi rollback. Ostale rotacije (prijava, promena privilegija) ne koriste tuđu transakciju;
+3. commit ide tek kada je rotacija uspela. Kontroler tek posle commit-a postavlja nov cookie.
+
+Zato važi „sve ili ništa“: ili je MFA uključen i sesija rotirana (stari token opozvan, oba audit zapisa sačuvana),
+ili se ništa ne menja. Ako je rotacija odbijena ili njen audit nije upisan, transakcija se ne commit-uje: MFA ostaje
+isključen, pending enrollment ostaje isti, stara sesija u bazi ostaje tačno kakva je bila (i opoziv koji je
+rotacija možda upisala se poništava), a rollback briše i oba zapisa iz transakcije. Pošto se ništa nije promenilo,
+odgovor je `503 mfa_unavailable`, a cookie i CSRF token ostaju isti: stara sesija i dalje važi i korisnik može da
+ponovi potvrdu sa novim kodom. `MfaService` već drži lock aktivne sesije, pa je u praksi jedini razlog odbijanja
+privremeni neuspeh upisa `session.rotated`. Odbijanje se zatim, van transakcije, beleži kao `auth.mfa.enabled`
+Failure sa `reasonCode = session_rotation_failed`. Nema kompenzacije (uključi pa isključi): ona
+bi ostavila prozor u kome je MFA uključen sa starom sesijom, a i samo poništavanje može da ne uspe.
+
+### 4.0.1 Ponovljena potvrda ostaje `401 invalid_mfa` (namerno)
+
+Kada je MFA već uključen, potvrda vraća isti `401 invalid_mfa` (isti status i isto telo) kao pogrešan kod ili
+nepostojeći enrollment, a ne `409` i ne idempotentan uspeh. `enroll/confirm` nema step-up lozinkom, pa bi drugačiji
+odgovor svakome ko ima samo session cookie otkrio da li je MFA uključen. Zbog transakcije iz 4.0 ponovljena potvrda
+posle neuspele rotacije nalazi MFA i dalje isključen, pa zbunjujući „pogrešan kod“ posle greške više ne nastaje.
+
+Prihvaćen rizik: grana „MFA već uključen“ odgovara pre TOTP provere, pa je nešto brža od pogrešnog koda. Razlika je
+reda mikrosekundi i nije merljiva preko mreže, a endpoint je i ograničen po klijentu (`RateLimitPolicies.MfaVerify`).
 
 ### 4.1 Sesija i nalog u trenutku upisa (IDN-03, IDN-07)
 
@@ -321,8 +366,8 @@ Identity ishoda u Audit katalog:
 |-|-|-|
 | `auth.mfa.enrollment.started` | Success | `ITrustedAuditWriter`, posle čuvanja pending enrollment-a (ništa još nije uključeno) |
 | `auth.mfa.enrollment.started` | Failure (`invalid_password`, `account_locked`): odbijen step-up (#252) | `ITrustedAuditWriter`, sa `CancellationToken.None` (pokušaj je već naplaćen) |
-| `auth.mfa.enabled` | Success | `ITransactionalAuditWriter`, u istoj transakciji kao uključivanje |
-| `auth.mfa.enabled` | Failure (`already_enabled`, `no_valid_enrollment`, `invalid_enrollment`, `invalid_code`, `session_inactive`) | `ITrustedAuditWriter` |
+| `auth.mfa.enabled` | Success | `ITransactionalAuditWriter`, u istoj transakciji kao uključivanje i rotacija sesije (4.0) |
+| `auth.mfa.enabled` | Failure (`already_enabled`, `no_valid_enrollment`, `invalid_enrollment`, `invalid_code`, `session_inactive`, `session_rotation_failed`) | `ITrustedAuditWriter`; `session_rotation_failed` posle rollback-a (4.0) |
 | `auth.mfa.verified` | Success | `ITransactionalAuditWriter`, u istoj transakciji kao consume koraka i promocija sesije |
 | `auth.mfa.verified` | Failure (`invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`) | `ITrustedAuditWriter`, sa `CancellationToken.None` |
 | `auth.mfa.verified` | Denied (`attempt_limit`): kod koji dostigne prag ili pokušaj dok traje lockout | `ITrustedAuditWriter`, sa `CancellationToken.None` |

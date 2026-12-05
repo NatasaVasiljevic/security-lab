@@ -1,233 +1,412 @@
-using Microsoft.Extensions.Logging;
 using Moq;
-using Platform.Identity.Enums;
-using Platform.Identity.Interfaces.Credentials;
-using Platform.Identity.Interfaces.PasswordReset;
-using Platform.Identity.Models.Credentials;
 using Platform.Identity.Models.PasswordReset;
 using Platform.Identity.Services.PasswordReset;
 
 namespace Platform.Identity.Tests.Services.PasswordReset;
 
 [TestFixture]
+[Category("IDN-04")]
 public sealed class PasswordResetRequestServiceTests
+    : PasswordResetRequestServiceTestBase
 {
-    [Test]
-    public async Task ExistingAccount_ReturnsGenericResponseAndIssuesToken()
+    [TestCase("student@example.com")]
+    [TestCase("STUDENT@EXAMPLE.COM")]
+    [TestCase("  student@example.com  ")]
+    [TestCase("  STUDENT@EXAMPLE.COM  ")]
+    public async Task RequestAsync_ValidEmail_ShouldEnqueueNormalizedEmail(
+        string email)
     {
-        var accountId = Guid.NewGuid();
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        SetupEnqueue(true);
 
-        store.Setup(x => x.FindByEmailAsync(
-                "existing@example.com", CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
+        PasswordResetRequestService service = CreateService();
 
-        issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
-            .Returns(Task.CompletedTask);
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(email);
 
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("existing@example.com");
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.Accepted()));
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(result.Message, Does.Not.Contain("existing@example.com"));
-
-        store.VerifyAll();
-        issuer.VerifyAll();
-    }
-
-    [Test]
-    public async Task MissingAccount_ReturnsSameGenericResponse()
-    {
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
-
-        store.Setup(x => x.FindByEmailAsync(
-                "missing@example.com", CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(default));
-
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("missing@example.com");
-
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(result.Message, Does.Not.Contain("missing@example.com"));
-
-        store.VerifyAll();
-        issuer.VerifyNoOtherCalls();
+        VerifyEnqueue();
+        Logger.VerifyNoOtherCalls();
     }
 
     [TestCase("")]
+    [TestCase(" ")]
     [TestCase("invalid")]
     [TestCase("example@")]
+    [TestCase("@example.com")]
     [TestCase("spaces in@example.com")]
-    public async Task InvalidEmail_IsRejectedWithoutAccountLookup(string email)
+    [TestCase("Student <student@example.com>")]
+    [TestCase("student@example.com,other@example.com")]
+    [TestCase("student@example.com;other@example.com")]
+    [TestCase("student@example.com\r\n")]
+    [TestCase("student@example.com\n")]
+    [TestCase("student\t@example.com")]
+    [TestCase("\tstudent@example.com")]
+    [TestCase("student\0@example.com")]
+    public async Task RequestAsync_InvalidEmail_ShouldRejectWithoutEnqueue(
+        string email)
     {
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        PasswordResetRequestService service = CreateService();
 
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync(email);
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(email);
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.InvalidEmail()));
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.InvalidEmail()));
 
-        store.VerifyNoOtherCalls();
-        issuer.VerifyNoOtherCalls();
+        Queue.VerifyNoOtherCalls();
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase(255)]
+    [TestCase(256)]
+    [TestCase(320)]
+    [TestCase(1024)]
+    public async Task RequestAsync_ExcessivelyLongEmail_ShouldRejectWithoutEnqueue(
+        int length)
+    {
+        // Arrange
+        string domain = "@example.com";
+
+        string email =
+            new string('a', length - domain.Length) +
+            domain;
+
+        PasswordResetRequestService service = CreateService();
+
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(email);
+
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.InvalidEmail()));
+
+        Queue.VerifyNoOtherCalls();
+        Logger.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task Email_IsNormalizedBeforeAccountLookup()
+    public async Task RequestAsync_QueueFull_ShouldReturnGenericResponse()
     {
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        SetupEnqueue(false);
 
-        store.Setup(x => x.FindByEmailAsync(
-                "student@example.com", CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(default));
+        PasswordResetRequestService service = CreateService();
 
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("  STUDENT@EXAMPLE.COM  ");
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(Email);
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.Accepted()));
 
-        store.VerifyAll();
-        issuer.VerifyNoOtherCalls();
+        VerifyEnqueue();
+
+        VerifyWarning(
+            "Password reset request could not be queued.");
     }
 
     [Test]
-    public async Task ExcessivelyLongEmail_IsRejected()
+    public async Task RequestAsync_QueueFailure_ShouldReturnGenericResponse()
     {
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        Queue
+            .Setup(queue => queue.TryEnqueue(Email))
+            .Throws(
+                new InvalidOperationException(
+                    "Internal queue failure"));
 
-        var service = CreateService(store, issuer);
-        var email = new string('a', 250) + "@example.com";
-        var result = await service.RequestAsync(email);
+        PasswordResetRequestService service = CreateService();
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.InvalidEmail()));
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(Email);
 
-        store.VerifyNoOtherCalls();
-        issuer.VerifyNoOtherCalls();
-    }
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.Accepted()));
 
-    [TestCase(AccountStatus.Blocked)]
-    [TestCase(AccountStatus.Archived)]
-    public async Task InactiveAccount_ReturnsGenericResponseWithoutIssuingToken(
-        AccountStatus status)
-    {
-        var accountId = Guid.NewGuid();
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        VerifyEnqueue();
 
-        store.Setup(x => x.FindByEmailAsync(
-                "inactive@example.com", CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, status, default, AccountRole.Student)));
-
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("inactive@example.com");
-
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(result.Message, Does.Not.Contain("inactive@example.com"));
-
-        store.VerifyAll();
-        issuer.VerifyNoOtherCalls();
+        VerifyWarning(
+            "Password reset request could not be processed.");
     }
 
     [Test]
-    public async Task AccountLookupFailure_ReturnsGenericResponse()
+    public async Task RequestAsync_DifferentEmails_ShouldReturnIdenticalResponses()
     {
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        string firstEmail = "existing@example.com";
+        string secondEmail = "missing@example.com";
 
-        store.Setup(x => x.FindByEmailAsync(
-                "lookup@example.com", CancellationToken.None))
-            .Returns(Task.FromException<CredentialRecord?>(
-                new InvalidOperationException("internal lookup details")));
+        SetupEnqueue(true, firstEmail);
+        SetupEnqueue(true, secondEmail);
 
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("lookup@example.com");
+        PasswordResetRequestService service = CreateService();
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(result.Message, Does.Not.Contain("internal lookup details"));
+        // Act
+        PasswordResetRequestResult first =
+            await service.RequestAsync(firstEmail);
 
-        store.VerifyAll();
-        issuer.VerifyNoOtherCalls();
+        PasswordResetRequestResult second =
+            await service.RequestAsync(secondEmail);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.EqualTo(second));
+
+            Assert.That(
+                first,
+                Is.EqualTo(
+                    PasswordResetRequestResult.Accepted()));
+
+            Assert.That(
+                first.Message,
+                Does.Not.Contain(firstEmail));
+
+            Assert.That(
+                second.Message,
+                Does.Not.Contain(secondEmail));
+        });
+
+        Queue.Verify(
+            queue => queue.TryEnqueue(firstEmail),
+            Times.Once());
+
+        Queue.Verify(
+            queue => queue.TryEnqueue(secondEmail),
+            Times.Once());
+
+        Queue.VerifyNoOtherCalls();
+        Logger.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task TokenIssuanceFailure_ReturnsGenericResponse()
+    public async Task RequestAsync_DifferentQueueOutcomes_ShouldReturnIdenticalResponses()
     {
-        var accountId = Guid.NewGuid();
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
+        // Arrange
+        Queue
+            .SetupSequence(queue => queue.TryEnqueue(Email))
+            .Returns(true)
+            .Returns(false)
+            .Throws(
+                new InvalidOperationException(
+                    "Internal failure"));
 
-        store.Setup(x => x.FindByEmailAsync(
-                "existing@example.com", CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
+        PasswordResetRequestService service = CreateService();
 
-        issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
-            .Returns(Task.FromException(
-                new InvalidOperationException("sensitive token detail")));
+        // Act
+        PasswordResetRequestResult queued =
+            await service.RequestAsync(Email);
 
-        var service = CreateService(store, issuer);
-        var result = await service.RequestAsync("existing@example.com");
+        PasswordResetRequestResult rejected =
+            await service.RequestAsync(Email);
 
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(result.Message, Does.Not.Contain("sensitive token detail"));
+        PasswordResetRequestResult failed =
+            await service.RequestAsync(Email);
 
-        store.VerifyAll();
-        issuer.VerifyAll();
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(queued, Is.EqualTo(rejected));
+            Assert.That(queued, Is.EqualTo(failed));
+
+            Assert.That(
+                queued,
+                Is.EqualTo(
+                    PasswordResetRequestResult.Accepted()));
+        });
+
+        Queue.Verify(
+            queue => queue.TryEnqueue(Email),
+            Times.Exactly(3));
+
+        Queue.VerifyNoOtherCalls();
+
+        VerifyWarning(
+            "Password reset request could not be queued.");
+
+        VerifyWarning(
+            "Password reset request could not be processed.");
+    }
+
+    [TestCase("student@example.com")]
+    [TestCase("")]
+    public async Task RequestAsync_PreCancelledRequest_ShouldNotEnqueue(
+        string email)
+    {
+        // Arrange
+        using CancellationTokenSource cancellation = new();
+
+        cancellation.Cancel();
+
+        PasswordResetRequestService service = CreateService();
+
+        // Act
+        Task<PasswordResetRequestResult> request =
+            service.RequestAsync(
+                email,
+                cancellation.Token);
+
+        // Assert
+        Assert.That(request.IsCanceled, Is.True);
+
+        await Assert.ThrowsAsync<TaskCanceledException>(
+            async () =>
+            {
+                await request;
+            });
+
+        Queue.VerifyNoOtherCalls();
+        Logger.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task TokenIssuanceFailure_DoesNotExposeSensitiveDataInLogs()
+    public async Task RequestAsync_QueueFailsAfterCancellation_ShouldPropagateCancellation()
     {
-        var accountId = Guid.NewGuid();
-        var email = "sensitive@example.com";
-        var secret = "private-reset-token-value-123";
+        // Arrange
+        using CancellationTokenSource cancellation = new();
 
-        var store = new Mock<ICredentialStore>(MockBehavior.Strict);
-        var issuer = new Mock<IPasswordResetTokenIssuer>(MockBehavior.Strict);
-        var logger = new Mock<ILogger<PasswordResetRequestService>>();
+        Queue
+            .Setup(queue => queue.TryEnqueue(Email))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
 
-        store.Setup(x => x.FindByEmailAsync(
-                email, CancellationToken.None))
-            .Returns(Task.FromResult<CredentialRecord?>(
-                new CredentialRecord(accountId, AccountStatus.Active, default, AccountRole.Student)));
+                throw new InvalidOperationException(
+                    "Simulated queue failure");
+            });
 
-        issuer.Setup(x => x.IssueAsync(accountId, CancellationToken.None))
-            .Returns(Task.FromException(
-                new InvalidOperationException(secret)));
+        PasswordResetRequestService service = CreateService();
 
-        var service = new PasswordResetRequestService(
-            store.Object, issuer.Object, logger.Object);
+        // Act & Assert
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            async () =>
+            {
+                await service.RequestAsync(
+                    Email,
+                    cancellation.Token);
+            });
 
-        var result = await service.RequestAsync(email);
-
-        var loggedContent = string.Join(" ",
-            logger.Invocations
-                .SelectMany(invocation => invocation.Arguments)
-                .Select(argument => argument?.ToString()));
-
-        Assert.That(result, Is.EqualTo(PasswordResetRequestResult.Accepted()));
-        Assert.That(logger.Invocations, Is.Not.Empty);
-        Assert.That(loggedContent, Does.Not.Contain(secret));
-        Assert.That(loggedContent, Does.Not.Contain(email));
-        Assert.That(result.Message, Does.Not.Contain(secret));
-
-        store.VerifyAll();
-        issuer.VerifyAll();
+        VerifyEnqueue();
+        Logger.VerifyNoOtherCalls();
     }
 
-    private static PasswordResetRequestService CreateService(
-        Mock<ICredentialStore> store,
-        Mock<IPasswordResetTokenIssuer> issuer)
+    [Test]
+    public async Task RequestAsync_AcceptedBeforeCancellation_ShouldPreserveAcceptance()
     {
-        return new PasswordResetRequestService(
-            store.Object,
-            issuer.Object,
-            Mock.Of<ILogger<PasswordResetRequestService>>());
+        // Arrange
+        using CancellationTokenSource cancellation = new();
+
+        Queue
+            .Setup(queue => queue.TryEnqueue(Email))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
+
+                return true;
+            });
+
+        PasswordResetRequestService service = CreateService();
+
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(
+                Email,
+                cancellation.Token);
+
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.Accepted()));
+
+        VerifyEnqueue();
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task RequestAsync_QueueExceptionContainsSecrets_ShouldNotExposeSecrets()
+    {
+        // Arrange
+        string secret = "private-reset-token-value-123";
+
+        Queue
+            .Setup(queue => queue.TryEnqueue(Email))
+            .Throws(
+                new InvalidOperationException(
+                    $"{Email} {secret}"));
+
+        PasswordResetRequestService service = CreateService();
+
+        // Act
+        PasswordResetRequestResult result =
+            await service.RequestAsync(Email);
+
+        // Assert
+        Assert.That(
+            result,
+            Is.EqualTo(
+                PasswordResetRequestResult.Accepted()));
+
+        VerifyEnqueue();
+
+        VerifyWarning(
+            "Password reset request could not be processed.");
+
+        Assert.That(
+            Logger.Invocations.Count,
+            Is.EqualTo(1));
+
+        foreach (Moq.IInvocation invocation in
+            Logger.Invocations)
+        {
+            string message =
+                Convert.ToString(invocation.Arguments[2])
+                ?? string.Empty;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    message,
+                    Does.Not.Contain(Email));
+
+                Assert.That(
+                    message,
+                    Does.Not.Contain(secret));
+
+                Assert.That(
+                    invocation.Arguments[3],
+                    Is.Null);
+
+                Assert.That(
+                    result.Message,
+                    Does.Not.Contain(Email));
+
+                Assert.That(
+                    result.Message,
+                    Does.Not.Contain(secret));
+            });
+        }
     }
 }

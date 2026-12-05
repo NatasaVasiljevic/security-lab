@@ -41,7 +41,8 @@ public static class AuditEventCatalog
             "no_valid_enrollment",
             "already_enabled",
             "invalid_enrollment",
-            "session_inactive"))));
+            "session_inactive",
+            "session_rotation_failed"))));
     private static readonly AuditDetailField MfaVerifiedReasonCode = new(
         AuditDetailFormat.Code,
         new[] { AuditOutcome.Denied, AuditOutcome.Failure }.ToFrozenSet(),
@@ -200,6 +201,24 @@ public static class AuditEventCatalog
                     new[] { AuditOutcome.Failure }.ToFrozenSet(),
                     new[] { AuditOutcome.Failure }.ToFrozenSet(),
                     ValuesByOutcome((AuditOutcome.Failure, Codes("invalid_email", "weak_password", "identifier_taken"))))))),
+
+        // IDN-05: a committed password lockout transition delivered from durable Identity storage.
+        new AuditEventSchema(
+            AuditEventTypes.AccountLocked,
+            Outcomes((AuditOutcome.Success, Service)),
+            AuditPresence.Forbidden,
+            AuditPresence.Required,
+            AuditResourceTypes.Account,
+            Fields(
+                ("lockoutKind", new AuditDetailField(AuditDetailFormat.Code,
+                    AllowedValuesByOutcome: ValuesByOutcome((AuditOutcome.Success, Codes("password"))))),
+                ("lockoutStartedAt", new AuditDetailField(AuditDetailFormat.UtcTimestamp)),
+                ("lockoutEnd", new AuditDetailField(AuditDetailFormat.UtcTimestamp))),
+            new[] { "lockoutKind", "lockoutStartedAt", "lockoutEnd" }.ToFrozenSet())
+        {
+            ResourceIdFormat = AuditDetailFormat.Uuid,
+            RequiresEventId = true
+        },
 
         // IDN-05: administrator unlock. lockoutEnd is the lockout end that was cleared.
         new AuditEventSchema(

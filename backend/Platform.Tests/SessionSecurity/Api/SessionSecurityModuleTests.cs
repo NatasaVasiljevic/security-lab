@@ -4,7 +4,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Api.Modules.SessionSecurity;
 using Platform.Api.Modules.SessionSecurity.Audit;
+using Platform.Api.Modules.SessionSecurity.Rotation;
 using Platform.Audit.Contracts;
+using Platform.Identity.Interfaces.Sessions;
 using Platform.SessionSecurity.Application;
 using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;
@@ -55,11 +57,13 @@ public sealed class SessionSecurityModuleTests
 
         var rotation = scope.ServiceProvider.GetRequiredService<IRotateSessionUseCase>();
         var loginHistory = scope.ServiceProvider.GetRequiredService<ISearchLoginHistoryUseCase>();
+        var inTransaction = scope.ServiceProvider.GetRequiredService<ISensitiveChangeSessionRotation>();
 
         Assert.Multiple(() =>
         {
             Assert.That(rotation, Is.InstanceOf<SessionRotationService>());
             Assert.That(loginHistory, Is.InstanceOf<LoginHistoryService>());
+            Assert.That(inTransaction, Is.InstanceOf<SensitiveChangeSessionRotation>());
         });
     }
 
@@ -133,6 +137,7 @@ public sealed class SessionSecurityModuleTests
         services.AddSingleton<TimeProvider>(new FixedTimeProvider(Now));
         // The Audit module (Team 12) is registered by the host; here it is replaced by a recording double.
         services.AddSingleton<ITrustedAuditWriter>(trustedAuditWriter);
+        services.AddSingleton<ITransactionalAuditWriter>(new RecordingTransactionalAuditWriter());
         services.AddScoped<IAccountLoginEventReader>(_ => new RecordingAccountLoginEventReader());
         // IPreviousSessionRetirement and ISessionPrivilegeChangeRotation need Platform.Identity's
         // session store and identity context and ASP.NET Core antiforgery (US-15); the host

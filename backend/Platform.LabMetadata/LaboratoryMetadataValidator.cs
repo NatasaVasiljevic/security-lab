@@ -12,11 +12,12 @@ public sealed class LaboratoryMetadataValidator
     public const int MaxTagLength = 64;
 
     public MetadataValidationResult Validate(
-        Guid laboratoryId,
-        string? objective,
-        LaboratoryDifficulty difficulty,
-        LaboratoryType type,
-        IEnumerable<string>? tags)
+    Guid laboratoryId,
+    string? objective,
+    LaboratoryDifficulty difficulty,
+    LaboratoryType type,
+    IEnumerable<string>? tags,
+    bool enforceTagLimits = true)
     {
         var errors = new List<MetadataValidationError>();
 
@@ -66,7 +67,7 @@ public sealed class LaboratoryMetadataValidator
                 "Laboratory tags collection is required."
             ));
         }
-        else
+        else if (enforceTagLimits)
         {
             var count = 0;
             foreach (var tag in tags)

@@ -20,7 +20,7 @@ public sealed class MfaServiceAuditTests : MfaServiceTestBase
         SetupAuditResults(transactional: AuditWriteResult.Unavailable());
         var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-audit-down", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-audit-down", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Unavailable));
         VerifyConfirm(Times.Once());

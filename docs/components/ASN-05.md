@@ -304,8 +304,11 @@ All 41 focused test cases pass.
 
 The HTTP behavior of opening by ID is covered by the `GetById_*` tests in `AssignmentsHttpTests`.
 
+`./scripts/asn05-demo.ps1`, run from the repository root with the API stopped, runs the ASN-05 tests (both the group check and the list) in six groups and ends with `ASN-05 demo PASS`. It runs automated tests only, not a live API flow, and needs no database or Docker.
+
 ### Files
 
+- `scripts/asn05-demo.ps1`
 - `backend/Platform.Assignments/Contracts/IGroupMembership.cs`
 - `backend/Platform.Assignments/Infrastructure/InMemoryGroupMembership.cs`
 - `backend/Platform.Assignments/Infrastructure/GroupMembershipResult.cs`

@@ -14,17 +14,19 @@ public class LabPrerequisiteStoreAdapterTests
     private readonly Guid _labB = Guid.NewGuid();
     private readonly Guid _labC = Guid.NewGuid();
 
-    private sealed class FakeStore : ILabPrerequisiteStore
+    private sealed class FakeStore(bool rejectWrite = false, bool rejectLock = false) : ILabPrerequisiteStore
     {
         private readonly List<(Guid LaboratoryId, Guid PrerequisiteId)> _items = new();
 
-        public Task AddAsync(
+        public Task<PrerequisiteStoreResult<bool>> AddAsync(
             Guid laboratoryId,
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
+            if (rejectWrite)
+                return Task.FromResult(PrerequisiteStoreResult<bool>.InvalidInput);
             _items.Add((laboratoryId, prerequisiteLabId));
-            return Task.CompletedTask;
+            return Task.FromResult(PrerequisiteStoreResult<bool>.Success(true));
         }
 
         public Task RemoveAsync(
@@ -48,12 +50,32 @@ public class LabPrerequisiteStoreAdapterTests
             return Task.FromResult(result);
         }
 
-        public Task<T> RunInPrerequisiteLockAsync<T>(
+        public async Task<PrerequisiteStoreResult<T>> RunInPrerequisiteLockAsync<T>(
             Func<CancellationToken, Task<T>> action,
             CancellationToken ct = default)
         {
-            return action(ct);
+            if (rejectLock)
+                return PrerequisiteStoreResult<T>.InvalidInput;
+            return PrerequisiteStoreResult<T>.Success(await action(ct));
         }
+    }
+
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public async Task Storage_InvalidInputResult_IsNotReportedAsAdded(bool rejectWrite, bool rejectLock)
+    {
+        var store = new FakeStore(rejectWrite, rejectLock);
+        var adapter = new LabPrerequisiteStoreAdapter(store);
+
+        var result = await adapter.AddAsync(LabPrerequisite.Create(_labA, _labB).Value!);
+        var edges = await store.GetIdsAsync(_labA);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error, Is.EqualTo(PrerequisiteRepositoryError.InvalidPrerequisite));
+            Assert.That(edges, Is.Empty);
+        });
     }
 
     [Test]
@@ -262,6 +284,26 @@ public class LabPrerequisiteStoreAdapterTests
     }
 
     [Test]
+    public async Task Storage_WrappedDatabaseUpdateFailure_ReturnsFailureForEveryOperation()
+    {
+        var adapter = new LabPrerequisiteStoreAdapter(new FailingPrerequisiteStore(
+            new InvalidOperationException("Transient storage failure",
+                new DbUpdateException("Database update failed", new SimulatedDbException()))));
+        var prerequisite = LabPrerequisite.Create(_labA, _labB).Value!;
+
+        var added = await adapter.AddAsync(prerequisite);
+        var removed = await adapter.RemoveAsync(prerequisite);
+        var read = await adapter.GetForLaboratoryAsync(_labA);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added.Error, Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+            Assert.That(removed.Error, Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+            Assert.That(read.Error, Is.EqualTo(PrerequisiteRepositoryError.StorageUnavailable));
+        });
+    }
+
+    [Test]
     public void Storage_UnexpectedException_IsNotHidden()
     {
         var adapter = new LabPrerequisiteStoreAdapter(
@@ -292,12 +334,12 @@ public class LabPrerequisiteStoreAdapterTests
                 _exception);
         }
 
-        public Task AddAsync(
+        public Task<PrerequisiteStoreResult<bool>> AddAsync(
             Guid laboratoryId,
             Guid prerequisiteLabId,
             CancellationToken ct = default)
         {
-            return Task.FromException(_exception);
+            return Task.FromException<PrerequisiteStoreResult<bool>>(_exception);
         }
 
         public Task RemoveAsync(
@@ -308,11 +350,11 @@ public class LabPrerequisiteStoreAdapterTests
             return Task.FromException(_exception);
         }
 
-        public Task<T> RunInPrerequisiteLockAsync<T>(
+        public async Task<PrerequisiteStoreResult<T>> RunInPrerequisiteLockAsync<T>(
             Func<CancellationToken, Task<T>> action,
             CancellationToken ct = default)
         {
-            return action(ct);
+            return PrerequisiteStoreResult<T>.Success(await action(ct));
         }
     }
 }

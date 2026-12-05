@@ -1,6 +1,6 @@
 # KT2 — demonstracija LAB-03 (vezivanje laboratorije za kurs)
 
-Uputstvo uskladjeno 03.12.2026. sa main-om `09205ce8`.
+Uputstvo uskladjeno 04.12.2026. sa main-om `502f96b2`.
 Obim: LAB-03 provere pri kreiranju, otvaranju i preimenovanju laboratorije i audit odbijanja.
 Opis komponente, dijagrami i ogranicenja: [LAB-03.md](LAB-03.md).
 
@@ -112,7 +112,7 @@ Odbijanje u koracima 4, 5 i 7 namerno ima isti `404` i isto telo (`{"code":"NOT_
 
 ### Zasto se korak 9 (objavljena laboratorija, 200) pokazuje testom
 
-Student kursa otvara laboratoriju samo ako je **objavljena**: javni sadrzaj LabVisibility modula (`ILabPublicContentReader`) ima `State = Published`, isti ID i isti kurs kao laboratorija. Na `main`-u **ne postoji API kojim se laboratorija objavljuje za studenta**: objava preko REV ne azurira LabVisibility (poznato ogranicenje, vidi `LAB-03.md`). U Development rezimu javni sadrzaj ima objavljenu demo laboratoriju `4444…`, ali ona nije u skladistu laboratorija, pa student za nju dobija `404`; nova laboratorija iz koraka 1 je nacrt. Zato se slucaj "objavljena, 200" dokazuje HTTP testom nad pravim `Program` pipeline-om (isti filteri, isti servis), koji pre zahteva upise objavljen sadrzaj:
+Student kursa otvara laboratoriju samo ako je **objavljena**: javni sadrzaj LabVisibility modula (`ILabPublicContentReader`) ima `State = Published`, isti ID i isti kurs kao laboratorija. Na `main`-u **ne postoji API kojim se laboratorija objavljuje za studenta**: objava preko REV ne azurira LabVisibility (poznato ogranicenje, vidi `LAB-03.md`). AUT-07 ima `ApplyLabPublication`, koji primenjuje stanje objave na LabVisibility, ali iako je registrovan, van testova ga niko ne poziva (izvor objave je za sada stub), pa ni on ne objavljuje laboratoriju u ovom demo-u. U Development rezimu javni sadrzaj ima objavljenu demo laboratoriju `4444…`, ali ona nije u skladistu laboratorija, pa student za nju dobija `404`; nova laboratorija iz koraka 1 je nacrt. Zato se slucaj "objavljena, 200" dokazuje HTTP testom nad pravim `Program` pipeline-om (isti filteri, isti servis), koji pre zahteva upise objavljen sadrzaj:
 
 ```powershell
 dotnet test backend/Laboratories.Tests --filter "FullyQualifiedName~GetLabById_WhenCourseStudentOpensPublishedLab_Returns200"
@@ -163,5 +163,9 @@ dotnet test backend/Laboratories.Tests
 
 ## Evidencija ove provere
 
-03.12.2026, main `09205ce8`, API pokrenut kao gore (Development, bez PostgreSQL-a), port 5180:
-koraci 1–8 dali su `201, 200, 200, 404, 404/404 (isto telo), 401, 404, 403`; serverski log je imao razloge `StudentDraft`, `NotCourseMember`, `NotOwner`, `NotCourseTeacher` i za svako odbijanje alarm `audit not recorded ... status=Unavailable`.
+04.12.2026, main `502f96b2`, iz korena repozitorijuma:
+
+- `dotnet build backend/SecurityLab.slnx` bez gresaka; `dotnet test backend/Laboratories.Tests`: **531 proslo, 0 palo, 3 preskocena** (preskoceni su PostgreSQL testovi LAB-02 kataloga, baza nije podignuta).
+- API pokrenut kao u Pripremi (`Laboratories__UseTestIdentity = "true"`, Development, bez PostgreSQL-a, port 5080).
+- `./scripts/lab03-demo.ps1`: **17/17 OK** i u Windows PowerShell 5.1 i u PowerShell 7.7. Koraci 1–8 dali su `201, 200, 200, 404, 404/404 (isto telo), 401, 404, 403`.
+- Serverski log je imao razloge `StudentDraft`, `NotCourseMember`, `NotOwner`, `NotCourseTeacher` i za svako odbijanje alarm `audit not recorded ... status=Unavailable` (Audit baza nije podignuta).

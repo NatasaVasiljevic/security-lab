@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Security.LabAccess;
+using Platform.Api.Modules.Laboratories.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.Prerequisites.Contracts;
@@ -19,7 +20,13 @@ public sealed class LabAccessController(
     LabCaller labCaller) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Get(
+    public Task<IActionResult> Get(Guid laboratoryId, CancellationToken cancellationToken)
+        => LaboratoryStorageOperation.RunAsync<IActionResult>(
+            () => GetCoreAsync(laboratoryId, cancellationToken),
+            () => StatusCode(503, new { code = "prerequisite_storage_unavailable" }),
+            () => StatusCode(499), cancellationToken);
+
+    private async Task<IActionResult> GetCoreAsync(
         Guid laboratoryId,
         CancellationToken cancellationToken)
     {

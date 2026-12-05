@@ -104,10 +104,16 @@ delimicno spajanje samo prosledjenih polja.
 | `type` | Broj: `0` AccessControl, `1` LogAnalysis, `2` SecurityConfiguration, `3` ThreatModeling, `4` MfaAndSessions, `5` ContextualAuthorization, `6` IncidentResponse, `7` IsolatedService |
 | `tags` | Niz koji nije `null`, najvise 20 stavki, najvise 64 znaka po stavci; prazna lista je dozvoljena |
 
-Slati numericke vrednosti enum polja. Trenutni ugovor koristi nenullabilne enum
-vrednosti: izostavljeni `difficulty` ili `type` dobijaju podrazumevanu vrednost
-`0`, pa se njihovo izostavljanje trenutno ne odbija kao obavezno polje.
-Strozu proveru prisustva treba usaglasiti sa Osobom 3.
+Slati numericke vrednosti enum polja. `difficulty` i `type` su obavezni i u POST
+i u PATCH zahtevu. Izostavljeno polje ili eksplicitni `null` vracaju 400 sa
+porukom u `errors.difficulty` odnosno `errors.type`. Vrednost `0` ostaje validna
+kada je izricito poslata; ne koristi se kao zamena za izostavljeno polje.
+
+Ocekivane greske baze pri izvrsavanju metadata handlera vracaju genericki 503,
+bez poruke izuzetka ili detalja konekcije. Status citanja `StorageUnavailable`
+takodje daje 503, `Cancelled` daje 499, a neispravni sacuvani podaci zadrzavaju
+kontrolisani 500. Programerske greske se ne skrivaju opstim hvatanjem izuzetaka.
+Autorizacija i CSRF ostaju u postojecem toku pre handlera.
 
 Domenski model uklanja okolne razmake cilja, a oznake pretvara u mala slova,
 uklanja prazne oznake, okolne razmake i duplikate.
