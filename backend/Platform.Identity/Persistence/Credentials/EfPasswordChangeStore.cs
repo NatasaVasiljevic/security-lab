@@ -32,49 +32,17 @@ public sealed class EfPasswordChangeStore(
     private const int MaxPasswordHashLength = 100;
     private const long TicksPerMicrosecond = 10;
 
-    public Task<PasswordChangeOutcome> TryChangeAsync(
-        Guid authenticatedUserId,
-        string currentPassword,
-        string newPassword,
-        CancellationToken cancellationToken = default)
-    {
-        return TryChangeCoreAsync(
-            authenticatedUserId,
-            Guid.Empty,
-            false,
-            currentPassword,
-            newPassword,
-            cancellationToken);
-    }
-
-    public Task<PasswordChangeOutcome> TryChangeForSessionAsync(
+    public async Task<PasswordChangeOutcome> TryChangeForSessionAsync(
         Guid authenticatedUserId,
         Guid sessionHandle,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
-    {
-        return TryChangeCoreAsync(
-            authenticatedUserId,
-            sessionHandle,
-            true,
-            currentPassword,
-            newPassword,
-            cancellationToken);
-    }
-
-    private async Task<PasswordChangeOutcome> TryChangeCoreAsync(
-        Guid authenticatedUserId,
-        Guid sessionHandle,
-        bool requireSession,
-        string currentPassword,
-        string newPassword,
-        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (authenticatedUserId == Guid.Empty ||
-            (requireSession && sessionHandle == Guid.Empty))
+            sessionHandle == Guid.Empty)
         {
             return PasswordChangeOutcome.NotAuthenticated;
         }
@@ -111,9 +79,7 @@ public sealed class EfPasswordChangeStore(
 
         if (matchingAccounts.Count != 1)
         {
-            return requireSession
-                ? PasswordChangeOutcome.NotAuthenticated
-                : PasswordChangeOutcome.Failed;
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         UserAccount account =
@@ -121,9 +87,7 @@ public sealed class EfPasswordChangeStore(
 
         if (account.Status != AccountStatus.Active)
         {
-            return requireSession
-                ? PasswordChangeOutcome.NotAuthenticated
-                : PasswordChangeOutcome.Failed;
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         if (HasConflictingTrackedChanges(authenticatedUserId))
@@ -131,20 +95,15 @@ public sealed class EfPasswordChangeStore(
             return PasswordChangeOutcome.Failed;
         }
 
-        List<Session> initiatingSessions = [];
+        List<Session> initiatingSessions =
+            await LockSessionAsync(
+                authenticatedUserId,
+                sessionHandle,
+                cancellationToken);
 
-        if (requireSession)
+        if (initiatingSessions.Count != 1)
         {
-            initiatingSessions =
-                await LockSessionAsync(
-                    authenticatedUserId,
-                    sessionHandle,
-                    cancellationToken);
-
-            if (initiatingSessions.Count != 1)
-            {
-                return PasswordChangeOutcome.NotAuthenticated;
-            }
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         DateTimeOffset beforeVerification =
@@ -155,8 +114,7 @@ public sealed class EfPasswordChangeStore(
             return PasswordChangeOutcome.Failed;
         }
 
-        if (requireSession &&
-            !IsAuthorizedSession(
+        if (!IsAuthorizedSession(
                 initiatingSessions[0],
                 beforeVerification))
         {
@@ -206,8 +164,7 @@ public sealed class EfPasswordChangeStore(
             return PasswordChangeOutcome.Failed;
         }
 
-        if (requireSession &&
-            !IsAuthorizedSession(
+        if (!IsAuthorizedSession(
                 initiatingSessions[0],
                 afterHashing))
         {

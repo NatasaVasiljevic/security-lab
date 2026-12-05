@@ -19,7 +19,7 @@ public sealed class PasswordChangeDependencySecurityTests
     [TestCase("")]
     [TestCase(" ")]
     [TestCase("oversized")]
-    public async Task TryChangeAsync_InvalidGeneratedHash_ShouldPreserveAllState(
+    public async Task TryChangeForSessionAsync_InvalidGeneratedHash_ShouldPreserveAllState(
         string hashValue)
     {
         // Arrange
@@ -77,8 +77,9 @@ public sealed class PasswordChangeDependencySecurityTests
 
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(sessionId),
                 CurrentPassword,
                 NewPassword);
 
@@ -114,7 +115,7 @@ public sealed class PasswordChangeDependencySecurityTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public async Task TryChangeAsync_InvalidInitialTimestamp_ShouldPreserveState(
+    public async Task TryChangeForSessionAsync_InvalidInitialTimestamp_ShouldPreserveState(
         bool useMaximumTimestamp)
     {
         // Arrange
@@ -165,8 +166,9 @@ public sealed class PasswordChangeDependencySecurityTests
 
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(sessionId),
                 CurrentPassword,
                 NewPassword);
 
@@ -195,7 +197,7 @@ public sealed class PasswordChangeDependencySecurityTests
     }
 
     [Test]
-    public async Task TryChangeAsync_ClockMovesBackwardsDuringHashing_ShouldPreserveState()
+    public async Task TryChangeForSessionAsync_ClockMovesBackwardsDuringHashing_ShouldPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -227,14 +229,8 @@ public sealed class PasswordChangeDependencySecurityTests
             realHasher.Hash(NewPassword);
 
         DateTimeOffset initialTime =
-            new(
-                2026,
-                12,
-                1,
-                12,
-                0,
-                0,
-                TimeSpan.Zero);
+            scope.ServiceProvider.GetRequiredService<TimeProvider>()
+                .GetUtcNow();
 
         Mock<TimeProvider> clock =
             new(MockBehavior.Strict);
@@ -269,8 +265,9 @@ public sealed class PasswordChangeDependencySecurityTests
 
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(sessionId),
                 CurrentPassword,
                 NewPassword);
 
@@ -309,7 +306,7 @@ public sealed class PasswordChangeDependencySecurityTests
     }
 
     [Test]
-    public async Task TryChangeAsync_CancelledDuringPasswordHashing_ShouldPreserveState()
+    public async Task TryChangeForSessionAsync_CancelledDuringPasswordHashing_ShouldPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -379,8 +376,9 @@ public sealed class PasswordChangeDependencySecurityTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await store.TryChangeAsync(
+                await store.TryChangeForSessionAsync(
                     account.Id,
+                    await GetSessionHandleAsync(sessionId),
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);

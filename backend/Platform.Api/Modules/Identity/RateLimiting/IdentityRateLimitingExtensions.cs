@@ -44,6 +44,8 @@ public static class IdentityRateLimitingExtensions
                     forwarded.ForwardedHeaders = ForwardedHeaders.None;
             });
 
+        services.AddSingleton<PasswordChangeAccountRateLimiter>();
+
         services.AddRateLimiter(limiter =>
         {
             limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

@@ -1,3 +1,6 @@
+using System.Net;
+using Platform.Identity.Enums;
+using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Entities;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
@@ -20,19 +23,31 @@ public sealed class PasswordChangeLoginConcurrencyIntegrationTests
             await CreateLoginAccountAsync(
                 mfaEnabled);
 
+        Guid initiatingSessionId = Guid.Empty;
+
         // Act
         LoginObservation observation =
             await LoginDuringCredentialChangeAsync(
                 account,
-                cancellationToken =>
-                    ChangePasswordAsync(
+                async cancellationToken =>
+                {
+                    initiatingSessionId = await ChangePasswordAsync(
                         account.Id,
-                        cancellationToken));
+                        cancellationToken);
+                });
 
         // Assert
-        await AssertRejectedLoginAsync(
-            account.Id,
-            observation);
+        List<Session> sessions =
+            await SessionTestData.GetForUserAsync(Factory, account.Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(observation.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(observation.SessionCookieIssued, Is.False);
+            Assert.That(sessions.Select(session => session.Id),
+                Is.EqualTo(new[] { initiatingSessionId }));
+            Assert.That(sessions.All(session => session.RevokedAt.HasValue), Is.True);
+        });
     }
 
     [TestCase(false)]
@@ -143,16 +158,24 @@ public sealed class PasswordChangeLoginConcurrencyIntegrationTests
             NewPassword);
     }
 
-    private static async Task ChangePasswordAsync(
+    private static async Task<Guid> ChangePasswordAsync(
         Guid accountId,
         CancellationToken cancellationToken)
     {
+        (string RawToken, Session Session) initiating =
+            await SessionTestData.CreateAsync(
+                Factory,
+                accountId,
+                AuthLevel.Active,
+                ct: cancellationToken);
+
         IPasswordChangeService service =
             GetService<IPasswordChangeService>();
 
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 accountId,
+                initiating.Session.SessionHandle,
                 OldPassword,
                 NewPassword,
                 cancellationToken);
@@ -161,5 +184,7 @@ public sealed class PasswordChangeLoginConcurrencyIntegrationTests
             result.IsSuccessful,
             Is.True,
             "The password change must commit successfully.");
+
+        return initiating.Session.Id;
     }
 }

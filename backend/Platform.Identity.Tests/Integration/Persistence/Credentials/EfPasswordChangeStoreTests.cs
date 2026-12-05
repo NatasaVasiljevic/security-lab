@@ -20,7 +20,7 @@ public sealed class EfPasswordChangeStoreTests
     : PasswordChangeIntegrationTestBase
 {
     [Test]
-    public async Task TryChangeAsync_ValidCredentials_ShouldPersistNewPassword()
+    public async Task TryChangeForSessionAsync_ValidCredentials_ShouldPersistNewPassword()
     {
         // Arrange
         UserAccount account =
@@ -43,7 +43,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_WrongCurrentPassword_ShouldPreserveAccount()
+    public async Task TryChangeForSessionAsync_WrongCurrentPassword_ShouldPreserveAccount()
     {
         // Arrange
         UserAccount account =
@@ -84,7 +84,7 @@ public sealed class EfPasswordChangeStoreTests
     [TestCase("123456789012")]
     [TestCase("passwordpassword")]
     [TestCase("oversized")]
-    public async Task TryChangeAsync_InvalidNewPassword_ShouldPreserveAllState(
+    public async Task TryChangeForSessionAsync_InvalidNewPassword_ShouldPreserveAllState(
         string passwordValue)
     {
         // Arrange
@@ -131,7 +131,7 @@ public sealed class EfPasswordChangeStoreTests
 
     [TestCase("")]
     [TestCase("oversized")]
-    public async Task TryChangeAsync_InvalidCurrentPasswordFormat_ShouldReject(
+    public async Task TryChangeForSessionAsync_InvalidCurrentPasswordFormat_ShouldReject(
         string passwordValue)
     {
         // Arrange
@@ -164,7 +164,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_EmptyAccountId_ShouldReject()
+    public async Task TryChangeForSessionAsync_EmptyAccountId_ShouldReject()
     {
         // Arrange
         Guid accountId = Guid.Empty;
@@ -181,7 +181,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_UnknownAccount_ShouldFail()
+    public async Task TryChangeForSessionAsync_UnknownAccount_ShouldReject()
     {
         // Arrange
         Guid accountId = Guid.NewGuid();
@@ -194,12 +194,12 @@ public sealed class EfPasswordChangeStoreTests
         Assert.That(
             outcome,
             Is.EqualTo(
-                PasswordChangeOutcome.Failed));
+                PasswordChangeOutcome.NotAuthenticated));
     }
 
     [TestCase(AccountStatus.Blocked)]
     [TestCase(AccountStatus.Archived)]
-    public async Task TryChangeAsync_InactiveAccount_ShouldPreservePassword(
+    public async Task TryChangeForSessionAsync_InactiveAccount_ShouldPreservePassword(
         AccountStatus status)
     {
         // Arrange
@@ -214,7 +214,7 @@ public sealed class EfPasswordChangeStoreTests
         Assert.That(
             outcome,
             Is.EqualTo(
-                PasswordChangeOutcome.Failed));
+                PasswordChangeOutcome.NotAuthenticated));
 
         await AssertPasswordAsync(
             account.Id,
@@ -223,7 +223,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PasswordlessAccount_ShouldReject()
+    public async Task TryChangeForSessionAsync_PasswordlessAccount_ShouldReject()
     {
         // Arrange
         UserAccount account =
@@ -258,7 +258,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PreviousPasswordAfterChange_ShouldBeRejected()
+    public async Task TryChangeForSessionAsync_PreviousPasswordAfterChange_ShouldBeRejected()
     {
         // Arrange
         UserAccount account =
@@ -297,7 +297,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_UpdatedCurrentPassword_ShouldAllowNextChange()
+    public async Task TryChangeForSessionAsync_UpdatedCurrentPassword_ShouldAllowNextChange()
     {
         // Arrange
         UserAccount account =
@@ -331,7 +331,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_UnusedResetTokens_ShouldDeleteThem()
+    public async Task TryChangeForSessionAsync_UnusedResetTokens_ShouldDeleteThem()
     {
         // Arrange
         UserAccount account =
@@ -371,7 +371,7 @@ public sealed class EfPasswordChangeStoreTests
 
     [TestCase(AuthLevel.Active)]
     [TestCase(AuthLevel.MfaPending)]
-    public async Task TryChangeAsync_ExistingSession_ShouldRevokeSession(
+    public async Task TryChangeForSessionAsync_ExistingSession_ShouldRevokeSession(
         AuthLevel authLevel)
     {
         // Arrange
@@ -403,7 +403,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_MultipleSessions_ShouldRevokeAll()
+    public async Task TryChangeForSessionAsync_MultipleSessions_ShouldRevokeAll()
     {
         // Arrange
         UserAccount account =
@@ -439,7 +439,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_OtherAccount_ShouldPreserveItsState()
+    public async Task TryChangeForSessionAsync_OtherAccount_ShouldPreserveItsState()
     {
         // Arrange
         UserAccount owner =
@@ -498,7 +498,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_ExistingTransaction_ShouldRejectWithoutCommitting()
+    public async Task TryChangeForSessionAsync_ExistingTransaction_ShouldRejectWithoutCommitting()
     {
         // Arrange
         UserAccount account =
@@ -515,13 +515,17 @@ public sealed class EfPasswordChangeStoreTests
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
+        Guid initiatingSessionId = await CreateSessionAsync(account.Id);
+        Guid sessionHandle = await GetSessionHandleAsync(initiatingSessionId);
+
         await using IDbContextTransaction transaction =
             await db.Database.BeginTransactionAsync();
 
         // Act
         PasswordChangeOutcome outcome =
-            await store.TryChangeAsync(
+            await store.TryChangeForSessionAsync(
                 account.Id,
+                sessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -547,7 +551,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PreCancelledRequest_ShouldPreserveState()
+    public async Task TryChangeForSessionAsync_PreCancelledRequest_ShouldPreserveState()
     {
         // Arrange
         UserAccount account =
@@ -654,7 +658,7 @@ public sealed class EfPasswordChangeStoreTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_ValidRequest_ShouldPersistThroughService()
+    public async Task ChangePasswordForSessionAsync_ValidRequest_ShouldPersistThroughService()
     {
         // Arrange
         UserAccount account =
@@ -674,8 +678,9 @@ public sealed class EfPasswordChangeStoreTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(sessionId),
                 CurrentPassword,
                 NewPassword);
 

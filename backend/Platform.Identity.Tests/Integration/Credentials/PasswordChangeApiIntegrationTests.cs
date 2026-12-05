@@ -529,6 +529,140 @@ public sealed class PasswordChangeApiIntegrationTests
             await MeStatusAsync(http, rawToken),
             Is.EqualTo(HttpStatusCode.OK));
     }
+    [Test]
+    public async Task ChangePassword_AccountLimitAcrossSessions_ShouldReturn429AndPreserveOtherAccount()
+    {
+        // Arrange
+        UserAccount account = await CreateAccountAsync();
+        UserAccount otherAccount = await CreateAccountAsync();
+
+        (string firstToken, Session firstSession) =
+            await SessionTestData.CreateAsync(
+                Factory,
+                account.Id);
+
+        (string secondToken, Session secondSession) =
+            await SessionTestData.CreateAsync(
+                Factory,
+                account.Id);
+
+        (string otherToken, Session otherSession) =
+            await SessionTestData.CreateAsync(
+                Factory,
+                otherAccount.Id);
+
+        using WebApplicationFactory<Program> host =
+            Factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting(
+                    "RateLimiting:PasswordChange:PermitLimit",
+                    "100");
+
+                builder.UseSetting(
+                    "RateLimiting:PasswordChange:WindowSeconds",
+                    "900");
+
+                builder.UseSetting(
+                    "RateLimiting:PasswordChangePerAccount:PermitLimit",
+                    "3");
+
+                builder.UseSetting(
+                    "RateLimiting:PasswordChangePerAccount:WindowSeconds",
+                    "900");
+            });
+
+        using HttpClient http =
+            host.CreateDefaultClient();
+
+        CsrfPair firstPair =
+            await CsrfPair.FetchAsync(http, firstToken);
+
+        CsrfPair secondPair =
+            await CsrfPair.FetchAsync(http, secondToken);
+
+        CsrfPair otherPair =
+            await CsrfPair.FetchAsync(http, otherToken);
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            using HttpRequestMessage request =
+                ChangeRequest(WrongPassword, NewPassword);
+
+            firstPair.ApplyTo(request, firstToken);
+
+            using HttpResponseMessage response =
+                await http.SendAsync(request);
+
+            Assert.That(
+                response.StatusCode,
+                Is.EqualTo(HttpStatusCode.Unauthorized));
+
+            Assert.That(
+                await ReadCodeAsync(response),
+                Is.EqualTo("invalid_current_password"));
+        }
+
+        using HttpRequestMessage blocked =
+            ChangeRequest(CurrentPassword, NewPassword);
+
+        secondPair.ApplyTo(blocked, secondToken);
+
+        // Act
+        using HttpResponseMessage result =
+            await http.SendAsync(blocked);
+
+        using HttpRequestMessage otherRequest =
+            ChangeRequest(WrongPassword, NewPassword);
+
+        otherPair.ApplyTo(otherRequest, otherToken);
+
+        using HttpResponseMessage otherResult =
+            await http.SendAsync(otherRequest);
+
+        // Assert
+        Assert.That(
+            result.StatusCode,
+            Is.EqualTo(HttpStatusCode.TooManyRequests));
+
+        Assert.That(
+            await ReadCodeAsync(result),
+            Is.EqualTo("rate_limited"));
+
+        Assert.That(
+            result.Headers.CacheControl?.NoStore,
+            Is.True);
+
+        Assert.That(
+            result.Headers.RetryAfter?.Delta?.TotalSeconds,
+            Is.InRange(1, 900));
+
+        Assert.That(
+            result.Headers.Contains("X-Correlation-ID"),
+            Is.True);
+
+        Assert.That(
+            otherResult.StatusCode,
+            Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        Assert.That(
+            await ReadCodeAsync(otherResult),
+            Is.EqualTo("invalid_current_password"));
+
+        await AssertPasswordUnchangedAsync(account);
+        await AssertPasswordUnchangedAsync(otherAccount);
+
+        Assert.That(
+            await MeStatusAsync(http, firstToken),
+            Is.EqualTo(HttpStatusCode.OK));
+
+        Assert.That(
+            await MeStatusAsync(http, secondToken),
+            Is.EqualTo(HttpStatusCode.OK));
+
+        Assert.That(
+            await MeStatusAsync(http, otherToken),
+            Is.EqualTo(HttpStatusCode.OK));
+    }
 
     private static Task<UserAccount> CreateAccountAsync() =>
         UserTestData.AddAsync(
