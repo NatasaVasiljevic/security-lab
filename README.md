@@ -85,6 +85,17 @@ powershell -ExecutionPolicy Bypass -File scripts/team10/demo.ps1
 
 The seed does not start the backend: it runs `scripts/team10/seed.sql` in the database and adds the demo courses, the teacher and the assistant. The demo signs in and checks enrollment, delegation, revocation and expiry. Before the first run, do the preparation steps in [docs/components/ACC-02-ACC-07-pokretanje.md](docs/components/ACC-02-ACC-07-pokretanje.md).
 
+### 7. Seed and demo for ACC-01/ACC-06 (Team 21)
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1 -StartApi
+```
+
+Verified only on Windows 11 with Windows PowerShell 5.1. Linux, macOS and PowerShell 7 (`pwsh -NoProfile -File …`) have not been verified.
+
+The seed creates its own isolated PostgreSQL container (`team21-demo-db`), applies the migrations with a deployment role and grants restricted runtime roles. It then fills the demo data through the existing Development seeders and the real API (accounts, OIB-2026 and archived OIB-2025, memberships, groups A and B, material references). The frontend is started as in step 3. Requirements, accounts, MFA and troubleshooting: [docs/team-21/README.md](docs/team-21/README.md#demo-database-startup-and-seed-start-here).
+
 ## LAB module – running and demo (LAB-01 / LAB-07)
 
 The laboratory routes (`/api/laboratories`) accept only a real login (IDN session). The `X-Test-User` header is used only by the automated tests.
