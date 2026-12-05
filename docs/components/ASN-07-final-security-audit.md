@@ -152,5 +152,5 @@ Pregled iznad opisuje reviziju `eb1445c3` i ostaje nepromenjen. Posle njega su n
 | F-06 | rešeno | #564: PostgreSQL testovi preduslova koriste Testcontainers i izvršavaju se u CI-ju bez `ConnectionStrings__Assignments`. |
 | F-10 | otvoreno | Politika O7 i upozorenje nastavniku (ASN-13) nisu menjani. |
 
-Novo posle pregleda: API nastavnika za preduslove sa proverom „samo nastavnik kursa“ (#583, [dokument](ASN-07-teacher-prerequisites-api.md)) i test celog toka (#584, [dokument](ASN-07-full-flow.md)). Ažurna matrica pretnja–kontrola–test je u [KT2 pregledu, odeljak 6.1](ASN-02-ASN-07-KT1-KT2.md#61-pretnja--kontrola--test).
+Novo posle pregleda: API nastavnika za preduslove sa proverom „samo nastavnik kursa“ (#583, [dokument](ASN-07-teacher-prerequisites-api.md)) i test celog toka (#584, [dokument](ASN-07-full-flow.md)). Ažurna matrica pretnja–kontrola–test je u [KT1/KT2 pregledu, odeljak 6.1](ASN-02-ASN-07-KT1-KT2.md#61-asn-07-bezbednosna-verifikacija-tim-16).
 
