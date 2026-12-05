@@ -113,6 +113,8 @@ public static class IdentityModule
         services.TryAddSingleton<IPasswordResetRequestQueue, PasswordResetRequestQueue>();
         services.TryAddScoped<IPasswordResetRequestService, PasswordResetRequestService>();
         services.AddHostedService<PasswordResetRequestWorker>();
+        services.TryAddScoped<IPasswordResetCompletionStore, EfPasswordResetCompletionStore>();
+        services.TryAddScoped<IPasswordResetCompletionService, PasswordResetCompletionService>();
         services.AddScoped<ICredentialStore, EfCredentialStore>();
         services.AddScoped<IAccountStatusReader, EfAccountStatusReader>();
         services.AddScoped<IAccountEmailReader, EfAccountEmailReader>();
