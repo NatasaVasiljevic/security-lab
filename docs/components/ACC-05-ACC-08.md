@@ -177,6 +177,8 @@ sistemsku politiku i ne može nadjačati Group Policy.
 
 ACC-08 rute u režimu `Development` sa `Access__DevelopmentSources=true` koriste sintetičke persone bez sesije. Svaka ruta ima `RequireAccess` i prolazi kroz centralnu odluku. Predaja, objava i kreiranje prikazuju odluku nad probnim resursom bez poslovnog upisa. Odvojeni ACC-04 HTTPS demo koristi `Access__DevelopmentSources=false`, `CourseworkAttempts__Enabled=true`, stvarnu sesiju i testni ATT provider. Pokreće se iz korena komandom `pwsh -NoProfile -File scripts/demo-coursework-live.ps1 -AttemptDemo`. [Demo rute](../../backend/Platform.Api/Modules/Access/Development/Acc08DevelopmentEndpoints.cs) · [ACC-04 konfiguracija](coursework/KT2.md#acc-04-actual-provider-boundary-remains-open)
 
+ACC-08 demo proverava samostalnu ispravnost modula `Platform.Access` nad sintetičkim podacima; 
+
 Skripta proverava 40 scenarija za 11 akcija, uključujući isti LAB zahtev za nastavnika svog i drugog kursa. Za Allow proverava HTTP 200, ishod, tačan ID akcije, tip i ID resursa. Za Deny čita generički JSON odgovor kao tekst ili kao niz UTF-8 bajtova i poredi korelaciju u telu i zaglavlju. Svaki zahtev ima rok od 10 s. G8 scenariji uključuju individualno produženje, dozvoljeni kasni start, nedostupan brojač i limit pokušaja, arhiviranu dodelu i laboratoriju i zabranu upravljanja dodelom u arhiviranom kursu. Očekivani isečak izlaza živog demoa.
 
 ```text
@@ -594,6 +596,26 @@ pre pokretanja. Kod neuspešne konfiguracije Generic Host u fazi
 `AccessConfigurationException`, pre pokretanja servisa. To je granica
 na kojoj host zahteva izuzetak za neuspešan start.
 [Startup provera](../../backend/Platform.Access/Composition/AccessConfigurationStartupCheck.cs) · [Test validacije](../../backend/Platform.Access.Tests/ConfigurationValidationTests.cs#L433)
+
+Tokom obrade ACC-04 zahteva, `AttemptService` poziva centralnu autorizaciju
+pre čitanja odgovora ili izmene nacrta. Ugovor `IAccessDecision` vraća odluku,
+a registrovana implementacija može baciti izuzetak pri pozivu ili tokom
+čekanja na rezultat. Zato `CourseworkDependency.ReadAsync` na granici poziva
+koristi `Result.Try` da takav kvar pretvori u neuspešan `Result<T>`.
+Upozorenje beleži samo operaciju, tip greške i korelaciju.
+[Ugovor odluke](../../backend/Platform.Access/Contracts/IAccessDecision.cs) · [Adapter zavisnosti](../../backend/Platform.Api/Modules/Access/CourseworkDependency.cs)
+
+Ako je token zahteva otkazan kad se poziv završi, `AttemptService` beleži
+`REQUEST_CANCELLED`, čak i ako je autorizacija vratila `Allow`. Ako token
+zahteva ostane aktivan, neuspešan rezultat, izostanak odluke i `PolicyError`
+daju `DECISION_UNAVAILABLE`. To obuhvata i otkazivanje same zavisnosti dok
+je zahtev aktivan. Redovno odbijanje daje `ACCESS_DENIED`. U tim
+slučajevima servis prekida obradu pre čitanja odgovora ili izmene nacrta i
+vraća `OperationResult` sa statusom `404` i praznom vrednošću. HTTP ruta
+mapira status u generički `404 RESOURCE_UNAVAILABLE`. Interni razlog ostaje
+u dijagnostičkom auditu. Ako je klijent već prekinuo vezu, odgovor možda
+neće biti isporučen.
+[Servis](../../backend/Platform.Api/Modules/Access/AttemptService.cs) · [HTTP mapiranje](../../backend/Platform.Api/Modules/Access/Api/AttemptEndpoints.cs) · [Testovi granice autorizacije](../../backend/Platform.Access.Tests/AttemptServiceAuthorizationTests.cs)
 
 Access koristi serverski identitet, proverava stanje naloga i odbija rute
 bez jednoznačne deklaracije pristupa. Legacy marker ne daje dozvolu.
