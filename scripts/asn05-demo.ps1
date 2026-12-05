@@ -7,6 +7,8 @@
   [FAIL]. Ovo nije zivi tok kroz API: u Development rezimu nema dodela, a van njega jos nema
   trajnog skladista dodela (vidi docs/components/ASN-05.md). API, baza i Docker nisu potrebni.
 
+  Deo 7 koristi laznu autorizaciju i lazno skladiste pokusaja; provera grupe je prava.
+
   Deo 6 proverava da je van Development-a registrovan adapter ACC-06; citanje grupa iz baze
   je u tim testovima zamenjeno laznim citacem.
 
@@ -57,6 +59,7 @@ else {
     Run-Tests "4. Otvaranje po ID-u: ista 404 za skrivenu i nepostojecu" @("AssignmentLookupServiceTests", "AssignmentsHttpTests.GetById_")
     Run-Tests "5. Sakrivene dodele: server log i audit" @("LoggingAssignmentVisibilityLogTests", "AuditAssignmentVisibilityLogTests")
     Run-Tests "6. Van Development-a: adapter ACC-06 za clanstvo u grupi" @("AssignmentGroupMembershipRegistrationTests")
+    Run-Tests "7. Pokretanje pokusaja: druga grupa ne moze ni direktnim pozivom" @("StartAttemptServiceTests.StartAttempt_GroupAssignment", "AssignmentCommandsHttpTests.Start_GroupAssignment")
 }
 
 # ------------------------------------------------------------------ zbir
