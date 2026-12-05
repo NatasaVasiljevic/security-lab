@@ -15,7 +15,7 @@
   - `IAttemptOutcomeReader` (koristimo, ugovor definisao Jovan): stanje pokušaja i ishod evaluacije studenta. Modul za pokušaje i evaluaciju (ATT/EVAL) još ne postoji, pa koristimo privremenu `InMemoryAttemptOutcomeReader`.
   - `IAssignmentRepository`, `IStartAttemptAuthorization` i `StartAttemptService` (koristimo, ne menjamo): dodela, pravo pokretanja i kreiranje pokušaja, modul `Platform.Assignments` (tim 15).
   - `IAssignmentPrerequisiteGate` (nudimo): rezultat provere za jednu dodelu (`PrerequisiteCheckResult` sa poljima `IsUnlocked`, `MissingAssignmentIds`, `ReasonCode`), koristi ga i Tamara za prikaz.
-- Implementation status: u modulu `Platform.AssignmentOverview` (folder `Prerequisites`) implementirani su `AssignmentPrerequisiteGate`, `GuardedStartAttemptService`, `PrerequisiteCheckResult`, `PrerequisitesNotMetException` i privremena `InMemoryAttemptOutcomeReader`, uz NUnit testove u `StartCheck`. `GuardedStartAttemptService` još **nije registrovan** u `Program.cs`, i nijedan endpoint ga ne poziva. Na `main` i na timskoj grani još nema endpointa za pokretanje pokušaja. Tim 15 ga ima na svojoj grani `feature/asn-access-facts-stela` (`POST /api/assignments/{assignmentId}/attempts`), ali nije spojen na `main`, pa ta grana još poziva `StartAttemptService` direktno, bez provere preduslova. Prava implementacija `IAttemptOutcomeReader` (ATT/EVAL) i ubacivanje provere u sam `StartAttemptService` su planirani za KT2.
+- Implementation status: u modulu `Platform.AssignmentOverview` (folder `Prerequisites`) implementirani su `AssignmentPrerequisiteGate`, `GuardedStartAttemptService`, `PrerequisiteCheckResult`, `StartAttemptResult` i privremena `InMemoryAttemptOutcomeReader`, uz NUnit testove u `StartCheck`. Očekivane greške (dodela ne postoji, nema prava, preduslovi nisu ispunjeni) vraćaju se kao `StartAttemptResult` sa kodom razloga, bez izuzetaka (Result pattern). Izuzeci iz `StartAttemptService` Tima 15 (npr. dodela još nije dostupna) prolaze netaknuti, jer je to njihov kod. `GuardedStartAttemptService` još **nije registrovan** u `Program.cs`, i nijedan endpoint ga ne poziva. Na `main` i na timskoj grani još nema endpointa za pokretanje pokušaja. Tim 15 ga ima na svojoj grani `feature/asn-access-facts-stela` (`POST /api/assignments/{assignmentId}/attempts`), ali nije spojen na `main`, pa ta grana još poziva `StartAttemptService` direktno, bez provere preduslova. Prava implementacija `IAttemptOutcomeReader` (ATT/EVAL) i ubacivanje provere u sam `StartAttemptService` su planirani za KT2.
 
 ## Component architecture
 
@@ -114,30 +114,30 @@ Sve što dolazi od klijenta je nepouzdano. Klijent šalje samo ID dodele: identi
 ## Security requirements
 
 - Server-side access checks: provera preduslova se radi u servisu na serveru, pre nego što se pokušaj kreira. Pravo pokretanja (`IStartAttemptAuthorization`) proverava se pre preduslova. Ako preduslovi nisu ispunjeni, `StartAttemptService` se ne poziva.
-- Input validation and sensitive data: ID studenta se proverava pre bilo kakvog čitanja. Poruka izuzetka ne sadrži ID-jeve, a odgovor samo kod i zadatke koji fale. Audit zapis nije deo ovog dela.
+- Input validation and sensitive data: ID studenta se proverava pre bilo kakvog čitanja. Kod razloga ne sadrži ID-jeve, a odgovor samo kod i zadatke koji fale. Audit zapis nije deo ovog dela.
 - Negative scenarios:
 
 | Pretnja | Kontrola | Test |
 |---|---|---|
-| Student pokrene zadatak bez urađenog preduslova | odbijanje, pokušaj se ne kreira | `Start_WhenPrerequisiteMissing_Throws_AndCreatesNoAttempt` |
+| Student pokrene zadatak bez urađenog preduslova | odbijanje, pokušaj se ne kreira | `Start_WhenPrerequisiteMissing_ReturnsNotMet_AndCreatesNoAttempt` |
 | Tuđi uspešan pokušaj otključa zadatak | provera po studentu | `OtherStudentsCompletion_DoesNotUnlock` |
 | Preduslov nije urađen | zaključano, vraća šta fali | `Assignment_WhenPrerequisiteNotCompleted_IsLocked` |
 | Predato, ali neocenjeno otključa zadatak | samo završen pokušaj se računa | `SubmittedButNotEvaluated_DoesNotUnlock` |
 | Greška evaluatora otključa zadatak | tehnička greška nije prolaz | `TechnicalError_DoesNotUnlock` |
 | Neuspešan ishod otključa zadatak | uspeh je uslov | `FailedOutcome_DoesNotUnlock` |
 | Nevalidan ili prazan ID studenta | podrazumevano odbijanje | `InvalidStudentId_IsDenied` |
-| Student bez prava sazna šta je zaključano | autorizacija pre preduslova | `Start_WhenNotAuthorized_ThrowsAccessDenied_NotPrerequisiteError` |
-| Nepostojeća dodela | `KeyNotFoundException` | `Start_WhenAssignmentNotFound_Throws` |
-| Prazan ID studenta kroz omotač pokrene pokušaj | pristup odbijen, pokušaj se ne kreira | `Start_WhenStudentIdIsEmpty_ThrowsAccessDenied_AndCreatesNoAttempt` |
+| Student bez prava sazna šta je zaključano | autorizacija pre preduslova | `Start_WhenNotAuthorized_ReturnsAccessDenied_NotPrerequisiteError` |
+| Nepostojeća dodela | rezultat `assignment_not_found` | `Start_WhenAssignmentNotFound_ReturnsNotFound` |
+| Prazan ID studenta kroz omotač pokrene pokušaj | pristup odbijen, pokušaj se ne kreira | `Start_WhenStudentIdIsEmpty_ReturnsAccessDenied_AndCreatesNoAttempt` |
 | Tuđi završen preduslov otključa zadatak pri pokretanju | provera po studentu u celom toku | `Start_WhenOtherStudentCompletedPrerequisite_StillLocked` |
 | Neuspešan ishod preduslova otključa zadatak pri pokretanju | uspeh je uslov | `Start_WhenPrerequisiteOutcomeIsFailed_StillLocked` |
 | Ispunjen preduslov zaobiđe proveru roka | `StartAttemptService` i dalje odbija dodelu koja još nije dostupna | `Start_WhenPrerequisiteMetButAssignmentNotYetAvailable_InnerServiceStillDenies` |
-| Poruka greške otkrije ID studenta ili zadatka | opšta poruka bez ID-jeva | `Start_WhenLocked_ExceptionMessageHasNoStudentOrAssignmentIds` |
+| Kod razloga otkrije ID studenta ili zadatka | opšti kod bez ID-jeva | `Start_WhenLocked_ReasonCodeHasNoStudentOrAssignmentIds` |
 | Ispunjen uslov propusta (pozitivan) | otključano, pokušaj se pokreće | `Assignment_WhenPrerequisitePassed_IsUnlocked`, `Start_WhenPrerequisitePassed_CreatesAttempt` |
 
 ## Evidence of work
 
-- Changed files / commit / pull request: PR #___ (grana `feature/ASN-07-6-start-check`, ka `feature/ASN-02-ASN-07`). Fajlovi: `backend/Platform.AssignmentOverview/Prerequisites/*`, `backend/Platform.AssignmentOverview.Tests/StartCheck/*`, `docs/components/ASN-07-start-check.md`. Svi su novi fajlovi, nijedan postojeći nije menjan.
+- Changed files / commit / pull request: PR #171 (grana `feature/ASN-07-6-start-check`, spojen u `feature/ASN-02-ASN-07`); naknadni PR prebacuje proveru na Result pattern. Fajlovi: `backend/Platform.AssignmentOverview/Prerequisites/*`, `backend/Platform.AssignmentOverview.Tests/StartCheck/*`, `docs/components/ASN-07-start-check.md`. Svi su novi fajlovi, nijedan postojeći nije menjan.
 - Run instructions: `dotnet test backend/Platform.AssignmentOverview.Tests`
-- Tests and results: `StartCheck` testovi: total 20, failed 0, succeeded 20, skipped 0, duration 0.2s (`dotnet test --filter "FullyQualifiedName~StartCheck"`, 4. 12. 2026, lokalno).
+- Tests and results: `StartCheck` testovi: total 23, failed 0, succeeded 23, skipped 0, duration 0.3s (`dotnet test --filter "FullyQualifiedName~StartCheck"`, 5. 12. 2026, lokalno).
 - Next steps (KT2): prava implementacija `IAttemptOutcomeReader` kad ATT/EVAL postoje (ili dogovor ko je pravi); dogovor sa timom 15 o ubacivanju provere u `StartAttemptService` preko interfejsa (da se provera ne može zaobići); registracija u `Program.cs` i endpoint za pokretanje pokušaja; usaglašavanje oblika odgovora sa Tamarom i Lazarom (`isLocked`, `missingAssignmentIds`).

@@ -46,13 +46,13 @@ public sealed class GuardedStartAttemptServiceTests
  
     // Negativan: preduslov nije uradjen, pokusaj se NE pravi.
     [Test]
-    public void Start_WhenPrerequisiteMissing_Throws_AndCreatesNoAttempt()
+    public async Task Start_WhenPrerequisiteMissing_ReturnsNotMet_AndCreatesNoAttempt()
     {
-        var exception = Assert.ThrowsAsync<PrerequisitesNotMetException>(
-            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
- 
-        Assert.That(exception!.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
-        Assert.That(exception.MissingAssignmentIds, Is.EqualTo(new[] { _first.Id }));
+        var result = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
+        Assert.That(result.MissingAssignmentIds, Is.EqualTo(new[] { _first.Id }));
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
  
@@ -62,58 +62,78 @@ public sealed class GuardedStartAttemptServiceTests
     {
         _outcomes.AddPassed(Ana, _first.Id);
  
-        var attemptId = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
- 
-        Assert.That(attemptId, Is.Not.EqualTo(Guid.Empty));
+        var result = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.True);
+        Assert.That(result.AttemptId, Is.Not.Null);
         Assert.That(_attempts.StartCalls, Is.EqualTo(1));
     }
  
     // Negativan: student bez prava ne sme da sazna da je zadatak zakljucan.
     [Test]
-    public void Start_WhenNotAuthorized_ThrowsAccessDenied_NotPrerequisiteError()
+    public async Task Start_WhenNotAuthorized_ReturnsAccessDenied_NotPrerequisiteError()
     {
         var service = Build(new StartCheckAuthorization(false));
  
-        Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
- 
+        var result = await service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AccessDenied));
+        Assert.That(result.MissingAssignmentIds, Is.Empty);
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
  
     // Negativan: nepostojeca dodela.
     [Test]
-    public void Start_WhenAssignmentNotFound_Throws()
+    public async Task Start_WhenAssignmentNotFound_ReturnsNotFound()
     {
-        Assert.ThrowsAsync<KeyNotFoundException>(
-            async () => await _service.StartAttemptAsync(Guid.NewGuid(), Ana, Guid.NewGuid()));
+        var result = await _service.StartAttemptAsync(Guid.NewGuid(), Ana, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AssignmentNotFound));
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
  
     // Negativan: prazan ili nevalidan student ne prolazi, pokusaj se NE pravi.
     [TestCase("")]
     [TestCase("   ")]
-    public void Start_WhenStudentIdIsEmpty_ThrowsAccessDenied_AndCreatesNoAttempt(string studentId)
+    public async Task Start_WhenStudentIdIsEmpty_ReturnsAccessDenied_AndCreatesNoAttempt(string studentId)
     {
-        Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await _service.StartAttemptAsync(_locked.Id, studentId, Guid.NewGuid()));
+        var result = await _service.StartAttemptAsync(_locked.Id, studentId, Guid.NewGuid());
 
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AccessDenied));
+        Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+    }
+
+    // Negativan: ID nije prazan, ali ima nedozvoljene znakove. Gate ga odbija (invalid_student), pokusaj se NE pravi.
+    [TestCase("ana marko")]
+    [TestCase("ana;drop")]
+    public async Task Start_WhenStudentIdHasInvalidCharacters_ReturnsInvalidStudent_AndCreatesNoAttempt(string studentId)
+    {
+        var result = await _service.StartAttemptAsync(_locked.Id, studentId, Guid.NewGuid());
+
+        Assert.That(result.IsStarted, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.InvalidStudent));
+        Assert.That(result.MissingAssignmentIds, Is.Empty);
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
 
     // Negativan: preduslov je uradio DRUGI student, to ne otkljucava vezbu Ani.
     [Test]
-    public void Start_WhenOtherStudentCompletedPrerequisite_StillLocked()
+    public async Task Start_WhenOtherStudentCompletedPrerequisite_StillLocked()
     {
         _outcomes.AddPassed("bojan", _first.Id);
 
-        Assert.ThrowsAsync<PrerequisitesNotMetException>(
-            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+        var result = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
 
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
 
     // Negativan: neuspesan ishod preduslova ne otkljucava vezbu.
     [Test]
-    public void Start_WhenPrerequisiteOutcomeIsFailed_StillLocked()
+    public async Task Start_WhenPrerequisiteOutcomeIsFailed_StillLocked()
     {
         _outcomes.Add(new AttemptOutcomeSnapshot(
             Guid.NewGuid(),
@@ -123,9 +143,9 @@ public sealed class GuardedStartAttemptServiceTests
             EvaluationStatus.Completed,
             EvaluationOutcome.Failed));
 
-        Assert.ThrowsAsync<PrerequisitesNotMetException>(
-            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+        var result = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
 
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.NotMet));
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
 
@@ -153,17 +173,16 @@ public sealed class GuardedStartAttemptServiceTests
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
 
-    // Negativan: poruka greske je opsta i ne sadrzi ID studenta ni ID zadatka.
+    // Negativan: kod razloga je opsta oznaka i ne sadrzi ID studenta ni ID zadatka.
     [Test]
-    public void Start_WhenLocked_ExceptionMessageHasNoStudentOrAssignmentIds()
+    public async Task Start_WhenLocked_ReasonCodeHasNoStudentOrAssignmentIds()
     {
-        var exception = Assert.ThrowsAsync<PrerequisitesNotMetException>(
-            async () => await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid()));
+        var result = await _service.StartAttemptAsync(_locked.Id, Ana, Guid.NewGuid());
 
-        Assert.That(exception!.Message, Is.EqualTo("Prerequisites are not met."));
-        Assert.That(exception.Message, Does.Not.Contain(Ana));
-        Assert.That(exception.Message, Does.Not.Contain(_first.Id.ToString()));
-        Assert.That(exception.Message, Does.Not.Contain(_locked.Id.ToString()));
+        Assert.That(result.ReasonCode, Is.EqualTo("prerequisite_not_met"));
+        Assert.That(result.ReasonCode, Does.Not.Contain(Ana));
+        Assert.That(result.ReasonCode, Does.Not.Contain(_first.Id.ToString()));
+        Assert.That(result.ReasonCode, Does.Not.Contain(_locked.Id.ToString()));
     }
 
     private GuardedStartAttemptService Build(StartCheckAuthorization authorization)

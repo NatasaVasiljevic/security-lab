@@ -129,6 +129,17 @@ public sealed class AssignmentPrerequisiteGateTests
         Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.InvalidStudent));
     }
  
+    // Negativan: nepostojeca dodela (null) se odbija rezultatom, bez izuzetka.
+    [Test]
+    public async Task NullAssignment_IsDenied()
+    {
+        var result = await _gate.CheckAsync(Ana, null!);
+
+        Assert.That(result.IsUnlocked, Is.False);
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.InvalidAssignment));
+        Assert.That(result.MissingAssignmentIds, Is.Empty);
+    }
+
     private static Assignment NewAssignment()
         => new(
             Guid.NewGuid(),
