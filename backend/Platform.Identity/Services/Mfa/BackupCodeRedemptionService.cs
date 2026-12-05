@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.Identity.Helpers.Mfa;
@@ -61,12 +62,14 @@ public sealed class BackupCodeRedemptionService(
                 : BackupCodeRedemptionResult.Rejected();
         }
         catch (Exception exception) when (
-            exception is DbException or DbUpdateException)
+            exception is DbException or
+                DbUpdateException or
+                CryptographicException)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             logger.LogWarning(
-                "MFA backup code redemption failed because a database operation was unsuccessful.");
+                "MFA backup code redemption failed because a required operation was unsuccessful.");
 
             return BackupCodeRedemptionResult.Unavailable();
         }
