@@ -15,7 +15,7 @@
   - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Već ih koristi prikaz „zaključano“ (Tamara, `AssignmentLockService`); provera pri startu pokušaja (Kristina) koristiće isto pravilo.
   - `IAssignmentRepository` (koristimo): postojanje i kurs zadatka, modul `Platform.Assignments` (tim 15).
   - `IAttemptOutcomeReader` i `AttemptOutcomeSnapshot` (tražimo, predlog): stanje pokušaja i ishod evaluacije od modula za pokušaje (ATT) i evaluaciju (EVAL).
-- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. PostgreSQL skladište je povezano u `Platform.Api` (Development, uz `AssignmentPrerequisites__UseDatabase=true`: migracija i razvojni preduslovi pri pokretanju). Endpoint za nastavnika je planiran. Prava implementacija `IAttemptOutcomeReader` ne postoji jer ATT-06 i EVAL-04 nisu dodeljeni nijednom timu; koristi se zamenska komponenta koja poštuje ugovor.
+- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. PostgreSQL skladište je povezano u `Platform.Api` (Development, uz `AssignmentPrerequisites__UseDatabase=true`: migracija i razvojni preduslovi pri pokretanju). Endpoint za nastavnika postoji ([API nastavnika](ASN-07-teacher-prerequisites-api.md)): samo nastavnik kursa, preduslov sa istog kursa, bez samoreference. Prava implementacija `IAttemptOutcomeReader` ne postoji jer ATT-06 i EVAL-04 nisu dodeljeni nijednom timu; koristi se zamenska komponenta koja poštuje ugovor.
 
 ## Odluka: šta znači „urađeno“
 
@@ -121,7 +121,7 @@ flowchart LR
   REPO[["IAssignmentRepository<br/>tim 15"]]
   READER[["IAttemptOutcomeReader<br/>predlog za ATT/EVAL"]]
   ATT["Pokušaji i evaluacija<br/>ATT-06, EVAL-04"]
-  TEACH["API za nastavnika<br/>planirano"]
+  TEACH["API za nastavnika<br/>/api/courses/{id}/assignment-prerequisites"]
   CHECK["Provera pri startu pokušaja<br/>(Kristina)"]
   LOCK["Prikaz „zaključano“<br/>AssignmentLockService (Tamara)"]
 
@@ -131,7 +131,7 @@ flowchart LR
   STORE --> PG
   STORE -.-> MEM
   PG --> DB
-  TEACH -. dodaj ili ukloni vezu .-> CAT
+  TEACH -->|dodaj ili ukloni vezu| CAT
   CHECK -. preduslovi zadatka .-> STORE
   CHECK -. FindMissing .-> POL
   CHECK -. pokušaji studenta .-> READER
@@ -281,6 +281,6 @@ dotnet ef migrations add <Naziv> --project backend/Platform.AssignmentPrerequisi
 - Referencijalni integritet: dok dodele nemaju tabelu u bazi, katalog proverava da oba zadatka postoje i pripadaju istom kursu (`AssignmentNotInCourse`); strani ključ se dodaje novom migracijom kad tabela dodela postoji.
 - Next steps:
   - Stvarni `IAttemptOutcomeReader` kada neki tim preuzme ATT-06 i EVAL-04.
-  - API za nastavnika uz proveru prava preko modula Access i zapis promene u audit.
+  - Zapis promene preduslova u centralni audit (API nastavnika postoji, promena za sada ide samo u log).
   - Strani ključ ka tabeli dodela kad je tim 15 napravi.
 

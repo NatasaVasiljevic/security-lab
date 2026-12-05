@@ -28,6 +28,11 @@ public static class DevelopmentAssignmentData
 
     private static readonly DateTimeOffset Due = new(2027, 1, 31, 22, 59, 0, TimeSpan.Zero);
 
+    // ASN-07: isti ID kao nalog teacher@example.com; predaje oba kursa studenta, ali ne i treći kurs.
+    public const string TeacherId = "44444444-4444-4444-4444-444444444444";
+
+    public static IReadOnlyList<string> TeacherCourses { get; } = [CourseOib, CourseSecurity];
+
     public static IReadOnlyDictionary<string, string[]> Enrollments { get; } =
         new Dictionary<string, string[]>
         {
