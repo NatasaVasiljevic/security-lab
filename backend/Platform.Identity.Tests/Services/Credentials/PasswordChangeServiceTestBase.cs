@@ -11,6 +11,8 @@ public abstract class PasswordChangeServiceTestBase
     protected static readonly Guid AccountId =
         Guid.Parse("61b74b73-ae79-487a-b9cc-1b0ecf21fb04");
 
+    protected static readonly Guid SessionHandle = Guid.NewGuid();
+
     protected const string CurrentPassword =
         "CurrentPassword123!";
 
@@ -63,8 +65,9 @@ public abstract class PasswordChangeServiceTestBase
         CancellationToken cancellationToken = default)
     {
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellationToken))
@@ -84,8 +87,9 @@ public abstract class PasswordChangeServiceTestBase
         CancellationToken cancellationToken = default)
     {
         Store.Verify(
-            value => value.TryChangeAsync(
+            value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellationToken),
