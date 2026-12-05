@@ -1,262 +1,852 @@
-using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Platform.Identity.Entities;
-using Platform.Identity.Interfaces.Credentials;
+using Moq;
 using Platform.Identity.Models.Credentials;
-using Platform.Identity.Persistence;
 using Platform.Identity.Services.Credentials;
-using Testcontainers.PostgreSql;
-using Platform.Identity.Enums;
-using Platform.Identity.Composition;
 
 namespace Platform.Identity.Tests.Services.Credentials;
 
 [TestFixture]
+[Category("IDN-04")]
 public sealed class PasswordChangeServiceTests
+    : PasswordChangeServiceTestBase
 {
-    private const string CurrentPassword = "Str0ng-Password!2026";
-    private const string NewPassword = "N3w-Secure!Password2026";
-
-    private PostgreSqlContainer _db = default!;
-    private ServiceProvider _provider = default!;
-
-    [OneTimeSetUp]
-    public async Task StartDatabase()
-    {
-        _db = new PostgreSqlBuilder("postgres:17-alpine").Build();
-        await _db.StartAsync();
-
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Identity"] = _db.GetConnectionString()
-            })
-            .Build();
-
-        var services = new ServiceCollection();
-
-        services.AddLogging();
-        services.AddSingleton<IConfiguration>(config);
-        services.AddIdentityModule(config);
-
-        services.AddScoped<
-            IPasswordChangeService,
-            PasswordChangeService>();
-
-        _provider = services.BuildServiceProvider();
-
-        using var scope = _provider.CreateScope();
-
-        var database = scope.ServiceProvider
-            .GetRequiredService<AccountDbContext>();
-
-        await database.Database.MigrateAsync();
-    }
-
-    [OneTimeTearDown]
-    public async Task StopDatabase()
-    {
-        await _provider.DisposeAsync();
-        await _db.DisposeAsync();
-    }
-
     [Test]
-    public async Task Correct_current_password_changes_password()
+    public async Task ChangePasswordAsync_ValidRequest_ShouldReturnSuccess()
     {
-        var userId = await CreateAccountAsync();
+        // Arrange
+        SetupValidPassword();
 
-        using var scope = _provider.CreateScope();
+        SetupStore(
+            PasswordChangeOutcome.Success);
 
-        var service = scope.ServiceProvider
-            .GetRequiredService<IPasswordChangeService>();
+        PasswordChangeService service =
+            CreateService();
 
-        var result = await service.ChangePasswordAsync(
-            userId,
-            CurrentPassword,
-            NewPassword);
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
 
-        Assert.That(
-            result.Outcome,
-            Is.EqualTo(PasswordChangeOutcome.Success));
-
-        Assert.That(
-            await PasswordIsValidAsync(userId, NewPassword),
-            Is.True);
-
-        Assert.That(
-            await PasswordIsValidAsync(userId, CurrentPassword),
-            Is.False);
-    }
-
-    [Test]
-    public async Task Wrong_current_password_is_rejected()
-    {
-        var userId = await CreateAccountAsync();
-
-        using var scope = _provider.CreateScope();
-
-        var service = scope.ServiceProvider
-            .GetRequiredService<IPasswordChangeService>();
-
-        var result = await service.ChangePasswordAsync(
-            userId,
-            "Incorrect-Password!2026",
-            NewPassword);
-
-        Assert.That(
-            result.Outcome,
-            Is.EqualTo(PasswordChangeOutcome.InvalidCurrentPassword));
-
-        Assert.That(
-            await PasswordIsValidAsync(userId, CurrentPassword),
-            Is.True);
-
-        Assert.That(
-            await PasswordIsValidAsync(userId, NewPassword),
-            Is.False);
-    }
-
-    [Test]
-    public async Task Weak_new_password_is_rejected()
-    {
-        var userId = await CreateAccountAsync();
-
-        using var scope = _provider.CreateScope();
-
-        var service = scope.ServiceProvider
-            .GetRequiredService<IPasswordChangeService>();
-
-        var result = await service.ChangePasswordAsync(
-            userId,
-            CurrentPassword,
-            "short");
-
-        Assert.That(
-            result.Outcome,
-            Is.EqualTo(PasswordChangeOutcome.InvalidNewPassword));
-
-        Assert.That(
-            await PasswordIsValidAsync(userId, CurrentPassword),
-            Is.True);
-    }
-
-    [Test]
-public async Task Empty_user_id_is_rejected()
-{
-    using var scope = _provider.CreateScope();
-
-    var service = scope.ServiceProvider
-        .GetRequiredService<IPasswordChangeService>();
-
-    var result = await service.ChangePasswordAsync(
-        Guid.Empty,
-        CurrentPassword,
-        NewPassword);
-
-    Assert.That(
-        result.Outcome,
-        Is.EqualTo(PasswordChangeOutcome.NotAuthenticated));
-}
-
-[Test]
-public async Task Missing_account_is_rejected()
-{
-    using var scope = _provider.CreateScope();
-
-    var service = scope.ServiceProvider
-        .GetRequiredService<IPasswordChangeService>();
-
-    var result = await service.ChangePasswordAsync(
-        Guid.NewGuid(),
-        CurrentPassword,
-        NewPassword);
-
-    Assert.That(
-        result.Outcome,
-        Is.EqualTo(PasswordChangeOutcome.Failed));
-}
-
-[Test]
-public async Task Archived_account_cannot_change_password()
-{
-    var userId = await CreateAccountAsync();
-
-    using (var scope = _provider.CreateScope())
-    {
-        var db = scope.ServiceProvider
-            .GetRequiredService<AccountDbContext>();
-
-        var user = await db.Users.SingleAsync(
-            account => account.Id == userId);
-
-        user.Status = AccountStatus.Archived;
-
-        await db.SaveChangesAsync();
-    }
-
-    using var testScope = _provider.CreateScope();
-
-    var service = testScope.ServiceProvider
-        .GetRequiredService<IPasswordChangeService>();
-
-    var result = await service.ChangePasswordAsync(
-        userId,
-        CurrentPassword,
-        NewPassword);
-
-    Assert.That(
-        result.Outcome,
-        Is.EqualTo(PasswordChangeOutcome.Failed));
-
-    Assert.That(
-        await PasswordIsValidAsync(userId, CurrentPassword),
-        Is.True);
-}
-
-    private async Task<Guid> CreateAccountAsync()
-    {
-        using var scope = _provider.CreateScope();
-
-        var manager = scope.ServiceProvider
-            .GetRequiredService<UserManager<AppUser>>();
-
-        var email = $"password-test-{Guid.NewGuid():N}@example.com";
-
-        var user = new AppUser
+        // Assert
+        Assert.Multiple(() =>
         {
-            Id = Guid.NewGuid(),
-            UserName = email,
-            Email = email
-        };
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.Success));
 
-        var result = await manager.CreateAsync(
-            user,
-            CurrentPassword);
+            Assert.That(
+                result.IsSuccessful,
+                Is.True);
+        });
 
-        Assert.That(result.Succeeded, Is.True);
+        VerifyValidPassword();
 
-        return user.Id;
+        VerifyStore();
+
+        Logger.VerifyNoOtherCalls();
     }
 
-    private async Task<bool> PasswordIsValidAsync(
-        Guid userId,
-        string password)
+    [Test]
+    public async Task ChangePasswordAsync_EmptyAccountId_ShouldRejectWithoutCallingDependencies()
     {
-        using var scope = _provider.CreateScope();
+        // Arrange
+        PasswordChangeService service =
+            CreateService();
 
-        var manager = scope.ServiceProvider
-            .GetRequiredService<UserManager<AppUser>>();
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                Guid.Empty,
+                CurrentPassword,
+                NewPassword);
 
-        var user = await manager.FindByIdAsync(
-            userId.ToString());
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.NotAuthenticated));
 
-        if (user is not { })
-            return false;
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
 
-        return await manager.CheckPasswordAsync(
-            user,
-            password);
+        Policy.VerifyNoOtherCalls();
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase("")]
+    [TestCase("oversized")]
+    public async Task ChangePasswordAsync_InvalidCurrentPasswordFormat_ShouldRejectWithoutCallingStore(
+        string passwordValue)
+    {
+        // Arrange
+        string password =
+            passwordValue == "oversized"
+                ? new string(
+                    'A',
+                    CredentialVerifier.MaxPasswordLength + 1)
+                : passwordValue;
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                password,
+                NewPassword);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.InvalidCurrentPassword));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        Policy.VerifyNoOtherCalls();
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase(1)]
+    [TestCase(127)]
+    [TestCase(128)]
+    public async Task ChangePasswordAsync_CurrentPasswordWithinLengthLimit_ShouldDelegateVerification(
+        int length)
+    {
+        // Arrange
+        string currentPassword =
+            new('A', length);
+
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                currentPassword,
+                NewPassword,
+                CancellationToken.None))
+            .ReturnsAsync(
+                PasswordChangeOutcome.InvalidCurrentPassword);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                currentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(
+                PasswordChangeOutcome.InvalidCurrentPassword));
+
+        VerifyValidPassword();
+
+        Store.Verify(
+            value => value.TryChangeAsync(
+                AccountId,
+                currentPassword,
+                NewPassword,
+                CancellationToken.None),
+            Times.Once());
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase("")]
+    [TestCase("weak")]
+    [TestCase("123456789012")]
+    [TestCase("passwordpassword")]
+    [TestCase("oversized")]
+    public async Task ChangePasswordAsync_InvalidNewPassword_ShouldRejectWithoutCallingStore(
+        string passwordValue)
+    {
+        // Arrange
+        string password =
+            passwordValue == "oversized"
+                ? new string(
+                    'A',
+                    PasswordPolicy.MaxLength + 1)
+                : passwordValue;
+
+        PasswordPolicy realPolicy =
+            new();
+
+        IReadOnlyList<string> errors =
+            realPolicy.Check(password);
+
+        Assert.That(
+            errors,
+            Is.Not.Empty);
+
+        Policy
+            .Setup(value =>
+                value.Check(password))
+            .Returns(errors);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                password);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.InvalidNewPassword));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        Policy.Verify(
+            value => value.Check(password),
+            Times.Once());
+
+        Policy.VerifyNoOtherCalls();
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase(PasswordChangeOutcome.Failed)]
+    [TestCase(PasswordChangeOutcome.NotAuthenticated)]
+    [TestCase(PasswordChangeOutcome.InvalidCurrentPassword)]
+    [TestCase(PasswordChangeOutcome.InvalidNewPassword)]
+    public async Task ChangePasswordAsync_StoreRejectsRequest_ShouldPreserveOutcome(
+        PasswordChangeOutcome outcome)
+    {
+        // Arrange
+        SetupValidPassword();
+
+        SetupStore(outcome);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(outcome));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase(-1)]
+    [TestCase(5)]
+    [TestCase(int.MaxValue)]
+    [TestCase(int.MinValue)]
+    public async Task ChangePasswordAsync_UnknownStoreOutcome_ShouldFailClosed(
+        int value)
+    {
+        // Arrange
+        SetupValidPassword();
+
+        SetupStore(
+            (PasswordChangeOutcome)value);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.Failed));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_DefaultStoreOutcome_ShouldFailClosed()
+    {
+        // Arrange
+        SetupValidPassword();
+
+        SetupStore(default);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(
+                PasswordChangeOutcome.Failed));
+
+        Assert.That(
+            result.IsSuccessful,
+            Is.False);
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_StoreFailure_ShouldReturnGenericFailure()
+    {
+        // Arrange
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                CancellationToken.None))
+            .ThrowsAsync(
+                new InvalidOperationException(
+                    "Simulated persistence failure."));
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.Failed));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        VerifyWarning();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_PolicyFailure_ShouldReturnGenericFailureWithoutCallingStore()
+    {
+        // Arrange
+        Policy
+            .Setup(value =>
+                value.Check(NewPassword))
+            .Throws(
+                new InvalidOperationException(
+                    "Simulated policy failure."));
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.Failed));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.False);
+        });
+
+        VerifyValidPassword();
+
+        Store.VerifyNoOtherCalls();
+
+        VerifyWarning();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangePasswordAsync_PreCancelledRequest_ShouldCancelWithoutCallingDependencies(
+        bool validAccountId)
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        cancellation.Cancel();
+
+        Guid accountId =
+            validAccountId
+                ? AccountId
+                : Guid.Empty;
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act & Assert
+        await Assert.ThrowsAsync(
+            Is.InstanceOf<OperationCanceledException>(),
+            async () =>
+            {
+                await service.ChangePasswordAsync(
+                    accountId,
+                    CurrentPassword,
+                    NewPassword,
+                    cancellation.Token);
+            });
+
+        Policy.VerifyNoOtherCalls();
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_CancellationTokenProvided_ShouldForwardTokenToStore()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        SetupValidPassword();
+
+        SetupStore(
+            PasswordChangeOutcome.Success,
+            cancellation.Token);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                cancellation.Token);
+
+        // Assert
+        Assert.That(
+            result.IsSuccessful,
+            Is.True);
+
+        VerifyValidPassword();
+
+        VerifyStore(
+            cancellation.Token);
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangePasswordAsync_CancelledDuringPolicyCheck_ShouldNotCallStore(
+        bool validPassword)
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        IReadOnlyList<string> errors =
+            validPassword
+                ? Array.Empty<string>()
+                : new[] { "Invalid password." };
+
+        Policy
+            .Setup(value =>
+                value.Check(NewPassword))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
+
+                return errors;
+            });
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act & Assert
+        await Assert.ThrowsAsync(
+            Is.InstanceOf<OperationCanceledException>(),
+            async () =>
+            {
+                await service.ChangePasswordAsync(
+                    AccountId,
+                    CurrentPassword,
+                    NewPassword,
+                    cancellation.Token);
+            });
+
+        VerifyValidPassword();
+
+        Store.VerifyNoOtherCalls();
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_CancelledDuringStoreOperation_ShouldPropagateCancellation()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                cancellation.Token))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
+
+                return Task.FromCanceled<PasswordChangeOutcome>(
+                    cancellation.Token);
+            });
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act & Assert
+        await Assert.ThrowsAsync(
+            Is.InstanceOf<OperationCanceledException>(),
+            async () =>
+            {
+                await service.ChangePasswordAsync(
+                    AccountId,
+                    CurrentPassword,
+                    NewPassword,
+                    cancellation.Token);
+            });
+
+        VerifyValidPassword();
+
+        VerifyStore(
+            cancellation.Token);
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_StoreFailsAfterCancellation_ShouldPropagateCancellation()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                cancellation.Token))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
+
+                return Task.FromException<PasswordChangeOutcome>(
+                    new InvalidOperationException(
+                        "Simulated persistence failure."));
+            });
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act & Assert
+        await Assert.ThrowsAsync(
+            Is.InstanceOf<OperationCanceledException>(),
+            async () =>
+            {
+                await service.ChangePasswordAsync(
+                    AccountId,
+                    CurrentPassword,
+                    NewPassword,
+                    cancellation.Token);
+            });
+
+        VerifyValidPassword();
+
+        VerifyStore(
+            cancellation.Token);
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_StoreCommitsBeforeCancellation_ShouldPreserveSuccess()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation =
+            new();
+
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                cancellation.Token))
+            .Returns(() =>
+            {
+                cancellation.Cancel();
+
+                return Task.FromResult(
+                    PasswordChangeOutcome.Success);
+            });
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                cancellation.Token);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                cancellation.IsCancellationRequested,
+                Is.True);
+
+            Assert.That(
+                result.Outcome,
+                Is.EqualTo(
+                    PasswordChangeOutcome.Success));
+
+            Assert.That(
+                result.IsSuccessful,
+                Is.True);
+        });
+
+        VerifyValidPassword();
+
+        VerifyStore(
+            cancellation.Token);
+
+        Logger.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_DependencyExceptionContainsPasswords_ShouldNotExposeSecrets()
+    {
+        // Arrange
+        SetupValidPassword();
+
+        Store
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                CancellationToken.None))
+            .ThrowsAsync(
+                new InvalidOperationException(
+                    $"{AccountId}: {CurrentPassword}; {NewPassword}"));
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(
+                PasswordChangeOutcome.Failed));
+
+        string resultText =
+            result.ToString();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                resultText,
+                Does.Not.Contain(CurrentPassword));
+
+            Assert.That(
+                resultText,
+                Does.Not.Contain(NewPassword));
+
+            Assert.That(
+                resultText,
+                Does.Not.Contain(AccountId.ToString()));
+        });
+
+        foreach (Moq.IInvocation invocation in Logger.Invocations)
+        {
+            string logText =
+                Convert.ToString(
+                    invocation.Arguments[2])
+                ?? string.Empty;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    logText,
+                    Does.Not.Contain(CurrentPassword));
+
+                Assert.That(
+                    logText,
+                    Does.Not.Contain(NewPassword));
+
+                Assert.That(
+                    logText,
+                    Does.Not.Contain(AccountId.ToString()));
+
+                Assert.That(
+                    invocation.Arguments[3],
+                    Is.Null);
+            });
+        }
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        VerifyWarning();
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_ValidRequest_ShouldValidatePolicyBeforeCallingStore()
+    {
+        // Arrange
+        MockSequence sequence =
+            new();
+
+        Policy
+            .InSequence(sequence)
+            .Setup(value =>
+                value.Check(NewPassword))
+            .Returns(Array.Empty<string>());
+
+        Store
+            .InSequence(sequence)
+            .Setup(value => value.TryChangeAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword,
+                CancellationToken.None))
+            .ReturnsAsync(
+                PasswordChangeOutcome.Success);
+
+        PasswordChangeService service =
+            CreateService();
+
+        // Act
+        PasswordChangeResult result =
+            await service.ChangePasswordAsync(
+                AccountId,
+                CurrentPassword,
+                NewPassword);
+
+        // Assert
+        Assert.That(
+            result.IsSuccessful,
+            Is.True);
+
+        VerifyValidPassword();
+
+        VerifyStore();
+
+        Logger.VerifyNoOtherCalls();
     }
 }
