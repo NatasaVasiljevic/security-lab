@@ -149,6 +149,18 @@ CI builds and tests the whole backend through the solution file `backend/Securit
 
 If you add a backend module or a test project, add it to the solution so that CI picks it up: `dotnet sln backend/SecurityLab.slnx add backend/<Project>/<Project>.csproj`.
 
+## Seed: assignment prerequisites (ASN-02 / ASN-07, Team 16)
+
+One command fills the database with the development prerequisites of the "Moji zadaci" page (assignment X can be started only after assignment Y is passed):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/team16/seed.ps1
+```
+
+The script needs `.env` and Docker as in step 4 of "Getting started"; it starts the `db` service itself if it is not running. It does not write SQL by hand: it builds the API, starts it once in Development with `AssignmentPrerequisites__UseDatabase=true`, and the API applies the `assignment_prerequisites` migration and seeds the development prerequisites. The script then stops the API and prints the rows from `assignment_prerequisites.prerequisites`. Expected: `Team 16 seed PASS` and two prerequisites. Running it again adds nothing. `-CheckOnly` checks `.env`, Docker, the database and the port without changing anything; `-NoBuild` skips the build.
+
+To use these prerequisites in the running API, start it with `AssignmentPrerequisites__UseDatabase=true` (for example `$env:AssignmentPrerequisites__UseDatabase='true'` in PowerShell before `dotnet run`). Without it the API keeps the same development prerequisites in memory. Assignments, enrollments and attempt outcomes have no tables yet; the API loads them from development data on every start.
+
 ## ACC-08 Development demo
 
 Prerequisites: .NET 10 SDK, PowerShell 7 (`pwsh`) for the demo script, `curl`
