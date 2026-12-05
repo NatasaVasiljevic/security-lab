@@ -740,6 +740,70 @@ public sealed class GuardedStartSecurityTests
         });
     }
 
+    // P4-T11 (završni pregled): ni sama dodela ne može da se učita (repozitorijum tima 15 pukne). Izuzetak izlazi
+    // netaknut i ne postaje "odbijeno" ni "nema dodele"; autorizacija, vidljivost, preduslovi i pokušaj se ne diraju.
+    [Test]
+    public void Start_WhenAssignmentRepositoryThrows_PropagatesError_AndTouchesNothingElse()
+    {
+        var error = new TimeoutException("assignment storage down");
+        var authorization = new CourseStartAuthorization(Course);
+        var list = new FailingStudentAssignments(error: null);
+        var repository = new ThrowingAssignmentRepository(error);
+        var visibility = new AssignmentLookupService(
+            repository,
+            _enrollment,
+            _groups,
+            new LoggingAssignmentVisibilityLog(NullLogger<LoggingAssignmentVisibilityLog>.Instance));
+        var service = new GuardedStartAttemptService(
+            repository,
+            authorization,
+            visibility,
+            list,
+            new AssignmentPrerequisiteGate(_store, _outcomes),
+            new StartAttemptService(repository, _attempts, _innerAuthorization, _groups));
+
+        var thrown = Assert.ThrowsAsync<TimeoutException>(
+            async () => await service.StartAttemptAsync(_groupLocked.Id, Marko, Guid.NewGuid()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(repository.Calls, Is.EqualTo(1));
+            Assert.That(authorization.Calls, Is.EqualTo(0), "autorizacija");
+            Assert.That(list.Calls, Is.EqualTo(0), "ASN-02 lista");
+            Assert.That(_store.ReadCalls, Is.EqualTo(0), "skladište preduslova");
+            Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda");
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // Repozitorijum dodela koji pukne pri svakom čitanju.
+    private sealed class ThrowingAssignmentRepository(Exception error) : IAssignmentRepository
+    {
+        public int Calls { get; private set; }
+
+        public ValueTask<Assignment?> GetByIdAsync(Guid assignmentId, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return ValueTask.FromException<Assignment?>(error);
+        }
+
+        public ValueTask<IReadOnlyList<Assignment>> GetForCoursesAsync(
+            IReadOnlyCollection<string> courseIds,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return ValueTask.FromException<IReadOnlyList<Assignment>>(error);
+        }
+
+        public ValueTask AddAsync(Assignment assignment, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException(error);
+
+        public ValueTask UpdateAsync(Assignment assignment, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException(error);
+    }
+
     // Dodela za ceo kurs (Ana je vidi), zaključana vidljivim (_prerequisite) i skrivenim (grupa g2) preduslovom.
     private async Task<(Assignment Target, Assignment Hidden)> LockedTargetWithHiddenPrerequisiteAsync()
     {
