@@ -113,9 +113,11 @@ public sealed class PasswordController(
             {
                 IsAuthenticated: true,
                 Level: AuthLevel.Active,
-                UserId: Guid userId
+                UserId: Guid userId,
+            CurrentSessionHandle: Guid sessionHandle
             } ||
-            userId == Guid.Empty)
+            userId == Guid.Empty ||
+            sessionHandle == Guid.Empty)
         {
             return Unauthorized(new
             {
@@ -124,8 +126,9 @@ public sealed class PasswordController(
         }
 
         PasswordChangeResult result =
-            await passwordChangeService.ChangePasswordAsync(
+            await passwordChangeService.ChangePasswordForSessionAsync(
                 userId,
+                sessionHandle,
                 request.CurrentPassword,
                 request.NewPassword,
                 ct);

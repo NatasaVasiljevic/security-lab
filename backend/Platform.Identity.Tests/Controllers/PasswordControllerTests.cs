@@ -26,6 +26,7 @@ public sealed class PasswordControllerTests
     private const string ResetToken = "test-reset-token";
 
     private readonly Guid _userId = Guid.NewGuid();
+    private readonly Guid _sessionHandle = Guid.NewGuid();
 
     private readonly Mock<IPasswordResetRequestService>
         _resetRequest = new(MockBehavior.Strict);
@@ -212,8 +213,9 @@ public sealed class PasswordControllerTests
             AuthLevel.Active);
 
         _passwordChange
-            .Setup(service => service.ChangePasswordAsync(
+            .Setup(service => service.ChangePasswordForSessionAsync(
                 _userId,
+                _sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -253,8 +255,9 @@ public sealed class PasswordControllerTests
             Times.Once);
 
         _passwordChange.Verify(
-            service => service.ChangePasswordAsync(
+            service => service.ChangePasswordForSessionAsync(
                 _userId,
+                _sessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None),
@@ -355,6 +358,47 @@ public sealed class PasswordControllerTests
         VerifyNoUnexpectedCalls();
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangePassword_InvalidSessionHandle_ShouldReturn401(
+        bool useEmptyHandle)
+    {
+        // Arrange
+        Guid? sessionHandle =
+            useEmptyHandle
+                ? Guid.Empty
+                : default(Guid?);
+
+        _identity
+            .SetupGet(context => context.Current)
+            .Returns(
+                new CallerIdentity(
+                    true,
+                    _userId,
+                    AuthLevel.Active,
+                    sessionHandle));
+
+        PasswordController controller = CreateController();
+
+        // Act
+        IActionResult response =
+            await controller.ChangePassword(
+                new PasswordChangeRequest(
+                    CurrentPassword,
+                    NewPassword),
+                CancellationToken.None);
+
+        // Assert
+        AssertStatus(response, 401);
+        AssertNoStore(controller);
+
+        _identity.VerifyGet(
+            context => context.Current,
+            Times.Once);
+
+        VerifyNoUnexpectedCalls();
+    }
+
     private PasswordController CreateController() =>
         new(
             _resetRequest.Object,
@@ -380,7 +424,7 @@ public sealed class PasswordControllerTests
                     authenticated,
                     userId,
                     level,
-                    Guid.NewGuid()));
+                    _sessionHandle));
     }
 
     private static void AssertStatus(
