@@ -531,7 +531,7 @@ Negativni scenariji:
 | Zahtev | Kod | Testovi |
 |---|---|---|
 | Laboratorija ne može biti sama sebi preduslov | `LabPrerequisite` | `Create_SameLaboratory_IsRejected` |
-| Nema dupliranih preduslova | `PrerequisiteRules.IsDuplicate`, `LabPrerequisiteStoreAdapter` | `IsDuplicate_SamePairExists_ReturnsTrue`, `AddAsync_Duplicate_IsRejected` |
+| Nema dupliranih preduslova | `PrerequisiteRules.IsDuplicate`, `InMemoryPrerequisiteRepository.AddAsync` | `PrerequisiteRulesTests.IsDuplicate_SamePairExists_ReturnsTrue`, `InMemoryPrerequisiteRepositoryTests.AddAsync_Duplicate_IsRejected` |
 | Nema direktnih ni indirektnih ciklusa | `PrerequisiteRules.WouldCreateCycle`, `LabPrerequisiteStoreAdapter` | `AddAsync_TwoLaboratoryCycle_IsRejected`, `AddAsync_ThreeLaboratoryCycle_IsRejected`, `AddAsync_CycleInDatabase_IsRejected` |
 | Konkurentni upisi ne mogu napraviti ciklus | `PostgresLaboratoryStore.RunInPrerequisiteLockAsync` | `AddAsync_TwoTeachersAtSameTime_OnlyOneDirectionIsSaved` |
 | Uklanjanje briše postojeću vezu | `PostgresLaboratoryStore.RemoveAsync` | `RemoveAsync_ExistingPrerequisite_IsDeletedFromDatabase` |
@@ -565,7 +565,7 @@ U prethodno dokumentovanim lokalnim proverama zabeleženi su sledeći rezultati:
 
 Pet testova je bilo preskočeno u navedenom lokalnom pokretanju zato što `LAB06_TEST_POSTGRES` nije bio podešen. To nije rezultat kompletnog PostgreSQL testa.
 
-**GitHub Actions rezultat za LAB-06 na commit-u PR-a #545:** `scripts/test-prerequisites-postgres.ps1` pokrenuo je `Platform.Prerequisites.Tests` uz izolovanu PostgreSQL bazu: 97/97 uspešnih, 0 neuspešnih, 0 preskočenih, uključujući 5 PostgreSQL DB testova. U logu je zabeleženo `LAB-06 PostgreSQL PASS: 97/97, database tests: 5`. Ovo je rezultat CI izvršavanja na commit-u PR-a #545, a ne novo pokretanje u okviru PR-a #573. CI skripta pada ako bilo koji test bude preskočen.
+**GitHub Actions rezultat za LAB-06 na commit-u PR-a #545:** [`Starter checks` run #1580](https://github.com/owlCoder/security-lab/actions/runs/47534485875) pokrenuo je `scripts/test-prerequisites-postgres.ps1` uz izolovanu PostgreSQL bazu: 97/97 uspešnih, 0 neuspešnih, 0 preskočenih, uključujući 5 PostgreSQL DB testova. U logu je zabeleženo `LAB-06 PostgreSQL PASS: 97/97, database tests: 5`. Ovo je rezultat CI izvršavanja na commit-u PR-a #545, a ne novo pokretanje u okviru PR-a #573. CI skripta pada ako bilo koji test bude preskočen.
 
 Backend build je završen uspešno, ali je prijavio upozorenja. Ovi rezultati predstavljaju evidentirane lokalne i prijavljene CI provere, a ne potvrdu da je kompletna testna kolekcija celog projekta prošla.
 
