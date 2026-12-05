@@ -10,11 +10,13 @@ namespace Platform.Api.Controllers.LabVisibility;
 [Route("api/labs")]
 // #185: middleware proverava aktivnu sesiju; GetStudentLabView zatim pita StudentViewPolicy.
 [RequireAccess(LabVisibilityActions.Entry)]
-public sealed class StudentLabViewController(LabCaller labCaller, GetStudentLabView getStudentLabView) : ControllerBase
+public sealed class StudentLabViewController(LabCaller labCaller, IGetStudentLabView getStudentLabView) : ControllerBase
 {
     [HttpGet("{id:guid}/student-view")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
     {
+        Response.Headers.CacheControl = "no-store";
+
         var subject = await labCaller.GetSubjectAsync(cancellationToken);
 
         if (subject is null)

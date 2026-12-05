@@ -89,6 +89,59 @@ afterEach(() => {
 })
 
 describe('Forma evaluator ključa', () => {
+    it.each(['constructor', 'toString', '__proto__'])(
+        'bezbedno obrađuje taskId %s, odbija nepotpun unos i prazni polja posle upisa',
+        async taskId => {
+            const fetcher = vi.fn(async (_path: string, _init?: RequestInit) =>
+                new Response(null, { status: 204 }),
+            )
+            setFetcher(fetcher)
+
+            render(
+                <EvaluatorKeyForm
+                    {...createProps()}
+                    tasks={[
+                        { ...tasks[0], taskId },
+                        {
+                            taskId: 'task-2',
+                            order: 2,
+                            prompt: 'Drugo test pitanje',
+                            options: [],
+                        },
+                    ]}
+                />,
+            )
+
+            const inputs = screen.getAllByRole('textbox') as HTMLTextAreaElement[]
+
+            expect(inputs.map(input => input.value)).toEqual(['', ''])
+
+            fireEvent.change(inputs[1], {
+                target: { value: 'SECOND_SYNTHETIC_ANSWER' },
+            })
+            submitForm()
+
+            await screen.findByRole('alert')
+            expect(fetcher).not.toHaveBeenCalled()
+
+            fireEvent.change(inputs[0], { target: { value: ANSWER } })
+            submitForm()
+
+            await screen.findByText('Ključ je sačuvan. Polja su obrisana.')
+
+            expect(fetcher).toHaveBeenCalledTimes(1)
+            const [path, init] = fetcher.mock.calls[0]
+            expect(path).toBe(`/api/labs/${LAB_ID}/evaluator-key`)
+            expect(init?.method).toBe('PUT')
+            expect(JSON.parse(String(init?.body))).toEqual({
+                answers: [
+                    { taskId, expectedAnswer: ANSWER },
+                    { taskId: 'task-2', expectedAnswer: 'SECOND_SYNTHETIC_ANSWER' },
+                ],
+            })
+            expect(inputs.map(input => input.value)).toEqual(['', ''])
+        },
+    )
     it('počinje prazna, šalje samo PUT i briše odgovor posle uspeha', async () => {
         const requests: {
             path: string

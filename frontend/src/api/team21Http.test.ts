@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { courseService } from '../services/courseService'
 import { callJson, callNoContent } from './team21Http'
 import type { ErrorCatalog, Team21Result } from './team21Http'
 import { arrayOf } from './team21Validation'
@@ -103,16 +104,25 @@ describe('result contract', () => {
   })
 })
 
+it.each([401, 403, 503])('the LAB course adapter resolves HTTP %i to a failure result', async status => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('{}', { status }))
+  try {
+    await expect(courseService.listCourses()).resolves.toMatchObject({ ok: false, error: { status } })
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
 // Static guard for the rule itself: the Team 21 frontend modules contain no `throw`
 describe('no thrown exceptions in Team 21 frontend modules', () => {
   const sources = {
     ...import.meta.glob(['./team21Http.ts', './team21Validation.ts', './courses.ts', './acc06.ts'], { query: '?raw', import: 'default', eager: true }),
-    ...import.meta.glob(['../hooks/useTeam21Action.ts', '../pages/CoursesPage.tsx'], { query: '?raw', import: 'default', eager: true }),
+    ...import.meta.glob(['../hooks/useTeam21Action.ts', '../pages/CoursesPage.tsx', '../services/courseService.ts'], { query: '?raw', import: 'default', eager: true }),
     ...import.meta.glob('../components/acc06/*.tsx', { query: '?raw', import: 'default', eager: true }),
     ...import.meta.glob('../components/team21/*.tsx', { query: '?raw', import: 'default', eager: true }),
   } as Record<string, string>
 
-  // Exactly these 10 production modules, each non-empty, so a moved or renamed file cannot make the
+  // Exactly these 11 production modules, each non-empty, so a moved or renamed file cannot make the
   // check below pass with nothing to check
   const expected = [
     './acc06.ts',
@@ -125,6 +135,7 @@ describe('no thrown exceptions in Team 21 frontend modules', () => {
     '../components/team21/Team21ErrorBoundary.tsx',
     '../hooks/useTeam21Action.ts',
     '../pages/CoursesPage.tsx',
+    '../services/courseService.ts',
   ]
 
   it('covers exactly the intended production modules', () => {
@@ -133,11 +144,11 @@ describe('no thrown exceptions in Team 21 frontend modules', () => {
     for (const path of covered) expect(sources[path].length, path).toBeGreaterThan(100)
   })
 
-  it.each(Object.keys(sources).filter(path => !path.includes('.test.')))('%s has no throw statement', path => {
+  it.each(Object.keys(sources).filter(path => !path.includes('.test.')))('%s has no explicit exception channel', path => {
     const code = sources[path]
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '')
-    expect(code).not.toMatch(/\bthrow\b/)
+    expect(code).not.toMatch(/\bthrow\b|\bPromise\s*\.\s*reject\s*\(/)
   })
 })
 

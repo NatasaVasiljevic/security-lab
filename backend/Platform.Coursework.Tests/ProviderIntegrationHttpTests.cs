@@ -391,6 +391,39 @@ public sealed partial class AdministrationHttpTests
     }
 
     [Test]
+    public async Task Acc04CourseReviewWithholdsAnswerWhenOwnerLeavesDuringRead()
+    {
+        await EnableAttemptBoundary();
+        var (teacher, _) = await Login(DemoStore.Teacher);
+        var path = AttemptPath(AttemptProviderDouble.ReviewAttempt) + "/review";
+
+        // Only the owner's membership changes, after the ATT double prepares a valid answer.
+        factory.Attempts.AfterAnswerRead = () => factory.Members.WithdrawnAccountId = DemoStore.Ana;
+
+        using var response = await teacher.GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync();
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+        var outcomes = factory.AttemptAudit.Collector.GetSnapshot()
+            .Select(log => log.GetStructuredStateValue("Audit"))
+            .OfType<string>()
+            .Select(json => JsonSerializer.Deserialize<SecurityEvent>(json))
+            .OfType<SecurityEvent>()
+            .Where(entry => entry.CorrelationId == correlation)
+            .Select(entry => (entry.Outcome, entry.Reason))
+            .ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(factory.Members.WithdrawnAccountId, Is.EqualTo(DemoStore.Ana));
+            Assert.That(factory.Attempts.Reads, Is.EqualTo(1), "ATT must prepare the answer before the recheck.");
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(body, Is.EqualTo("""{"code":"RESOURCE_UNAVAILABLE"}"""));
+            Assert.That(outcomes, Is.EqualTo(new[] { ("DENY", "AUTHORIZATION_CHANGED") }));
+            Assert.That(factory.Attempts.DraftWriteRequests, Is.Zero);
+        });
+    }
+
+    [Test]
     public async Task CourseReviewRecordsItsOwnActionAndVersionWithoutTheAnswer()
     {
         await EnableAttemptBoundary();
@@ -483,6 +516,7 @@ internal sealed class MembershipProviderDouble : Platform.Access.Contracts.IMemb
 {
     public bool DelegatedAssistant { get; set; }
     public bool Left { get; set; } public bool Offline { get; set; }
+    public Guid? WithdrawnAccountId { get; set; }
     public ValueTask<SharedMembership?> GetAsync(Guid account,Guid course,CancellationToken ct=default)
     {
         if (ct.IsCancellationRequested) return ValueTask.FromCanceled<SharedMembership?>(ct);
@@ -493,7 +527,8 @@ internal sealed class MembershipProviderDouble : Platform.Access.Contracts.IMemb
             return ValueTask.FromResult<SharedMembership?>(new(account,course,SharedRole.Assistant,MembershipStatus.Active,
                 new HashSet<string> { AttemptPolicy.Review }));
         return ValueTask.FromResult<SharedMembership?>(new(account,course,account==DemoStore.Teacher?SharedRole.Teacher:SharedRole.Student,
-            Left?MembershipStatus.Left:MembershipStatus.Active,new HashSet<string>()));
+            Left || account == WithdrawnAccountId ? MembershipStatus.Left : MembershipStatus.Active,
+            new HashSet<string>()));
     }
 }
 internal sealed class AttemptProviderHandler(AttemptProviderDouble provider) : HttpMessageHandler
@@ -506,6 +541,7 @@ internal sealed class AttemptProviderDouble
     public static readonly Guid ReviewAttempt = new("d4000000-0000-4000-8000-000000000004");
     public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
     public int? ReviewMetadataVersion { get; set; }
+    public Action? AfterAnswerRead { get; set; }
     public int AnswerReadRequests { get; private set; }
     public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
@@ -547,6 +583,7 @@ internal sealed class AttemptProviderDouble
             }
             else return new(write is not null?HttpStatusCode.Conflict:HttpStatusCode.NotFound);
         }
+        if (value is AttemptView) AfterAnswerRead?.Invoke();
         var response=new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(value)};
         response.Headers.Add(HttpAttemptStore.ContractHeader,HttpAttemptStore.Contract); return response;
     }

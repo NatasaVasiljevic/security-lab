@@ -23,10 +23,11 @@ public sealed class CredentialVerifierTests
 
     // Every login that fails before a correct password is accepted, whatever the reason, costs one hash check and
     // the same store calls, so the response time does not reveal whether the e-mail exists, has a password or is
-    // locked. The one exception is a correct password while the account locks during the hash: it also runs
-    // TryClearFailuresAsync, which returns false. That needs the correct password, so it reveals nothing about
-    // existence; PasswordAndCredentialTests.Verifier_RefusesACorrectPassword_WhenTheAccountLockedDuringTheCheck
-    // covers it.
+    // locked. There are two exceptions, both with a correct password: the account locks during the hash, or the
+    // password hash changes during the hash (#524). Both also run TryClearFailuresAsync, which returns false. Both
+    // need the correct password, so they reveal nothing about existence.
+    // PasswordAndCredentialTests.Verifier_RefusesACorrectPassword_WhenTheAccountLockedDuringTheCheck covers the
+    // first, VerifyAsync_HashChangedDuringCheck_ShouldReturnInvalid_AndRunLockCheck below covers the second.
     // Arguments: stored record, whether the attempt is charged, what the hasher answers, what
     // LockIfLimitReachedAsync answers (like EfCredentialStore: the stored lockout end), whether the result is a lockout.
     private static IEnumerable<TestCaseData> FailurePaths()
@@ -80,7 +81,72 @@ public sealed class CredentialVerifierTests
             NormalizedEmail, Lockout.MaxFailedAccessAttempts, Now, NewLockoutEnd,
             It.IsAny<CancellationToken>()), Times.Once());
         store.Verify(s => s.TryClearFailuresAsync(
-            It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
+            It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
+        store.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task VerifyAsync_CorrectPassword_ShouldClearFailuresWithTheVerifiedHash()
+    {
+        // Arrange
+        CredentialRecord record = Account(StoredHash);
+        CredentialVerifier verifier = CreateVerifier(
+            record, charged: true, passwordMatches: true, storedLockoutEnd: null,
+            out Mock<ICredentialStore> store, out Mock<IPasswordHasher> hasher);
+        SetupClearFailures(store, record.AccountId, cleared: true);
+
+        // Act
+        CredentialResult result = await verifier.VerifyAsync(Email, Password);
+
+        // Assert
+        Assert.That(result.IsValid, Is.True);
+        Assert.That(result.AccountId, Is.EqualTo(record.AccountId));
+
+        hasher.Verify(h => h.Verify(Password, StoredHash), Times.Once());
+        hasher.VerifyNoOtherCalls();
+
+        store.Verify(s => s.FindByEmailAsync(NormalizedEmail, It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.ReserveAttemptAsync(
+            NormalizedEmail, Lockout.MaxFailedAccessAttempts, Now, NewLockoutEnd,
+            It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.TryClearFailuresAsync(
+            record.AccountId, StoredHash, Now, It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.LockIfLimitReachedAsync(
+            It.IsAny<string>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(),
+            It.IsAny<CancellationToken>()), Times.Never());
+        store.VerifyNoOtherCalls();
+    }
+
+    // #524: a password change or reset committed during the hash, so the store no longer has the verified hash and
+    // refuses the clear. The attempt stays charged and runs the lockout check like any other failure.
+    [Test]
+    public async Task VerifyAsync_HashChangedDuringCheck_ShouldReturnInvalid_AndRunLockCheck()
+    {
+        // Arrange
+        CredentialRecord record = Account(StoredHash);
+        CredentialVerifier verifier = CreateVerifier(
+            record, charged: true, passwordMatches: true, storedLockoutEnd: null,
+            out Mock<ICredentialStore> store, out Mock<IPasswordHasher> hasher);
+        SetupClearFailures(store, record.AccountId, cleared: false);
+
+        // Act
+        CredentialResult result = await verifier.VerifyAsync(Email, Password);
+
+        // Assert
+        Assert.That(result, Is.EqualTo(CredentialResult.Invalid));
+
+        hasher.Verify(h => h.Verify(Password, StoredHash), Times.Once());
+        hasher.VerifyNoOtherCalls();
+
+        store.Verify(s => s.FindByEmailAsync(NormalizedEmail, It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.ReserveAttemptAsync(
+            NormalizedEmail, Lockout.MaxFailedAccessAttempts, Now, NewLockoutEnd,
+            It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.TryClearFailuresAsync(
+            record.AccountId, StoredHash, Now, It.IsAny<CancellationToken>()), Times.Once());
+        store.Verify(s => s.LockIfLimitReachedAsync(
+            NormalizedEmail, Lockout.MaxFailedAccessAttempts, Now, NewLockoutEnd,
+            It.IsAny<CancellationToken>()), Times.Once());
         store.VerifyNoOtherCalls();
     }
 
@@ -122,4 +188,11 @@ public sealed class CredentialVerifierTests
             Microsoft.Extensions.Options.Options.Create(new IdentityLockoutOptions()),
             clock.Object);
     }
+
+    // The store answers the clear only for this account and the stored hash; the exact arguments are checked in the
+    // test.
+    private static void SetupClearFailures(Mock<ICredentialStore> store, Guid accountId, bool cleared) =>
+        store.Setup(s => s.TryClearFailuresAsync(
+                accountId, StoredHash, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(cleared);
 }

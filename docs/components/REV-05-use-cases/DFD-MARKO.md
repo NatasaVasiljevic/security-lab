@@ -19,7 +19,7 @@ znači da su moj rad.
   cilindri logička skladišta. Strelice prikazuju podatke i smer prenosa.
 - Isprekidani okvir je serverska granica poverenja. Sve što klijent pošalje proverava
   se unutar nje, a kurs, autor i prava čitaju se iz pouzdanih serverskih izvora.
-- P1 i D4 su isti kao P1 i D1 na [Lukinom dijagramu](../REV-05-authorization/DFD-LUKA.md).
+- P1 i D4 su isti kao P1 i D1 na [Lukinom dijagramu](../REV-05-authorization/DATA-FLOW.md).
   Ponovljeni su da bi se videlo odakle dolazi odluka o pristupu, a ne označavaju
   dodatni servis.
 - Skladišta su logička. D2 obuhvata revizije, politike kursa, definicije, potvrde

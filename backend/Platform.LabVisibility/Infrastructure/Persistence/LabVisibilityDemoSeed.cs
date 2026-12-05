@@ -1,5 +1,3 @@
-using System.Data.Common;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Platform.LabVisibility.Contracts;
@@ -86,10 +84,9 @@ public static class LabVisibilityDemoSeed
         return LabVisibilityResult.Ok;
     }
 
-    // Poziva se samo u Development okruženju (Program.cs). Demo podaci idu tamo odakle aplikacija zaista
-    // čita: sa EF skladištem primeni migracije i upiše ih u PostgreSQL, a sa InMemory skladištem u memoriju.
-    // Odluka je po registrovanom skladištu, ne po connection string-u, jer testni host (LabPreviewHostFactory)
-    // vraća InMemory i kad lokalni user-secrets ili .env ima ConnectionStrings:LabVisibility.
+    // Poziva se samo u Development okruženju (Program.cs). Pravi demo laboratorije kroz domensku
+    // validaciju, a upis prepušta ILabVisibilityDemoSeeder-u koji odgovara registrovanom skladištu
+    // (PostgreSQL ili memorija); izbor implementacije je u AddLabVisibility.
     public static async Task SeedLabVisibilityDemoAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(LabVisibilityDemoSeed));
@@ -101,53 +98,7 @@ public static class LabVisibilityDemoSeed
             else if (demo.Result is LabVisibilityResult<DemoLab>.Failure invalid)
                 logger.LogWarning("LabVisibility: demo laboratorija {LabId} nije ispravna ({Code}) i preskače se.", demo.LabId, invalid.Code);
         }
-        var keys = services.GetRequiredService<IEvaluatorKeyStore>();
 
-        if (keys is InMemoryEvaluatorKeyStore)
-        {
-            var reader = services.GetRequiredService<InMemoryLabPublicContentReader>();
-            foreach (var (content, key) in labs)
-            {
-                reader.Save(content);
-                var saved = await keys.SaveAsync(key, cancellationToken);
-                if (!saved.IsSuccess)
-                    logger.LogWarning("LabVisibility: demo ključ za {LabId} nije upisan u memoriju.", content.LabId);
-            }
-
-            logger.LogInformation("LabVisibility: nema ConnectionStrings:LabVisibility, demo laboratorije su u memoriji.");
-            return;
-        }
-
-        try
-        {
-            var dbFactory = services.GetRequiredService<IDbContextFactory<LabVisibilityDbContext>>();
-            await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
-            {
-                await db.Database.MigrateAsync(cancellationToken);
-
-                foreach (var (content, key) in labs)
-                {
-                    if (await db.PublicContents.AnyAsync(x => x.LabId == content.LabId, cancellationToken))
-                        continue;
-
-                    // Neuspeh ništa ne dodaje u kontekst, pa se ta laboratorija preskače, a ostale se upisuju.
-                    var added = AddLabWithKey(db, content, key);
-                    if (!added.IsSuccess)
-                        logger.LogWarning("LabVisibility: demo laboratorija {LabId} nije ispravna i preskače se.", content.LabId);
-                }
-
-                // Jedan SaveChanges = jedna transakcija: sadržaj i ključ se upišu zajedno ili ništa.
-                await db.SaveChangesAsync(cancellationToken);
-            }
-
-            logger.LogInformation("LabVisibility: migracije primenjene, demo laboratorije upisane u PostgreSQL.");
-        }
-        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException && !cancellationToken.IsCancellationRequested)
-        {
-            // #323: hvataju se samo tehničke greške baze (Npgsql, EF, timeout) na granici modula;
-            // API se i bez baze pokreće (InMemory nije moguć jer je connection string zadat, pa se samo upozorava).
-            // Bez sadržaja ključa u poruci: loguje se samo razlog greške baze.
-            logger.LogWarning("LabVisibility: baza nije spremna, demo podaci nisu upisani: {Message}", ex.Message);
-        }
+        await services.GetRequiredService<ILabVisibilityDemoSeeder>().SeedAsync(labs, cancellationToken);
     }
 }

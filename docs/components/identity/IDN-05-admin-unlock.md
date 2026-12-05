@@ -46,26 +46,16 @@ flowchart LR
 
 ## Data flow diagram
 
-```mermaid
-flowchart LR
-  subgraph Untrusted
-    U[Administrator browser]
-  end
-  subgraph Server
-    P1[P1 Access check: session + account.unlock]
-    P2[P2 Unlock use case]
-  end
-  U -->|account id in the path, session cookie, X-CSRF-TOKEN| P0[P0 CSRF check US-15]
-  P0 -->|403 csrf_invalid, nothing stored| U
-  P0 --> P1
-  P1 -->|denied: 401 / 403| U
-  P1 -->|access.denied: actor, action, reason| D2[(D2 Audit log)]
-  P1 -->|allowed| P2
-  P2 -->|SELECT FOR UPDATE, clear counter and lockout_end| D1[(D1 identity.accounts)]
-  P2 -->|then SELECT FOR NO KEY UPDATE, clear mfa_failed_attempts and mfa_locked_until| D3[(D3 identity.mfa_credentials)]
-  P2 -->|account.unlocked: actor, account id, lockoutKind and lockoutEnd or reasonCode; no e-mail| D2
-  P2 -->|200 / 404 / 409 / 503 with a code only| U
-```
+![DFD: IDN-05 administrator unlock](diagrams/idn05-admin-unlock-dfd.png)
+
+[Open the SVG to zoom or edit](diagrams/idn05-admin-unlock-dfd.svg).
+
+How to read it:
+
+- The rectangle outside the dashed frame is the external actor, circles are processes and cylinders are logical stores. Arrows show the data and the direction it moves.
+- P1 is the central ACC-05 access check for `account.unlock`. P2 checks again that the caller is an administrator (second line) before it touches D2.
+- `account.unlocked` carries the actor, the account id and `lockoutKind` (`password`, `mfa` or `both`) with `lockoutEnd` on success, or a `reasonCode` on a refusal, never an e-mail. A successful unlock and its record commit in one transaction; a refusal changes nothing and its record is written in a separate short transaction. P1 writes `access.denied` through the central ACC-05 writer, P2 writes `account.unlocked` through `ITransactionalAuditWriter`; both end in the same Audit log (D3).
+- The stores are logical: D1 stands for the session and administrator data that ACC-05 and `IAdminDirectory` read. D2 holds both lockouts that the unlock clears: the password lockout in `identity.accounts` and the MFA lockout in `identity.mfa_credentials` (#270).
 
 Trust boundary: the client is untrusted. The caller's identity comes only from the server-side session. Whether the caller is an administrator, whether the account exists and whether it is locked are all decided on the server.
 

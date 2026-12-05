@@ -41,7 +41,7 @@ function EvaluatorKeyFields({
     const formId = useId()
     const active = useRef(false)
     const pending = useRef(false)
-    const [answers, setAnswers] = useState<Record<string, string>>({})
+    const [answers, setAnswers] = useState<Map<string, string>>(() => new Map())
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState('')
     const [saved, setSaved] = useState(false)
@@ -55,10 +55,7 @@ function EvaluatorKeyFields({
     }, [])
 
     function changeAnswer(taskId: string, value: string) {
-        setAnswers(current => ({
-            ...current,
-            [taskId]: value,
-        }))
+        setAnswers(current => new Map(current).set(taskId, value))
         setError('')
         setSaved(false)
     }
@@ -74,7 +71,7 @@ function EvaluatorKeyFields({
 
         const inputs = tasks.map(task => ({
             taskId: task.taskId,
-            expectedAnswer: answers[task.taskId] || '',
+            expectedAnswer: answers.get(task.taskId) ?? '',
         }))
 
         const invalid = inputs.some(input =>
@@ -110,7 +107,7 @@ function EvaluatorKeyFields({
         setSaving(false)
 
         if (result.ok) {
-            setAnswers({})
+            setAnswers(new Map())
             setSaved(true)
             return
         }
@@ -118,19 +115,19 @@ function EvaluatorKeyFields({
         const status = result.error.status
 
         if (status === 401) {
-            setAnswers({})
+            setAnswers(new Map())
             onUnauthorized()
             return
         }
 
         if (status === 403 || status === 404) {
-            setAnswers({})
+            setAnswers(new Map())
             onUnavailable()
             return
         }
 
         if (status === 409) {
-            setAnswers({})
+            setAnswers(new Map())
             onClosed()
             return
         }
@@ -159,7 +156,7 @@ function EvaluatorKeyFields({
 
                             <textarea
                                 id={`${formId}-${index}`}
-                                value={answers[task.taskId] || ''}
+                                value={answers.get(task.taskId) ?? ''}
                                 onChange={event =>
                                     changeAnswer(
                                         task.taskId,

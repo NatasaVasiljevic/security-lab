@@ -11,7 +11,7 @@ public sealed class AttemptPolicy(IAccountReader accounts, IMembershipReader mem
     public const string Read = "attempt.read";
     public const string Update = "attempt.draft.update";
     public string Id => "acc04.ownership";
-    public const string PolicyVersion = "v4";
+    public const string PolicyVersion = "v5";
     public string Version => PolicyVersion;
 
     public async ValueTask<bool> EvaluateAsync(AccessRequest request, CancellationToken cancellationToken = default)
@@ -37,6 +37,13 @@ public sealed class AttemptPolicy(IAccountReader accounts, IMembershipReader mem
         var role = member.Value.Role;
         if (a.OwnerId == actor && role == CourseRole.Student && action != Review)
             return action == Read || a.State == AttemptState.InProgress;
-        return role == CourseRole.Teacher && action != Update && a.State == AttemptState.AwaitingManualReview;
+        if (role != CourseRole.Teacher || action == Update || a.State != AttemptState.AwaitingManualReview)
+            return false;
+
+        // Teacher review is limited to attempts of students still enrolled in this course.
+        var owner = await memberships.FindMembershipAsync(a.OwnerId, a.CourseId, ct);
+        return !ct.IsCancellationRequested &&
+            owner is { Status: PortStatus.Ok, Value: { IsActive: true, Role: CourseRole.Student } student } &&
+            student.AccountId == a.OwnerId && student.CourseId == a.CourseId;
     }
 }
