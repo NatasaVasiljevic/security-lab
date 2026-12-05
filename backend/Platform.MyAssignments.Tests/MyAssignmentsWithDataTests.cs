@@ -12,6 +12,9 @@ using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Infrastructure;
 using Platform.Assignments.Contracts;
+using Platform.Assignments.Domain.Enums;
+using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Infrastructure;
 
 namespace Platform.MyAssignments.Tests;
 
@@ -111,6 +114,43 @@ public class MyAssignmentsWithDataTests
         // ASN-10: isti ishod i kao osnovni razlog za studenta.
         Assert.That(locked.GetProperty("availability").GetString(), Is.EqualTo("locked"));
         Assert.That(unlocked.GetProperty("availability").GetString(), Is.EqualTo("available"));
+    }
+
+    // ASN-05 + ASN-02 (S3): na stvarnoj HTTP granici student vidi dodelu svoje grupe,
+    // a dodela tuđe grupe se ne pojavljuje nigde u odgovoru (ni ID ni revizija).
+    // Grupa se čita iz sačuvane dodele, nikad iz zahteva.
+    [Test]
+    public async Task GroupAssignment_OfOtherGroup_IsAbsentFromHttpResponse()
+    {
+        var due = new DateTimeOffset(2027, 1, 31, 22, 59, 0, TimeSpan.Zero);
+        var ownGroup = new Assignment(
+            Guid.NewGuid(), DevelopmentAssignmentData.CourseOib, "rev-grupa-a", null, due, 3,
+            AssignmentScope.Group, groupId: "grupa-a");
+        var otherGroup = new Assignment(
+            Guid.NewGuid(), DevelopmentAssignmentData.CourseOib, "rev-grupa-b", null, due, 3,
+            AssignmentScope.Group, groupId: "grupa-b");
+
+        using var factory = CreateFactory("Development", Guid.Parse(DevelopmentAssignmentData.StudentId));
+        var repository = factory.Services.GetRequiredService<IAssignmentRepository>();
+        await repository.AddAsync(ownGroup);
+        await repository.AddAsync(otherGroup);
+        var groups = factory.Services.GetRequiredService<InMemoryGroupMembership>();
+        groups.Add(DevelopmentAssignmentData.CourseOib, "grupa-a", DevelopmentAssignmentData.StudentId);
+        using var client = factory.CreateClient();
+
+        var response = await GetAsync(client);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        var ids = json.RootElement.GetProperty("assignments").EnumerateArray()
+            .Select(a => a.GetProperty("assignmentId").GetGuid())
+            .ToArray();
+
+        Assert.That(ids, Does.Contain(ownGroup.Id));
+        Assert.That(ids, Does.Not.Contain(otherGroup.Id));
+        Assert.That(body, Does.Not.Contain(otherGroup.Id.ToString()));
+        Assert.That(body, Does.Not.Contain("rev-grupa-b"));
     }
 
     [Test]
