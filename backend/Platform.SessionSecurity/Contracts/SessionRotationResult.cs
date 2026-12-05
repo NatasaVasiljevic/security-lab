@@ -30,22 +30,17 @@ public sealed record SessionRotationResult
     /// outlive the one it replaced.</summary>
     public DateTimeOffset? AbsoluteExpiresAt { get; }
 
-    public static SessionRotationResult Rotated(string newToken, DateTimeOffset absoluteExpiresAt)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(newToken);
-        return new(true, SessionRotationCodes.Rotated, newToken, absoluteExpiresAt);
-    }
+    /// <summary>A success without a token is impossible, so it is reported as an invalid request (fail-closed).</summary>
+    public static SessionRotationResult Rotated(string? newToken, DateTimeOffset absoluteExpiresAt) =>
+        string.IsNullOrWhiteSpace(newToken)
+            ? Rejected(SessionRotationCodes.InvalidRequest)
+            : new(true, SessionRotationCodes.Rotated, newToken, absoluteExpiresAt);
 
-    public static SessionRotationResult Rejected(string code)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        if (code == SessionRotationCodes.Rotated)
-        {
-            throw new ArgumentException("A rejection cannot use the success code.", nameof(code));
-        }
-
-        return new(false, code, null, null);
-    }
+    /// <summary>A missing code or the success code is reported as an invalid request (fail-closed).</summary>
+    public static SessionRotationResult Rejected(string? code) =>
+        string.IsNullOrWhiteSpace(code) || code == SessionRotationCodes.Rotated
+            ? new(false, SessionRotationCodes.InvalidRequest, null, null)
+            : new(false, code, null, null);
 
     // AUD-03: never print the new session token.
     public override string ToString() =>

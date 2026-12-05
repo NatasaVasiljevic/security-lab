@@ -7,11 +7,12 @@ using Platform.Identity.Enums.Login;
 using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Modules.SessionSecurity.Rotation;
-using Platform.Api.Services.Identity;
+using Platform.SessionSecurity.Domain;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
 using Platform.Identity.Enums.Mfa;
 using Platform.Identity.Interfaces.Mfa;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using IIdentityContext = Platform.Identity.Interfaces.Sessions.IIdentityContext;
 
@@ -144,13 +145,34 @@ public class AuthController(
         var outcome = await _mfaService.ConfirmEnrollAsync(Request.Cookies[SessionCookie.Name], request.Code,
             HttpContext.TraceIdentifier, ct);
         Response.Headers.CacheControl = "no-store";
+        if (outcome == MfaOutcome.Success)
+        {
+            return await RotateAfterSensitiveChangeAsync();
+        }
+
         return outcome switch
         {
-            MfaOutcome.Success => Ok(),
             MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
+    }
+
+    // IDN-11 / IDN-18 (Team 09): turning MFA on after the password step-up (#252) is a sensitive change confirmed by
+    // re-authentication, so the session gets a new token and the old cookie is rejected from now on. The hook also
+    // issues a CSRF token for the new session. CancellationToken.None: MFA is already on, so an aborted request must
+    // not leave the old token valid. A refused rotation deletes the cookie (fail-closed); the user signs in again.
+    private async Task<IActionResult> RotateAfterSensitiveChangeAsync()
+    {
+        var rotation = await HttpContext.RequestServices
+            .GetRequiredService<ISessionPrivilegeChangeRotation>()
+            .RotateCurrentSessionAsync(
+                HttpContext,
+                RotationTrigger.ReauthenticatedForSensitiveChange,
+                SessionPrivilegeLevel.Authenticated,
+                CancellationToken.None);
+
+        return rotation.Rotated ? Ok() : Unauthorized(new { code = "session_invalid" });
     }
 
     // US-19: enrollment that the role requires, with a MfaPending session only. MfaService decides who may

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Laboratories.Infrastructure.Persistence;
 
@@ -16,7 +15,12 @@ public sealed record PublicationError(string Field, string Message);
 
 public sealed class StoredPublicationSource(IDbContextFactory<LaboratoriesDbContext> contexts) : IPublicationSource
 {
-    public async Task<PublicationCandidate?> LoadAndValidateAsync(Guid revisionId, CancellationToken cancellationToken)
+    // An unreadable store yields no candidate, which the review flow answers with 503 publication_unavailable.
+    public async Task<PublicationCandidate?> LoadAndValidateAsync(Guid revisionId, CancellationToken cancellationToken) =>
+        await PersistenceOperation.RunAsync(() => LoadCoreAsync(revisionId, cancellationToken), cancellationToken)
+            is PersistenceResult<PublicationCandidate?>.Success { Value: var candidate } ? candidate : null;
+
+    private async Task<PublicationCandidate?> LoadCoreAsync(Guid revisionId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var draft = await db.ReviewDefinitions.AsNoTracking()
@@ -24,15 +28,8 @@ public sealed class StoredPublicationSource(IDbContextFactory<LaboratoriesDbCont
         if (draft is null)
             return null;
 
-        IReadOnlyList<PublicationError> errors;
-        try
-        {
-            errors = PublicationDefinition.Read(draft.Content)?.Validate() ?? InvalidDefinition();
-        }
-        catch (JsonException)
-        {
-            errors = InvalidDefinition();
-        }
+        var errors = (await PublicationDefinition.ReadStoredAsync(draft.Content, cancellationToken))?.Validate()
+            ?? InvalidDefinition();
         return new PublicationCandidate(draft.LaboratoryId, draft.Content, errors);
     }
 

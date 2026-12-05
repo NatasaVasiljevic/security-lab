@@ -109,6 +109,43 @@ Rute imaju `DelegatesToLegacyAuthorization`, jer handler sprovodi te provere;
 izmena iz handlera poziva ACC engine. U Development okruženju, gde zajednički
 sesijski middleware preskače LAB rute, `Prg04SessionIdentity` sam validira cookie.
 
+### DFD kataloga i veza kompetencija
+
+DFD prati podatke do dve tabele PRG-04. Ulaz i izlaz predstavljaju isti HTTP klijent.
+Samostalni katalog traži aktivnu sesiju. Za veze servis proverava laboratoriju i odgovarajuće pravo pre pristupa skladišnim portovima.
+
+```mermaid
+flowchart TB
+  C["HTTP klijent · zahtev"]
+  R["HTTP klijent · odgovor"]
+
+  subgraph SERVER["Serverska granica poverenja · PRG-04"]
+    P1(["P1 · Proveri sesiju i nalog<br/>Prg04SessionIdentity"])
+    P2(["P2 · Obradi katalog ili proveri pravo nad vezama"])
+    P3(["P3 · Čitaj ili menjaj PRG podatke<br/>PostgresLaboratoryCompetencyStore"])
+    P4(["P4 · Sastavi HTTP odgovor"])
+    D1[("D1 · prg04.competencies")]
+    D2[("D2 · prg04.laboratory_competencies")]
+
+    P1 -->|"UserId, operacija i ID-evi iz putanje"| P2
+    P2 -->|"Zahtev za katalog ili dozvoljena<br/>operacija za L ili par L–K"| P3
+    P2 -->|"Kontekst za odgovor<br/>ili odbijanje zahteva"| P4
+    P3 -->|"Katalog, detalji veza ili provera K"| D1
+    D1 -->|"Zapisi kompetencija"| P3
+    P3 -->|"ID laboratorije ili par ID-eva veze"| D2
+    D2 -->|"Veze ili ishod upisa/brisanja"| P3
+    P3 -->|"Kompetencije ili ishod izmene"| P4
+  end
+
+  C -->|"Sesijski cookie, operacija i ID-evi iz putanje"| P1
+  P1 -->|"401 · nevažeći identitet"| R
+  P4 -->|"Katalog, veze sa canManage,<br/>ishod izmene ili bezbedna greška"| R
+
+  style SERVER fill:none,stroke:#64748b,stroke-dasharray:6 4
+```
+
+Za čitanje veza adapter spaja obe tabele i vraća kompetencije sortirane po nazivu i ID-u. Za izmenu servis prvo proverava kompetenciju kroz `ICompetencyCatalog`. Upis i brisanje kroz `ILaboratoryCompetencyStore` ciljaju samo jedan par `(LaboratoryId, CompetencyId)`.
+
 ## Frontend
 
 `CompetenciesPage` i `LaboratoryCompetencies` koriste postojeći beli/plavi izgled

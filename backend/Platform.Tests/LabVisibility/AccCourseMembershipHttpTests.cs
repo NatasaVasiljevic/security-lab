@@ -8,9 +8,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 
@@ -60,7 +60,7 @@ public sealed class AccCourseMembershipHttpTests
             ? LabVisibilityState.Draft
             : LabVisibilityState.Published;
 
-        factory.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(LabPublicContent.Create(labId, CourseId, Guid.Parse(LabPreviewHostFactory.Teacher), state, "Test laboratorija", "Provera ACC članstva", [new PublicTask("t1", 1, "Pitanje", ["A", "B"])]));
+        factory.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(TestLabs.NewLab(labId, CourseId, Guid.Parse(LabPreviewHostFactory.Teacher), state, "Test laboratorija", "Provera ACC članstva", [TestLabs.NewTask("t1", 1, "Pitanje", ["A", "B"])]));
 
         // Korisnik je aktivan član kursa i ima pristup.
         using var allowed = await GetAsync(client, labId, endpoint, user);

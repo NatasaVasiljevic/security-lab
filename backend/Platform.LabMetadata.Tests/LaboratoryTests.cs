@@ -1,5 +1,4 @@
-﻿
-using System;
+﻿using System;
 using NUnit.Framework;
 using Platform.LabMetadata;
 
@@ -9,11 +8,11 @@ namespace Platform.LabMetadata.Tests
     public class LaboratoryMetadataTests
     {
         [Test]
-        public void Constructor_ShouldPreserveLaboratoryId()
+        public void Create_ShouldPreserveLaboratoryId()
         {
             var id = Guid.NewGuid();
 
-            var metadata = new LaboratoryMetadata(
+            var result = LaboratoryMetadata.Create(
                 id,
                 "Learn access control",
                 LaboratoryDifficulty.Easy,
@@ -21,45 +20,48 @@ namespace Platform.LabMetadata.Tests
                 new[] { "security" }
             );
 
-            Assert.That(metadata.LaboratoryId, Is.EqualTo(id));
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(result.Value!.LaboratoryId, Is.EqualTo(id));
         }
 
         [Test]
-        public void Constructor_ShouldRejectInvalidDifficulty()
+        public void Create_ShouldRejectInvalidDifficulty()
         {
             var invalidDifficulty = (LaboratoryDifficulty)999;
 
-            Assert.Throws<ArgumentOutOfRangeException>(() =>
-                new LaboratoryMetadata(
-                    Guid.NewGuid(),
-                    "Test objective",
-                    invalidDifficulty,
-                    LaboratoryType.AccessControl,
-                    new[] { "security" }
-                )
+            var result = LaboratoryMetadata.Create(
+                Guid.NewGuid(),
+                "Test objective",
+                invalidDifficulty,
+                LaboratoryType.AccessControl,
+                new[] { "security" }
             );
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
         }
 
         [Test]
-        public void Constructor_ShouldRejectInvalidType()
+        public void Create_ShouldRejectInvalidType()
         {
             var invalidType = (LaboratoryType)999;
 
-            Assert.Throws<ArgumentOutOfRangeException>(() =>
-                new LaboratoryMetadata(
-                    Guid.NewGuid(),
-                    "Test objective",
-                    LaboratoryDifficulty.Easy,
-                    invalidType,
-                    new[] { "security" }
-                )
+            var result = LaboratoryMetadata.Create(
+                Guid.NewGuid(),
+                "Test objective",
+                LaboratoryDifficulty.Easy,
+                invalidType,
+                new[] { "security" }
             );
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
         }
 
         [Test]
-        public void Constructor_ShouldNormalizeTags()
+        public void Create_ShouldNormalizeTags()
         {
-            var metadata = new LaboratoryMetadata(
+            var result = LaboratoryMetadata.Create(
                 Guid.NewGuid(),
                 "Test objective",
                 LaboratoryDifficulty.Easy,
@@ -67,61 +69,65 @@ namespace Platform.LabMetadata.Tests
                 new[] { " Security ", "MFA", "security", " " }
             );
 
+            Assert.That(result.IsSuccess, Is.True);
+
             Assert.That(
-                metadata.Tags,
+                result.Value!.Tags,
                 Is.EqualTo(new[] { "security", "mfa" })
             );
         }
 
         [Test]
-        public void Constructor_ShouldRejectEmptyId()
+        public void Create_ShouldRejectEmptyId()
         {
-            Assert.Throws<ArgumentException>(() =>
-                new LaboratoryMetadata(
-                    Guid.Empty,
-                    "Test objective",
-                    LaboratoryDifficulty.Easy,
-                    LaboratoryType.AccessControl,
-                    new[] { "security" }
-                )
+            var result = LaboratoryMetadata.Create(
+                Guid.Empty,
+                "Test objective",
+                LaboratoryDifficulty.Easy,
+                LaboratoryType.AccessControl,
+                new[] { "security" }
             );
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
         }
 
         [Test]
-        public void Constructor_ShouldRejectEmptyObjective()
+        public void Create_ShouldRejectEmptyObjective()
         {
-            Assert.Throws<ArgumentException>(() =>
-                new LaboratoryMetadata(
-                    Guid.NewGuid(),
-                    " ",
-                    LaboratoryDifficulty.Easy,
-                    LaboratoryType.AccessControl,
-                    new[] { "security" }
-                )
+            var result = LaboratoryMetadata.Create(
+                Guid.NewGuid(),
+                " ",
+                LaboratoryDifficulty.Easy,
+                LaboratoryType.AccessControl,
+                new[] { "security" }
             );
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
         }
 
         [Test]
-        public void Constructor_ShouldRejectNullTags()
+        public void Create_ShouldRejectNullTags()
         {
-            Assert.Throws<ArgumentNullException>(() =>
-                new LaboratoryMetadata(
-                    Guid.NewGuid(),
-                    "Test objective",
-                    LaboratoryDifficulty.Easy,
-                    LaboratoryType.AccessControl,
-                    null!
-                )
+            var result = LaboratoryMetadata.Create(
+                Guid.NewGuid(),
+                "Test objective",
+                LaboratoryDifficulty.Easy,
+                LaboratoryType.AccessControl,
+                null!
             );
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Value, Is.Null);
         }
 
-
         [Test]
-        public void Constructor_ShouldPreserveMaliciousInputAsPlainText()
+        public void Create_ShouldPreserveMaliciousInputAsPlainText()
         {
             var maliciousInput = "<script>alert('XSS')</script>";
 
-            var metadata = new LaboratoryMetadata(
+            var result = LaboratoryMetadata.Create(
                 Guid.NewGuid(),
                 maliciousInput,
                 LaboratoryDifficulty.Easy,
@@ -129,8 +135,12 @@ namespace Platform.LabMetadata.Tests
                 new[] { "security" }
             );
 
-            Assert.That(metadata.Objective, Is.EqualTo(maliciousInput));
-        }
+            Assert.That(result.IsSuccess, Is.True);
 
+            Assert.That(
+                result.Value!.Objective,
+                Is.EqualTo(maliciousInput)
+            );
+        }
     }
 }

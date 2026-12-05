@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Platform.Api.Modules.SessionSecurity.Sessions;
 using Platform.Audit.Contracts;
 using Platform.SessionSecurity.Contracts;
 
@@ -11,47 +12,58 @@ namespace Platform.Api.Modules.SessionSecurity.Audit;
 /// when the entry cannot be mapped or the record is not stored, so the rotation fails closed
 /// (AUD-10). The draft holds only the trigger and the reason code, never a token, a token hash,
 /// a session handle or a chain ID (AUD-03). The Audit module sets the event time.
+/// #323: a cancelled call returns false before anything is written. An error raised by the Audit
+/// module itself is not intercepted: it reaches the host (500), the rotation does not complete and
+/// its chain stays unusable (fail-closed).
+/// #485: while <see cref="SessionRotationTransaction"/> holds a caller's transaction, the record is written in
+/// that transaction through <see cref="ITransactionalAuditWriter"/>, so it is committed or rolled back with the
+/// rotation and the caller's change. After one write there is not recorded, later writes of the same call are
+/// skipped (false, no command): a PostgreSQL error may have aborted that transaction, and the caller rolls it back.
+/// Every other rotation writes through <see cref="ITrustedAuditWriter"/>.
 /// </summary>
 internal sealed class AuditSessionSecurityAuditWriter(
     ITrustedAuditWriter writer,
+    ITransactionalAuditWriter transactionalWriter,
+    SessionRotationTransaction rotationTransaction,
     ILogger<AuditSessionSecurityAuditWriter> logger) : ISessionSecurityAuditWriter
 {
     public async ValueTask<bool> TryWriteAsync(
         SessionSecurityAuditEntry entry,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
         if (!TryCreate(entry, out var draft, out var context))
         {
             logger.LogError("Session security audit entry could not be mapped to the audit catalog");
             return false;
         }
 
-        try
+        if (rotationTransaction.HasFailedWrite)
         {
-            var result = await writer.WriteAsync(draft, context, cancellationToken);
-            if (result.IsRecorded)
-            {
-                return true;
-            }
+            return false;
+        }
 
-            logger.LogError(
-                "Audit write failed for {EventType} with status {Status} ({RejectionCode}); correlation {CorrelationId}",
-                draft.EventType,
-                result.Status,
-                result.RejectionCode,
-                context.CorrelationId);
-            return false;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        var result = rotationTransaction.Current is { } transaction
+            ? await transactionalWriter.WriteAsync(draft, context, transaction, cancellationToken)
+            : await writer.WriteAsync(draft, context, cancellationToken);
+        if (result.IsRecorded)
         {
-            // AUD-10: any storage failure means the rotation is not audited. The caller treats
-            // false as a failed rotation, so the exception is not passed on; cancellation is.
-            logger.LogError(
-                "Audit writer failed unexpectedly for {EventType}; correlation {CorrelationId}",
-                draft.EventType,
-                context.CorrelationId);
-            return false;
+            return true;
         }
+
+        rotationTransaction.MarkFailedWrite();
+
+        logger.LogError(
+            "Audit write failed for {EventType} with status {Status} ({RejectionCode}); correlation {CorrelationId}",
+            draft.EventType,
+            result.Status,
+            result.RejectionCode,
+            context.CorrelationId);
+        return false;
     }
 
     private static bool TryCreate(

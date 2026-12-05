@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.SessionSecurity.Audit;
+using Platform.Api.Modules.SessionSecurity.Sessions;
 using Platform.Audit.Contracts;
 using Platform.SessionSecurity.Contracts;
 using Platform.SessionSecurity.Domain;
@@ -123,9 +124,9 @@ public sealed class AuditSessionSecurityAuditWriterTests
     }
 
     [Test]
-    public async Task TryWriteAsync_WhenAuditThrows_ReturnsFalse()
+    public async Task TryWriteAsync_WhenAuditRejectsDetails_ReturnsFalse()
     {
-        var trusted = new RecordingTrustedAuditWriter(exception: new InvalidOperationException("storage failed"));
+        var trusted = new RecordingTrustedAuditWriter(AuditWriteResult.Rejected(AuditRejectionCode.InvalidDetailValue));
 
         var written = await CreateWriter(trusted).TryWriteAsync(Entry());
 
@@ -133,26 +134,17 @@ public sealed class AuditSessionSecurityAuditWriterTests
     }
 
     [Test]
-    public void TryWriteAsync_WhenAuditIsCancelled_PropagatesCancellation()
-    {
-        var trusted = new RecordingTrustedAuditWriter(exception: new OperationCanceledException());
-
-        Assert.That(
-            async () => await CreateWriter(trusted).TryWriteAsync(Entry()),
-            Throws.InstanceOf<OperationCanceledException>());
-    }
-
-    [Test]
-    public void TryWriteAsync_WhenTokenIsCancelled_PropagatesCancellationWithoutWriting()
+    public async Task TryWriteAsync_WhenCancellationIsRequested_ReturnsFalseAndDoesNotWrite()
     {
         var trusted = new RecordingTrustedAuditWriter();
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
 
-        Assert.That(
-            async () => await CreateWriter(trusted).TryWriteAsync(Entry(), cancellation.Token),
-            Throws.InstanceOf<OperationCanceledException>());
-        Assert.That(trusted.Writes, Is.Empty);
+        var written = await CreateWriter(trusted).TryWriteAsync(Entry(), new CancellationToken(canceled: true));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written, Is.False);
+            Assert.That(trusted.Writes, Is.Empty);
+        });
     }
 
     // Positive: the draft and the context follow the session.rotated schema.
@@ -231,8 +223,108 @@ public sealed class AuditSessionSecurityAuditWriterTests
         });
     }
 
+    // #485: in a caller's transaction the record goes into that transaction, never through the trusted writer.
+
+    [Test]
+    public async Task TryWriteAsync_InCallerTransaction_WritesInThatTransaction_AndNotThroughTrustedWriter()
+    {
+        var trusted = new RecordingTrustedAuditWriter();
+        var transactional = new RecordingTransactionalAuditWriter();
+        var rotationTransaction = new SessionRotationTransaction();
+        var transaction = new StubDbTransaction();
+
+        bool written;
+        using (rotationTransaction.Enter(transaction))
+        {
+            written = await CreateWriter(trusted, transactional, rotationTransaction).TryWriteAsync(Entry());
+        }
+
+        var (draft, usedTransaction) = transactional.Writes.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(written, Is.True);
+            Assert.That(usedTransaction, Is.SameAs(transaction));
+            Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.SessionRotated));
+            Assert.That(trusted.Writes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task TryWriteAsync_InCallerTransaction_WhenAuditIsUnavailable_ReturnsFalse()
+    {
+        var transactional = new RecordingTransactionalAuditWriter(AuditWriteResult.Unavailable());
+        var rotationTransaction = new SessionRotationTransaction();
+
+        bool written;
+        using (rotationTransaction.Enter(new StubDbTransaction()))
+        {
+            written = await CreateWriter(new RecordingTrustedAuditWriter(), transactional, rotationTransaction)
+                .TryWriteAsync(Entry());
+        }
+
+        Assert.That(written, Is.False);
+    }
+
+    [Test]
+    public async Task TryWriteAsync_InCallerTransaction_AfterAFailedWrite_SkipsLaterWritesWithoutACommand()
+    {
+        var transactional = new RecordingTransactionalAuditWriter(AuditWriteResult.Unavailable());
+        var rotationTransaction = new SessionRotationTransaction();
+        var writer = CreateWriter(new RecordingTrustedAuditWriter(), transactional, rotationTransaction);
+
+        bool first;
+        bool second;
+        using (rotationTransaction.Enter(new StubDbTransaction()))
+        {
+            first = await writer.TryWriteAsync(Entry());
+            second = await writer.TryWriteAsync(Entry());
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.False);
+            Assert.That(second, Is.False);
+            Assert.That(transactional.Writes, Has.Count.EqualTo(1));
+            Assert.That(rotationTransaction.HasFailedWrite, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task TryWriteAsync_WithoutCallerTransaction_AfterAFailedWrite_StillWritesLaterEntries()
+    {
+        var trusted = new RecordingTrustedAuditWriter(AuditWriteResult.Unavailable());
+        var writer = CreateWriter(trusted, new RecordingTransactionalAuditWriter(), new SessionRotationTransaction());
+
+        await writer.TryWriteAsync(Entry());
+        await writer.TryWriteAsync(Entry());
+
+        Assert.That(trusted.Writes, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public async Task TryWriteAsync_WithoutCallerTransaction_WritesThroughTrustedWriterOnly()
+    {
+        var trusted = new RecordingTrustedAuditWriter();
+        var transactional = new RecordingTransactionalAuditWriter();
+
+        var written = await CreateWriter(trusted, transactional, new SessionRotationTransaction()).TryWriteAsync(Entry());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written, Is.True);
+            Assert.That(trusted.Writes, Has.Count.EqualTo(1));
+            Assert.That(transactional.Writes, Is.Empty);
+        });
+    }
+
     private static AuditSessionSecurityAuditWriter CreateWriter(RecordingTrustedAuditWriter trusted) =>
-        new(trusted, NullLogger<AuditSessionSecurityAuditWriter>.Instance);
+        CreateWriter(trusted, new RecordingTransactionalAuditWriter(), new SessionRotationTransaction());
+
+    private static AuditSessionSecurityAuditWriter CreateWriter(
+        RecordingTrustedAuditWriter trusted,
+        RecordingTransactionalAuditWriter transactional,
+        SessionRotationTransaction rotationTransaction) =>
+        new(trusted, transactional, rotationTransaction, NullLogger<AuditSessionSecurityAuditWriter>.Instance);
 
     private static SessionSecurityAuditEntry Entry() => new(
         SessionSecurityAuditEvents.SessionRotated,

@@ -13,6 +13,7 @@ using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Auditing;
 using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.TestSupport;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
@@ -68,17 +69,17 @@ public class LabVisibilityDurableAuditTests
             ValidateOnBuild = true
         });
 
-        var content = LabPublicContent.Create(
+        var content = TestLabs.NewLab(
             LabId,
             CourseId,
             TeacherId,
             LabVisibilityState.Published,
             "Analiza dnevnika",
             "Pronađi povezane događaje",
-            [new PublicTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
+            [TestLabs.NewTask("t1", 1, "Koji događaj je prvi?", ["A", "B"])]);
         built.GetRequiredService<InMemoryLabPublicContentReader>().Save(content);
         await built.GetRequiredService<IEvaluatorKeyStore>().SaveAsync(
-            EvaluatorKey.Create(content, [new TaskAnswerKey("t1", SecretAnswer)]));
+            TestLabs.NewKey(content, [TestLabs.NewAnswer("t1", SecretAnswer)]));
 
         var membership = built.GetRequiredService<InMemoryCourseMembership>();
         membership.Set(CourseId, TeacherId, LabVisibilityCourseRole.Teacher);
@@ -199,7 +200,7 @@ public class LabVisibilityDurableAuditTests
             outcome,
             "0HN7ABC:00000001");
 
-        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var draft = LabVisibilityAuditDrafts.Of(auditEvent);
         var context = LabVisibilityAuditMapping.ToContext(auditEvent);
 
         Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
@@ -233,7 +234,7 @@ public class LabVisibilityDurableAuditTests
     [TestCase("Invalid", AuditOutcome.Failure, "invalid")]
     public void KnownOutcome_MapsToFixedReasonCode(string outcome, AuditOutcome expected, string? reasonCode)
     {
-        var draft = LabVisibilityAuditMapping.ToDraft(
+        var draft = LabVisibilityAuditDrafts.Of(
             new LabVisibilityAuditEvent(LabVisibilityActions.KeyRead, LabId, TeacherId.ToString(), outcome, "corr-1"));
 
         Assert.Multiple(() =>
@@ -253,7 +254,7 @@ public class LabVisibilityDurableAuditTests
     [TestCase(null)]
     public void UnexpectedOutcome_IsFailureWithFixedCode_AndNeverCopied(string? outcome)
     {
-        var draft = LabVisibilityAuditMapping.ToDraft(
+        var draft = LabVisibilityAuditDrafts.Of(
             new LabVisibilityAuditEvent(LabVisibilityActions.KeyRead, LabId, TeacherId.ToString(), outcome!, "corr-1"));
 
         Assert.Multiple(() =>
@@ -271,7 +272,7 @@ public class LabVisibilityDurableAuditTests
     [TestCase(LabVisibilityActions.KeyWrite)]
     public void KnownAction_IsWritten(string action)
     {
-        var draft = LabVisibilityAuditMapping.ToDraft(
+        var draft = LabVisibilityAuditDrafts.Of(
             new LabVisibilityAuditEvent(action, LabId, TeacherId.ToString(), "Allow", "corr-1"));
 
         Assert.That(draft.Details!["action"], Is.EqualTo(action));
@@ -294,9 +295,9 @@ public class LabVisibilityDurableAuditTests
         {
             Assert.That(store.Records, Is.Empty);
             Assert.That(
-                () => LabVisibilityAuditMapping.ToDraft(
+                LabVisibilityAuditMapping.ToDraft(
                     new LabVisibilityAuditEvent(action, LabId, TeacherId.ToString(), "Allow", "corr-1")),
-                Throws.ArgumentException);
+                Is.EqualTo(new LabVisibilityResult<AuditEventDraft>.Failure(LabVisibilityErrorCodes.UnknownAuditAction)));
             var alarm = logs.Entries.Single(entry => entry.EventId == AuditWriterLabVisibilityAudit.AuditLost.Id);
             Assert.That(alarm.Message, Does.Contain("UnknownAction"));
             if (action.Length > 0)
@@ -436,6 +437,90 @@ public class LabVisibilityDurableAuditTests
         Assert.That(draft.Outcome, Is.EqualTo(expected));
     }
 
+    // #323: RecordAsync daje jasan ishod umesto izuzetka ili tihog gubitka.
+    private AuditWriterLabVisibilityAudit Adapter =>
+        (AuditWriterLabVisibilityAudit)provider.GetRequiredService<ILabVisibilityAudit>();
+
+    private static LabVisibilityAuditEvent KeyReadEvent(string action = LabVisibilityActions.KeyRead) =>
+        new(action, LabId, TeacherId.ToString(), "Allow", "corr-result");
+
+    [Test]
+    public async Task RecordAsync_Recorded_IsOk()
+    {
+        var result = await Adapter.RecordAsync(KeyReadEvent());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(LabVisibilityResult.Ok));
+            Assert.That(store.Records, Has.Count.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task RecordAsync_SuccessfulStudentView_IsOkWithoutDurableRecord()
+    {
+        var result = await Adapter.RecordAsync(new LabVisibilityAuditEvent(
+            LabVisibilityActions.StudentView, LabId, StudentId.ToString(), "allowed", "corr-ok"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(LabVisibilityResult.Ok));
+            Assert.That(store.Records, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task RecordAsync_AuditUnavailable_IsFailure()
+    {
+        store.Result = AuditWriteResult.Unavailable();
+
+        var result = await Adapter.RecordAsync(KeyReadEvent());
+
+        Assert.That(result, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.AuditUnavailable)));
+    }
+
+    // Negativni test: izuzetak AUD modula ne izlazi iz adaptera, postaje Failure,
+    // a alarm nema tekst izuzetka ni odgovor.
+    [Test]
+    public async Task RecordAsync_WriterThrows_IsFailureWithoutExceptionText()
+    {
+        store.Failure = new InvalidOperationException($"aud down {SecretAnswer}");
+
+        var result = await Adapter.RecordAsync(KeyReadEvent());
+
+        var alarm = logs.Entries.Single(entry => entry.EventId == AuditWriterLabVisibilityAudit.AuditLost.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.AuditUnavailable)));
+            Assert.That(alarm.Message, Does.Contain("Exception"));
+            Assert.That(alarm.Message, Does.Not.Contain("aud down"));
+            Assert.That(logs.Entries.Select(entry => entry.Message), Has.None.Contains(SecretAnswer));
+        });
+    }
+
+    [Test]
+    public async Task RecordAsync_UnknownAction_IsFailureAndNotWritten()
+    {
+        var result = await Adapter.RecordAsync(KeyReadEvent("lab.answers.dump"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.UnknownAuditAction)));
+            Assert.That(store.Records, Is.Empty);
+        });
+    }
+
+    // Upis ključa kroz SaveEvaluatorKey ne zavisi od audita: ključ ostaje sačuvan, a pad audita je alarm.
+    [Test]
+    public async Task AuditFailure_DoesNotThrowToCaller()
+    {
+        store.Failure = new InvalidOperationException("aud down");
+
+        Assert.That(
+            async () => await provider.GetRequiredService<ILabVisibilityAudit>().WriteAsync(KeyReadEvent()),
+            Throws.Nothing);
+    }
+
     private sealed class CapturingTrustedAuditWriter(CapturingTrustedAuditWriter.Store store) : ITrustedAuditWriter
     {
         public async ValueTask<AuditWriteResult> WriteAsync(
@@ -444,6 +529,10 @@ public class LabVisibilityDurableAuditTests
             CancellationToken cancellationToken = default)
         {
             store.Records.Enqueue((draft, context));
+
+            // Simulira pad zavisnosti (AUD, baza); adapter ga hvata na granici modula.
+            if (store.Failure is not null)
+                throw store.Failure;
 
             switch (store.Hang)
             {
@@ -472,6 +561,8 @@ public class LabVisibilityDurableAuditTests
             public AuditWriteResult Result { get; set; } = AuditWriteResult.Recorded(Guid.NewGuid());
 
             public HangMode Hang { get; set; }
+
+            public Exception? Failure { get; set; }
         }
     }
 

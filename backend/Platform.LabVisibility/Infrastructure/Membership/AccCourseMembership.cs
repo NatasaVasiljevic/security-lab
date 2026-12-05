@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 
 using AccessCourseRole = Platform.Access.Domain.Enums.CourseRole;
 using LabCourseRole = Platform.LabVisibility.Contracts.CourseRole;
@@ -15,7 +16,7 @@ namespace Platform.LabVisibility.Infrastructure.Membership;
 //   Active + Student → Student
 //   Active + Teacher → Teacher
 //   Assistant, Left, Suspended, Unknown, nepostojeće članstvo → None
-//   izuzetak pri čitanju → None (fail-closed, #236)
+//   izvor nedostupan → Failure(membership.unavailable) → None (fail-closed, #236)
 //
 // Asistent je None dok se ne definiše drugačije (#299): nema pregled nacrta ni ključ evaluatora.
 public sealed class AccCourseMembership(
@@ -24,13 +25,24 @@ public sealed class AccCourseMembership(
 {
     public static readonly EventId MembershipUnavailable = new(6203, "LabVisibilityMembershipUnavailable");
 
+    // ICourseMembership koriste i drugi moduli, pa ugovor ostaje isti: nedostupan izvor je None (odbijanje).
     public async ValueTask<LabCourseRole> GetRoleAsync(
+        Guid courseId,
+        Guid userId,
+        CancellationToken cancellationToken = default) =>
+        (await GetMembershipAsync(courseId, userId, cancellationToken)).Match(
+            role => role,
+            _ => LabCourseRole.None);
+
+    // #323: isto čitanje sa jasnim ishodom. Success(None) znači „nije član“, a
+    // Failure(membership.unavailable) znači „izvor članstva trenutno nije dostupan“.
+    public async ValueTask<LabVisibilityResult<LabCourseRole>> GetMembershipAsync(
         Guid courseId,
         Guid userId,
         CancellationToken cancellationToken = default)
     {
         if (courseId == Guid.Empty || userId == Guid.Empty)
-            return LabCourseRole.None;
+            return new LabVisibilityResult<LabCourseRole>.Success(LabCourseRole.None);
 
         try
         {
@@ -41,20 +53,22 @@ public sealed class AccCourseMembership(
                 membership.AccountId != userId ||
                 membership.CourseId != courseId)
             {
-                return LabCourseRole.None;
+                return new LabVisibilityResult<LabCourseRole>.Success(LabCourseRole.None);
             }
 
-            return ToRole(membership.Role, membership.Status);
+            return new LabVisibilityResult<LabCourseRole>.Success(ToRole(membership.Role, membership.Status));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Standardno otkazivanje pozivaoca se propagira (dozvoljeno po #323).
             throw;
         }
         catch (Exception)
         {
+            // Tehnička greška zavisnosti na granici modula postaje rezultat.
             // Bez teksta izuzetka i bez ID-jeva: izvor nije dostupan, odluka je odbijanje.
             logger.LogWarning(MembershipUnavailable, "Course membership source is unavailable; access is denied.");
-            return LabCourseRole.None;
+            return new LabVisibilityResult<LabCourseRole>.Failure(LabVisibilityErrorCodes.MembershipUnavailable);
         }
     }
 

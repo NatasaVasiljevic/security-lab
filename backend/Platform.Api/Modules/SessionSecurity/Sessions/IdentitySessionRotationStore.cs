@@ -1,9 +1,12 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Persistence;
 using Platform.SessionSecurity.Contracts;
+using Platform.SessionSecurity.Domain;
 using SessionOptions = Platform.Identity.Options.Sessions.SessionOptions;
 
 // IDN-11 TIM 09
@@ -39,29 +42,53 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// of a Team 1 revocation, so a concurrent IDN-07 revocation waits for the row lock and then succeeds.
 /// </para>
 /// <para>
+/// #323: own failures are results (<see cref="SessionRotationCodes.Cancelled"/>,
+/// <see cref="SessionRotationStoreStatus.InvalidReplacement"/>, ...). EF Core / Npgsql errors are not
+/// intercepted: they reach the host (500), and an uncommitted transaction is rolled back on dispose.
+/// </para>
+/// <para>
+/// #485: while <see cref="SessionRotationTransaction"/> holds a caller's transaction, <see cref="RotateAsync"/>
+/// opens and commits none of its own: the locks and the token replacement run in the caller's transaction, which
+/// must be the context's current one (otherwise the replacement is refused), and are committed or rolled back by
+/// the caller. Only an <c>Active</c> session is rotated in that mode, so a sensitive change can never turn a
+/// <c>MfaPending</c> session into an active one. <see cref="RevokeChainAsync"/>, the cleanup after a failed
+/// rotation, runs no command in that mode: the caller rolls back on the refused rotation, which undoes the
+/// rotation, and its transaction may already be aborted by a failed audit write.
+/// </para>
+/// <para>
 /// A reused old token is reported as not found instead of revoked. The client gets the same generic
 /// answer for both; only the audit reason code differs.
 /// </para>
 /// </remarks>
 internal sealed class IdentitySessionRotationStore(
     PlatformIdentityDbContext db,
-    IOptions<SessionOptions> sessionOptions) : ISessionRotationStore
+    IOptions<SessionOptions> sessionOptions,
+    SessionRotationTransaction rotationTransaction) : ISessionRotationStore
 {
     private readonly SessionOptions _sessionOptions = sessionOptions.Value;
 
-    public async ValueTask<RotatableSession?> FindAsync(
+    public async ValueTask<Result<RotatableSession>> FindAsync(
         string tokenHash,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Result<RotatableSession>.Fail(SessionRotationCodes.Cancelled);
+        }
+
         if (!SessionTokenHashConverter.TryToBytes(tokenHash, out var hash))
         {
-            return null;
+            return Result<RotatableSession>.Fail(SessionRotationCodes.SessionNotFound);
         }
 
         var session = await db.Sessions
             .AsNoTracking()
             .SingleOrDefaultAsync(candidate => candidate.TokenHash == hash, cancellationToken);
-        return session is null ? null : ToRotatable(session);
+
+        // An unknown level in the database is treated as an unknown session (fail-closed).
+        return session is not null && TryToRotatable(session, out var rotatable)
+            ? Result<RotatableSession>.Ok(rotatable)
+            : Result<RotatableSession>.Fail(SessionRotationCodes.SessionNotFound);
     }
 
     public async ValueTask<SessionRotationStoreStatus> RotateAsync(
@@ -70,13 +97,32 @@ internal sealed class IdentitySessionRotationStore(
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(replacement);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return SessionRotationStoreStatus.Cancelled;
+        }
+
+        if (replacement is null)
+        {
+            return SessionRotationStoreStatus.InvalidReplacement;
+        }
+
         if (!SessionTokenHashConverter.TryToBytes(oldTokenHash, out var oldHash))
         {
             return SessionRotationStoreStatus.NotFound;
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // #485: in a caller's transaction only that transaction, never another one open on the context.
+        var callerTransaction = rotationTransaction.Current;
+        if (callerTransaction is not null
+            && db.Database.CurrentTransaction?.GetDbTransaction() != callerTransaction)
+        {
+            return SessionRotationStoreStatus.InvalidReplacement;
+        }
+
+        await using var ownTransaction = callerTransaction is null
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
         // D13: the session key is read without a lock, so the account can be locked before the session.
         var key = await FindKeyAsync(oldHash, cancellationToken);
@@ -98,23 +144,44 @@ internal sealed class IdentitySessionRotationStore(
         }
 
         // Not null: CheckLockedSession returns a status for a missing session.
-        if (!await ReplaceTokenAsync(current!, oldHash, replacement, now, cancellationToken))
+        if (callerTransaction is not null && current!.AuthLevel != AuthLevel.Active)
+        {
+            return SessionRotationStoreStatus.NotFound;
+        }
+
+        // Not null: CheckLockedSession returns a status for a missing session. Nothing is written for an
+        // invalid replacement; the transaction is not committed and is rolled back on dispose.
+        if (!TryValidateReplacement(current!, replacement, out var replacementHash, out var level))
+        {
+            return SessionRotationStoreStatus.InvalidReplacement;
+        }
+
+        if (!await ReplaceTokenAsync(current!, oldHash, replacementHash, level, now, cancellationToken))
         {
             return SessionRotationStoreStatus.AlreadyRevoked;
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        if (ownTransaction is not null)
+        {
+            await ownTransaction.CommitAsync(cancellationToken);
+        }
+
         return SessionRotationStoreStatus.Rotated;
     }
 
-    public async ValueTask<bool> ActivateAsync(
+    public async ValueTask<Result> ActivateAsync(
         string tokenHash,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Result.Fail(SessionRotationCodes.Cancelled);
+        }
+
         if (!SessionTokenHashConverter.TryToBytes(tokenHash, out var hash))
         {
-            return false;
+            return Result.Fail(SessionRotationCodes.RotationConflict);
         }
 
         var session = await db.Sessions
@@ -122,32 +189,50 @@ internal sealed class IdentitySessionRotationStore(
             .SingleOrDefaultAsync(candidate => candidate.TokenHash == hash, cancellationToken);
 
         // D5: the Team 1 activity rule decides, so a later change of it applies here as well.
-        return session is not null && session.IsActiveAt(
+        var active = session is not null && session.IsActiveAt(
             now,
             _sessionOptions.ActivityTimeout,
             _sessionOptions.MfaPendingTimeout);
+        return active ? Result.Ok() : Result.Fail(SessionRotationCodes.RotationConflict);
     }
 
-    public async ValueTask<int> RevokeChainAsync(
+    public async ValueTask<Result<int>> RevokeChainAsync(
         Guid chainId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Result<int>.Fail(SessionRotationCodes.Cancelled);
+        }
+
+        // #485: in a caller's transaction the cleanup is the caller's rollback (see the remarks).
+        if (rotationTransaction.Current is not null)
+        {
+            return Result<int>.Ok(0);
+        }
+
         // D4: the chain is the one session with this handle; other sessions of the subject are not touched.
-        return await db.Sessions
+        var revoked = await db.Sessions
             .Where(session => session.SessionHandle == chainId && session.RevokedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(session => session.RevokedAt, (DateTimeOffset?)now), cancellationToken);
+        return Result<int>.Ok(revoked);
     }
 
-    public async ValueTask<int> RevokeAllForSubjectAsync(
+    public async ValueTask<Result<int>> RevokeAllForSubjectAsync(
         string subjectId,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Result<int>.Fail(SessionRotationCodes.Cancelled);
+        }
+
         // D1: the subject is the user ID in the "D" format; anything else matches no session.
-        return Guid.TryParseExact(subjectId, "D", out var userId)
+        return Result<int>.Ok(Guid.TryParseExact(subjectId, "D", out var userId)
             ? await RevokeAllAsync(userId, now, cancellationToken)
-            : 0;
+            : 0);
     }
 
     private Task<SessionKey?> FindKeyAsync(byte[] tokenHash, CancellationToken cancellationToken) =>
@@ -213,12 +298,11 @@ internal sealed class IdentitySessionRotationStore(
     private async Task<bool> ReplaceTokenAsync(
         Session current,
         byte[] oldHash,
-        RotatableSession replacement,
+        byte[] replacementHash,
+        AuthLevel level,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var (replacementHash, level) = ValidateReplacement(current, replacement);
-
         // The row is locked by this transaction; the filter repeats the checks above as a second guard.
         var updated = await db.Sessions
             .Where(session => session.Id == current.Id && session.TokenHash == oldHash && session.RevokedAt == null)
@@ -230,27 +314,22 @@ internal sealed class IdentitySessionRotationStore(
         return updated == 1;
     }
 
-    // Programming errors of the caller, checked before anything is written. The messages carry no values.
-    private static (byte[] Hash, AuthLevel Level) ValidateReplacement(Session current, RotatableSession replacement)
+    // Programming errors of the caller, checked before anything is written (#323: false, never an error):
+    // the same chain and absolute expiry, pending and not revoked, a SHA-256 hash and an authenticated level.
+    private static bool TryValidateReplacement(
+        Session current,
+        RotatableSession replacement,
+        out byte[] hash,
+        out AuthLevel level)
     {
-        if (replacement.ChainId != current.SessionHandle || replacement.AbsoluteExpiresAt != current.ExpiresAt)
-        {
-            throw new InvalidOperationException(
-                "The replacement must keep the chain and the absolute expiry of the old session.");
-        }
-
-        if (!replacement.IsPendingActivation || replacement.IsRevoked)
-        {
-            throw new InvalidOperationException(
-                "The replacement must be stored as pending activation and not revoked.");
-        }
-
-        if (!SessionTokenHashConverter.TryToBytes(replacement.TokenHash, out var hash))
-        {
-            throw new InvalidOperationException("The replacement must carry a SHA-256 token hash.");
-        }
-
-        return (hash, SessionPrivilegeLevelMapper.ToIdentity(replacement.PrivilegeLevel));
+        level = default;
+        hash = [];
+        return replacement.ChainId == current.SessionHandle
+            && replacement.AbsoluteExpiresAt == current.ExpiresAt
+            && replacement.IsPendingActivation
+            && !replacement.IsRevoked
+            && SessionTokenHashConverter.TryToBytes(replacement.TokenHash, out hash)
+            && SessionPrivilegeLevelMapper.TryToIdentity(replacement.PrivilegeLevel, out level);
     }
 
     private Task<int> RevokeAllAsync(Guid userId, DateTimeOffset now, CancellationToken cancellationToken) =>
@@ -258,15 +337,25 @@ internal sealed class IdentitySessionRotationStore(
             .Where(session => session.UserId == userId && session.RevokedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(session => session.RevokedAt, (DateTimeOffset?)now), cancellationToken);
 
-    private static RotatableSession ToRotatable(Session session) => new(
-        session.SessionHandle,
-        session.UserId.ToString("D"),
-        SessionTokenHashConverter.ToHex(session.TokenHash),
-        SessionPrivilegeLevelMapper.ToCore(session.AuthLevel),
-        session.CreatedAt,
-        session.ExpiresAt,
-        session.RevokedAt,
-        IsPendingActivation: false);
+    private static bool TryToRotatable(Session session, [NotNullWhen(true)] out RotatableSession? rotatable)
+    {
+        rotatable = null;
+        if (!SessionPrivilegeLevelMapper.TryToCore(session.AuthLevel, out var level))
+        {
+            return false;
+        }
+
+        rotatable = new RotatableSession(
+            session.SessionHandle,
+            session.UserId.ToString("D"),
+            SessionTokenHashConverter.ToHex(session.TokenHash),
+            level,
+            session.CreatedAt,
+            session.ExpiresAt,
+            session.RevokedAt,
+            IsPendingActivation: false);
+        return true;
+    }
 
     // Not a secret: the row ID and the owner, read before any lock (D13).
     private sealed record SessionKey(Guid Id, Guid UserId);

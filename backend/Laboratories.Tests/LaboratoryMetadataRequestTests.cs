@@ -187,9 +187,9 @@ public sealed class LaboratoryMetadataRequestTests
                 MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Review tests", status,
                 MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         if (method == "PATCH")
-            await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(new LaboratoryMetadata(
+            await services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(LaboratoryMetadata.Create(
                 MetadataTestData.LaboratoryId, "Original objective", LaboratoryDifficulty.Easy,
-                LaboratoryType.AccessControl, new[] { "original" }));
+                LaboratoryType.AccessControl, new[] { "original" }).Value!);
     }
 
     private static async Task AssertUnchangedAsync(IServiceProvider services, string method)

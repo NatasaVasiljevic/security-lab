@@ -112,6 +112,19 @@ describe('PRG-04 competency API', () => {
     await expect(loadLaboratoryCompetencies(missing, laboratoryId)).resolves.toMatchObject(error)
   })
 
+  it.each([addLaboratoryCompetency, removeLaboratoryCompetency])('maps an unavailable competency on %s', async changeLink => {
+    const request = vi.fn().mockResolvedValue(jsonResponse({ error: 'competency_not_found', detail: 'private exception' }, 404))
+
+    await expect(changeLink(request, laboratoryId, competency.id)).resolves.toEqual({
+      ok: false,
+      error: {
+        status: 404,
+        code: 'competency_not_found',
+        message: 'Izabrana kompetencija više nije dostupna. Učitajte prikaz ponovo.',
+      },
+    })
+  })
+
   it('replaces network exception text with a safe message', async () => {
     const request = vi.fn().mockRejectedValue(new TypeError('private network exception'))
 

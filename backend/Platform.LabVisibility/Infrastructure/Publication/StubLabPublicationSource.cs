@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
 
 namespace Platform.LabVisibility.Infrastructure.Publication;
@@ -29,10 +30,14 @@ public sealed class StubLabPublicationSource : ILabPublicationSource
             SeededAt));
     }
 
-    public void Set(LabPublication publication)
+    // #323 (AUT-07-4): bez izuzetka. Null ili prazan LabId se odbija rezultatom i ništa se ne menja.
+    public LabVisibilityResult Set(LabPublication? publication)
     {
-        ArgumentNullException.ThrowIfNull(publication);
+        if (publication is null || publication.LabId == Guid.Empty)
+            return new LabVisibilityResult.Failure(LabVisibilityErrorCodes.MissingLabId);
+
         publications[publication.LabId] = publication;
+        return LabVisibilityResult.Ok;
     }
 
     public ValueTask<LabPublication?> GetAsync(Guid labId, CancellationToken cancellationToken = default) =>

@@ -52,7 +52,7 @@ Detailed documents: [contract](audit/CONTRACTS.md), [decisions and KT1 scope](au
 | `ICorrelationContext` + `UseCorrelationContext()` | host → Audit | **implemented**: runs right after `UseRouting()`, before the session and Access middleware | any module |
 | Access policy for `audit.events.read` | Audit → Access | **implemented**: registered through `AddAccessPolicy` | Access decision |
 | `IAccessAuditWriter` | Access → host → Audit | **implemented** by Team 3 (PR #197): the host registers `CentralAccessAuditWriter`, which writes Deny decisions as `access.denied`. A subject ID that is not a GUID gets no record, only an alarm (D15). It replaces the planned S-13 forwarder. `RevisionAuditForwarder` is still in the code, but the host does not register it | Access engine and middleware |
-| `ICourseAuditQueryService` | API → Audit | **partial**: implemented and tested, not registered in DI and not exposed | S-14 endpoint (PR #182, open) |
+| `ICourseAuditQueryService` | Audit internal | **implemented**: S-07 stays internal; only the protected `ICourseAuditViewQueryService` (S-15, PR #450) is published, and the route calls it ([S-14](audit/S14-COURSE-AUDIT-ENDPOINT.md)) | course audit route |
 | `IAccountLoginEventReader` | SessionSecurity → Audit | **partial**: reads the `auth.login` events of one account (IDN-22, PR #317) and has a partial index (PR #374); registered, no caller yet. There is no upper page limit, and database errors are not turned into a result; both belong to Team 09 (#326). The caller must take the account from the validated session and mask the address | planned IDN-22 login history |
 
 Dependency rules: `Platform.Audit` references `Platform.Access` only for its policy hook. Access does
@@ -78,7 +78,7 @@ The catalog accepts these 8 of its 25 event types, but nothing in the running sy
 | `auth.mfa.backup_codes.generated`, `auth.mfa.backup_code.redeemed`, `auth.mfa.backup_code.rejected`, `auth.mfa.backup_codes.revoked` | `MfaBackupCodeAuditService` (PR #170) | The host does not call `AddMfaBackupCodeAudit` |
 | `session.rotated` | `AuditSessionSecurityAuditWriter`, registered | Nothing calls `IRotateSessionUseCase` |
 | `course.delegation.expired` | Catalog entry | A producer; a background job with a `Service` actor is proposed in S11-08 |
-| `audit.events.viewed` | Catalog entry | The endpoint (S-14, S-15) |
+| `audit.events.viewed` | Catalog entry | S-15, on every successful view of the course audit route |
 
 `course.delegation.granted` and `course.delegation.revoked` are written only when an operator runs
 the administration relay (`relay-once`), so those records can be later than the change.
@@ -107,7 +107,7 @@ of this document describe `698f6440` and do not cover these changes.
 | #372 (IDN-01) | New type `account.created`. The account and its record share one transaction (`ITransactionalAuditWriter`); a refusal is a separate `Failure` record without the e-mail | Resolves D9 in code. `CONTRACTS.md` says Team 12 confirmation is still pending |
 | #402 (IDN-06) | `auth.session.revoked` also accepts a `Service` actor, with cause `mfa_policy` | `CONTRACTS.md` updated in the same pull request |
 | #424 (IDN-11) | Registers a hook that rotates the session after a change of rights | No caller of that hook was found, so `session.rotated` is still not written |
-| #440 (LAB-01) | New types `laboratory.created` and `laboratory.renamed`, written through `IAuditWriter` | Not in `CONTRACTS.md`, and no Team 12 confirmation is linked. Outside Development the Laboratories module recognizes no caller, as for LAB-03 |
+| #440 (LAB-01) | New types `laboratory.created` and `laboratory.renamed`, written through `IAuditWriter` | Added to `CONTRACTS.md` by PR #467 (merged 2026-12-04) and confirmed by Team 12 in the [PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6196518476). Outside Development the Laboratories module recognizes no caller, as for LAB-03 |
 
 ### Implementation status
 
@@ -127,15 +127,15 @@ of this document describe `698f6440` and do not cover these changes.
 | Agreements with other teams | S-11 | partial: S11-12 is accepted (PR #301), and in S11-13 the reader placement is agreed (#326), both with links; S11-01 to S11-10 have no linked confirmation |
 | Identity producers through the Audit contract | S-12 | implemented (PR #113); extended by the IDN-05 and IDN-06 teams |
 | Access denials in the audit record | S-13 | implemented by Team 3 (PR #197); our PR #151 was closed without merging, so denials are not stored twice |
-| Course endpoint | S-14 | planned: PR #182 open, conflicts with `main` |
-| Authorization in the query path, `audit.events.viewed` | S-15 | planned |
+| Course endpoint | S-14 | route on `main` (adapter in PR #441, session subject PR #433); PR #182 (merged on 2026-12-04) added the SEC-04 limit, session reuse and the route tests |
+| Authorization in the query path, `audit.events.viewed` | S-15 | implemented: PR #450 merged |
 | Append-only history, rollback evidence | S-16 | implemented (PR #203) |
 | Backup and restore check | T13 | implemented for the Identity and Audit schemas in a test database (PR #269); this is not a full platform restore |
-| Regression tests and CI evidence for T01–T13 | S-17 | planned: PR #221 open, conflicts with `main` |
+| Regression tests and CI evidence for T01–T13 | S-17 | implemented after `698f6440`: PR #221 (merged 2026-12-04), see `S17-TESTING.md` |
 | Seed, demo script and README commands | S-19 | planned |
 | Component document and individual evidence | S-20 | implemented (PR #177, updated for KT2 in this PR) |
-| Release check from a clean clone | S-21 | planned |
-| Results instead of exceptions (#323, #336) | — | partial, see below |
+| Release check from a clean clone | S-21 | done for commit `01e6df69` ([RELEASE-CHECK.md](audit/RELEASE-CHECK.md), PR #497); member 1 repeats it on the final `main` |
+| Results instead of exceptions (#323, #336) | — | implemented after `698f6440`, see below |
 
 Result pattern (#336): the public contract, the catalog and the database schema do not change.
 
@@ -146,7 +146,7 @@ Result pattern (#336): the public contract, the catalog and the database schema 
 | Composition (`AddAudit` and related methods) | merged after `698f6440` (PR #354, 2026-12-03) |
 | Writer and draft validator | merged after `698f6440` (PR #361, 2026-12-03) |
 | Correlation, including `UseCorrelationContext` | merged after `698f6440` (PR #427, 2026-12-03) |
-| Course query | no pull request found on 2026-12-03 |
+| Course query | merged after `698f6440` (PR #492, 2026-12-04) |
 
 ## Component architecture
 
@@ -165,7 +165,7 @@ flowchart LR
     CORRMW["CorrelationMiddleware (S-10)"]
     CTX["ServerAuditContextProvider (S-12)\nactor from session,\ncorrelation from middleware"]
     CENTRAL["CentralAccessAuditWriter\n(Team 3, PR #197)\nDeny decisions only"]
-    API["Course audit endpoint (S-14)\nPR #182 open, not exposed"]
+    API["Course audit route (S-14/S-15)\nGET /api/courses/{id}/audit-events"]
   end
 
   subgraph Tool["Platform.Coursework.AdminTool (operator process)"]
@@ -258,7 +258,7 @@ flowchart LR
   RELAY -->|"INSERT through the same writer"| EVENTS
   RELAY -->|"acknowledge only after Recorded"| OUTBOX
   MIG -->|"DDL and grants"| EVENTS
-  CLIENT -.->|"planned: course audit request (S-14)"| HOST
+  CLIENT -->|"course audit request (S-14)"| HOST
   HOST -.->|"planned"| AUTHZ
   AUTHZ -.->|"Allow only"| QUERY
   QUERY -.->|"SELECT ... WHERE course_id = K"| EVENTS
@@ -360,30 +360,30 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 
 | Item | State | Evidence or what is missing |
 |-|-|-|
-| Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06 has no endpoint (S-14, S-15) |
+| Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06: the course route is on `main` (S-14, S-15); ACC-03 has no owner, so real teachers come only from Development seeds |
 | Functional flow and integrations demonstrated | partial | Producers are connected and tested; the demo script (S-19) and the AUD-06 flow are missing |
-| Positive and negative tests | partial | Tests and CI results are listed below; AUD-06 API tests and the S-17 evidence (PR #221) are missing |
+| Positive and negative tests | partial | Tests and CI results are listed below; after `698f6440`, PR #182 added the AUD-06 route tests and PR #221 the S-17 regression evidence; their results are not in the table below |
 | Architecture diagrams, DFD and run instructions | done for `698f6440` | This document; the detailed S-18 DFD has the differences listed above |
 | Explanation of code, design, tests and individual contribution | prepared | The table below; each member explains their own part |
-| No passwords, tokens, private keys or real student answers in logs or Git history | partial | The contract, tests and test data rules cover Audit; the release check of the repository (S-21) is not done |
+| No passwords, tokens, private keys or real student answers in logs or Git history | done for `01e6df69` | The contract, tests and test data rules cover Audit. The release check (S-21, [RELEASE-CHECK.md](audit/RELEASE-CHECK.md)) found no private keys, tokens, committed `.env` files or e-mail addresses of public providers in the file contents of the Git history, and neither the development password nor password hashes in the start-up logs. It is a pattern search, not a dedicated secret scanner, and it did not scan commit author metadata |
 
 ### Individual contribution
 
 Facts from Git history and GitHub pull requests, checked on 2026-12-01. Pull requests without a
 status are merged and on `main` at `698f6440`; open and closed ones are marked. The main files and
-tests describe only merged work.
+tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-12-04.
 
 | # | Student | GitHub | Story | Pull request | Main files | Tests | What it demonstrates |
 |-|-|-|-|-|-|-|-|
-| 1 | Bogdan Pećanac | `Bogdan00004` | S-01, S-18, #336 | #35, #247; #354 merged after `698f6440` | `Platform.Audit` skeleton, `SecurityLab.slnx`, CI test discovery, `DI-GUIDELINES.md`; S-18 update of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` and `audit-dfd.svg` | `CompositionScopeTests`, `HostStartupScopeTests` | Strict DI validation; CI fails when zero tests run; security documents match the inspected code |
+| 1 | Bogdan Pećanac | `Bogdan00004` | S-01, S-18, S-21, #336 | #35, #247; #354 and #497 merged after `698f6440` | `Platform.Audit` skeleton, `SecurityLab.slnx`, CI test discovery, `DI-GUIDELINES.md`; S-18 update of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` and `audit-dfd.svg`; S-21 `RELEASE-CHECK.md` | `CompositionScopeTests`, `HostStartupScopeTests` | Strict DI validation; CI fails when zero tests run; security documents match the inspected code; a clean clone builds, passes the tests and starts as the README describes |
 | 2 | Aleksandar Petrović | `AcoProgramer` | S-05, S-16, T13, #326, #336 | #73, #203, #269, #347, #374 | `PostgresAuditEventStore`, `AuditEventRow`, migrations `InitialAudit`, `ProtectAuditHistory` and `IndexAccountLoginEvents`, `IAuditEventStore`, `AuditEventReadResult`, `PERSISTENCE.md`, `S16-RUNTIME-TRANSACTIONS.md`, `T13-BACKUP-RESTORE.md`, `STORAGE-RESULTS.md` | `AuditPersistenceMappingTests`, `AuditRuntimePermissionsTests`, `PostgresAuditEventStoreTests`, `AuditBackupRestoreTests`, `AuditStoreFailureTests`, `AuditLoginIndexTests`; extended `AccountStatusChangeIntegrationTests` | Append-only storage protected by rights and a trigger; business change and record roll back together; a restore that is checked; storage errors returned as results; an index that keeps history and is used by the real query in the test |
 | 3 | Mladen Kovačević | `mladenkovacevic901` | S-06, S-12, #336 | #72, #113; #361 merged after `698f6440` | `Application/AuditWriter.cs`, `ServerAuditContextProvider`, first version of `IdentityAuditProducer` (login, logout) | `AuditWriterTests`, `IdentityAuditProducerTests`, `ServerAuditContextProviderTests` | Trusted context, validation before storage, `Unavailable` without leaking errors; login is refused when its record is not stored |
-| 4 | Konstantin Ristivojević | `cvetko1e` (commits as `kiksaros`) | S-07, S-11 | #53, #98, #206, #211, #301 | `Contracts/CourseAuditQuery.cs`, `CourseAuditQueryNormalizer`, `CourseAuditQueryService`, `PostgresCourseAuditEventReader`; first version of `INTEGRATION.md` (#53), its update and S11-12 (#301); in `DECISIONS.md`: D5, updates of D2, D6, D13 and D15 (#206) | `CourseAuditQueryNormalizerTests`, `CourseAuditQueryServiceTests`, `PostgresCourseAuditQueryTests`, `AccessDenialAuditPostgresTests`, `AccessDenialAuditFailureTests` | One course per query, bounded filters, stable sorting; every denial in a burst is stored and stays a 403 when the audit store is down. Wrote the S-11 proposals and the Team 12 answer for S11-13 ([#326](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066)); its row in `INTEGRATION.md` was added in #374 |
-| 5 | Bojan Kostić | `Bojan763` | S-08 | #57 | `Application/Authorization/CourseAuditReadPolicy.cs`, registration in `AddAudit`, `S08-COURSE-AUTHORIZATION.md` | `CourseAuditReadPolicyTests`, `CourseAuditAccessDecisionTests`, `CourseAuditHostRegistrationTests` | Default deny, membership and delegation rules |
-| 6 | Nikola Zeković | `nikolazekovic` | S-09, S-17 | #82; #221 open | `AuditHostFactory`, PostgreSQL CI job, `S09-TESTING.md` | `AuditHostPostgresTests`, `AuditProductionIsolationTests` | Tests against real PostgreSQL; no test stubs in Production |
+| 4 | Konstantin Ristivojević | `cvetko1e` (commits as `kiksaros`) | S-07, S-11, #336 | #53, #98, #206, #211, #301; #492 and #493 merged after `698f6440` | `Contracts/CourseAuditQuery.cs`, `CourseAuditQueryNormalizer`, `CourseAuditQueryService`, `PostgresCourseAuditEventReader` (without exceptions since #492); first version of `INTEGRATION.md` (#53), its update and S11-12 (#301), S11-14 with Team 21 (#493); in `DECISIONS.md`: D5, updates of D2, D6, D13 and D15 (#206) | `CourseAuditQueryNormalizerTests`, `CourseAuditQueryServiceTests`, `PostgresCourseAuditQueryTests`, `AccessDenialAuditPostgresTests`, `AccessDenialAuditFailureTests` | One course per query, bounded filters, stable sorting; a missing query or a reader without an answer gives `Invalid` or `Unavailable` instead of an exception, and no SQL is sent without a course; every denial in a burst is stored and stays a 403 when the audit store is down. Wrote the S-11 proposals and the Team 12 answer for S11-13 ([#326](https://github.com/owlCoder/security-lab/issues/326#issuecomment-7288564066)); its row in `INTEGRATION.md` was added in #374 |
+| 5 | Bojan Kostić | `Bojan763` | S-08, S-15 | #57; #450 (commit `61c6b9a6`) reached `main` through #441 after `698f6440` | `Application/Authorization/CourseAuditReadPolicy.cs`, registration in `AddAudit`, `S08-COURSE-AUTHORIZATION.md`; S-15 `CourseAuditViewQueryService`, `HttpCourseAuditViewContextProvider`, `S15-COURSE-AUDIT-VIEW-QUERY.md` | `CourseAuditReadPolicyTests`, `CourseAuditAccessDecisionTests`, `CourseAuditHostRegistrationTests`, `CourseAuditViewQueryServiceTests`, `CourseAuditViewAccessIntegrationTests` | Default deny, membership and delegation rules; a page is returned only after authorization and a stored `audit.events.viewed` record |
+| 6 | Nikola Zeković | `nikolazekovic` | S-09, S-17 | #82; #221 merged after `698f6440` | `AuditHostFactory`, PostgreSQL CI job, `S09-TESTING.md`; S-17 `S17-TESTING.md`, `scripts/audit/s17-matrix.json`, `write-s17-evidence.ps1` | `AuditHostPostgresTests`, `AuditProductionIsolationTests`, `AuditRegressionPostgresTests` | Tests against real PostgreSQL; no test stubs in Production; T01–T13 mapped to required test methods with CI evidence |
 | 7 | Vanja Jovanov | `VanjaSigma` | S-04 | #76 | First versions of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` | — (documentation) | Threat → control → test → owner |
-| 8 | Nikola Jevtić | `jevt1c` | S-02, S-03, S-20, #336 | #42, #51, #177, #341, this PR | `Contracts/*` from S-02 (writer interfaces, draft, catalog, schemas), `AuditDraftValidator`, `AuditDetailFormats`, `Domain/AuditEvent.cs`, `Domain/AuditEventResult.cs`, `CONTRACTS.md`, `DECISIONS.md`, this document | `AuditDraftValidatorTests`, `AuditEventCatalogTests`, `AuditEventTests` | T03: unknown type, disallowed outcome or detail schema rejected; immutable record; a refused record is a code, not an exception |
-| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #151 closed without merging; #182 open | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). The plan assigns S-14 to member 4, but member 9 opened PR #182 |
+| 8 | Nikola Jevtić | `jevt1c` | S-02, S-03, S-20, #336 | #42, #51, #177, #341; #383 and #504 merged after `698f6440` | `Contracts/*` from S-02 (writer interfaces, draft, catalog, schemas), `AuditDraftValidator`, `AuditDetailFormats`, `Domain/AuditEvent.cs`, `Domain/AuditEventResult.cs`, `CONTRACTS.md`, `DECISIONS.md`, this document | `AuditDraftValidatorTests`, `AuditEventCatalogTests`, `AuditEventTests` | T03: unknown type, disallowed outcome or detail schema rejected; immutable record; a refused record is a code, not an exception |
+| 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #433 and #182 merged after `698f6440`; #151 closed without merging | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). S-14 moved from member 4 to member 9 with the agreement of member 4 ([review of PR #182](https://github.com/owlCoder/security-lab/pull/182#pullrequestreview-6193907399)). The route adapter came with #441; #182 added the SEC-04 limit, session reuse and the route tests |
 | 10 | Kristijan Oros | `Kikiriki007` | S-10, #336 | #88; #427 merged after `698f6440` | `Correlation/*`, `ICorrelationContext`, `UseCorrelationContext`, `CORRELATION.md` | `CorrelationContextTests` | Server-generated correlation ID, assigned once per request |
 
 Main contributions from other teams to the module or its integration:
@@ -466,20 +466,17 @@ test counts were not reviewed for this document.
 
 ### Next steps
 
-Owner numbers refer to the table above. S-18 is finished (PR #247). S-18 moved from member 7 to
-member 1 and S-21 from member 1 to member 7.
+Owner numbers refer to the table above. S-18 moved from member 7 to member 1 and is finished
+(PR #247). S-21 was to move from member 1 to member 7, but stayed with member 1, who did it (PR #497).
+S-14 (PR #182), S-15 (PR #450), S-17 (PR #221) and the course query part of #336 (PR #492) are merged.
 
 | Item | Owner | Depends on |
 |-|-|-|
-| Course query registration and endpoint (S-14): resolve conflicts and review PR #182 | 4 in the plan; 9 opened the PR | S-07, S-08, D4, D5 |
-| Authorization in the query path and `audit.events.viewed` (S-15) | 5 | S-14, D5 |
-| Result pattern (#336), target for pull requests 2026-12-05 and for the refactor 2026-12-07: course query | 4 | — |
-| Regression tests and evidence for T01–T13 (S-17): resolve conflicts in PR #221 and adapt it to PR #341, PR #347 and PR #374 | 6 | S-14, S-15 |
 | Login history reader (#326): upper page limit and an `Unavailable` result for database errors | Team 09 | — |
 | Seed, demo script and README commands (S-19) | 10 | S-14 |
-| Release check from a clean clone (S-21) | 7 | all above |
+| Repeat the release check on the final `main` and add the result to `RELEASE-CHECK.md` (S-21) | 1 | all above |
 | Confirm D6 and agree a volume limit for denials (D2 is accepted) | 9 with Team 3 | measured volume |
-| Confirm or correct the catalog changes from PR #372 and PR #440, and add the `laboratory.*` types to `CONTRACTS.md` | 8 (catalog owner, S-02), with the IDN-01 and LAB-01 owners | — |
+| Confirm or correct the `account.created` contract from PR #372 (PR #440 is confirmed in PR #467) | 8 (catalog owner, S-02), with the IDN-01 owner | — |
 | Accept the remaining S-11 proposals with links | 9 in the plan; 4 wrote them and offers to take this over (member 9 has not confirmed yet) | answers from the other owners |
 | Decisions D4 and D8 | 9, with owners | assistant for D4 |
 | Update the threat model, security matrix and detailed DFD for PR #269, #341, #347 and #375, and for the inactive session rotation | 1 | — |
@@ -495,3 +492,4 @@ member 1 and S-21 from member 1 to member 7.
 | 2026-12-01 | KT2 update to `698f6440`: 25 event types and those without an active producer, current producers, host context provider, central Access audit (PR #197), database rights and append-only trigger, diagrams, Result pattern state (#336), KT2 checklist, individual contributions, test results and next steps. S-18 moved to member 1 and S-21 to member 7 |
 | 2026-12-01 | Review of PR #383 (member 4): separate password and OIDC responses when the login record is not stored, D6, D13 and D15 added to member 4, S-11 work of members 4 and 9 described separately |
 | 2026-12-03 | Result pattern (#336): PR #354, #361 and #427 merged after `698f6440`; only the course query part remains. D2 accepted (member 1, comment on PR #383). New section with Audit changes on `main` after `698f6440` (#349, #372, #402, #424, #440) |
+| 2026-12-04 | S-21 stayed with member 1 and is done ([RELEASE-CHECK.md](audit/RELEASE-CHECK.md), PR #497); S-15 (PR #450) added to member 5; PR #182, PR #221 and PR #492 merged, so their next steps are removed; PR #467 added the `laboratory.*` types to `CONTRACTS.md` with Team 12 confirmation; S-14 moved from member 4 to member 9 (review of PR #182); #492 and #493 added to member 4 |

@@ -51,6 +51,8 @@ Test prvo čuva ključ A dok je laboratorija nacrt. Posle promene stanja na `Pub
 
 Testovi pokrivaju uspešan upis nastavnika kursa, odbijanje studenta i nastavnika drugog kursa, blokiran nalog, objavu i arhiviranje, pet grešaka validacije i audit svih pet ishoda. Audit test proverava događaj koji servis predaje interfejsu `ILabVisibilityAudit`.
 
-T27 ostaje otvoren. Ako objava i upis teku istovremeno, trenutna provera stanja i zamena ključa nisu jedna atomska operacija. Za T27 je potrebna zajednička zaštita putanje objave i putanje upisa, uz test nad PostgreSQL-om.
+**T27 (Antonić, uz Gajića):** `IEvaluatorKeyStore.SaveAsync` vraća `LabVisibilityResult` (#323). `EfEvaluatorKeyStore` u istoj transakciji zaključava red laboratorije (`SELECT state … FOR UPDATE`), ponovo proverava da je laboratorija `Draft` i tek onda menja ključ. Objava (`EfLabPublicationStateStore`) menja isti red uslovnim `UPDATE … WHERE state = očekivano`, pa jedna operacija čeka drugu. Ako upis posle čekanja vidi `Published`, vraća `Failure(lab.state_changed)`, ključ ostaje stari, a `SaveEvaluatorKey` to prevodi u `Published` (HTTP `409`, isto kao za objavljenu laboratoriju). Ako laboratorija ne postoji, vraća se `lab.not_found`, odnosno `404`.
+
+`InMemoryEvaluatorKeyStore` ne zna stanje laboratorije i nema garanciju za istovremenu objavu i upis (opcija (b) iz plana tima). Koristi se samo u testovima i bez baze; dokaz za T27 su PostgreSQL testovi. Tehničke greške baze (Npgsql, EF) se ne pretvaraju u novi HTTP ishod i završavaju kao `500`, kao i do sada.
 
 [KT2 ugovor](../../contracts/LabVisibility-KT2.md) · [Model pretnji](threat-model.md)

@@ -66,9 +66,19 @@ internal sealed class EfMembershipStore(
         if (cancellationToken.IsCancellationRequested)
             return await ValueTask.FromCanceled<AddMemberResult>(cancellationToken);
         // Bez članstva, audit konteksta ili audit događaja nema upisa: rezultat umesto izuzetka (#323).
-        if (member is null || auditContext is null || courseLock is null ||
+        if (member is null || auditContext is null ||
             MembershipAuditEvents.Enrolled(member) is not { } auditEvent)
         {
+            return AddMemberResult.Unavailable;
+        }
+
+        // Bez lock-a kursa (ICourseEnrollmentLock, ACC-01) upis se i dalje odbija, ali sa jasnim razlogom u log-u:
+        // to je greška u podešavanju hosta ili testa, a ne nedostupna baza. Platform.Api lock registruje.
+        if (courseLock is null)
+        {
+            log.LogWarning(
+                "Enrollment refused: ICourseEnrollmentLock is not registered, so the course cannot be locked "
+                + "against concurrent archiving. Register it in the host or pass it to EfMembershipStore.");
             return AddMemberResult.Unavailable;
         }
 
@@ -128,7 +138,8 @@ internal sealed class EfMembershipStore(
     }
 
     // Nedostupnost je očekivana i ne beleži se ovde (servis je beleži sa korelacionim ID-jem).
-    // Ostala greška baze je defekt: beleži se sa izuzetkom (SqlState, poruka), da ostane vidljiva.
+    // Ostala greška baze je defekt: beleži se tip greške, bez poruke i SQL detalja (review #441),
+    // kao Team21CourseReader. Ceo trag ostaje u PostgreSQL log-u servera.
     private bool IsUnavailable(Exception exception, string operation)
     {
         if (DatabaseFailures.IsUnavailable(exception))
@@ -136,7 +147,10 @@ internal sealed class EfMembershipStore(
             return true;
         }
 
-        log.LogError(exception, "Membership database error that is not an outage ({Operation}).", operation);
+        log.LogError(
+            "Membership database error that is not an outage ({Operation}, {ErrorType}).",
+            operation,
+            exception.GetType().Name);
         return false;
     }
 

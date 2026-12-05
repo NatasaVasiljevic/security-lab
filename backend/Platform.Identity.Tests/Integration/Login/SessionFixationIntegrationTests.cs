@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Web;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -7,12 +8,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
 using Moq;
+using Platform.Api.Contracts.Identity;
 using Platform.Api.Modules.SessionSecurity.Rotation;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
+using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using Platform.Identity.Testing;
 using Platform.Identity.Tests.Helpers;
@@ -36,6 +40,8 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
     private const string Password = "Password123!";
     private const string LoginUrl = "/api/auth/login";
     private const string MeUrl = "/api/auth/me";
+    private const string MfaEnrollUrl = "/api/auth/mfa/enroll";
+    private const string MfaEnrollConfirmUrl = "/api/auth/mfa/enroll/confirm";
 
     // Set in OneTimeSetUp before any test runs.
     private static HttpClient _http = null!;
@@ -314,10 +320,116 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         });
     }
 
-    // There is no HTTP endpoint that calls the privilege-change hook yet (MFA replaces its session itself,
-    // see ISessionPrivilegeChangeRotation), so the hook is called with the HttpContext a controller would pass
-    // after re-authentication (IDN-18): the cookie of an Active session and the validated session
-    // SessionCheckMiddleware would have stored.
+    // IDN-11 / IDN-18 through HTTP: turning MFA on after the password step-up (#252) rotates the session.
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_AfterPasswordStepUp_ShouldRejectTheOldCookie_AndAcceptTheNewOne()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-m@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_http, user.Email, cookie: null))!;
+        var secret = await EnrollAndReadSecretAsync(_http, oldToken);
+
+        // Act
+        var confirm = await SendAsync(
+            _http, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
+        var newToken = SessionCookieValue(confirm);
+        var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
+        var newAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, newToken);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(newToken, Is.Not.Null.And.Not.EqualTo(oldToken));
+            Assert.That(CookieValue(confirm, CsrfToken.ReadableCookieName), Is.Not.Null.And.Not.Empty,
+                "the hook issues a CSRF token for the new session");
+            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(newAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_WithInvalidCode_ShouldNotRotate_AndKeepTheOldCookie()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-n@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_http, user.Email, cookie: null))!;
+        var secret = await EnrollAndReadSecretAsync(_http, oldToken);
+
+        // Act
+        var confirm = await SendAsync(
+            _http, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.WrongCode(secret) });
+        var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(SessionCookieValue(confirm), Is.Null);
+            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_AfterPasswordStepUp_ShouldAuditTheReauthRotation_WithoutTokenOrHandle()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-o@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_auditedHttp, user.Email, cookie: null))!;
+        var session = (await SessionTestData.GetForUserAsync(Factory, user.Id)).Single();
+        var secret = await EnrollAndReadSecretAsync(_auditedHttp, oldToken);
+
+        // Act
+        var confirm = await SendAsync(
+            _auditedHttp, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
+        var newToken = SessionCookieValue(confirm)!;
+        var record = (await AuditTestData.RowsAsync(user.Id, AuditEventTypes.SessionRotated)).Single();
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(record.Raw, Does.Contain("reauth_for_sensitive_change"));
+            Assert.That(record.Raw, Does.Not.Contain(oldToken));
+            Assert.That(record.Raw, Does.Not.Contain(newToken));
+            Assert.That(record.Raw, Does.Not.Contain(session.SessionHandle.ToString()));
+        });
+    }
+
+    [Test]
+    [Category("IDN-06")]
+    public async Task MfaEnrollConfirm_WhenTheRotationAuditFails_ShouldReturn401_AndLeaveNoUsableCookie()
+    {
+        // Arrange
+        var user = await UserTestData.AddAsync(Factory, "victim-p@example.com", Password);
+        var oldToken = SessionCookieValue(await LoginAsync(_failingAuditHttp, user.Email, cookie: null))!;
+        var secret = await EnrollAndReadSecretAsync(_failingAuditHttp, oldToken);
+
+        // Act
+        var confirm = await SendAsync(
+            _failingAuditHttp, HttpMethod.Post, MfaEnrollConfirmUrl, oldToken, new { Code = MfaTestData.CurrentCode(secret) });
+        var oldAfterConfirm = await SendAsync(HttpMethod.Get, MeUrl, oldToken);
+        var sessions = await SessionTestData.GetForUserAsync(Factory, user.Id);
+        var credentials = await GetAsync<MfaCredentials>(user.Id);
+
+        // Assert
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(oldAfterConfirm.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(sessions.Where(candidate => candidate.RevokedAt is null), Is.Empty);
+            // Known limitation (#485): MFA was committed before the rotation, so it stays on.
+            Assert.That(credentials!.MfaEnabled, Is.True);
+        });
+    }
+
+    // The hook directly, with the HttpContext a controller would pass after re-authentication (IDN-18): the cookie
+    // of an Active session and the validated session SessionCheckMiddleware would have stored. The HTTP caller
+    // (POST /api/auth/mfa/enroll/confirm) is covered by the MfaEnrollConfirm_* tests above.
     private static async Task<(PrivilegeRotationResult Result, string NewToken)> RotateAsync(
         WebApplicationFactory<Program> host, string token, Guid userId, Guid sessionHandle)
     {
@@ -373,20 +485,38 @@ public class SessionFixationIntegrationTests : IntegrationTestBase
         return await client.SendAsync(request);
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string? token, object? body = null)
+    private static Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string? token, object? body = null) =>
+        SendAsync(_http, method, url, token, body);
+
+    private static async Task<HttpResponseMessage> SendAsync(
+        HttpClient client, HttpMethod method, string url, string? token, object? body = null)
     {
         using var request = new HttpRequestMessage(method, url);
         if (token is not null)
             request.Headers.Add("Cookie", $"{SessionCookie.Name}={token}");
         if (body is not null)
             request.Content = JsonContent.Create(body);
-        return await _http.SendAsync(request);
+        return await client.SendAsync(request);
+    }
+
+    // IDN-06 (#252): POST /api/auth/mfa/enroll with the password step-up; returns the TOTP secret from the URI.
+    private static async Task<string> EnrollAndReadSecretAsync(HttpClient client, string token)
+    {
+        var enroll = await SendAsync(client, HttpMethod.Post, MfaEnrollUrl, token, new { Password });
+        Assert.That(enroll.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var body = await enroll.Content.ReadFromJsonAsync<MfaEnrollResponse>();
+        var secret = HttpUtility.ParseQueryString(new Uri(body!.Uri).Query)["secret"];
+        Assert.That(secret, Is.Not.Null.And.Not.Empty);
+        return secret!;
     }
 
     private static string? SessionCookieValue(HttpResponseMessage response) =>
+        CookieValue(response, SessionCookie.Name);
+
+    private static string? CookieValue(HttpResponseMessage response, string name) =>
         response.Headers.TryGetValues("Set-Cookie", out var values)
             ? values
                 .Select(value => SetCookieHeaderValue.Parse(value))
-                .SingleOrDefault(cookie => cookie.Name == SessionCookie.Name)?.Value.ToString()
+                .SingleOrDefault(cookie => cookie.Name == name)?.Value.ToString()
             : null;
 }
