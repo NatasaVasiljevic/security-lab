@@ -45,6 +45,23 @@ public class MyAssignmentsWithDataTests
     }
 
     [Test]
+    public async Task EnrolledStudent_SeesCourseNames()
+    {
+        using var factory = CreateFactory("Development", Guid.Parse(DevelopmentAssignmentData.StudentId));
+        using var client = factory.CreateClient();
+
+        var response = await GetAsync(client);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var names = json.RootElement.GetProperty("assignments").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("assignmentId").GetGuid(), a => a.GetProperty("courseName").GetString());
+
+        Assert.That(names[DevelopmentAssignmentData.OibAssignmentId], Is.EqualTo("Osnove informacione bezbednosti"));
+        Assert.That(names[DevelopmentAssignmentData.SecurityAssignmentId], Is.EqualTo("Bezbednost veb aplikacija"));
+    }
+
+    [Test]
     public async Task EnrolledStudent_GetsOnlyAssignmentsOfOwnCourses()
     {
         using var factory = CreateFactory("Development", Guid.Parse(DevelopmentAssignmentData.StudentId));

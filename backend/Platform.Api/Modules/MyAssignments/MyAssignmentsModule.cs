@@ -25,11 +25,15 @@ public static class MyAssignmentsModule
             services.AddSingleton<IAssignmentRepository, DevelopmentAssignmentRepository>();
             services.AddSingleton<IAssignmentPrerequisiteStore>(_ => DevelopmentLockData.CreatePrerequisiteStore());
             services.AddSingleton<IAttemptOutcomeReader, DevelopmentAttemptOutcomeReader>();
+            services.AddSingleton<ICourseNameReader, DevelopmentCourseNameReader>();
         }
         else
         {
             services.AddScoped<IMyAssignmentsService, UnavailableMyAssignmentsService>();
             services.AddScoped<IAssignmentLockService, UnavailableAssignmentLockService>();
+
+            // Nazivi kurseva iz modula Tima 21; on sam proverava članstvo pozivaoca.
+            services.AddScoped<ICourseNameReader, Team21CourseNameReader>();
         }
 
         return services;

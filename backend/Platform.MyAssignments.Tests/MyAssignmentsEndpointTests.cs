@@ -157,8 +157,24 @@ public class MyAssignmentsEndpointTests
         {
             "assignmentId", "courseId", "publishedLabRevisionId",
             "availableFromUtc", "dueAtUtc", "maxAttempts",
-            "isLocked", "missingAssignmentIds", "availability"
+            "isLocked", "missingAssignmentIds", "availability", "courseName"
         }));
+    }
+
+    // Naziv je samo za prikaz: nepoznat kurs daje null, a lista i dalje radi.
+    [Test]
+    public async Task UnknownCourse_HasNullCourseName_AndListStillWorks()
+    {
+        _sessions.Accept(Token, StudentId, AuthLevel.Active);
+        _service.Returns(new StudentAssignmentView(
+            Guid.NewGuid(), "course-1", "rev-1", null, DateTimeOffset.UtcNow.AddDays(1), 2, AssignmentAvailability.Available));
+
+        var response = await _client.SendAsync(Get(Route));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = json.RootElement.GetProperty("assignments").EnumerateArray().Single();
+        Assert.That(item.GetProperty("courseName").ValueKind, Is.EqualTo(JsonValueKind.Null));
     }
 
     // ASN-10: frontend (ASN-02) zavisi od ovih tačnih vrednosti; promena mora da ide i u frontend.

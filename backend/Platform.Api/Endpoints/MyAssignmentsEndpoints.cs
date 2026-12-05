@@ -18,7 +18,9 @@ public sealed record MyAssignmentResponse(
     int MaxAttempts,
     bool IsLocked,
     IReadOnlyList<Guid> MissingAssignmentIds,
-    string Availability);
+    string Availability,
+    // Samo za prikaz; null kada naziv kursa nije dostupan.
+    string? CourseName);
 
 /// <summary>
 /// ASN-10: osnovni razlog (ne)dostupnosti koji student sme da vidi. Frontend prikazuje samo ove vrednosti;
@@ -73,6 +75,7 @@ public static class MyAssignmentsEndpoints
         [FromServices] IMyAssignmentsService service,
         [FromServices] IAssignmentLockService locks,
         [FromServices] ICorrelationContext correlation,
+        [FromServices] ICourseNameReader courseNames,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -106,6 +109,11 @@ public static class MyAssignmentsEndpoints
 
         var lockStatuses = locksResult.Value!;
 
+        // Samo kursevi iz već filtrirane liste; nazivi drugih kurseva se ne traže.
+        var names = await courseNames.GetNamesAsync(
+            assignments.Select(a => a.CourseId).Distinct(StringComparer.Ordinal).ToList(),
+            cancellationToken);
+
         return Results.Ok(new MyAssignmentsResponse(
             assignments
                 .Select(a => new MyAssignmentResponse(
@@ -117,7 +125,8 @@ public static class MyAssignmentsEndpoints
                     a.MaxAttempts,
                     lockStatuses[a.AssignmentId].IsLocked,
                     lockStatuses[a.AssignmentId].MissingAssignmentIds,
-                    MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked)))
+                    MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked),
+                    names.GetValueOrDefault(a.CourseId)))
                 .ToList(),
             correlationId));
     }
