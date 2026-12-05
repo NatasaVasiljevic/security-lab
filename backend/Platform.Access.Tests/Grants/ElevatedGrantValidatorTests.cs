@@ -118,4 +118,21 @@ public sealed class ElevatedGrantValidatorTests
     [Test]
     public void SelfIssuedGrant_IsRejected() =>
         Assert.That(IsValid(CourseGrant(issuer: holderId)), Is.False);
+
+    [Test]
+    public void EmptyIssuer_IsRejected() =>
+        Assert.That(IsValid(CourseGrant(issuer: Guid.Empty)), Is.False);
+
+    [Test]
+    public void ReasonAtMaximumLength_IsAccepted() =>
+        Assert.That(IsValid(CourseGrant(reason: new string('a', 200))), Is.True);
+
+    [Test]
+    public void ReasonLongerThanMaximum_IsRejected() =>
+        Assert.That(IsValid(CourseGrant(reason: new string('a', 201))), Is.False);
+
+    [TestCase("incident\nreview")]
+    [TestCase("incident\0review")]
+    public void ReasonWithControlCharacter_IsRejected(string reason) =>
+        Assert.That(IsValid(CourseGrant(reason: reason)), Is.False);
 }

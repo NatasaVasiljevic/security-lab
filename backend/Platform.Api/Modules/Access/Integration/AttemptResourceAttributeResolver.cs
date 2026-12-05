@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Models;
 
@@ -8,6 +9,8 @@ public sealed class AttemptResourceAttributeResolver(
     IServiceScopeFactory scopes, AttemptReviewAuthorization reviewAuthorization) : IResourceAttributeResolver
 {
     internal const string AttemptType = "attempt";
+    private readonly ConditionalWeakTable<ResourceRef, SnapshotLoad> snapshots = new();
+    private readonly object snapshotGate = new();
 
     public string ResourceType => AttemptType;
 
@@ -29,8 +32,31 @@ public sealed class AttemptResourceAttributeResolver(
         if (resource.Type != AttemptType || !Guid.TryParse(resource.Id, out var id) || id == Guid.Empty)
             return null;
 
+        SnapshotLoad load;
+        lock (snapshotGate)
+        {
+            if (!snapshots.TryGetValue(resource, out load!))
+            {
+                load = new(LoadSnapshotCoreAsync(id, ct).AsTask());
+                snapshots.Add(resource, load);
+            }
+        }
+
+        return await load.Task.ConfigureAwait(false);
+    }
+
+    internal void ReleaseSnapshot(ResourceRef resource)
+    {
+        lock (snapshotGate)
+            snapshots.Remove(resource);
+    }
+
+    private async ValueTask<AttemptSnapshot?> LoadSnapshotCoreAsync(Guid id, CancellationToken ct)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<HttpAttemptStore>().FindAttemptAsync(id, ct);
         return result is { Status: PortStatus.Ok, Value: { } snapshot } ? snapshot : null;
     }
+
+    private sealed record SnapshotLoad(Task<AttemptSnapshot?> Task);
 }

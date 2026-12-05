@@ -15,14 +15,20 @@ public sealed class ElevatedGrantValidator : IElevatedGrantValidator
         return grant is not null && resource is not null && !grant.Revoked
             && grant.Id != Guid.Empty
             && grant.HolderId == holderId
+            && grant.IssuerId != Guid.Empty
             && grant.IssuerId != holderId
             && string.Equals(grant.Action, action, StringComparison.Ordinal)
-            && !string.IsNullOrWhiteSpace(grant.Reason)
+            && IsValidReason(grant.Reason)
             && grant.NotBefore <= now
             && now < grant.ExpiresAt
             && grant.Scope is { } scope
             && CoversResource(scope, resource);
     }
+
+    private static bool IsValidReason(string? reason) =>
+        !string.IsNullOrWhiteSpace(reason)
+        && reason.Length <= 200
+        && !reason.Any(char.IsControl);
 
     private static bool CoversResource(GrantScope scope, ResourceDescriptor resource) =>
         scope.Kind switch

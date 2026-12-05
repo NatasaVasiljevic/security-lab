@@ -9,14 +9,33 @@ public sealed class AttemptResourceResolver(AttemptResourceResolver.Original ori
     private readonly IResourceDescriptorResolver inner = original.Value;
 
     public async ValueTask<Guid?> ResolveCourseIdAsync(ResourceRef resource, CancellationToken ct = default)
-        => resource.Type == AttemptResourceAttributeResolver.AttemptType
-            ? (await attempts.LoadSnapshotAsync(resource, ct))?.CourseId
-            : await inner.ResolveCourseIdAsync(resource, ct);
+    {
+        if (resource.Type != AttemptResourceAttributeResolver.AttemptType)
+            return await inner.ResolveCourseIdAsync(resource, ct);
+
+        try
+        {
+            return (await attempts.LoadSnapshotAsync(resource, ct))?.CourseId;
+        }
+        finally
+        {
+            attempts.ReleaseSnapshot(resource);
+        }
+    }
 
     public async ValueTask<Guid?> ResolveOwnerIdAsync(ResourceRef resource, CancellationToken ct = default)
-        => resource.Type == AttemptResourceAttributeResolver.AttemptType
-            ? (await attempts.LoadSnapshotAsync(resource, ct))?.OwnerId :
-            inner is IResourceOwnershipResolver owners ? await owners.ResolveOwnerIdAsync(resource, ct) : null;
+    {
+        if (resource.Type != AttemptResourceAttributeResolver.AttemptType)
+            return inner is IResourceOwnershipResolver owners
+                ? await owners.ResolveOwnerIdAsync(resource, ct)
+                : null;
+
+        var snapshot = await attempts.LoadSnapshotAsync(resource, ct);
+        if (snapshot is null || snapshot.OwnerId == Guid.Empty)
+            attempts.ReleaseSnapshot(resource);
+
+        return snapshot?.OwnerId;
+    }
 
     public sealed class Original(IResourceDescriptorResolver value, bool ownsValue) : IDisposable
     {
