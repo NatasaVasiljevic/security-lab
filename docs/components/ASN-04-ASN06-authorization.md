@@ -13,7 +13,8 @@
   - Implements `IStartAttemptAuthorization`, `IDeadlineExtensionAuthorization` and `ICourseEnrollmentCheck` (owned by `Platform.Assignments`).
   - Calls `IAccessDecision` and `IMembershipReader` (owned by `Platform.Access`) and `IAccountStatusReader` (owned by `Platform.Identity`).
   - `Platform.Assignments` does not reference `Platform.Access`; the adapters live in the host (`Platform.Api/Modules/AssignmentsAccess`), which already references both.
-- Implementation status: adapters, the account-state reader, the dependency injection extension `AddAssignmentsAccess()` and NUnit tests are implemented. They are **not** called from an HTTP endpoint yet (member 5) and the assignment-to-course lookup for the real database is still planned (see Open points).
+- Implementation status: adapters, the account-state reader, the dependency injection extension `AddAssignmentsAccess()` and NUnit tests are implemented. `AddAssignmentsAccess()` is called from `Program.cs` before `AddAssignmentCommands()`, so the API of member 5 reaches the real adapters instead of its fail-closed defaults. The assignment-to-course lookup for the real database and the database stores of member 1 are still planned (see Open points).
+- `ICourseEnrollmentCheck` is also registered by ASN-05 (`AddAssignments`) with an equivalent check. The adapter here is registered with `TryAdd`, so the ASN-05 registration stays in effect.
 
 ## Decisions
 
@@ -53,7 +54,7 @@ flowchart LR
   CHECK --> STATE
   CHECK --> ENGINE[IAccessDecision<br/>Platform.Access]
   A3 --> MEM[IMembershipReader<br/>Platform.Access]
-  STATE --> ID[IIdentityContext<br/>Platform.Identity]
+  STATE --> ID[IAccountStatusReader<br/>Platform.Identity]
   ENGINE --> POL[Course role policies]
   POL --> MEM
   POL --> RES[IResourceDescriptorResolver<br/>assignment to course]
@@ -125,11 +126,12 @@ The client never supplies a trusted account, role, membership or course. The onl
 - **Course identifier type.** `Assignment.CourseId` is a string (for example `course-oib`); `Platform.Access` uses a GUID. `MembershipCourseEnrollmentCheck` answers `false` for a course ID that is not a GUID instead of guessing. The teams must agree on one type (also noted in [../contracts/ASN-06-contracts.md](../contracts/ASN-06-contracts.md)).
 - **Assignment to course lookup.** The access engine needs an `IResourceDescriptorResolver` that knows the course of an assignment. Today only the in-memory resolver exists, so with the default empty resolver every call is denied (safe). A resolver backed by `IAssignmentRepository` is needed together with member 1's database work.
 - **Account IDs.** The ports use string IDs; the adapters require account GUIDs. The API (member 5) must pass the account ID of the logged-in user.
-- **Wiring.** `AddAssignmentsAccess()` is not called from `Program.cs` yet, because no Assignments service is registered there yet.
+- **Wiring (done).** `AddAssignmentsAccess()` is called from `Program.cs` after `AddAssignments` and before `AddAssignmentCommands()`. The order matters: the fail-closed defaults of member 5 are registered with `TryAdd` and would otherwise win.
+- **Stores.** The attempt store and the deadline extension store of member 1 are not registered yet, so the API answers "unavailable" for them.
 
 ## Evidence of work
 
-- Changed files: `backend/Platform.Api/Modules/AssignmentsAccess/` (adapters, account-state reader, dependency injection extension); one project reference added to `backend/Platform.Api/Platform.Api.csproj`; `backend/Platform.Tests/Assignments/AssignmentsAccessAdapterTests.cs`; `backend/Platform.Tests/Assignments/AssignmentsAccessServiceIntegrationTests.cs`; this document.
-- Run instructions: `dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentsAccessAdapterTests|FullyQualifiedName~AssignmentsAccessServiceIntegrationTests"`
-- 43 of 43 NUnit tests in AssignmentsAccessAdapterTests and 12 of 12 in AssignmentsAccessServiceIntegrationTests pass locally (`dotnet test`, .NET SDK 10.0.403). The tests use the real `DefaultDenyAccessDecision` with the real course role policies and in-memory data; they do not cover the database, the real identity store or HTTP.
-- Next steps: member 5 passes the logged-in account ID from the API and registers `AddAssignmentsAccess()`; member 1 provides the assignment-to-course lookup; the course identifier type is agreed with the Access team.
+- Changed files: `backend/Platform.Api/Modules/AssignmentsAccess/` (adapters, account-state reader, dependency injection extension); `backend/Platform.Api/Program.cs` (one line: `AddAssignmentsAccess()` before `AddAssignmentCommands()`); one project reference added to `backend/Platform.Api/Platform.Api.csproj`; `backend/Platform.Tests/Assignments/AssignmentsAccessAdapterTests.cs`; `backend/Platform.Tests/Assignments/AssignmentsAccessServiceIntegrationTests.cs`; `backend/Platform.Tests/Assignments/AssignmentCommandsCompositionTests.cs` (the authorization ports are now the real adapters); this document.
+- Run instructions: `dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifiedName~AssignmentsAccessAdapterTests|FullyQualifiedName~AssignmentsAccessServiceIntegrationTests|FullyQualifiedName~AssignmentCommandsCompositionTests"`
+- Tests and results: 43 of 43 NUnit tests in AssignmentsAccessAdapterTests, 12 of 12 in AssignmentsAccessServiceIntegrationTests and 13 of 13 in AssignmentCommandsCompositionTests pass locally (`dotnet test`, .NET SDK 10.0.403). The whole `Platform.Tests` project passes: 1321 tests, 0 failed, 39 skipped (they need PostgreSQL). The adapter tests use the real `DefaultDenyAccessDecision` with the real course role policies and in-memory data; they do not cover the database, the real identity store or HTTP. The composition test starts the real host and checks which adapters are registered.
+- Next steps: member 1 registers the real assignment repository and the attempt and deadline stores (they are still unavailable); the course identifier type is agreed with the Access team.

@@ -7,13 +7,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments.Commands;
+using Platform.Api.Modules.AssignmentsAccess;
 using Platform.Assignments.Contracts;
 
 namespace Platform.Tests.Assignments;
 
 // Host composition of the assignment commands: the real Development host, nothing replaced.
-// Until members 1 and 4 register their adapters the commands fail closed (ACC-05): nobody may start an attempt or
-// extend a deadline, and nothing is kept in memory.
+// The authorization ports are the real adapters of member 4 (AddAssignmentsAccess). They still fail closed for
+// invalid input (ACC-05). The stores of member 1 are not registered yet, so they stay unavailable and nothing is
+// kept in memory.
 [TestFixture]
 public sealed class AssignmentCommandsCompositionTests
 {
@@ -26,7 +28,7 @@ public sealed class AssignmentCommandsCompositionTests
     public void TearDown() => _factory.Dispose();
 
     [Test]
-    public async Task DefaultPorts_DenyAndAreUnavailable()
+    public async Task AuthorizationPorts_AreTheRealAdapters_AndStoresAreUnavailable()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -39,8 +41,8 @@ public sealed class AssignmentCommandsCompositionTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(start, Is.TypeOf<DenyAllStartAttemptAuthorization>());
-            Assert.That(extend, Is.TypeOf<DenyAllDeadlineExtensionAuthorization>());
+            Assert.That(start, Is.TypeOf<AccessStartAttemptAuthorization>());
+            Assert.That(extend, Is.TypeOf<AccessDeadlineExtensionAuthorization>());
             Assert.That(canStart, Is.False);
             Assert.That(canExtend, Is.False);
             Assert.That(services.GetRequiredService<IAttemptStore>(), Is.TypeOf<UnavailableAttemptStore>());

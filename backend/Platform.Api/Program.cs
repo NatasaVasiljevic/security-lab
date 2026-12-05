@@ -74,6 +74,7 @@ using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
 using PlatformAccessDecision = Platform.Access.Contracts.IAccessDecision;
 using Team21AccountStatusReader = Team21.Acc.Core.Groups.Visibility.Interfaces.IAccountStatusReader;
 using Team21MembershipReader = Team21.Acc.Core.Groups.Visibility.Interfaces.ICourseMembershipReader;
+using Platform.Api.Modules.AssignmentsAccess;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddTeam21Acc();
@@ -165,6 +166,8 @@ builder.Services.AddRevisionReviews();
 builder.Services.AddAssignments(builder.Environment);
 // ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
 // fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
+builder.Services.AddAssignmentsAccess();
+// ASN-04 / ASN-06 (Team 15, member 5): 
 builder.Services.AddAssignmentCommands();
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
