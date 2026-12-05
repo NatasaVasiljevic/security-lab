@@ -218,6 +218,8 @@ Neuspešan test u bilo kom od ova dva posla obara CI proveru PR-a (OPS-03).
   - Otključavanje: `dotnet test backend/Platform.Identity.Tests --filter "FullyQualifiedName~AccountUnlockIntegrationTests"`
 - **Testovi i rezultati:**
   - Istorijski (7.11.2026): pre atributa na `Login` 7 IDN-05 testova je padalo jer ruta nije vraćala 429. Atribut je dodat u #141.
-  - Poslednje pokretanje: `<datum>` / commit `<sha>` / IDN-05 `<prošlo>/<ukupno>` / REV-05 `<prošlo>/<ukupno>` / otključavanje `<prošlo>/<ukupno>` (lokalno ili CI run `<link>`).
+    - Poslednje pokretanje: 5.12.2026 / commit `a6ab3c50`, CI run: https://github.com/owlCoder/security-lab/actions/runs/47571437890
+    - IDN-05 (`LoginEndpointRateLimitingTests`): 14/14 prošlo, 0 palo, 0 preskočeno; trajanje ~17 s (procena).
+    - REV-05 (`RevisionTwoStepApprovalHttpTests` + `RevisionHttpWorkflowTests`): svi testovi prošli, 0 palo, 0 preskočeno; trajanje ~72 s (procena, uključuje podizanje PostgreSQL kontejnera).
 - **Pravilo tima (bez izuzetaka):** moji testovi nemaju `throw` ni `catch`. Pad audit-a i baze se simulira preko `AuditWriteResult` dvojnika i preimenovane audit tabele.
 - **Moguća dopuna:** negativni testovi za grane koje ovi testovi ne pokrivaju (`self_approval_forbidden` iza Access sloja, `422 validation_failed`, `503 audit_unavailable`, `503 publication_unavailable`).
