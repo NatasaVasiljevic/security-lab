@@ -31,15 +31,25 @@ Until a consumer confirms a contract in a reviewed pull request, every name and 
 - No free text. `ReasonCode` is one of `forbidden`, `invalid_student`, `archived`, `not_enrolled`, `invalid_deadline`, `save_failed` (format `^[a-z][a-z0-9_]{0,31}$`, as `reasonCode` in the Audit catalog). It is set only for `Denied` and `Failure`.
 - Outcomes: `Success` (saved by `SaveAsync`), `Denied` (authorization refused), `Failure` (allowed but rejected or failed).
 
-### Proposed Audit catalog entry (needs Team 12)
+### Audit catalog entry (added by Team 15, review by Team 12)
 
-The Audit catalog (schema version 1) has no event type for this action, and a new type needs a schema and a test. Proposal:
+Added to the Audit catalog (schema version 1) in the Team 15 PR, as Team 12 asked (the producing team adds the
+type, Team 12 reviews). See [audit/CONTRACTS.md](../components/audit/CONTRACTS.md).
 
 | Event type | Producer | Outcomes | Actor | Course | Resource | Allowed details |
 |-|-|-|-|-|-|-|
-| `assignment.deadline.extended` | Assignments (ASN-06) | Success, Denied, Failure | `User` (or `Anonymous` for Denied) | required | `Account` (the student) | `previousDueAt`, `newDueAt` (UTC timestamps), `reasonCode` (Denied and Failure only) |
+| `assignment.deadline.extended` | Assignments (ASN-06) | Success, Failure | `User` | required | `Account` of the student (UUID), required on Success | `assignmentId` (UUID, required), `previousDueAt`, `newDueAt` (UTC timestamps, required on Success), `reasonCode` (Failure only, required): `invalid_student`, `archived`, `not_enrolled`, `invalid_deadline`, `save_failed`, `storage_unavailable` |
 
-Open point: `AuditEventDraft.CourseId` is a `Guid`, but `Assignment.CourseId` is a `string` (for example `course-oib`). The two modules must agree on one course identifier type before the adapter can be written.
+- **Denied** is not part of this type. A refusal is recorded once, as `access.denied` with `action`
+  `assignment.deadline.extend` and `policyId` `asn06.forbidden` (agreed with Team 12: no second record).
+- **Success** is written by `IDeadlineExtensionStore.SaveAsync` through `ITransactionalAuditWriter`, in the same
+  transaction as the new deadline; commit only after `IsRecorded` (D3). The draft and the trusted context come from
+  `AssignmentAuditDrafts.DeadlineExtended(override, courseId)` and `AssignmentAuditDrafts.ContextFor(override, correlationId)`.
+- **Course:** the platform course GUID that the server reads from the stored assignment (`Assignment.CourseId`, a
+  GUID string in `D` form). A value such as `course-oib` is never written and no course is invented: without a
+  GUID the builders return `null`, the adapter raises an alarm and sends nothing, and the store must not commit.
+- **Student:** the account ID in UUID form, never an index number or other personal data. A Failure before the
+  student is known (for example `invalid_student`) has no resource.
 
 ## Errors
 

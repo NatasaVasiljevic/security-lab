@@ -20,6 +20,13 @@ public sealed class CentralAccessAuditWriter(
         AccessAuditLog.ReportOutcome(logger, outcome, decision.CorrelationId);
     }
 
+    public ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace trace,
+        CancellationToken cancellationToken = default) =>
+        WriteResultAsync(request, decision, cancellationToken);
+
     public async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
         AccessRequest request,
         AccessDecision decision,

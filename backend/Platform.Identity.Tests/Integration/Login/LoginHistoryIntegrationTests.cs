@@ -3,9 +3,14 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
+using Npgsql;
+using Platform.Audit.Contracts;
+using Platform.Audit.Infrastructure.Persistence;
 using Platform.Audit.Composition;
 using Platform.Identity.Enums;
 using Platform.Identity.Services.Sessions;
@@ -333,6 +338,56 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
         });
     }
 
+    // #326: the real AuditLoginHistorySource over a reader whose database fails.
+    [Test]
+    public async Task GetLoginHistory_AuditDatabaseFails_ShouldReturn503WithStableCodeOnly()
+    {
+        // Arrange
+        var (_, token) = await SignedInUserAsync(UserA);
+        var reader = new Mock<IAccountLoginEventReader>(MockBehavior.Strict);
+        reader
+            .Setup(r => r.ReadAsync(
+                It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<AuditOutcome?>(),
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new NpgsqlException("synthetic connection failure to audit-db"));
+        using var host = HostWithReader(reader.Object);
+        using var client = NewClient(host);
+
+        // Act
+        using var response = await GetAsync(client, $"{Url}?{Range}", token);
+
+        // Assert
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(body, Is.EqualTo("{\"code\":\"login_history_unavailable\"}"));
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+        });
+    }
+
+    // #326: the real reader and EF Core execution strategy against an audit database that cannot be reached (a
+    // closed port). EF wraps the connection error in InvalidOperationException; the answer is still 503.
+    [Test]
+    public async Task GetLoginHistory_AuditDatabaseUnreachable_ShouldReturn503WithStableCodeOnly()
+    {
+        // Arrange
+        var (_, token) = await SignedInUserAsync(UserA);
+        using var host = HostWithUnreachableAuditDatabase();
+        using var client = NewClient(host);
+
+        // Act
+        using var response = await GetAsync(client, $"{Url}?{Range}", token);
+
+        // Assert
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(body, Is.EqualTo("{\"code\":\"login_history_unavailable\"}"));
+        });
+    }
+
     [Test]
     public async Task GetLoginHistory_After30RequestsInAMinute_ShouldReturn429()
     {
@@ -405,6 +460,26 @@ public sealed class LoginHistoryIntegrationTests : IntegrationTestBase
         {
             services.RemoveAll<ILoginHistorySource>();
             services.AddSingleton(source);
+        }));
+
+    // A variant of the class host with the given audit reader under the real AuditLoginHistorySource.
+    private static WebApplicationFactory<Program> HostWithReader(IAccountLoginEventReader reader) =>
+        _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IAccountLoginEventReader>();
+            services.AddSingleton(reader);
+        }));
+
+    // A variant of the class host whose AuditDbContext points at a closed local port, as in AuditStoreFailureTests:
+    // the connection fails at once, without Docker and without touching the shared database.
+    private static WebApplicationFactory<Program> HostWithUnreachableAuditDatabase() =>
+        _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<AuditDbContext>();
+            services.RemoveAll<DbContextOptions<AuditDbContext>>();
+            services.RemoveAll<IDbContextOptionsConfiguration<AuditDbContext>>();
+            services.AddDbContext<AuditDbContext>(options => options.UseNpgsql(
+                "Host=127.0.0.1;Port=1;Database=unreachable;Username=test;Password=synthetic;Timeout=1;Pooling=false"));
         }));
 
     private static string Escape(DateTimeOffset time) => Uri.EscapeDataString(time.ToString("O"));

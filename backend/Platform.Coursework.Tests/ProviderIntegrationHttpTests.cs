@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
+using Platform.Access.Domain.Constants;
 using Platform.Api.Modules.Access;
 using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.Administration;
@@ -13,7 +14,6 @@ using Platform.Api.Modules.Kt1;
 using Platform.Audit.Contracts;
 using Platform.Identity.Enums;
 using SharedMembership = Platform.Access.Domain.Models.CourseMembership;
-using Platform.Access.Domain.Constants;
 using SharedRole = Platform.Access.Domain.Enums.CourseRole;
 using MembershipStatus = Platform.Access.Domain.Enums.MembershipStatus;
 
@@ -257,9 +257,10 @@ public sealed partial class AdministrationHttpTests
         foreach(var id in new[]{DemoStore.ForeignTeacher,DemoStore.Admin})
         {
             var(client,_)=await Login(id);
-            Assert.That((await client.GetAsync(AttemptPath(DemoStore.AnaAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await client.GetAsync(AttemptPath(AttemptProviderDouble.ReviewAttempt)+"/review")).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That((await client.GetAsync(AttemptPath())).StatusCode,Is.EqualTo(HttpStatusCode.NotFound));
         }
+        Assert.That(factory.Attempts.Reads,Is.Zero);
     }
 
     [TestCase(false), TestCase(true)]
@@ -501,11 +502,11 @@ internal sealed class AttemptProviderHandler(AttemptProviderDouble provider) : H
 }
 internal sealed class AttemptProviderDouble
 {
+    public const string TestToken="fictional-service-token-for-isolated-tests-only";
     public static readonly Guid ReviewAttempt = new("d4000000-0000-4000-8000-000000000004");
+    public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
     public int? ReviewMetadataVersion { get; set; }
     public int AnswerReadRequests { get; private set; }
-    public const string TestToken="fictional-service-token-for-isolated-tests-only";
-    public bool Offline { get; set; } public int Writes { get; private set; } public int Reads { get; private set; }
     public int DraftWriteRequests { get; private set; }
     public List<Guid> Receipts { get; }=[];
     private readonly object gate=new();
@@ -533,7 +534,10 @@ internal sealed class AttemptProviderDouble
             if(parts[3]=="authorized-read")AnswerReadRequests++;
             if(parts[3]=="authorized-draft")DraftWriteRequests++;
             if(!data.TryGetValue(id,out var d))return new(HttpStatusCode.NotFound);
-            if(parts[3]=="metadata")value=id == ReviewAttempt && ReviewMetadataVersion is { } version ? d.Snapshot with { Version=version } : d.Snapshot;
+            if(parts[3]=="metadata")
+                value = id == ReviewAttempt && ReviewMetadataVersion is { } version
+                    ? d.Snapshot with { Version = version }
+                    : d.Snapshot;
             else if(read is not null && read.Snapshot==d.Snapshot){Reads++;value=new AttemptView(id,d.Answer,d.Snapshot.Version);}
             else if(write is not null && write.Snapshot==d.Snapshot && write.ExpectedVersion==d.Snapshot.Version &&
                 write.ActorId==d.Snapshot.OwnerId && d.Snapshot.State==AttemptState.InProgress)

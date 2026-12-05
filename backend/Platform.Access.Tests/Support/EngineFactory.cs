@@ -15,7 +15,7 @@ public sealed class EngineFixture
 
     public EngineFixture WithPolicy(string action, IAccessPolicy policy)
     {
-        Registry.Register(action, policy);
+        Assert.That(Registry.Register(action, policy).Error, Is.Null, $"Policy for {action} was not registered.");
         return this;
     }
 
@@ -23,7 +23,7 @@ public sealed class EngineFixture
     {
         foreach (var definition in AccessActions.All)
         {
-            Registry.Register(definition.Id, FakePolicy.Permit());
+            WithPolicy(definition.Id, FakePolicy.Permit());
         }
 
         return this;

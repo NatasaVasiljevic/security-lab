@@ -6,6 +6,11 @@ namespace Platform.Assignments.Application;
 
 public sealed class StartAttemptService
 {
+    // ASN-04 TIM 15 (member 5): stable messages so the API maps them to error codes without guessing.
+    // The texts are unchanged; existing tests still compare them.
+    public const string AssignmentNotAvailableMessage = "Assignment is not available.";
+    public const string AttemptLimitReachedMessage = "Maximum number of attempts reached.";
+
     private readonly IAssignmentRepository _assignmentRepository;
     private readonly IAttemptStore _attemptStore;
 
@@ -116,7 +121,7 @@ public sealed class StartAttemptService
 
         if (!IsAssignmentAvailable(assignment, DateTimeOffset.UtcNow))
         {
-            throw new InvalidOperationException("Assignment is not available.");
+            throw new InvalidOperationException(AssignmentNotAvailableMessage);
         }
 
         var attemptId = await _attemptStore.TryStartAsync(
@@ -129,7 +134,7 @@ public sealed class StartAttemptService
 
         if (attemptId == null)
         {
-            throw new InvalidOperationException("Maximum number of attempts reached.");
+            throw new InvalidOperationException(AttemptLimitReachedMessage);
         }
 
         return attemptId.Value;

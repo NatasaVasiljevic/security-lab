@@ -97,8 +97,8 @@ A technical failure is never recorded as `Success`.
 
 ### `AuditResourceRef`
 
-`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`, `Group`.
-Only schemas that explicitly name `Group` accept that resource type.
+`AuditResourceRef(string Type, string Id)`. `Type` is one of `Account`, `Course`, `Delegation`, `Revision`, `Group`, `Attempt`.
+Only schemas that explicitly name `Group` or `Attempt` accept that resource type.
 `Id` has at most 64 characters: ASCII letters, digits, `-` and `_`.
 
 ### `AuditContext` and `AuditActor`
@@ -246,9 +246,17 @@ rejected backup code or an attempt-limit denial.
 | `course.delegation.expired` | Memberships (ACC-07), background job | Success | `Service` | required | `Account` (required) | `action`, `delegationId` |
 | `access.denied` | Access, Team 3 (ACC-05), through the host adapter | Denied | `User` or `Anonymous` | optional, only from a trusted resource resolver | optional | `action`, `denialReason`, `policyId`, `policyVersion` |
 | `lab.visibility.accessed` | Lab visibility, Team 6 (AUT-04, AUT-07) | Success, Denied, Failure | Success, Failure: `User` or `Service` (evaluator, publication sync). Denied: `User`, `Service` or `Anonymous` | optional, only from a trusted resource resolver (`LabPublicContent.CourseId`) | none | `action` and `laboratoryId` (both required), `reasonCode`. A successful `lab.student.view` is not a mandatory audit record (application log only). `action` is one of `LabVisibilityActions.Audited`: the four access actions plus `lab.publication.publish` and `lab.publication.archive` (AUT-07-2). A rejected publication is `Denied` with `reasonCode` `key_incomplete`, `invalid_transition` or `state_changed`, because a rule refused the attempt. A state change without a user is recorded as the `Service` actor `PublicationSyncPrincipal`. |
+| `results.sensitive.accessed` | Results service (ACC-08) | Success | `User` (confirmed from the server session) | required | `Attempt` (required, non-empty UUID) | `grantId` (UUID), `policyId`, `policyVersion` (all required) |
 | `laboratory.created` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
 | `laboratory.renamed` | Laboratories, Team 14 (LAB-01), `AuditLaboratoryMutationAudit` | Success, Denied, Failure | Success and Failure: `User`; Denied: `User` or `Anonymous` | optional `CourseId` | forbidden | `laboratoryId` required on Success, optional otherwise; `reasonCode` required on Denied or Failure and forbidden on Success; closed lists below |
 | `audit.events.viewed` | Audit (AUD-06) | Success | `User` | required | `Course` (required) | `filterType`, `filterOutcome`, `filterFrom`, `filterTo`, `resultCount` |
+| `assignment.deadline.extended` | Assignments, Team 15 (ASN-06) | Success, Failure | `User` | required (platform course GUID from the stored assignment) | `Account` of the student (UUID), required on Success | `assignmentId` (UUID, required), `previousDueAt` and `newDueAt` (UTC timestamps, required on Success, optional on Failure), `reasonCode` (Failure only, required): `invalid_student`, `archived`, `not_enrolled`, `invalid_deadline`, `save_failed`, `storage_unavailable`. Success is written by `IDeadlineExtensionStore.SaveAsync` through `ITransactionalAuditWriter` in the transaction of the new deadline (D3). A refusal is `access.denied` with `policyId` `asn06.forbidden`, so this type has no Denied outcome |
+| `assignment.attempt.started` | Assignments, Team 15 (ASN-04) | Success, Failure | `User` | required (platform course GUID from the stored assignment) | `Attempt` (UUID of the new attempt), required on Success | `assignmentId` (UUID, required), `reasonCode` (Failure only, required): `not_available`, `storage_unavailable`. A refusal, including the attempt limit, is `access.denied` with `policyId` `asn04.forbidden` or `asn04.attempt_limit`, so this type has no Denied outcome |
+
+`results.sensitive.accessed` records an authorization that allowed access; it does not assert that
+the caller received or read the result. The producer takes the grant and policy metadata from its
+own `IAccessDecision` result. Audit adds the trusted actor, time and correlation. Result content,
+answers and free-text grant reasons are not recorded.
 
 `reasonCode` is allowed for `Denied` or `Failure` in schemas that define it. It is required for
 `auth.mfa.enrollment.started` and `auth.mfa.enabled` on `Failure`, and for `auth.mfa.verified` on
@@ -271,7 +279,7 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 
 | Key | Format |
 |-|-|
-| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`, `session_rotation_failed`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. For `laboratory.created` and `laboratory.renamed`: Denied requires `unauthenticated` or `access_denied`; Failure requires `invalid_title`, `invalid_course`, `not_found` or `storage_failed`; forbidden on Success. Other events (including `auth.session.revoked`) retain free Code values. |
+| `reasonCode` | Code: `^[a-z][a-z0-9_]{0,31}$`. Closed lists: `auth.mfa.enrollment.started` Failure: `invalid_password`, `account_locked`; `auth.mfa.enabled` Failure: `invalid_code`, `no_valid_enrollment`, `already_enabled`, `invalid_enrollment`, `session_inactive`, `session_rotation_failed`; `auth.mfa.verified` Failure: `invalid_code`, `replayed_code`, `invalid_secret`, `session_inactive`; Denied: `attempt_limit`. For the proposed `account.created` Failure contract: `invalid_email`, `weak_password`, `identifier_taken`. For `laboratory.created` and `laboratory.renamed`: Denied requires `unauthenticated` or `access_denied`; Failure requires `invalid_title`, `invalid_course`, `not_found` or `storage_failed`; forbidden on Success. `assignment.deadline.extended` Failure: `invalid_student`, `archived`, `not_enrolled`, `invalid_deadline`, `save_failed`, `storage_unavailable`; `assignment.attempt.started` Failure: `not_available`, `storage_unavailable`. Other events (including `auth.session.revoked`) retain free Code values. |
 | `revocationCause` | Closed list: `user_request`, `mfa_attempts_exceeded`, `mfa_policy` (Code format; `mfa_policy` is a successful service-actor event and must omit `revokedHandle`). |
 | `revokedHandle` | UUID |
 | `oldStatus`, `newStatus` | one of `active`, `blocked`, `archived` |
@@ -283,6 +291,9 @@ type allows. The checks are done by the internal `AuditDraftValidator` in
 | `delegationId` | UUID |
 | `groupId` | Non-empty UUID in hyphenated form |
 | `laboratoryId` | UUID |
+| `grantId` | UUID |
+| `assignmentId` | UUID (ASN-04, ASN-06) |
+| `previousDueAt`, `newDueAt` | UTC timestamp, ISO 8601, ending with `Z` (ASN-06) |
 | `filterOutcome` | one of `success`, `denied`, `failure` |
 | `filterFrom`, `filterTo`, `lockoutStartedAt`, `lockoutEnd` | UTC timestamp, ISO 8601, ending with `Z`, with at most seven fractional digits |
 | `lockoutKind` | For `account.locked`: required, only `password`. For successful `account.unlocked`: optional, one of `password`, `mfa`, `both`. |
@@ -332,6 +343,7 @@ mistake. A rejected value is never copied into a log, exception message or HTTP 
 | Audit query (AUD-06) | `audit.events.viewed` | Our own story S-14/S-15. |
 | Lab visibility, Team 6 (AUT-04, AUT-07) | `lab.visibility.accessed` | `AuditWriterLabVisibilityAudit` calls `ITrustedAuditWriter` with its own 1 s timeout (PR #226). |
 | Laboratories, Team 14 (LAB-01 and LAB-03) | `laboratory.created`, `laboratory.renamed`; service-level `access.denied` | Uses `IAuditWriter` through `AuditLaboratoryMutationAudit` and `AuditLabAccessAudit`. Mutation writes are best effort and not transactional with the laboratory. LAB identity and Audit identity are not yet integrated; attribution and duplicate-denial limitations are described below. Follow-up to PR #440; Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
+| Assignments, Team 15 (ASN-04, ASN-06) | `assignment.deadline.extended`, `assignment.attempt.started`, `access.denied` | Proposed by Team 15 (member 5) for Team 12 review. `AssignmentAuditWriter` writes refusals as `access.denied`, failures and started attempts through `IAuditWriter`. The successful extension is written by `IDeadlineExtensionStore.SaveAsync` (member 1) through `ITransactionalAuditWriter`, with the draft from `AssignmentAuditDrafts`; that store is not on `main` yet. Without a platform course GUID nothing is sent and an alarm is logged. |
 
 ### Password-lockout transition (IDN-05, `account.locked`)
 
@@ -550,6 +562,7 @@ Agreements with the consumers and producers listed above are tracked in
 | 0.1 | 2026-12-01 | Team 12 approved the five ACC-01/ACC-06 mutation event schemas and the schema-specific `Group` resource type in #321. Schema version stays 1. Production database configuration remains unverified, and ACC-06 producer integration is incomplete. |
 | 0.1 | 2026-12-04 | Follow-up to PR #440: document `laboratory.created` and `laboratory.renamed`, their outcome/actor rules, optional course, detail allowlist and closed reason lists; best-effort mutation writes, unpersisted creation ID omission, LAB/IDN attribution limitation (LAB-03 D10), and the intentional pair of denial events. Existing schemas and schema version 1 are unchanged. Team 12 confirmed the mutation contract in [the PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6185562878). |
 | 0.1 | 2026-12-04 | Implement the #431 `account.locked` proposal for catalog-owner review: Success/Service, required Account UUID without course, exactly three required details, required stable EventId, a pure Identity mapper and PostgreSQL delivery/deduplication tests. Existing schemas and schema version 1 are unchanged; Identity transition capture/outbox/dispatcher remain pending. |
+| 0.1 | 2026-12-04 | Team 15 (ASN-04, ASN-06): `assignment.deadline.extended` and `assignment.attempt.started` added, Success and Failure only (a refusal stays one `access.denied` record), with the schema-specific `Attempt` resource type and the detail keys `assignmentId`, `previousDueAt`, `newDueAt`. Course required (platform course GUID). Additive change: existing event types and producers are not affected, the schema version stays 1. Needs Team 12 review on the PR |
 
 ## REV-05 integration (2026-11-06)
 

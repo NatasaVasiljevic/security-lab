@@ -169,7 +169,7 @@ public sealed class MfaServiceConfirmRotationTests : MfaServiceTestBase
         var (outcome, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-inactive", CancellationToken.None);
 
         // Assert
-        Assert.That(outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(outcome, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyRotatedInTransaction(Times.Never());
         VerifyCommitted(false);
     }

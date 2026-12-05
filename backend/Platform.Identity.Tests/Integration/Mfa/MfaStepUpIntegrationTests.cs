@@ -49,7 +49,7 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
     }
 
     [Test]
-    public async Task Enroll_WithWrongPassword_ShouldReturn401_AndStoreNoEnrollment_AndChargeOneAttempt()
+    public async Task Enroll_WithWrongPassword_ShouldReturn401_AndKeepTheSession_AndStoreNoEnrollment_AndChargeOneAttempt()
     {
         // Arrange
         const string email = "mfa-step-up-wrong@platform.com";
@@ -63,6 +63,9 @@ public sealed class MfaStepUpIntegrationTests : MfaIntegrationTestBase
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         var content = await response.Content.ReadAsStringAsync();
         Assert.That(content, Does.Contain("invalid_mfa").And.Not.Contain(WrongPassword));
+        // IDN-07: a wrong step-up password does not sign the user out; only a session that is gone does.
+        Assert.That(SessionCookieRemoved(response), Is.False, "the session cookie is kept");
+        Assert.That(await GetCurrentSessionAsync(), Has.Property("RevokedAt").Null);
         Assert.That(await GetCredentialsAsync(user!.Id), Is.Null, "no pending enrollment is stored");
         Assert.That((await UserTestData.GetAsync(Factory, user.Id))!.FailedLoginCount, Is.EqualTo(1),
             "the wrong password is charged to the IDN-05 counter");
