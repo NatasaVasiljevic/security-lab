@@ -151,6 +151,21 @@ public sealed class LoginHistoryControllerTests
     }
 
     [Test]
+    public async Task Get_WhenTheSourceIsUnavailable_Returns503WithStableCodeOnly()
+    {
+        var controller = Controller(Caller(UserA), new RejectingLoginHistorySearch(LoginHistoryCodes.Unavailable));
+
+        var result = await controller.Get(null, null, null, null, null, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(StatusOf(result), Is.EqualTo(StatusCodes.Status503ServiceUnavailable));
+            Assert.That(CodeOf(result), Is.EqualTo("login_history_unavailable"));
+            Assert.That(controller.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
+        });
+    }
+
+    [Test]
     public async Task Get_WhenSearchSaysNotAuthenticated_Returns401()
     {
         var controller = Controller(Caller(UserA), new RejectingLoginHistorySearch(LoginHistoryCodes.NotAuthenticated));

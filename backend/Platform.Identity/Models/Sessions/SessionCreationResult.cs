@@ -15,6 +15,9 @@ public sealed record SessionCreationResult(SessionCreationOutcome Outcome, Issue
     public static SessionCreationResult AccountNotActive { get; } =
         new(SessionCreationOutcome.AccountNotActive);
 
+    public static SessionCreationResult CredentialsOutdated { get; } =
+        new(SessionCreationOutcome.CredentialsOutdated);
+
     public static SessionCreationResult Unavailable { get; } =
         new(SessionCreationOutcome.Unavailable);
 }

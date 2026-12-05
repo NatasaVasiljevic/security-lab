@@ -1,8 +1,11 @@
 ﻿
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 namespace Platform.Identity.Persistence.Sessions;
 
@@ -22,12 +25,36 @@ internal sealed class SessionStore(PlatformIdentityDbContext db, TimeProvider ti
     public async Task<(string RawToken, Session Session)?> CreateForActiveAccountAsync(
         Guid userId, AuthLevel level, TimeSpan lifetime, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        StoredSessionCreation stored = await CreateUnderAccountLockAsync(
+            userId, static _ => true, level, lifetime, ct);
 
-        // FOR SHARE pairs with the FOR UPDATE of ChangeAccountStatus (IDN-03): a status change that is already
-        // running makes this wait and then read the new status; one that starts later waits for this commit
-        // and revokes the session we are about to store. Either way no session outlives a block (SEC-03).
-        var account = await db.Accounts
+        return stored.Created;
+    }
+
+    public Task<StoredSessionCreation> CreateForVerifiedCredentialsAsync(
+        VerifiedCredentialStamp stamp, AuthLevel level, TimeSpan lifetime, CancellationToken ct) =>
+        CreateUnderAccountLockAsync(
+            stamp.AccountId,
+            account => stamp.Matches(account.Id, account.PasswordHash),
+            level,
+            lifetime,
+            ct);
+
+    private async Task<StoredSessionCreation> CreateUnderAccountLockAsync(
+        Guid userId,
+        Func<UserAccount, bool> credentialsAreCurrent,
+        AuthLevel level,
+        TimeSpan lifetime,
+        CancellationToken ct)
+    {
+        await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // FOR SHARE pairs with the FOR UPDATE of ChangeAccountStatus (IDN-03) and of password change and reset
+        // (IDN-04, #524): a change that is already running makes this wait and then read the new row; one that
+        // starts later waits for this commit and revokes the session we are about to store. Either way no session
+        // outlives a block (SEC-03) or a password change. The lock lasts until the commit below; returning early
+        // disposes the transaction, which rolls back and releases it.
+        UserAccount? account = await db.Accounts
             .FromSqlInterpolated($"""
                 SELECT * FROM identity.accounts WHERE id = {userId} FOR SHARE
                 """)
@@ -35,14 +62,17 @@ internal sealed class SessionStore(PlatformIdentityDbContext db, TimeProvider ti
             .SingleOrDefaultAsync(ct);
 
         if (account is null || account.Status != AccountStatus.Active)
-            return null;
+            return StoredSessionCreation.AccountNotActive;
 
-        var created = NewSession(userId, level, lifetime);
+        if (!credentialsAreCurrent(account))
+            return StoredSessionCreation.CredentialsOutdated;
+
+        (string RawToken, Session Session) created = NewSession(userId, level, lifetime);
         db.Sessions.Add(created.Session);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
-        return created;
+        return StoredSessionCreation.Issued(created);
     }
 
     private (string RawToken, Session Session) NewSession(Guid userId, AuthLevel level, TimeSpan lifetime)

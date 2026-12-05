@@ -41,10 +41,8 @@ public static class LaboratoryMetadataEndpoints
                 var readResult = await metadataRepository
                     .ReadMetadataAsync(id, cancellationToken);
 
-                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
-                    return Results.Problem(
-                        statusCode: StatusCodes.Status500InternalServerError,
-                        title: "Laboratory metadata could not be read.");
+                if (MapReadFailure(readResult.Status) is { } readError)
+                    return readError;
 
                 if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound();
@@ -61,6 +59,7 @@ public static class LaboratoryMetadataEndpoints
                     metadata.Type,
                     metadata.Tags));
             })
+            .AddEndpointFilter(HandleStorageFailureAsync)
             .RequireAccess(AccessActions.LabDraftManage.Id, "laboratory", "id");
 
         app.MapPost(
@@ -97,13 +96,12 @@ public static class LaboratoryMetadataEndpoints
                 var creationResult = LaboratoryMetadata.Create(
                     id,
                     request.Objective,
-                    request.Difficulty,
-                    request.Type,
+                    request.Difficulty ?? (LaboratoryDifficulty)(-1),
+                    request.Type ?? (LaboratoryType)(-1),
                     request.Tags);
 
                 if (!creationResult.IsSuccess)
-                    return Results.ValidationProblem(
-                        creationResult.Validation.Errors);
+                    return MapValidationFailure(request, creationResult.Validation);
 
                 if (creationResult.Value is not { } metadata)
                     return Results.StatusCode(
@@ -117,10 +115,8 @@ public static class LaboratoryMetadataEndpoints
                     var readResult = await metadataRepository
                         .ReadMetadataAsync(id, cancellationToken);
 
-                    if (readResult.Status == MetadataReadStatus.InvalidStoredData)
-                        return Results.Problem(
-                            statusCode: StatusCodes.Status500InternalServerError,
-                            title: "Laboratory metadata could not be read.");
+                    if (MapReadFailure(readResult.Status) is { } readError)
+                        return readError;
 
                     return Results.Conflict(new
                     {
@@ -143,6 +139,7 @@ public static class LaboratoryMetadataEndpoints
                     $"{BasePath}/{id}/metadata",
                     response);
             })
+            .AddEndpointFilter(HandleStorageFailureAsync)
             .RequireAccess(AccessActions.LabDraftManage.Id, "laboratory", "id");
 
 
@@ -168,10 +165,8 @@ public static class LaboratoryMetadataEndpoints
                 var readResult = await metadataRepository
                     .ReadMetadataAsync(id, cancellationToken);
 
-                if (readResult.Status == MetadataReadStatus.InvalidStoredData)
-                    return Results.Problem(
-                        statusCode: StatusCodes.Status500InternalServerError,
-                        title: "Laboratory metadata could not be read.");
+                if (MapReadFailure(readResult.Status) is { } readError)
+                    return readError;
 
                 if (readResult.Status == MetadataReadStatus.NotFound)
                     return Results.NotFound(new
@@ -198,13 +193,12 @@ public static class LaboratoryMetadataEndpoints
                 var creationResult = LaboratoryMetadata.Create(
                     id,
                     request.Objective,
-                    request.Difficulty,
-                    request.Type,
+                    request.Difficulty ?? (LaboratoryDifficulty)(-1),
+                    request.Type ?? (LaboratoryType)(-1),
                     request.Tags);
 
                 if (!creationResult.IsSuccess)
-                    return Results.ValidationProblem(
-                        creationResult.Validation.Errors);
+                    return MapValidationFailure(request, creationResult.Validation);
 
                 if (creationResult.Value is not { } updated)
                     return Results.StatusCode(
@@ -224,11 +218,44 @@ public static class LaboratoryMetadataEndpoints
                     updated.Type,
                     updated.Tags));
             })
+            .AddEndpointFilter(HandleStorageFailureAsync)
             .RequireAccess(AccessActions.LabDraftManage.Id, "laboratory", "id");
 
 
         return app;
     }
+
+    private static IResult MapValidationFailure(
+        LaboratoryMetadataRequest request, MetadataValidationResult validation)
+    {
+        var errors = validation.Errors.ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (request.Difficulty is null)
+            errors["difficulty"] = ["Laboratory difficulty is required."];
+        if (request.Type is null)
+            errors["type"] = ["Laboratory type is required."];
+        return Results.ValidationProblem(errors);
+    }
+
+    private static IResult? MapReadFailure(MetadataReadStatus status) => status switch
+    {
+        MetadataReadStatus.Found or MetadataReadStatus.NotFound => null,
+        MetadataReadStatus.Cancelled => Results.StatusCode(499),
+        MetadataReadStatus.StorageUnavailable => StorageUnavailable(),
+        _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError,
+            title: "Laboratory metadata could not be read.")
+    };
+
+    private static IResult StorageUnavailable() => Results.Problem(
+        statusCode: StatusCodes.Status503ServiceUnavailable,
+        title: "Laboratory metadata storage is unavailable.");
+
+    private static ValueTask<object?> HandleStorageFailureAsync(
+        EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+        => new(LaboratoryStorageOperation.RunAsync<object?>(
+            () => next(invocation).AsTask(),
+            () => StorageUnavailable(),
+            () => Results.StatusCode(499),
+            invocation.HttpContext.RequestAborted));
 
     private static IResult MapWriteFailure(
     MetadataWriteResult result)

@@ -3,6 +3,7 @@ using System.Text.Json;
 using NUnit.Framework;
 using Platform.LabVisibility.Application.StudentView;
 using Platform.LabVisibility.Domain;
+using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.TestSupport;
 
 namespace Platform.Tests.LabVisibility;
@@ -281,6 +282,44 @@ public class LabVisibilityDomainTests
                 Assert.That(field.FieldType, Is.Not.EqualTo(typeof(TaskAnswerKey)));
             }
         }
+    }
+
+    [Test]
+    public void EvaluatorKeyJson_OmitsAnswersFromDomainObjectsAndDatabaseRow()
+    {
+        const string secret = "B09_PRIVATE_ANSWER_MARKER";
+        var lab = CreateLab();
+        var answer = TestLabs.NewAnswer("T1", secret);
+        var key = EvaluatorKey.Create(lab, new[]
+        {
+            answer,
+            TestLabs.NewAnswer("T2", secret)
+        }).RequireSuccess();
+
+        var row = new EvaluatorKeyRow
+        {
+            LabId = lab.LabId,
+            TaskId = answer.TaskId,
+            ExpectedAnswer = secret
+        };
+
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var keyJson = JsonSerializer.SerializeToElement(key, options);
+        var answerJson = JsonSerializer.SerializeToElement(answer, options);
+        var rowJson = JsonSerializer.SerializeToElement(row, options);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(keyJson.EnumerateObject().Select(p => p.Name),
+                Is.EquivalentTo(new[] { "labId" }));
+            Assert.That(answerJson.EnumerateObject().Select(p => p.Name),
+                Is.EquivalentTo(new[] { "taskId" }));
+            Assert.That(rowJson.EnumerateObject().Select(p => p.Name),
+                Is.EquivalentTo(new[] { "labId", "taskId" }));
+
+            foreach (var json in new[] { keyJson, answerJson, rowJson })
+                Assert.That(json.GetRawText(), Does.Not.Contain(secret));
+        });
     }
 
     [Test]

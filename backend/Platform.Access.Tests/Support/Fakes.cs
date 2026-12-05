@@ -23,18 +23,20 @@ public sealed class FakePolicy(
     public static FakePolicy Permit() => new((_, _) => ValueTask.FromResult(true));
     public static FakePolicy Refuse() => new((_, _) => ValueTask.FromResult(false));
     public static FakePolicy Throwing() => new((_, _) => throw new InvalidOperationException("boom"));
+    public static FakePolicy Cancelled(CancellationToken cancellationToken) =>
+        new((_, _) => new ValueTask<bool>(Task.FromCanceled<bool>(cancellationToken)));
     public static FakePolicy FaultedAsync() => new(async (_, _) =>
     {
         await Task.Yield();
         throw new InvalidOperationException("async boom");
     });
-    
+
     public static FakePolicy Cooperative() => new(async (_, ct) =>
     {
         await Task.Delay(Timeout.Infinite, ct);
         return true;
     });
-    
+
     public static FakePolicy NeverCompletes() => new((_, _) =>
         new ValueTask<bool>(new TaskCompletionSource<bool>().Task));
 }

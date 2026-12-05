@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { setFetcher } from '../api/http'
 import StudentPrerequisites from '../components/prerequisites/StudentPrerequisites'
+import PrerequisitesEditor from '../components/prerequisites/PrerequisitesEditor'
 
 afterEach(() => {
   cleanup()
@@ -23,6 +24,22 @@ function json(status: number, body: unknown): Response {
 }
 
 describe('LAB-06 - studentski spisak preduslova sa simuliranim serverom', () => {
+  it('nastavnički ekran za neispravnu listu prikazuje grešku umesto pada prikaza', async () => {
+    setFetcher(async () => json(200, { prerequisites: ['lab-a'] }))
+    render(<PrerequisitesEditor laboratoryId="lab-1" />)
+    expect((await screen.findByRole('alert')).textContent).toBe('Server je vratio neočekivan odgovor.')
+    expect(screen.queryByText('Laboratorija nema definisane preduslove.')).toBeNull()
+    expect(screen.queryByText('lab-a')).toBeNull()
+  })
+  it.each([
+    { isUnlocked: false, missingPrerequisites: [] },
+    { isUnlocked: true, missingPrerequisites: ['lab-a'] },
+  ])('kontradiktoran odgovor prikazuje neutralnu poruku: %j', async payload => {
+    setFetcher(async () => json(200, payload))
+    render(<StudentPrerequisites laboratoryId="lab-1" />)
+    expect(await screen.findByText('Preduslovi trenutno nisu dostupni.')).toBeTruthy()
+    expect(screen.queryByText('Nema preduslova koje treba prvo završiti.')).toBeNull()
+  })
   it('odgovor bez očekivanih polja prikazuje neutralnu poruku', async () => {
     setFetcher(async () => json(200, { nesto: 'drugo' }))
 

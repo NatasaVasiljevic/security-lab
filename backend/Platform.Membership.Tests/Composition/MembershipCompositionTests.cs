@@ -1,8 +1,11 @@
-﻿using Microsoft.Extensions.Configuration;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Membership.Composition;
 using Platform.Membership.Contracts;
 using Platform.Membership.Infrastructure.Courses;
+using Platform.Membership.Infrastructure.Persistence;
 using Platform.Membership.Tests.Testing;
 using Platform.Access.Contracts;
 using Platform.Membership.Infrastructure.AccessControl;
@@ -73,6 +76,97 @@ public sealed class MembershipCompositionTests
         Assert.That(
             services.Single(d => d.ServiceType == typeof(IMembershipReader)).ImplementationType,
             Is.EqualTo(typeof(StoreMembershipReader)));
+    }
+
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task DevelopmentSeed_HandlesOperationalFailureDuringMigrationOrReadinessCheck(bool migrate)
+    {
+        var factory = new FailingContextFactory(new TimeoutException("Test database timeout."));
+        await using var provider = SeedServices("Development", migrate, seed: !migrate, factory);
+
+        await provider.SeedMembershipDevelopmentDataAsync();
+
+        Assert.That(factory.Calls, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void DevelopmentSeed_DoesNotHideMissingDatabaseFactory()
+    {
+        using var provider = SeedServices("Development", migrate: true, seed: true);
+
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => provider.SeedMembershipDevelopmentDataAsync());
+        Assert.That(failure!.Message, Does.Contain(nameof(IDbContextFactory<MembershipDbContext>)));
+    }
+
+    [Test]
+    public void DevelopmentSeed_DoesNotHideUnexpectedDefectDuringMigration()
+    {
+        var defect = new InvalidOperationException("Test context factory defect.");
+        using var provider = SeedServices("Development", migrate: true, seed: true,
+            new FailingContextFactory(defect));
+
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => provider.SeedMembershipDevelopmentDataAsync());
+        Assert.That(failure, Is.SameAs(defect));
+    }
+
+    [TestCase("Production")]
+    [TestCase("Development")]
+    public async Task DevelopmentSeed_SkipsDatabaseWhenDisabledOrOutsideDevelopment(string environment)
+    {
+        var factory = new FailingContextFactory(new InvalidOperationException("Database should not be used."));
+        var enable = environment == "Production";
+        await using var provider = SeedServices(environment, migrate: enable, seed: enable, factory);
+
+        await provider.SeedMembershipDevelopmentDataAsync();
+
+        Assert.That(factory.Calls, Is.Zero);
+    }
+
+    [Test]
+    public void DevelopmentSeed_PropagatesCallerCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var factory = new FailingContextFactory(new OperationCanceledException(cancellation.Token));
+        using var provider = SeedServices("Development", migrate: true, seed: true, factory);
+
+        var failure = Assert.CatchAsync<OperationCanceledException>(() =>
+            provider.SeedMembershipDevelopmentDataAsync(cancellation.Token));
+        Assert.That(failure!.CancellationToken, Is.EqualTo(cancellation.Token));
+    }
+
+    private static ServiceProvider SeedServices(string environment, bool migrate, bool seed,
+        FailingContextFactory? factory = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IHostEnvironment>(new TestHostEnvironment(environment));
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Membership"] = "Host=127.0.0.1;Database=membership_seed_fixture",
+                ["Membership:Development:MigrateOnStartup"] = migrate.ToString(),
+                ["Membership:Development:SeedOnStartup"] = seed.ToString(),
+            }).Build());
+        if (factory is not null)
+            services.AddSingleton<IDbContextFactory<MembershipDbContext>>(factory);
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class FailingContextFactory(Exception failure) : IDbContextFactory<MembershipDbContext>
+    {
+        public int Calls { get; private set; }
+
+        public MembershipDbContext CreateDbContext() => throw failure;
+
+        public Task<MembershipDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromException<MembershipDbContext>(failure);
+        }
     }
 
     private static ServiceCollection Register(string environmentName)

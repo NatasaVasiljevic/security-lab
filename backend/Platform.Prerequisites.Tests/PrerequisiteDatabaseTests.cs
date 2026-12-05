@@ -151,7 +151,7 @@ public class PrerequisiteDatabaseTests
         await using var transaction =
             await db.Database.BeginTransactionAsync();
 
-        bool lockFreeInside =
+        var lockResult =
             await store.RunInPrerequisiteLockAsync(
                 _ => IsLockFreeAsync());
 
@@ -164,7 +164,8 @@ public class PrerequisiteDatabaseTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(lockFreeInside, Is.False,
+            Assert.That(lockResult.IsSuccess, Is.True);
+            Assert.That(lockResult.Value, Is.False,
                 "Kljuc nije uzet u postojecoj transakciji.");
 
             Assert.That(transactionStillOpen, Is.True,

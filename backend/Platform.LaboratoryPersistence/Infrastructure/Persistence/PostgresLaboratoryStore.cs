@@ -304,12 +304,14 @@ private static bool IsRevisionConflict(Exception exception)
         }
     }
 
-    public async Task AddAsync(Guid laboratoryId, Guid prerequisiteLabId, CancellationToken ct = default)
+    public async Task<PrerequisiteStoreResult<bool>> AddAsync(Guid laboratoryId, Guid prerequisiteLabId, CancellationToken ct = default)
     {
-        if (laboratoryId == prerequisiteLabId) throw new ArgumentException("Self prerequisite is not allowed.");
+        if (laboratoryId == Guid.Empty || prerequisiteLabId == Guid.Empty || laboratoryId == prerequisiteLabId)
+            return PrerequisiteStoreResult<bool>.InvalidInput;
         context.LabPrerequisites.Add(new LabPrerequisiteRecord
             { LaboratoryId = laboratoryId, PrerequisiteLabId = prerequisiteLabId });
         await context.SaveChangesAsync(ct);
+        return PrerequisiteStoreResult<bool>.Success(true);
     }
 
     public async Task RemoveAsync(Guid laboratoryId, Guid prerequisiteLabId, CancellationToken ct = default)
@@ -326,17 +328,18 @@ private static bool IsRevisionConflict(Exception exception)
 
     public const long PrerequisiteLockKey = 2006;
 
-    public async Task<T> RunInPrerequisiteLockAsync<T>(
+    public async Task<PrerequisiteStoreResult<T>> RunInPrerequisiteLockAsync<T>(
         Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(action);
+        if (action is null)
+            return PrerequisiteStoreResult<T>.InvalidInput;
 
         if (context.Database.CurrentTransaction is not null)
         {
             await context.Database.ExecuteSqlAsync(
                 $"SELECT pg_advisory_xact_lock({PrerequisiteLockKey})",ct);
-            return await action(ct);
+            return PrerequisiteStoreResult<T>.Success(await action(ct));
         }
 
         await using var transaction =
@@ -348,7 +351,7 @@ private static bool IsRevisionConflict(Exception exception)
 
         T result = await action(ct);
         await transaction.CommitAsync(ct);
-        return result;
+        return PrerequisiteStoreResult<T>.Success(result);
     }
     private static StoredLaboratory ToStored(LaboratoryRecord r) =>
         new(r.Id, r.Title, r.Status, r.CreatedBy, r.CreatedAt, r.CourseId);

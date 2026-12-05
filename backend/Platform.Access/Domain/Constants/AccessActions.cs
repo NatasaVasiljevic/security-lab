@@ -78,9 +78,6 @@ public static class AccessActions
     public static ActionDefinition ResultsSensitiveRead { get; } =
         new("results.sensitive.read", ActionScope.Course, "attempt", true);
 
-    public static ActionDefinition EvaluationTaskProcess { get; } =
-        new("evaluation.task.process", ActionScope.System, null, false);
-
     public static ActionDefinition AuditEventsRead { get; } =
         new("audit.events.read", ActionScope.Course, "course", false);
 
@@ -110,7 +107,6 @@ public static class AccessActions
             AccountStatusChange,
             SystemConfigManage,
             ResultsSensitiveRead,
-            EvaluationTaskProcess,
             AuditEventsRead
         ]);
 

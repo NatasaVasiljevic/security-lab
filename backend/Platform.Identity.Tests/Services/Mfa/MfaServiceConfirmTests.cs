@@ -19,7 +19,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         var secret = TotpHelpers.GenerateSecret();
         SetupPendingCredentials(_protector.Protect(secret));
 
-        var result = await _service.ConfirmEnrollAsync(Token, "000000", "corr-5", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, "000000", "corr-5", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
         VerifyConfirm(Times.Never());
@@ -36,7 +36,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         SetupPendingCredentials(_protector.Protect(secret), current.AddMinutes(5));
         var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyConfirm(Times.Once());
@@ -146,7 +146,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         var code = new Totp(Base32Encoding.ToBytes(secret))
             .ComputeTotp(current.UtcDateTime.AddSeconds(-30));
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-previous-period", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-previous-period", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyConfirm(Times.Once());
@@ -162,7 +162,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         var code = new Totp(Base32Encoding.ToBytes(secret))
             .ComputeTotp(current.UtcDateTime.AddSeconds(30));
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-next-period", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-next-period", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Success));
         VerifyConfirm(Times.Once());
@@ -178,7 +178,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         var code = new Totp(Base32Encoding.ToBytes(secret))
             .ComputeTotp(current.UtcDateTime.AddSeconds(-60));
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-outside-window", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-outside-window", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
         VerifyConfirm(Times.Never());
@@ -190,7 +190,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         SetupSession();
         SetupPendingCredentials(_protector.Protect(TotpHelpers.GenerateSecret()), _now.AddMinutes(-1));
 
-        var result = await _service.ConfirmEnrollAsync(Token, "123456", "corr-6", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, "123456", "corr-6", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
         VerifyConfirm(Times.Never());
@@ -202,7 +202,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         SetupSession();
         SetupPendingCredentials("not-a-valid-protected-value");
 
-        var result = await _service.ConfirmEnrollAsync(Token, "123456", "corr-7", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, "123456", "corr-7", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.Unavailable));
         VerifyConfirm(Times.Never());
@@ -220,14 +220,14 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
             .ReturnsAsync(false);
         var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm-race", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm-race", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
         VerifyCommitted(false);
     }
 
     [Test]
-    public async Task Confirm_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsUnauthorized_AndDoesNotEnableMfa()
+    public async Task Confirm_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsSessionInvalid_AndDoesNotEnableMfa()
     {
         var current = DateTimeOffset.UtcNow;
         var secret = TotpHelpers.GenerateSecret();
@@ -237,9 +237,9 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
             .ReturnsAsync(false);
         var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(current.UtcDateTime);
 
-        var result = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm-blocked", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, code, "corr-confirm-blocked", CancellationToken.None);
 
-        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyLockedSession(AuthLevel.Active);
         VerifyConfirm(Times.Never());
         VerifyCommitted(false);
@@ -254,7 +254,7 @@ public sealed class MfaServiceConfirmTests : MfaServiceTestBase
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((MfaCredentials?)null);
 
-        var result = await _service.ConfirmEnrollAsync(Token, "123456", "corr-no-enroll", CancellationToken.None);
+        var (result, _) = await _service.ConfirmEnrollAsync(Token, "123456", "corr-no-enroll", CancellationToken.None);
 
         Assert.That(result, Is.EqualTo(MfaOutcome.InvalidCode));
         _credentials.Verify(store => store.BeginAsync(It.IsAny<CancellationToken>()), Times.Never);

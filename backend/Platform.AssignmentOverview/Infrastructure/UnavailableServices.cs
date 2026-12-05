@@ -1,5 +1,7 @@
 using Platform.AssignmentOverview.Contracts;
 using Platform.AssignmentOverview.Domain;
+using Platform.AssignmentOverview.Prerequisites;
+using Platform.Assignments.Domain.Models;
 
 namespace Platform.AssignmentOverview.Infrastructure;
 
@@ -12,6 +14,17 @@ public sealed class UnavailableMyAssignmentsService : IMyAssignmentsService
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(OverviewResult<IReadOnlyList<StudentAssignmentView>>.Unavailable(
             "IStudentCourseReader/IAssignmentRepository"));
+}
+
+// ASN-07 TIM 16: izvan Developmenta još nema skladišta preduslova ni čitača ishoda pokušaja.
+// Svaki start se odbija sa kontrolisanim razlogom (API 503), nikad se ne propušta (fail closed).
+public sealed class UnavailablePrerequisiteGate : IAssignmentPrerequisiteGate
+{
+    public ValueTask<PrerequisiteCheckResult> CheckAsync(
+        string studentId,
+        Assignment assignment,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(PrerequisiteCheckResult.Denied(PrerequisiteReasonCodes.Unavailable));
 }
 
 public sealed class UnavailableAssignmentLockService : IAssignmentLockService

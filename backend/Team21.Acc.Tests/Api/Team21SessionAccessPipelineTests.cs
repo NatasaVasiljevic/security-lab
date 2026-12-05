@@ -50,6 +50,7 @@ public class Team21SessionAccessPipelineTests
         // Team 21 policies, so the full-catalog coverage check is off, as in ACC-05's own minimal hosts.
         builder.Services.AddSingleton(new AccessConfigurationOptions { RequirePolicyCoverage = false });
         builder.Services.AddTeam21AccessPolicies();
+        builder.Services.AddDefaultContextualRules();
         builder.Services.AddAccessControl();
         builder.Services.AddAccessAspNet();
         builder.Services.AddScoped<IIdentityContext, SessionIdentityContext>();

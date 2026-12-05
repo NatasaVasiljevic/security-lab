@@ -9,6 +9,8 @@ public static class PrerequisiteReasonCodes
     public const string InvalidAssignment = "invalid_assignment";
     public const string AssignmentNotFound = "assignment_not_found";
     public const string AccessDenied = "access_denied";
+    // Izvori preduslova ili pokusaja nisu dostupni; start se odbija (fail closed, API 503).
+    public const string Unavailable = "prerequisites_unavailable";
 }
  
 // ASN-07 TIM 16
