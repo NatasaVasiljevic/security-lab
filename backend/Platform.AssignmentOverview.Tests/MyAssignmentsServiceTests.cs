@@ -3,6 +3,7 @@ using Platform.AssignmentOverview.Application;
 using Platform.AssignmentOverview.Tests.Support;
 using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Application;
 
 namespace Platform.AssignmentOverview.Tests;
 
@@ -202,7 +203,48 @@ public sealed class MyAssignmentsServiceTests
         Assert.That(view.Availability, Is.EqualTo(AssignmentAvailability.Expired));
         Assert.That(view.DueAtUtc, Is.EqualTo(a.DueAtUtc));
     }
+        // ASN-05: uz servis tima 13 student vidi dodele za ceo kurs i za svoju grupu,
+    // a dodelu tudje grupe ne vidi (i tim 13 je belezi kao sakrivenu).
+    [Test]
+    public async Task Groups_StudentSeesOwnGroup_NotOtherGroup()
+    {
+        var courseWide = NewAssignment("oib");
+        var ownGroup = GroupAssignment("oib", "grupa-a");
+        var otherGroup = GroupAssignment("oib", "grupa-b");
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(courseWide, ownGroup, otherGroup);
 
+        var enrollment = new FakeEnrollmentCheck();
+        enrollment.Enroll("ana", "oib");
+        var groups = new FakeGroupMembership();
+        groups.AddMember("ana", "oib", "grupa-a");
+        var log = new FakeVisibilityLog();
+        var visibility = new VisibleAssignmentsService(_assignments, enrollment, groups, log);
+        var service = new MyAssignmentsService(_courses, _assignments, visibility: visibility);
+
+        var result = (await service.GetForStudentAsync("ana")).Value!;
+
+        Assert.That(
+            result.Select(v => v.AssignmentId),
+            Is.EquivalentTo(new[] { courseWide.Id, ownGroup.Id }));
+        Assert.That(log.Hidden, Is.EqualTo(new[] { otherGroup.Id }));
+    }
+
+    // Negativan (ASN-05): bez servisa tima 13 grupne dodele se ne prikazuju (fail closed).
+    [Test]
+    public async Task Groups_WithoutVisibilityCheck_GroupAssignmentsAreHidden()
+    {
+        var courseWide = NewAssignment("oib");
+        _courses.Enroll("ana", "oib");
+        _assignments.Add(courseWide, GroupAssignment("oib", "grupa-a"));
+
+        var result = (await _service.GetForStudentAsync("ana")).Value!;
+
+        Assert.That(
+            result.Select(v => v.AssignmentId),
+            Is.EqualTo(new[] { courseWide.Id }));
+    }
+    
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
@@ -217,4 +259,15 @@ public sealed class MyAssignmentsServiceTests
             DateTimeOffset.UtcNow.AddDays(7),
             3,
             Platform.Assignments.Domain.Enums.AssignmentScope.Course);
+    
+    private static Assignment GroupAssignment(string courseId, string groupId)
+        => new(
+            Guid.NewGuid(),
+            courseId,
+            "rev-1",
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(7),
+            3,
+            AssignmentScope.Group,
+            groupId: groupId);            
 }

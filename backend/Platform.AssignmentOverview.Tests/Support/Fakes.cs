@@ -1,6 +1,7 @@
 using Platform.AssignmentOverview.Contracts;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Application;
 
 namespace Platform.AssignmentOverview.Tests.Support;
 
@@ -103,6 +104,52 @@ internal sealed class FakeDeadlineExtensionStore : IDeadlineExtensionStore
         CancellationToken cancellationToken = default)
     {
         _items[(deadlineOverride.AssignmentId, deadlineOverride.StudentId)] = deadlineOverride;
+        return ValueTask.CompletedTask;
+    }
+}
+
+// Glumi proveru upisa (koristi je servis tima 13): student je upisan na kurseve koje mu zadamo.
+internal sealed class FakeEnrollmentCheck : ICourseEnrollmentCheck
+{
+    private readonly HashSet<(string, string)> _enrolled = new();
+
+    public void Enroll(string studentId, string courseId) => _enrolled.Add((studentId, courseId));
+
+    public ValueTask<bool> IsActiveStudentAsync(
+        string studentId,
+        string courseId,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(_enrolled.Contains((studentId, courseId)));
+}
+
+// Glumi clanstvo u grupama (tim 13, ASN-05): student je clan grupa koje mu zadamo.
+internal sealed class FakeGroupMembership : IGroupMembership
+{
+    private readonly HashSet<(string, string, string)> _members = new();
+
+    public void AddMember(string studentId, string courseId, string groupId)
+        => _members.Add((studentId, courseId, groupId));
+
+    public ValueTask<bool> IsGroupMemberAsync(
+        string studentId,
+        string courseId,
+        string groupId,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(_members.Contains((studentId, courseId, groupId)));
+}
+
+// Glumi log sakrivenih dodela (tim 13): samo pamti ID-jeve sakrivenih dodela.
+internal sealed class FakeVisibilityLog : IAssignmentVisibilityLog
+{
+    public List<Guid> Hidden { get; } = new();
+
+    public ValueTask RecordHiddenAsync(
+        string studentId,
+        Guid assignmentId,
+        string reasonCode,
+        CancellationToken cancellationToken = default)
+    {
+        Hidden.Add(assignmentId);
         return ValueTask.CompletedTask;
     }
 }

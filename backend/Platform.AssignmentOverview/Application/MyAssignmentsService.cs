@@ -3,13 +3,18 @@ using Platform.AssignmentOverview.Domain;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Models;
 using Platform.Assignments.Domain.Enums;
+using Platform.Assignments.Application;
 
 namespace Platform.AssignmentOverview.Application;
 
 // ASN-02 TIM 16
 // Kriterijum prihvatanja: "Student vidi samo aktivne dodele svojih kurseva."
-// KT1 verzija: samo dodele sa kurseva na koje je student aktivno upisan.
-// Sledece (Sprint 2): bez arhiviranih, isteklih, otkazanih i duplikata.
+// Pravila (sve na serveru, bez izuzetaka; ishod je OverviewResult):
+//  - samo kursevi na koje je student aktivno upisan; tudja dodela se odbacuje i ako je repozitorijum vrati
+//  - samo dodele u statusu Active (otkazana = Archived, ASN-09 ne radi nijedan tim)
+//  - dodele tudjih grupa se ne prikazuju (ASN-05, servis tima 13; bez njega samo dodele za ceo kurs)
+//  - ista dodela samo jednom (ASN-20)
+//  - status i prikazani rok uzimaju u obzir individualni rok studenta (ASN-06, tim 15)
 public sealed class MyAssignmentsService : IMyAssignmentsService
 {
     private readonly IStudentCourseReader _courses;
@@ -19,17 +24,22 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
     // ASN-06 (tim 15): individualni rok studenta. Opciono dok ne postoji prava implementacija.
     private readonly IDeadlineExtensionStore? _deadlines;
 
+    // ASN-05 (tim 13): koje dodele student sme da vidi s obzirom na grupe.
+    // Opciono; bez njega se grupne dodele ne prikazuju (fail closed).
+    private readonly VisibleAssignmentsService? _visibility;
 
     public MyAssignmentsService(
         IStudentCourseReader courses,
         IAssignmentRepository assignments,
         TimeProvider? clock = null,
-        IDeadlineExtensionStore? deadlines = null)
+        IDeadlineExtensionStore? deadlines = null,
+        VisibleAssignmentsService? visibility = null)
     {
         _courses = courses;
         _assignments = assignments;
         _clock = clock ?? TimeProvider.System;
         _deadlines = deadlines;
+        _visibility = visibility;
     }
 
     public async ValueTask<OverviewResult<IReadOnlyList<StudentAssignmentView>>> GetForStudentAsync(
@@ -57,9 +67,11 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
         // Pravilo protiv duplikata (ASN-20): pamtimo ID-jeve vec dodatih dodela.
         var seen = new HashSet<Guid>();
 
-        // 4. Dodele za te kurseve (modul tima 15).
-        IReadOnlyList<Assignment> assignments =
-            await _assignments.GetForCoursesAsync(allowedCourses, cancellationToken);
+        // 4. Dodele za te kurseve. Ako je dostupan servis tima 13 (ASN-05), on vec sklanja
+        //    dodele tudjih grupa i sam obradjuje greske pri proveri clanstva.
+        IReadOnlyList<Assignment> assignments = _visibility is not null
+            ? await _visibility.GetVisibleForStudentAsync(studentId, allowedCourses, cancellationToken)
+            : await _assignments.GetForCoursesAsync(allowedCourses, cancellationToken);
 
         var result = new List<StudentAssignmentView>();
 
@@ -73,6 +85,7 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
             {
                 continue;
             }
+
             // 5a. Samo aktivne dodele. Arhivirane se ne prikazuju;
             // otkazana dodela je takodje Archived (ASN-09 ne radi nijedan tim).
             if (assignment.Status != AssignmentStatus.Active)
@@ -80,14 +93,20 @@ public sealed class MyAssignmentsService : IMyAssignmentsService
                 continue;
             }
 
-            
+            // Grupe (ASN-05): bez provere tima 13 ne znamo da li je student u grupi,
+            // pa prikazujemo samo dodele za ceo kurs (fail closed).
+            if (_visibility is null && assignment.Scope != AssignmentScope.Course)
+            {
+                continue;
+            }
+
             // 5b. Ista dodela se prikazuje samo jednom.
             if (!seen.Add(assignment.Id))
             {
                 continue;
             }
 
-                        // 5c. Individualni rok studenta (ASN-06, tim 15), ako postoji.
+            // 5c. Individualni rok studenta (ASN-06, tim 15), ako postoji.
             DateTimeOffset? individualDueAtUtc = null;
             if (_deadlines is not null)
             {
