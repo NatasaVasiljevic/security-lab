@@ -37,7 +37,9 @@ public sealed class Acc08RealAttemptHttpRouteTests
     private static readonly Guid CourseId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid OwnerAttemptId = Guid.Parse("44444444-4444-4444-4444-444444444444");
     private static readonly Guid ForeignAttemptId = Guid.Parse("55555555-5555-5555-5555-555555555555");
+    private static readonly Guid TeacherId = Guid.Parse("77777777-7777-7777-7777-777777777777");
     private const string SessionToken = "acc08-t10-session-token-for-isolated-http-tests";
+    private const string TeacherSessionToken = "acc08-t10-teacher-session-token-for-isolated-http-tests";
     private const string PublicDenial = """{"code":"RESOURCE_UNAVAILABLE"}""";
 
     [Test]
@@ -105,25 +107,33 @@ public sealed class Acc08RealAttemptHttpRouteTests
         });
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
+    [TestCase(false, HttpStatusCode.OK)]
+    [TestCase(true, HttpStatusCode.NotFound)]
     [Property("RequirementId", "ACC-08")]
-    public async Task ACC08_RealAttemptReview_AllowsCourseTeacherAndDeniesDelegatedAssistant(bool assistantOwnsAttempt)
+    public async Task ACC08_RealAttemptReview_RequiresTeacherAndEnrolledStudentOwner(
+        bool assistantOwnsAttempt, HttpStatusCode expectedTeacherStatus)
     {
         var provider = new AttemptProviderDouble();
         var owner = assistantOwnsAttempt ? AccountId : OtherOwnerId;
         provider.Add(ForeignAttemptId, owner, AttemptState.AwaitingManualReview);
         var audit = new RecordingAuditWriter();
-        using var teacherFactory = new AttemptApiFactory(provider, audit, AccessCourseRole.Teacher);
-        using var assistantFactory = new AttemptApiFactory(provider, audit, AccessCourseRole.Assistant);
-        using var teacher = teacherFactory.CreateClient();
-        using var assistant = assistantFactory.CreateClient();
+        using var factory = new AttemptApiFactory(provider, audit, AccessCourseRole.Assistant);
+        using var teacher = factory.CreateClient();
+        using var assistant = factory.CreateClient();
         var route = $"/api/resource-attempts/{ForeignAttemptId:D}/review";
-        teacher.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={SessionToken}");
+        teacher.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={TeacherSessionToken}");
         assistant.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={SessionToken}");
 
-        using var allowed = await teacher.GetAsync(route);
-        var answer = await allowed.Content.ReadFromJsonAsync<AttemptView>();
+        using var teacherResponse = await teacher.GetAsync(route);
+        Assert.That(teacherResponse.StatusCode, Is.EqualTo(expectedTeacherStatus));
+        var expectedAnswerReads = expectedTeacherStatus == HttpStatusCode.OK ? 1 : 0;
+        if (expectedTeacherStatus == HttpStatusCode.OK)
+            Assert.That(await teacherResponse.Content.ReadFromJsonAsync<AttemptView>(),
+                Is.EqualTo(new AttemptView(ForeignAttemptId, "review answer", 1)));
+        else
+            Assert.That(await teacherResponse.Content.ReadAsStringAsync(), Is.EqualTo(PublicDenial));
+        Assert.That(provider.AnswerReads, Is.EqualTo(expectedAnswerReads));
+
         using var denied = await assistant.GetAsync(route);
         var correlationId = denied.Headers.GetValues("X-Correlation-ID").Single();
         var decisions = audit.Writes.Where(write => write.Request.CorrelationId == correlationId).ToArray();
@@ -131,14 +141,12 @@ public sealed class Acc08RealAttemptHttpRouteTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(answer?.Id, Is.EqualTo(ForeignAttemptId));
             Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(deniedBody, Is.EqualTo(PublicDenial));
             Assert.That(decisions, Has.Length.EqualTo(2));
             Assert.That(decisions.All(write => write.Request.Action == AccessActions.AttemptReadCourse.Id &&
                 write.Decision.Outcome == AccessOutcome.Allow), Is.True, "The ACC-04 boundary denies after central approval.");
-            Assert.That(provider.AnswerReads, Is.EqualTo(1));
+            Assert.That(provider.AnswerReads, Is.EqualTo(expectedAnswerReads));
             Assert.That(provider.DraftWrites, Is.Zero);
         });
     }
@@ -297,9 +305,12 @@ public sealed class Acc08RealAttemptHttpRouteTests
             Task.FromResult(false);
 
         public Task<ValidateSession?> ValidateAsync(string token, CancellationToken ct = default) =>
-            Task.FromResult<ValidateSession?>(token == SessionToken
-                ? new ValidateSession(Guid.Parse("66666666-6666-6666-6666-666666666666"), AccountId, AuthLevel.Active)
-                : null);
+            Task.FromResult<ValidateSession?>(token switch
+            {
+                SessionToken => new ValidateSession(Guid.Parse("66666666-6666-6666-6666-666666666666"), AccountId, AuthLevel.Active),
+                TeacherSessionToken => new ValidateSession(Guid.Parse("88888888-8888-8888-8888-888888888888"), TeacherId, AuthLevel.Active),
+                _ => null
+            });
 
         public Task<IReadOnlyList<SessionInfo>> ListForUser(Guid userId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<SessionInfo>>(Array.Empty<SessionInfo>());
@@ -308,8 +319,8 @@ public sealed class Acc08RealAttemptHttpRouteTests
     private sealed class FixedAccountStatusReader : IAccountStatusReader
     {
         public Task<IdentityAccountSnapshot?> FindAsync(Guid accountId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IdentityAccountSnapshot?>(accountId == AccountId
-                ? new IdentityAccountSnapshot(AccountId, AccountStatus.Active)
+            Task.FromResult<IdentityAccountSnapshot?>(accountId == AccountId || accountId == TeacherId || accountId == OtherOwnerId
+                ? new IdentityAccountSnapshot(accountId, AccountStatus.Active)
                 : null);
     }
 
@@ -318,18 +329,24 @@ public sealed class Acc08RealAttemptHttpRouteTests
         public ValueTask<CourseMembership?> GetAsync(
             Guid accountId,
             Guid courseId,
-            CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<CourseMembership?>(
-                accountId == AccountId && courseId == CourseId
-                    ? new CourseMembership(
-                        AccountId,
-                        CourseId,
-                        role,
-                        MembershipStatus.Active,
-                        role == AccessCourseRole.Assistant
-                            ? new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReadCourse.Id }
-                            : new HashSet<string>(StringComparer.Ordinal))
-                    : null);
+            CancellationToken cancellationToken = default)
+        {
+            AccessCourseRole? memberRole = accountId == AccountId ? role
+                : accountId == TeacherId ? AccessCourseRole.Teacher
+                : accountId == OtherOwnerId ? AccessCourseRole.Student
+                : null;
+            if (courseId != CourseId || memberRole is null)
+                return ValueTask.FromResult<CourseMembership?>(null);
+
+            return ValueTask.FromResult<CourseMembership?>(new CourseMembership(
+                accountId,
+                courseId,
+                memberRole.Value,
+                MembershipStatus.Active,
+                memberRole == AccessCourseRole.Assistant
+                    ? new HashSet<string>(StringComparer.Ordinal) { AccessActions.AttemptReadCourse.Id }
+                    : new HashSet<string>(StringComparer.Ordinal)));
+        }
     }
 
     private sealed class TestAntiforgery : IAntiforgery
