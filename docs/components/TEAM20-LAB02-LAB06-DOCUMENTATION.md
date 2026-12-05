@@ -242,30 +242,43 @@ DFD prikazuje tok podataka od nastavnika do baze i od baze do kataloga.
 
 ```mermaid
 flowchart LR
-    Teacher[Nastavnik]
-    Form[Forma za metapodatke]
-    API[Metadata API]
-    Validation[Validacija]
-    Repository[Metadata Repository]
-    DB[(PostgreSQL)]
-    Catalog[Catalog API]
-    Student[Student]
+    subgraph CLIENT["Nepouzdana zona: pregledač (React / TypeScript)"]
+        Teacher[Nastavnik]
+        Student[Student]
+        Form[Forma za metapodatke]
+        CatalogUI[Katalog laboratorija]
+    end
+
+    subgraph SERVER["Granica poverenja: Platform.Api (serverska zona)"]
+        Access[Provera sesije i prava<br/>RequireAccess]
+        API[Metadata API<br/>POST / GET / PATCH]
+        Validation[LaboratoryMetadataValidator<br/>obavezna polja, dozvoljene vrednosti, dužine]
+        Catalog[Catalog API<br/>CatalogVisibilityPolicy]
+        Repository[ILaboratoryMetadataRepository]
+    end
+
+    subgraph STORAGE["Granica skladišta"]
+        DB[(PostgreSQL<br/>authoring.laboratories)]
+    end
 
     Teacher -->|Unos metapodataka| Form
-    Form -->|HTTP zahtev| API
+    Form -->|HTTP zahtev + sesija| Access
+    Access -->|401 / 403| Form
+    Access -->|Dozvoljeno| API
     API --> Validation
-
-    Validation -->|Neispravni podaci| Form
+    Validation -->|400: greške po poljima| Form
     Validation -->|Ispravni podaci| Repository
+    Repository -->|Upis i čitanje| DB
+    API -->|201 / 200 / 409 / 503| Form
 
-    Repository --> DB
-    DB --> Repository
-
-    Student --> Catalog
-    Catalog --> Repository
-    Repository --> Catalog
-    Catalog --> Student
+    Student -->|Pregled kataloga| CatalogUI
+    CatalogUI -->|HTTP zahtev + sesija| Access
+    Access -->|Dozvoljeno| Catalog
+    Catalog -->|Čitanje metapodataka| Repository
+    Catalog -->|200: samo vidljive laboratorije| CatalogUI
 ```
+
+Okviri (`subgraph`) označavaju zone poverenja: sve što dolazi iz pregledača je nepouzdano, pa server ponovo proverava sesiju, prava i ulaz pre nego što podatak stigne do skladišta.
 
 ### Opis toka
 
@@ -283,31 +296,48 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Teacher[Nastavnik]
-    UI[Nastavnicki interfejs]
-    API[Prerequisites API]
-    Rules[Provera pravila i ciklusa]
-    DB[(Baza preduslova)]
+    subgraph CLIENT["Nepouzdana zona: pregledač (React / TypeScript)"]
+        Teacher[Nastavnik]
+        Student[Student]
+        UI[Nastavnički ekran za preduslove]
+        StudentUI[Studentski prikaz preduslova]
+    end
 
-    Student[Student]
-    AccessAPI[LabAccess API]
-    AccessService[PrerequisiteAccessService]
-    Completion[Completed Laboratories Provider]
-    Decision[Odluka o dostupnosti]
+    subgraph SERVER["Granica poverenja: Platform.Api (serverska zona)"]
+        Access[Provera sesije i prava<br/>prerequisites.author-only]
+        API[PrerequisitesController<br/>GET / POST / DELETE]
+        Rules[LabPrerequisite + PrerequisiteRules<br/>samoreferenca, duplikat, ciklus]
+        AccessAPI[LabAccessController<br/>aktivan nalog, članstvo, vidljivost]
+        AccessService[PrerequisiteAccessService]
+        Completion[ICompletedLaboratories<br/>trenutno NoCompletedLaboratories]
+    end
 
-    Teacher --> UI
-    UI --> API
+    subgraph STORAGE["Granica skladišta"]
+        Lock[Transakcija + pg_advisory_xact_lock]
+        DB[(PostgreSQL<br/>authoring.lab_prerequisites)]
+    end
+
+    Teacher -->|Dodavanje / uklanjanje| UI
+    UI -->|HTTP zahtev + sesija| Access
+    Access -->|403| UI
+    Access -->|Dozvoljeno| API
     API --> Rules
-    Rules --> DB
+    Rules -->|400 / 409| UI
+    Rules -->|Provera ciklusa i upis pod ključem| Lock
+    Lock --> DB
+    API -->|201 / 204 / 503| UI
 
-    Student --> AccessAPI
+    Student -->|Otvaranje laboratorije| StudentUI
+    StudentUI -->|HTTP zahtev + sesija| AccessAPI
+    AccessAPI -->|401 / 404| StudentUI
     AccessAPI --> AccessService
-    AccessService --> DB
+    AccessService -->|Čitanje preduslova| DB
     AccessService --> Completion
-    Completion --> AccessService
-    AccessService --> Decision
-    Decision --> Student
+    AccessService -->|IsUnlocked + nedostajući preduslovi| AccessAPI
+    AccessAPI -->|200 / 503| StudentUI
 ```
+
+Granice poverenja su iste kao u LAB-02 toku: zahtev iz pregledača se ne smatra pouzdanim, a odluke o pravu, ispravnosti preduslova i dostupnosti laboratorije donosi server. Upis preduslova u bazu ide samo kroz proveru ciklusa pod istim transakcijskim ključem.
 
 ### Opis toka
 
@@ -426,6 +456,8 @@ Backend je odgovoran za:
 - komunikaciju sa bazom.
 
 Frontend prikazuje rezultate serverske obrade i ne predstavlja bezbednosnu granicu.
+
+Granice poverenja prikazane su i na DFD dijagramima u odeljku 4: nepouzdana zona (pregledač), granica poverenja `Platform.Api` i granica skladišta (PostgreSQL).
 
 # 7. Korisnički interfejs
 
