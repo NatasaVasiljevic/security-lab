@@ -15,6 +15,8 @@ namespace Platform.AssignmentOverview.Prerequisites;
 // nepostojeca, a preduslovi i ishodi se tada ne citaju.
 // P2 (Dimitrije): zakljucanost racuna ceo skup preduslova, ali u odgovor idu samo ID-jevi dodela iz
 // studentove ASN-02 liste (IMyAssignmentsService), isto pravilo kao AssignmentLockService za prikaz.
+// P1b (nalaz Kristine Pavlovic): nepostojeca dodela, dodela koju student ne vidi i dodela bez prava pokretanja
+// daju isti access_denied, da odgovor ne otkrije da dodela postoji.
 public sealed class GuardedStartAttemptService
 {
     private readonly IAssignmentRepository _assignments;
@@ -50,7 +52,7 @@ public sealed class GuardedStartAttemptService
  
         if (assignment == null)
         {
-            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AssignmentNotFound);
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AccessDenied);
         }
  
         if (string.IsNullOrWhiteSpace(studentId))
@@ -80,7 +82,7 @@ public sealed class GuardedStartAttemptService
 
         if (visible == null)
         {
-            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AssignmentNotFound);
+            return StartAttemptResult.Failed(PrerequisiteReasonCodes.AccessDenied);
         }
 
         var check = await _gate.CheckAsync(studentId, visible, cancellationToken);

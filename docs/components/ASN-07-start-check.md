@@ -127,7 +127,7 @@ Sve što dolazi od klijenta je nepouzdano. Klijent šalje samo ID dodele: identi
 | Neuspešan ishod otključa zadatak | uspeh je uslov | `FailedOutcome_DoesNotUnlock` |
 | Nevalidan ili prazan ID studenta | podrazumevano odbijanje | `InvalidStudentId_IsDenied` |
 | Student bez prava sazna šta je zaključano | autorizacija pre preduslova | `Start_WhenNotAuthorized_ReturnsAccessDenied_NotPrerequisiteError` |
-| Nepostojeća dodela | rezultat `assignment_not_found` | `Start_WhenAssignmentNotFound_ReturnsNotFound` |
+| Nepostojeća dodela otkrije da li dodela postoji | isti `access_denied` kao skrivena dodela i dodela bez prava (P1b) | `Start_WhenAssignmentNotFound_ReturnsAccessDenied`, `Start_NonexistentHiddenAndUnauthorizedAssignments_GiveIdenticalDenial` |
 | Prazan ID studenta kroz omotač pokrene pokušaj | pristup odbijen, pokušaj se ne kreira | `Start_WhenStudentIdIsEmpty_ReturnsAccessDenied_AndCreatesNoAttempt` |
 | Tuđi završen preduslov otključa zadatak pri pokretanju | provera po studentu u celom toku | `Start_WhenOtherStudentCompletedPrerequisite_StillLocked` |
 | Neuspešan ishod preduslova otključa zadatak pri pokretanju | uspeh je uslov | `Start_WhenPrerequisiteOutcomeIsFailed_StillLocked` |

@@ -21,6 +21,7 @@ namespace Platform.AssignmentOverview.Tests.StartCheck;
 // a skladište preduslova, čitač ishoda i StartAttemptService tima 15 se tada uopšte ne pozivaju.
 // Skrivena dodela daje isti odgovor kao nepostojeća (isto pravilo kao AssignmentLookupService
 // i GET /api/assignments/{id}, gde je odgovor 404 not_found za oba slučaja).
+// P1b: pri pokretanju je taj zajednički odgovor access_denied, isti kao za dodelu bez prava pokretanja.
 [TestFixture]
 public sealed class GuardedStartSecurityTests
 {
@@ -89,7 +90,7 @@ public sealed class GuardedStartSecurityTests
         {
             Assert.That(result.IsStarted, Is.False);
             Assert.That(result.AttemptId, Is.Null);
-            Assert.That(result.ReasonCode, Is.EqualTo(HiddenAssignmentCode));
+            Assert.That(result.ReasonCode, Is.EqualTo(UniformDenialCode));
             Assert.That(result.ReasonCode, Is.Not.EqualTo(PrerequisiteReasonCodes.NotMet));
             Assert.That(result.MissingAssignmentIds, Is.Empty);
             Assert.That(_attempts.StartCalls, Is.EqualTo(0));
@@ -127,7 +128,7 @@ public sealed class GuardedStartSecurityTests
         {
             Assert.That(result, Is.Not.Null);
             Assert.That(result!.IsStarted, Is.False);
-            Assert.That(result.ReasonCode, Is.EqualTo(HiddenAssignmentCode));
+            Assert.That(result.ReasonCode, Is.EqualTo(UniformDenialCode));
             Assert.That(result.MissingAssignmentIds, Is.Empty);
             Assert.That(_attempts.StartCalls, Is.EqualTo(0));
         });
@@ -148,7 +149,7 @@ public sealed class GuardedStartSecurityTests
         {
             Assert.That(result, Is.Not.Null);
             Assert.That(result!.IsStarted, Is.False);
-            Assert.That(result.ReasonCode, Is.EqualTo(HiddenAssignmentCode));
+            Assert.That(result.ReasonCode, Is.EqualTo(UniformDenialCode));
             Assert.That(result.MissingAssignmentIds, Is.Empty);
             Assert.That(_store.ReadCalls, Is.EqualTo(0), "skladište preduslova");
             Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda pokušaja");
@@ -215,6 +216,118 @@ public sealed class GuardedStartSecurityTests
             Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda pokušaja");
             Assert.That(_attempts.StartCalls, Is.EqualTo(0));
         });
+    }
+
+    // ===================================================================================
+    // P1b: jedinstveno odbijanje (nalaz Kristine Pavlović).
+    // Pre ispravke: nepostojeća i skrivena dodela -> assignment_not_found, dodela bez prava -> access_denied.
+    // Razlika je otkrivala da dodela postoji (u kursu gde student nema prava). Sada je svako odbijanje isto.
+    // ===================================================================================
+
+    public enum DenialScenario
+    {
+        Nonexistent,
+        HiddenByGroup,
+        NotEnrolledInCourse,
+        NoStartPermission
+    }
+
+    private const string CourseWeb = "web";   // autorizacija dozvoljava, ali Ana nije upisana
+    private const string CourseKpz = "kpz";   // Ana je upisana, ali autorizacija ne dozvoljava pokretanje
+
+    // Svaki slučaj, sam za sebe: access_denied, bez ID-jeva, bez pokušaja, preduslovi se ne čitaju.
+    [TestCase(DenialScenario.Nonexistent)]
+    [TestCase(DenialScenario.HiddenByGroup)]
+    [TestCase(DenialScenario.NotEnrolledInCourse)]
+    [TestCase(DenialScenario.NoStartPermission)]
+    public async Task Start_WhenStudentMayNotStartAssignment_ReturnsAccessDenied_WithoutPrerequisiteEvaluation(
+        DenialScenario scenario)
+    {
+        var (service, assignmentId, _) = await DenialSetupAsync(scenario);
+
+        var result = await service.StartAttemptAsync(assignmentId, Ana, Guid.NewGuid());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsStarted, Is.False);
+            Assert.That(result.AttemptId, Is.Null);
+            Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AccessDenied));
+            Assert.That(result.ReasonCode, Is.Not.EqualTo(PrerequisiteReasonCodes.NotMet));
+            Assert.That(result.MissingAssignmentIds, Is.Empty);
+            Assert.That(_store.ReadCalls, Is.EqualTo(0), "skladište preduslova");
+            Assert.That(_outcomes.Calls, Is.EqualTo(0), "čitač ishoda");
+            Assert.That(_innerAuthorization.Calls, Is.EqualTo(0), "StartAttemptService tima 15");
+            Assert.That(_attempts.StartCalls, Is.EqualTo(0));
+        });
+    }
+
+    // Sva četiri odbijanja su za studenta nerazlučiva: isti kod, isti oblik, isti (prazan) sadržaj.
+    // Tekst rezultata ne sadrži ID dodele, kurs, grupu ni ID preduslova.
+    [Test]
+    public async Task Start_NonexistentHiddenAndUnauthorizedAssignments_GiveIdenticalDenial()
+    {
+        var results = new List<(DenialScenario Scenario, StartAttemptResult Result, string[] Secrets)>();
+        foreach (DenialScenario scenario in Enum.GetValues<DenialScenario>())
+        {
+            await SetUp();
+            var (service, assignmentId, secrets) = await DenialSetupAsync(scenario);
+            results.Add((scenario, await service.StartAttemptAsync(assignmentId, Ana, Guid.NewGuid()), secrets));
+        }
+
+        var reference = results[0].Result;
+        Assert.Multiple(() =>
+        {
+            foreach (var (scenario, result, secrets) in results)
+            {
+                Assert.That(result.IsStarted, Is.EqualTo(reference.IsStarted), scenario.ToString());
+                Assert.That(result.AttemptId, Is.EqualTo(reference.AttemptId), scenario.ToString());
+                Assert.That(result.ReasonCode, Is.EqualTo(reference.ReasonCode), scenario.ToString());
+                Assert.That(result.MissingAssignmentIds, Is.EqualTo(reference.MissingAssignmentIds), scenario.ToString());
+
+                string visible = result.ToString();
+                foreach (string secret in secrets)
+                {
+                    Assert.That(visible, Does.Not.Contain(secret), $"{scenario}: {secret}");
+                }
+            }
+
+            Assert.That(reference.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AccessDenied));
+        });
+    }
+
+    // Svaka dodela ima nepoložen preduslov, pa bi prolaz do gate-a dao prerequisite_not_met i ID.
+    private async Task<(GuardedStartAttemptService Service, Guid AssignmentId, string[] Secrets)> DenialSetupAsync(
+        DenialScenario scenario)
+    {
+        _enrollment.Enroll(Ana, CourseKpz);
+        _courses.Enroll(Ana, Course, CourseKpz);
+        var service = Build(_groups, authorization: new CourseStartAuthorization(Course, CourseWeb));
+
+        Assignment? target = scenario switch
+        {
+            DenialScenario.Nonexistent => null,
+            DenialScenario.HiddenByGroup => _groupLocked,
+            DenialScenario.NotEnrolledInCourse => NewAssignment(AssignmentScope.Course, groupId: null, course: CourseWeb),
+            DenialScenario.NoStartPermission => NewAssignment(AssignmentScope.Course, groupId: null, course: CourseKpz),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+        };
+
+        if (target is null)
+        {
+            return (service, Guid.NewGuid(), new[] { _prerequisite.Id.ToString() });
+        }
+
+        if (target != _groupLocked)
+        {
+            var required = NewAssignment(AssignmentScope.Course, groupId: null, course: target.CourseId);
+            _assignments.Add(target, required);
+            await _store.AddAsync(AssignmentPrerequisite.Create(
+                target.CourseId, target.Id, required.Id, CompletionRequirement.Passed, "teacher", DateTimeOffset.UtcNow).Value!);
+            _store.ResetCounters();
+            return (service, target.Id, new[] { target.Id.ToString(), target.CourseId, required.Id.ToString(), target.PublishedLabRevisionId });
+        }
+
+        return (service, target.Id, new[] { target.Id.ToString(), GroupG1, _prerequisite.Id.ToString(), target.PublishedLabRevisionId });
     }
 
     // ===================================================================================
@@ -638,8 +751,10 @@ public sealed class GuardedStartSecurityTests
         return (target, hidden);
     }
 
-    // Kanonski kod za dodelu koju student ne vidi: isti kao za nepostojeću (ASN-05, AssignmentLookupService).
-    private const string HiddenAssignmentCode = PrerequisiteReasonCodes.AssignmentNotFound;
+    // P1b (nalaz Kristine Pavlović): jedan kod za svako odbijanje pristupa. Nepostojeća dodela, dodela koju student
+    // ne vidi (grupa, upis) i dodela bez prava pokretanja daju isti access_denied, da se ne otkrije da dodela postoji.
+    // (GET /api/assignments/{id} tima 13 i dalje vraća svoj 404 not_found; ovo važi samo za pokretanje.)
+    private const string UniformDenialCode = PrerequisiteReasonCodes.AccessDenied;
 
     // authorization i studentAssignments se zadaju samo u P4 testovima (zavisnost koja pukne).
     private GuardedStartAttemptService Build(
@@ -667,10 +782,10 @@ public sealed class GuardedStartSecurityTests
             inner);
     }
 
-    private static Assignment NewAssignment(AssignmentScope scope, string? groupId)
+    private static Assignment NewAssignment(AssignmentScope scope, string? groupId, string course = Course)
         => new(
             Guid.NewGuid(),
-            Course,
+            course,
             "revision-" + Guid.NewGuid().ToString("N"),
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(7),
@@ -694,6 +809,29 @@ public sealed class GuardedStartSecurityTests
         {
             Calls++;
             return ValueTask.FromResult(Allow);
+        }
+    }
+
+    // Autorizacija pokretanja na nivou kursa: dozvoljava samo navedene kurseve i broji pozive.
+    private sealed class CourseStartAuthorization : IStartAttemptAuthorization
+    {
+        private readonly HashSet<string> _courses;
+
+        public CourseStartAuthorization(params string[] courses)
+        {
+            _courses = new HashSet<string>(courses, StringComparer.Ordinal);
+        }
+
+        public int Calls { get; private set; }
+
+        public ValueTask<bool> CanStartAsync(
+            string studentId,
+            Guid assignmentId,
+            string courseId,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return ValueTask.FromResult(_courses.Contains(courseId));
         }
     }
 

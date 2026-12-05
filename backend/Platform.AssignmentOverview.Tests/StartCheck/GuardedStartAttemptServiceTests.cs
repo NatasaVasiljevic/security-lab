@@ -83,14 +83,15 @@ public sealed class GuardedStartAttemptServiceTests
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
  
-    // Negativan: nepostojeca dodela.
+    // Negativan: nepostojeca dodela. P1b: isti access_denied kao dodela bez prava, da se ne otkrije postojanje.
     [Test]
-    public async Task Start_WhenAssignmentNotFound_ReturnsNotFound()
+    public async Task Start_WhenAssignmentNotFound_ReturnsAccessDenied()
     {
         var result = await _service.StartAttemptAsync(Guid.NewGuid(), Ana, Guid.NewGuid());
 
         Assert.That(result.IsStarted, Is.False);
-        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AssignmentNotFound));
+        Assert.That(result.ReasonCode, Is.EqualTo(PrerequisiteReasonCodes.AccessDenied));
+        Assert.That(result.MissingAssignmentIds, Is.Empty);
         Assert.That(_attempts.StartCalls, Is.EqualTo(0));
     }
  
