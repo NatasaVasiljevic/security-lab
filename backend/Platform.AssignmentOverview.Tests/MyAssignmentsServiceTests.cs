@@ -160,13 +160,20 @@ public sealed class MyAssignmentsServiceTests
         Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Available));
     }
 
+        // ASN-02 i ASN-10 (dogovor sa Strahinjom): arhivirana dodela se ne prikazuje,
+    // pa student nikad ne dobija status Archived.
     [Test]
-    public async Task Availability_IsArchived_ForArchivedAssignment()
+    public async Task Availability_ArchivedAssignment_IsNotInList()
     {
         var a = new Assignment(Guid.NewGuid(), "oib", "rev-1", null, Now.AddDays(1), 3, AssignmentScope.Course,
             status: AssignmentStatus.Archived);
+        _courses.Enroll("ana", a.CourseId);
+        _assignments.Add(a);
+        var service = new MyAssignmentsService(_courses, _assignments, new FixedClock(Now));
 
-        Assert.That(await AvailabilityAtNowAsync(a), Is.EqualTo(AssignmentAvailability.Archived));
+        var result = (await service.GetForStudentAsync("ana")).Value!;
+
+        Assert.That(result, Is.Empty);
     }
 
     // Pozitivan (ASN-06): sa individualnim rokom, dodela posle opsteg roka je i dalje dostupna,
