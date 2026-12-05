@@ -15,7 +15,7 @@
   - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Već ih koristi prikaz „zaključano“ (Tamara, `AssignmentLockService`); provera pri startu pokušaja (Kristina) koristiće isto pravilo.
   - `IAssignmentRepository` (koristimo): postojanje i kurs zadatka, modul `Platform.Assignments` (tim 15).
   - `IAttemptOutcomeReader` i `AttemptOutcomeSnapshot` (tražimo, predlog): stanje pokušaja i ishod evaluacije od modula za pokušaje (ATT) i evaluaciju (EVAL).
-- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. Endpoint za nastavnika, povezivanje PostgreSQL skladišta u `Platform.Api` i prava implementacija `IAttemptOutcomeReader` su planirani.
+- Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. PostgreSQL skladište je povezano u `Platform.Api` (Development, uz `AssignmentPrerequisites__UseDatabase=true`: migracija i razvojni preduslovi pri pokretanju). Endpoint za nastavnika je planiran. Prava implementacija `IAttemptOutcomeReader` ne postoji jer ATT-06 i EVAL-04 nisu dodeljeni nijednom timu; koristi se zamenska komponenta koja poštuje ugovor.
 
 ## Odluka: šta znači „urađeno“
 
@@ -229,8 +229,8 @@ Sve komande se pokreću iz korena repozitorijuma.
 ```
 
    Integracioni testovi (`Category=Integration`):
-    - `PostgresStoreIntegrationTests` koriste `.env` i lokalnu bazu. Bez pokrenute baze ili bez `.env` se preskaču.
-    - `CleanDatabaseMigrationTests` sami pokreću praznu bazu u Docker-u (Testcontainers) i proveravaju migraciju od nule. Potreban je pokrenut Docker.
+    - Svi (`PostgresStoreIntegrationTests`, `PostgresStoreFailureIntegrationTests`, `CleanDatabaseMigrationTests`, `AssignmentPrerequisitesDatabaseTests`) sami pokreću privremeni PostgreSQL u Docker-u (Testcontainers), pa rade i u CI-ju. Potreban je pokrenut Docker.
+    - Povezivanje sa API-jem: `MyAssignmentsPrerequisiteDatabaseTests` u `Platform.MyAssignments.Tests`.
 
 2. Tabela u bazi:
 
@@ -247,6 +247,19 @@ Sve komande se pokreću iz korena repozitorijuma.
    docker compose exec -T db psql -U securitylab_bootstrap -d securitylab -c "INSERT INTO assignment_prerequisites.prerequisites (assignment_id, required_assignment_id, course_id, completion_requirement, created_by_id, created_at_utc) VALUES ('a0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'course-oib', 1, 'demo', now());"
 ```
 
+4. API sa preduslovima u bazi (Development). Podrazumevano su preduslovi u memoriji; uz podešavanje ispod API pri pokretanju primeni migraciju, upiše razvojne preduslove (ponovno pokretanje ne pravi duplikate) i „Moji zadaci“ čita zaključanost iz PostgreSQL-a. U Git Bash-u:
+
+```bash
+   docker compose up -d db
+   AssignmentPrerequisites__UseDatabase=true dotnet run --project backend/Platform.Api --launch-profile Platform.Api
+```
+
+   U logu: `ASN-07: baza preduslova je spremna`. Ako baza nije pokrenuta, u logu je upozorenje, a `GET /api/me/assignments` vraća kontrolisan 503. Provera u bazi:
+
+```bash
+   docker compose exec -T db psql -U securitylab_bootstrap -d securitylab -c "SELECT course_id, assignment_id, required_assignment_id FROM assignment_prerequisites.prerequisites;"
+```
+
 Connection string: `ConnectionStrings__Assignments`, a ako ga nema, `ConnectionStrings__Identity` iz `.env` (ista lokalna baza). Nova migracija posle promene modela:
 
 ```bash
@@ -260,13 +273,14 @@ dotnet ef migrations add <Naziv> --project backend/Platform.AssignmentPrerequisi
   - Result pattern umesto izuzetaka u domenu, katalogu i `CompletionPolicy`; bez `try`/`catch` u modulu.
   - Provera ciklusa i upis u jednoj transakciji sa zaključavanjem kursa.
   - `DevelopmentLockData` i `AssignmentLockServiceTests` (Tamara) prave veze preko `AssignmentPrerequisite.Create`.
+  - Migracija na praznoj bazi (Testcontainers).
+  - PostgreSQL skladište povezano u `Platform.Api` (`AssignmentPrerequisites__UseDatabase=true`): migracija i razvojni preduslovi pri pokretanju, bez `try`/`catch` (`CanConnectAsync`).
+  - PostgreSQL integracioni testovi prebačeni na Testcontainers, pa se izvršavaju i u CI-ju.
 - Run instructions: odeljak „Pokretanje i demonstracija“ iznad.
 - Tests and results: jedinični testovi domena, pravila i kataloga (66) prolaze, kao i testovi prikaza „zaključano“; testovi EF modela, integracioni testovi nad PostgreSQL-om (uključujući istovremene upise) i migracija na praznoj bazi (Testcontainers).
 - Referencijalni integritet: dok dodele nemaju tabelu u bazi, katalog proverava da oba zadatka postoje i pripadaju istom kursu (`AssignmentNotInCourse`); strani ključ se dodaje novom migracijom kad tabela dodela postoji.
 - Next steps:
-  - Sa Kristinom: oblik `IAttemptOutcomeReader` i poziv `CompletionPolicy.FindMissing` pri startu pokušaja.
-  - Sa Dimitrijem: scenariji „direktan API poziv bez urađenog preduslova“.
-  - Povezivanje `AddAssignmentPrerequisites` (PostgreSQL) u `Platform.Api` umesto podataka u memoriji.
+  - Stvarni `IAttemptOutcomeReader` kada neki tim preuzme ATT-06 i EVAL-04.
   - API za nastavnika uz proveru prava preko modula Access i zapis promene u audit.
   - Strani ključ ka tabeli dodela kad je tim 15 napravi.
 
