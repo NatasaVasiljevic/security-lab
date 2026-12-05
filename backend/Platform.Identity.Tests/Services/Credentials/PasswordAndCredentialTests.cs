@@ -145,7 +145,7 @@ public class PasswordAndCredentialTests
     {
         var id = Guid.NewGuid();
         var verifier = VerifierWith(new CredentialRecord(id, AccountStatus.Active, _hasher.Hash(Password), AccountRole.Student), out var store);
-        store.Setup(s => s.TryClearFailuresAsync(id, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+        store.Setup(s => s.TryClearFailuresAsync(id, It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         store.Setup(s => s.LockIfLimitReachedAsync(
                 It.IsAny<string>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
@@ -181,7 +181,7 @@ public class PasswordAndCredentialTests
             normalizedEmail, It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once());
         store.Verify(s => s.LockIfLimitReachedAsync(
             normalizedEmail, It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once());
-        store.Verify(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
+        store.Verify(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     private CredentialVerifier VerifierWith(CredentialRecord? record) => VerifierWith(record, out _);
@@ -198,7 +198,7 @@ public class PasswordAndCredentialTests
                 "student@example.com", It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, int maxAttempts, DateTimeOffset now, DateTimeOffset _, CancellationToken _) =>
                 record is not null && !(record.LockoutEnd > now) && record.FailedLoginCount < maxAttempts);
-        store.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+        store.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         return new CredentialVerifier(store.Object, _hasher, Microsoft.Extensions.Options.Options.Create(new IdentityLockoutOptions()), TimeProvider.System);
     }
