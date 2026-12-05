@@ -76,6 +76,8 @@ powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
 
 It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
 
+The API itself uses PostgreSQL for LabVisibility only when `.env` has `ConnectionStrings__LabVisibility` (it is in `.env.example`; add it if your `.env` is older). Then the first start in Development applies the migration and seeds the demo labs, so the reset is needed only to return to a known state. Without the line the module keeps its data in memory. The full demo (accounts, steps, who explains what) is in [docs/components/AUT-04-AUT-07/demo.md](docs/components/AUT-04-AUT-07/demo.md).
+
 ### 6. Seed and demo for ACC-02/ACC-07 (Team 10)
 
 ```
