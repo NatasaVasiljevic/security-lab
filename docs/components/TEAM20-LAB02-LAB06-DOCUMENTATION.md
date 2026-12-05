@@ -306,7 +306,9 @@ flowchart LR
     subgraph SERVER["Granica poverenja: Platform.Api (serverska zona)"]
         Access[Provera sesije i prava<br/>prerequisites.author-only]
         API[PrerequisitesController<br/>GET / POST / DELETE]
-        Rules[LabPrerequisite + PrerequisiteRules<br/>samoreferenca, duplikat, ciklus]
+        Model[LabPrerequisite.Create<br/>prazan ID, samoreferenca]
+        Adapter[LabPrerequisiteStoreAdapter<br/>provera duplikata, učitavanje lanca, upis]
+        Rules[PrerequisiteRules.WouldCreateCycle<br/>provera ciklusa]
         AccessAPI[LabAccessController<br/>aktivan nalog, članstvo, vidljivost]
         AccessService[PrerequisiteAccessService]
         Completion[ICompletedLaboratories<br/>trenutno NoCompletedLaboratories]
@@ -321,11 +323,14 @@ flowchart LR
     UI -->|HTTP zahtev + sesija| Access
     Access -->|403| UI
     Access -->|Dozvoljeno| API
-    API --> Rules
-    Rules -->|400 / 409| UI
-    Rules -->|Provera ciklusa i upis pod ključem| Lock
+    API --> Model
+    Model -->|400: neispravan preduslov| UI
+    API --> Adapter
+    Adapter --> Rules
+    Adapter -->|Duplikat, lanac i upis u istoj transakciji pod ključem| Lock
     Lock --> DB
-    API -->|201 / 204 / 503| UI
+    API -->|409: duplikat / ciklus| UI
+    API -->|200 / 201 / 204 / 404 / 503| UI
 
     Student -->|Otvaranje laboratorije| StudentUI
     StudentUI -->|HTTP zahtev + sesija| AccessAPI
@@ -337,7 +342,7 @@ flowchart LR
     AccessAPI -->|200 / 503| StudentUI
 ```
 
-Granice poverenja su iste kao u LAB-02 toku: zahtev iz pregledača se ne smatra pouzdanim, a odluke o pravu, ispravnosti preduslova i dostupnosti laboratorije donosi server. Upis preduslova u bazu ide samo kroz proveru ciklusa pod istim transakcijskim ključem.
+Granice poverenja su iste kao u LAB-02 toku: zahtev iz pregledača se ne smatra pouzdanim, a odluke o pravu, ispravnosti preduslova i dostupnosti laboratorije donosi server. Odgovornosti su razdvojene: `LabPrerequisite.Create` odbija prazan ID i samoreferencu, `LabPrerequisiteStoreAdapter` proverava duplikat, učitava lanac preduslova i upisuje vezu, a `PrerequisiteRules.WouldCreateCycle` odlučuje da li bi nova veza napravila ciklus. Provera duplikata, provera ciklusa i upis izvršavaju se u istoj transakciji pod `pg_advisory_xact_lock`. `GET` vraća 200 sa listom preduslova, `POST` 201, `DELETE` 204, a nepostojeća tražena laboratorija 404.
 
 ### Opis toka
 
