@@ -55,9 +55,33 @@ function isLabPreviewResponse(value: unknown): value is LabPreviewResponse {
     )
 }
 
+// Klijentski model zadržava samo javna polja. Server i dalje mora da vrati odgovor bez tajni.
+function copyStudentLabView(view: StudentLabView): StudentLabView {
+    return {
+        labId: view.labId,
+        title: view.title,
+        goal: view.goal,
+        tasks: view.tasks.map(task => ({
+            taskId: task.taskId,
+            order: task.order,
+            prompt: task.prompt,
+            options: [...task.options],
+        })),
+    }
+}
+
+function copyLabPreviewResponse(preview: LabPreviewResponse): LabPreviewResponse {
+    return {
+        isPreview: preview.isPreview,
+        state: preview.state,
+        view: copyStudentLabView(preview.view),
+    }
+}
+
 function validateLabResult<T>(
     result: ApiResult<unknown>,
     isValid: (value: unknown) => value is T,
+    copyData: (value: T) => T,
 ): ApiResult<T> {
     const normalized = normalizeLabResult(result)
 
@@ -77,7 +101,7 @@ function validateLabResult<T>(
         }
     }
 
-    return { ok: true, data: normalized.data }
+    return { ok: true, data: copyData(normalized.data) }
 }
 
 function getDevHeaders(user: LabDevUser): Record<string, string> {
@@ -131,7 +155,7 @@ export async function getStudentLab(
         getDevHeaders(user),
     )
 
-    return validateLabResult(result, isStudentLabView)
+    return validateLabResult(result, isStudentLabView, copyStudentLabView)
 }
 
 export async function getLabPreview(
@@ -145,7 +169,7 @@ export async function getLabPreview(
         getDevHeaders(user),
     )
 
-    return validateLabResult(result, isLabPreviewResponse)
+    return validateLabResult(result, isLabPreviewResponse, copyLabPreviewResponse)
 }
 
 export async function saveEvaluatorKey(
