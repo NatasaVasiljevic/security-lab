@@ -5,6 +5,12 @@ using Platform.Api.Development;
 using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Identity.Development;
+using Platform.Identity.Entities;
+using Platform.Identity.Enums;
+using Platform.Identity.Interfaces.Credentials;
+using Platform.Identity.Persistence;
+using Platform.Identity.Services.Credentials;
 using Platform.Laboratories.Domain.Enums;
 using Platform.Laboratories.Infrastructure.Composition;
 using Platform.Laboratories.Infrastructure.Persistence;
@@ -18,11 +24,8 @@ namespace Platform.Laboratories.IntegrationTests;
 [NonParallelizable]
 public sealed class RevisionReviewDemoSeedTests
 {
-    private readonly PostgreSqlContainer database = new PostgreSqlBuilder("postgres:17-alpine")
-        .WithDatabase("rev05_demo_seed")
-        .WithUsername("rev05_demo_seed")
-        .WithPassword(Guid.NewGuid().ToString("N"))
-        .Build();
+    private readonly PostgreSqlContainer database = Database("rev05_demo_seed");
+    private readonly string password = "Rev05-" + Guid.NewGuid().ToString("N");
 
     [OneTimeSetUp]
     public Task StartDatabase() => database.StartAsync();
@@ -34,18 +37,19 @@ public sealed class RevisionReviewDemoSeedTests
     public async Task EmptyDatabase_MigratesAndSeedsEveryDemoCase_AndRestartAddsNothing()
     {
         using var host = Host(database.GetConnectionString(), enabled: true);
+        await PrepareIdentityAsync(host);
 
         Assert.That(await host.Services.ApplyRevisionMigrationsAsync(), Is.True);
         await host.Services.SeedCoursePublishPoliciesAsync();
         await host.Services.SeedRevisionReviewDemoAsync();
-        var first = await Snapshot();
+        var first = await Snapshot(database.GetConnectionString());
 
         Assert.That(await host.Services.ApplyRevisionMigrationsAsync(), Is.True);
         await host.Services.SeedCoursePublishPoliciesAsync();
         await host.Services.SeedRevisionReviewDemoAsync();
-        var second = await Snapshot();
+        var second = await Snapshot(database.GetConnectionString());
 
-        await using var db = Laboratories();
+        await using var db = Laboratories(database.GetConnectionString());
         var statuses = await db.LabRevisions.AsNoTracking()
             .ToDictionaryAsync(revision => revision.Id, revision => revision.Status);
         var published = await db.ReviewOperations.AsNoTracking()
@@ -74,11 +78,67 @@ public sealed class RevisionReviewDemoSeedTests
     }
 
     [Test]
+    public async Task SecondTeacherEmailWithOtherId_LeavesAccountAndSkipsGrantsAndRevisions()
+    {
+        await using var other = Database("rev05_demo_other_id");
+        await other.StartAsync();
+        using var host = Host(other.GetConnectionString(), enabled: true);
+        await PrepareIdentityAsync(host);
+        var otherId = Guid.NewGuid();
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+            var account = new UserAccount(otherId, RevisionReviewDemoSeed.SecondTeacherEmail,
+                AccountStatus.Active, AccountRole.Teacher);
+            account.SetPasswordHash("unchanged-hash");
+            identity.Accounts.Add(account);
+            await identity.SaveChangesAsync();
+        }
+
+        Assert.That(await host.Services.ApplyRevisionMigrationsAsync(), Is.True);
+        await host.Services.SeedCoursePublishPoliciesAsync();
+        await host.Services.SeedRevisionReviewDemoAsync();
+
+        await using var check = host.Services.CreateAsyncScope();
+        var stored = await check.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Accounts.AsNoTracking()
+            .Where(value => value.Email == RevisionReviewDemoSeed.SecondTeacherEmail).ToListAsync();
+        var seeded = await Snapshot(other.GetConnectionString());
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored.Select(value => (value.Id, value.PasswordHash)),
+                Is.EqualTo(new[] { (otherId, (string?)"unchanged-hash") }));
+            Assert.That(seeded, Is.EqualTo((0, 0, 0, 0)));
+        });
+    }
+
+    [Test]
+    public async Task SecondTeacherNotPrepared_SkipsGrantsAndRevisions()
+    {
+        await using var other = Database("rev05_demo_no_teacher");
+        await other.StartAsync();
+        using var host = Host(other.GetConnectionString(), enabled: true, developmentPassword: null);
+        await using (var scope = host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
+
+        Assert.That(await host.Services.ApplyRevisionMigrationsAsync(), Is.True);
+        await host.Services.SeedCoursePublishPoliciesAsync();
+        await host.Services.SeedRevisionReviewDemoAsync();
+
+        await using var check = host.Services.CreateAsyncScope();
+        var created = await check.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Accounts
+            .AnyAsync(value => value.Email == RevisionReviewDemoSeed.SecondTeacherEmail);
+        var seeded = await Snapshot(other.GetConnectionString());
+        Assert.Multiple(() =>
+        {
+            Assert.That(created, Is.False);
+            Assert.That(seeded, Is.EqualTo((0, 0, 0, 0)));
+        });
+    }
+
+    [Test]
     public async Task WithoutLabDemo_DoesNotMigrateOrSeed()
     {
-        await using var empty = new PostgreSqlBuilder("postgres:17-alpine")
-            .WithDatabase("rev05_demo_off").WithUsername("rev05_demo_off")
-            .WithPassword(Guid.NewGuid().ToString("N")).Build();
+        await using var empty = Database("rev05_demo_off");
         await empty.StartAsync();
         using var host = Host(empty.GetConnectionString(), enabled: false);
 
@@ -99,29 +159,48 @@ public sealed class RevisionReviewDemoSeedTests
         await host.Services.SeedRevisionReviewDemoAsync();
     }
 
-    private static IHost Host(string connectionString, bool enabled)
+    private static PostgreSqlContainer Database(string name) => new PostgreSqlBuilder("postgres:17-alpine")
+        .WithDatabase(name).WithUsername(name).WithPassword(Guid.NewGuid().ToString("N")).Build();
+
+    private IHost Host(string connectionString, bool enabled) => Host(connectionString, enabled, password);
+
+    private static IHost Host(string connectionString, bool enabled, string? developmentPassword)
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
             EnvironmentName = Environments.Development
         });
         builder.Configuration["ConnectionStrings:Laboratories"] = connectionString;
+        builder.Configuration["ConnectionStrings:Identity"] = connectionString;
+        builder.Configuration[DevelopmentAccountSeeder.PasswordConfigKey] = developmentPassword;
         builder.Configuration[LaboratoryDemoSeed.EnabledSetting] = enabled ? "true" : "false";
         builder.Services.AddLaboratoriesPersistence(connectionString);
         builder.Services.AddRevisionSecurityPersistence(connectionString);
+        builder.Services.AddDbContext<PlatformIdentityDbContext>(options => options.UseNpgsql(connectionString,
+            postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", PlatformIdentityDbContext.SchemaName)));
+        builder.Services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         return builder.Build();
     }
 
-    private LaboratoriesDbContext Laboratories() => new(new DbContextOptionsBuilder<LaboratoriesDbContext>()
-        .UseNpgsql(database.GetConnectionString(), postgres =>
-            postgres.MigrationsHistoryTable("__EFMigrationsHistory", LaboratoriesDbContext.SchemaName))
-        .Options);
+    /// <summary>What Development does before the REV-05 seed: Identity migrations and the four development accounts.</summary>
+    private static async Task PrepareIdentityAsync(IHost host)
+    {
+        await using (var scope = host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
+        await host.Services.SeedDevelopmentAccountsAsync();
+    }
 
-    private async Task<(int Grants, int Revisions, int Operations, int Decisions)> Snapshot()
+    private static LaboratoriesDbContext Laboratories(string connectionString) =>
+        new(new DbContextOptionsBuilder<LaboratoriesDbContext>()
+            .UseNpgsql(connectionString, postgres =>
+                postgres.MigrationsHistoryTable("__EFMigrationsHistory", LaboratoriesDbContext.SchemaName))
+            .Options);
+
+    private static async Task<(int Grants, int Revisions, int Operations, int Decisions)> Snapshot(string connectionString)
     {
         await using var grants = new RevisionSecurityDbContext(new DbContextOptionsBuilder<RevisionSecurityDbContext>()
-            .UseNpgsql(database.GetConnectionString()).Options);
-        await using var db = Laboratories();
+            .UseNpgsql(connectionString).Options);
+        await using var db = Laboratories(connectionString);
         return (await grants.Permissions.CountAsync(grant => grant.CourseId == LaboratoryDemoSeed.DemoCourseId),
             await db.LabRevisions.CountAsync(), await db.ReviewOperations.CountAsync(),
             await db.RevisionDecisions.CountAsync());

@@ -27,6 +27,8 @@ public static class RevisionReviewDemoSeed
 {
     public static readonly Guid SecondTeacherId = Guid.Parse("44444444-4444-4444-4444-000000000002");
     public const string SecondTeacherEmail = "teacher2@example.com";
+    /// <summary>E-mail of <see cref="LaboratoryDemoSeed.DemoTeacherId"/> in DevelopmentAccountSeeder.</summary>
+    public const string TeacherEmail = "teacher@example.com";
 
     /// <summary>In review, written by teacher2: teacher@example.com can approve it or return it.</summary>
     public static readonly Guid InReviewByOtherTeacher = Guid.Parse("e2000000-0000-4000-8000-000000000001");
@@ -85,9 +87,12 @@ public static class RevisionReviewDemoSeed
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(DatabaseTimeout);
 
-        if (!await SeedSecondTeacherAsync(services, logger, timeout.Token))
-            logger.LogWarning("REV-05 demo: {Email} was not created. Check the Identity database and Seed__DevelopmentPassword.",
-                SecondTeacherEmail);
+        // Grants and revisions are tied to account IDs, so they are added only for confirmed demo accounts.
+        if (!await ConfirmTeachersAsync(services, logger, timeout.Token))
+        {
+            logger.LogWarning("REV-05 demo grants and revisions were skipped: the demo teachers are not confirmed.");
+            return;
+        }
 
         var grants = services.GetRequiredService<IDbContextFactory<RevisionSecurityDbContext>>();
         if (await PersistenceOperation.RunAsync(() => SeedGrantsAsync(grants, timeout.Token), timeout.Token)
@@ -120,23 +125,38 @@ public static class RevisionReviewDemoSeed
 
     // teacher2 lives here, not in DevelopmentAccountSeeder.All, so the Identity seed and its tests stay unchanged.
     // Like that seed, it keeps the password in step with Seed__DevelopmentPassword and leaves status and role alone.
-    private static async Task<bool> SeedSecondTeacherAsync(IServiceProvider services, ILogger logger, CancellationToken ct)
+    // Both demo e-mails must belong to the demo IDs. An account with a demo e-mail and another ID is left as it is.
+    private static async Task<bool> ConfirmTeachersAsync(IServiceProvider services, ILogger logger, CancellationToken ct)
     {
         var configuration = services.GetRequiredService<IConfiguration>();
         var password = configuration[DevelopmentAccountSeeder.PasswordConfigKey];
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString(IdentityModule.ConnectionStringName)) ||
             string.IsNullOrWhiteSpace(password) || password.Length > CredentialVerifier.MaxPasswordLength)
+        {
+            logger.LogWarning("REV-05 demo: {Email} was not prepared. Set ConnectionStrings__Identity and Seed__DevelopmentPassword.",
+                SecondTeacherEmail);
             return false;
+        }
 
         await using var scope = services.CreateAsyncScope();
         var identity = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
         var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
         var result = await PersistenceOperation.RunAsync(async () =>
         {
+            var teacher = await identity.Accounts.AsNoTracking()
+                .SingleOrDefaultAsync(value => value.Email == TeacherEmail, ct);
+            if (teacher?.Id != LaboratoryDemoSeed.DemoTeacherId)
+                return TeacherCheck.TeacherMismatch;
+
             var account = await identity.Accounts.SingleOrDefaultAsync(value => value.Email == SecondTeacherEmail, ct);
+            if (account is not null && account.Id != SecondTeacherId)
+                return TeacherCheck.SecondTeacherMismatch;
+
             var created = account is null;
             if (account is null)
             {
+                if (await identity.Accounts.AnyAsync(value => value.Id == SecondTeacherId, ct))
+                    return TeacherCheck.SecondTeacherMismatch;
                 account = new UserAccount(SecondTeacherId, SecondTeacherEmail, AccountStatus.Active, AccountRole.Teacher);
                 identity.Accounts.Add(account);
             }
@@ -144,13 +164,32 @@ public static class RevisionReviewDemoSeed
             if (!hasher.Verify(password, account.PasswordHash))
                 account.SetPasswordHash(hasher.Hash(password));
             await identity.SaveChangesAsync(ct);
-            return created;
+            return created ? TeacherCheck.Created : TeacherCheck.Confirmed;
         }, ct);
 
-        if (result is PersistenceResult<bool>.Success { Value: true })
-            logger.LogInformation("REV-05 demo: {Email} was created.", SecondTeacherEmail);
-        return result is PersistenceResult<bool>.Success;
+        switch (result)
+        {
+            case PersistenceResult<TeacherCheck>.Success { Value: TeacherCheck.Created }:
+                logger.LogInformation("REV-05 demo: {Email} was created.", SecondTeacherEmail);
+                return true;
+            case PersistenceResult<TeacherCheck>.Success { Value: TeacherCheck.Confirmed }:
+                return true;
+            case PersistenceResult<TeacherCheck>.Success { Value: TeacherCheck.TeacherMismatch }:
+                logger.LogWarning("REV-05 demo: {Email} is missing or does not have the ID {Id}. Run the development account seed.",
+                    TeacherEmail, LaboratoryDemoSeed.DemoTeacherId);
+                return false;
+            case PersistenceResult<TeacherCheck>.Success { Value: TeacherCheck.SecondTeacherMismatch }:
+                logger.LogWarning("REV-05 demo: {Email} or the ID {Id} belongs to another account. The account was not changed.",
+                    SecondTeacherEmail, SecondTeacherId);
+                return false;
+            default:
+                logger.LogWarning("REV-05 demo: {Email} was not prepared. Is the Identity database running and migrated?",
+                    SecondTeacherEmail);
+                return false;
+        }
     }
+
+    private enum TeacherCheck { Confirmed, Created, TeacherMismatch, SecondTeacherMismatch }
 
     private static async Task<int> SeedGrantsAsync(IDbContextFactory<RevisionSecurityDbContext> contexts, CancellationToken ct)
     {
