@@ -202,7 +202,7 @@ Specifikacija 7.1. Dokaz D4 je opisan u odeljku „Dokazi rada”. Unit testovi 
 - Prevod se dodaje nacrtu, ali nije deo snapshot-a koji REV pregled odobrava. Treba dogovoriti sa REV-om da li odobravalac treba da vidi i engleski tekst.
 - Mapiranje `Title`/`Goal`/`Question` na `title`/`description`/`instructions` treba potvrditi sa REV-om i AUT-04.
 - Sa AUT-04 treba dogovoriti da li se prevode i zadaci iz `LabPublicContent` i koji tekst student na kraju vidi.
-- `LabContentReadPolicy` prosleđuje `isPublished: true`, a reader proverava REV `Published`; nema zajedničke provere arhivirane laboratorije i povučenog javnog sadržaja (otvorena stavka iz zajedničkog dokumenta).
+- `LabContentReadPolicy` sada odbija studenta za arhiviranu laboratoriju i za povučen javni sadržaj, isto kao LAB-03. Kada laboratorija nema zapis u LabVisibility, odlučuje objavljena REV revizija, jer REV objava taj zapis još ne upisuje. Taj izuzetak treba ukloniti kad se REV i LabVisibility povežu.
 - Uloga na kursu dolazi iz `InMemoryCourseMembership` u Development/Testing okruženju (demo kurs `aaaaaaaa-…` u `Program.cs`), a van njih iz ACC-02 (`AccCourseMembership`, #299).
 - Audit zapis prevoda nije u istoj transakciji sa prevodom (best effort, kao LAB-01). Za strogu atomarnost potreban je zajednički transactional/outbox tok sa Timom 12.
 - Novi tip `laboratory.translation.added` u AUD katalogu traži pregled Tima 12 (opis u [audit/CONTRACTS.md](audit/CONTRACTS.md)).
@@ -267,7 +267,7 @@ dotnet test backend/Platform.Audit.Tests/Platform.Audit.Tests.csproj -c Release 
 - **D5, ručna provera na pravom serveru** (5. decembar 2026): `docker compose` baza, REV, LAB-07 i REV-dozvole migracije i `seed.sql` (dva puta, drugi put bez promena), API u Development režimu sa `ConnectionStrings__Laboratories`. Student posle prave prijave: `GET /content?lang=sr` i `?lang=en` daju 200 sa istim `revisionId` `07070707-…-000000000001` i evaluatorom `event-set-v1`, a različitim tekstom. Nastavnik posle prijave i MFA: prevod nacrta 201, ponovljen 409 `CONFLICT`; student 403. U `audit.audit_events` je jedan `laboratory.translation.added` (Success, akter 4444…, kurs `aaaaaaaa-…`, resurs `Revision` nacrta, detalji samo `laboratoryId` i `language`) i `access.denied` za studenta (`lab.localization.translate`, `policy_denied`).
 - **Raniji rezultat** (30. novembar 2026, posle prelaska na Result obrazac): unit 58/58, HTTP 26/26.
 - **Frontend testovi** (`frontend/src/components/labs/`, vitest): `labsApi.test.ts`, `labTranslationsApi.test.ts`, `LabView.test.tsx`, `TranslationForm.test.tsx`; pokreću se sa `npm test` u folderu `frontend`.
-- **Sledeći koraci:** zajednička provera arhivirane laboratorije sa LAB-03/AUT-04, pregled novog AUD tipa sa Timom 12, dogovor sa REV-om o prikazu prevoda odobravaocu.
+- **Sledeći koraci:** pregled novog AUD tipa sa Timom 12, dogovor sa REV-om o prikazu prevoda odobravaocu.
 
 ## Upotreba AI alata
 
