@@ -209,15 +209,26 @@ if (-not $SkipLive) {
             throw 'The local .env has no Audit runtime password yet. Run scripts/audit/bootstrap-runtime.ps1 first (README, LAB setup step 3).'
         }
 
-        $secretLines = @(& dotnet user-secrets list --project (Join-Path $repositoryRoot 'backend/Platform.Identity'))
-        if ($LASTEXITCODE -ne 0) { throw 'Could not read the user-secrets of backend/Platform.Identity.' }
-        $secretKeys = @($secretLines | Where-Object { $_ -match '^(.+?) = ' } | ForEach-Object { $Matches[1].Trim() })
-        $secretLines = $null
-        $overriding = @($secretKeys | Where-Object { @('ConnectionStrings:Identity', 'ConnectionStrings:Audit', 'Seed:DevelopmentPassword') -contains $_ })
-        if ($overriding.Count -gt 0) {
-            throw ('The user-secrets of backend/Platform.Identity set {0}. In Development they override the variables this script sets, so the run would write to the normal database or use another password. Move the values to .env (dotnet user-secrets remove "<key>" --project backend/Platform.Identity) and run the script again.' -f ($overriding -join ', '))
+        $connectionKeys = @($settings.Keys | Where-Object { $_ -like 'ConnectionStrings__*' -and -not [string]::IsNullOrWhiteSpace($settings[$_]) } | Sort-Object)
+        $connectionNames = @($connectionKeys | ForEach-Object { $_.Substring('ConnectionStrings__'.Length) })
+        $secretStores = @('backend/Platform.Identity', 'backend/Platform.Api', 'backend/Team21.Acc.Infrastructure')
+        $overriding = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($store in $secretStores) {
+            $secretLines = @(& dotnet user-secrets list --project (Join-Path $repositoryRoot $store))
+            if ($LASTEXITCODE -ne 0) { throw "Could not read the user-secrets of $store." }
+            $secretKeys = @($secretLines | Where-Object { $_ -match '^(.+?) = ' } | ForEach-Object { $Matches[1].Trim() })
+            $secretLines = $null
+            foreach ($key in $secretKeys) {
+                $isConnection = $key -like 'ConnectionStrings:*'
+                if ($store -eq 'backend/Platform.Identity') { $stops = $isConnection -or $key -eq 'Seed:DevelopmentPassword' }
+                else { $stops = $isConnection -and ($connectionNames -notcontains $key.Substring('ConnectionStrings:'.Length)) }
+                if ($stops) { $overriding.Add("$key ($store)") }
+            }
         }
-        Add-Result 'No user-secrets override the temporary database or the seed password' $true 'checked: ConnectionStrings:Identity, ConnectionStrings:Audit, Seed:DevelopmentPassword'
+        if ($overriding.Count -gt 0) {
+            throw ('User-secrets set {0}. In Development they would send part of the run to another database or change the seed password. Remove them for the run (dotnet user-secrets remove "<key>" --project <project>) or move them to .env: the script points every connection string from .env at the temporary database.' -f ($overriding -join ', '))
+        }
+        Add-Result 'No user-secrets send the run to another database or change the seed password' $true ('checked: ' + ($secretStores -join ', '))
 
         $runningServices = @(docker compose --env-file .env ps --status running --services)
         if ($LASTEXITCODE -ne 0) { throw 'Docker Compose failed. Start Docker Desktop and check the values in .env.' }
@@ -232,15 +243,14 @@ if (-not $SkipLive) {
 
         $database = 'securitylab_s19_demo_' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
         $null = Invoke-Psql $mainDatabase "CREATE DATABASE $database;"
-        Add-Result 'Temporary database created in the local db service' $true $database
+        Add-Result 'Temporary database created in the local db service' $true ('{0}, used by: {1}' -f $database, (($connectionNames | ForEach-Object { "ConnectionStrings:$_" }) -join ', '))
 
         $variables = @{
-            'ASPNETCORE_ENVIRONMENT'      = 'Development'
-            'ASPNETCORE_URLS'             = "http://127.0.0.1:$Port"
-            'ConnectionStrings__Identity' = Set-DatabaseName $settings['ConnectionStrings__Identity'] $database
-            'ConnectionStrings__Audit'    = Set-DatabaseName $settings['ConnectionStrings__Audit'] $database
-            'AUDIT_RUNTIME_PASSWORD'      = $runtimePassword
+            'ASPNETCORE_ENVIRONMENT' = 'Development'
+            'ASPNETCORE_URLS'        = "http://127.0.0.1:$Port"
+            'AUDIT_RUNTIME_PASSWORD' = $runtimePassword
         }
+        foreach ($key in $connectionKeys) { $variables[$key] = Set-DatabaseName $settings[$key] $database }
         foreach ($name in $variables.Keys) {
             $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $variables[$name], 'Process')
