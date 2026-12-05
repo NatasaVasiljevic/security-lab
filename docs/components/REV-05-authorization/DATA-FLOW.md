@@ -1,8 +1,8 @@
 # DFD - Lukin dio REV-05 / IDN-05
 
 Autor: Luka Kukić. Obim: eksplicitna prava pristupa i koriscenje Audit ugovora.
-Pregledano 30.11.2026. prema implementaciji na osnovi main `e7903aed`.
-Result Pattern dopuna iz PR-a #324 ne mijenja ove tokove podataka.
+Vizuelna verzija: 3.12.2026.
+PNG je prikaz dijagrama u dokumentu, a SVG je isti prikaz za uvecavanje i uredjivanje.
 
 Ovo je pojednostavljeni DFD za demonstraciju individualnog doprinosa. Poslovni
 REV tok, provjera lozinke, lockout algoritam i limiter prikazani su kao zavisnosti
@@ -17,67 +17,13 @@ Spoljni akteri su izvan isprekidane serverske granice. Krugovi predstavljaju
 procese, cilindri logicka skladista, a strelice imenovane tokove podataka.
 Jedno logicko skladiste ne znaci obavezno jednu fizicku bazu.
 
-Vizuelna dorada 3.12.2026: granica je svjetlija, a REV i login su rasporedjeni u
-odvojene vodoravne prikaze iste serverske granice. P4 i D4 su ponovljeni simboli
-istog Audit procesa i skladista, radi izbjegavanja ukrstanja. Svi prethodni tokovi
-ostaju prikazani. Predlozeni outbox za nastanak blokade nije prikazan kao zavrsen.
+REV i login su odvojeni vodoravni prikazi iste serverske granice. P4 i D4 su
+ponovljeni simboli istog Audit procesa i skladista, radi izbjegavanja ukrstanja.
+Predlozeni outbox za nastanak blokade nije prikazan kao zavrsen.
 
 ![DFD - REV, login i Audit sa jasno oznacenim vezama](diagrams/luka-dfd-overview.png)
 
 [Vektorska verzija za uvecavanje](diagrams/luka-dfd-overview.svg).
-
-<details>
-<summary>Mermaid izvor za uredjivanje dijagrama</summary>
-
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#ffffff", "primaryTextColor": "#111827", "lineColor": "#334155", "edgeLabelBackground": "#ffffff", "clusterBkg": "#ffffff", "clusterBorder": "#cbd5e1"}}}%%
-flowchart LR
-  E1["Autor / pregledavac"]
-  E2["Korisnik"]
-
-  subgraph SERVER["Serverska granica povjerenja"]
-    P1(("Provjera sesije<br/>i eksplicitnih prava"))
-    P2(("REV tok:<br/>predaj, odobri, vrati"))
-    P3(("Login i ogranicenje<br/>pokusaja"))
-    P4(("Audit:<br/>priprema i upis"))
-    D1[("Sesije i prava pristupa")]
-    D2[("Laboratorije i revizije")]
-    D3[("Nalozi i blokade")]
-    D4[("Audit zapisi")]
-
-    D1 -->|"Validirana sesija i vazeca prava"| P1
-    P1 -->|"Potvrdjen ulazni kontekst"| P2
-    P2 -->|"Zahtjev za provjeru operacije"| P1
-    P1 -->|"Allow / Deny za operaciju"| P2
-    D2 -->|"Revizija i politika kursa"| P2
-    P2 -->|"Promjena stanja revizije"| D2
-    P1 -->|"Odbijena akcija i serverska korelacija"| P4
-    P2 -->|"Predaja, odobrenje ili vracanje"| P4
-    P4 -->|"Rezultat transakcionog upisa"| P2
-    D3 -->|"Stanje naloga i blokade"| P3
-    P3 -->|"Brojac pokusaja i rok blokade"| D3
-    P3 -->|"Odbijen login ili prekoracen IP limit"| P4
-    P4 -->|"Validiran Audit dogadjaj"| D4
-    D4 -->|"Potvrda ili neuspjeh upisa"| P4
-  end
-
-  E1 -->|"Zahtjev i session cookie"| P1
-  P1 -->|"Odbijen ulazni zahtjev"| E1
-  P2 -->|"Rezultat operacije ili odbijanje"| E1
-  E2 -->|"Podaci za prijavu"| P3
-  P3 -->|"Rezultat prijave ili 429 + Retry-After"| E2
-
-  classDef actor fill:#ffffff,stroke:#334155,color:#111827,stroke-width:2px;
-  classDef process fill:#e0f2fe,stroke:#075985,color:#111827,stroke-width:2px;
-  classDef store fill:#f1f5f9,stroke:#475569,color:#111827,stroke-width:2px;
-  class E1,E2 actor;
-  class P1,P2,P3,P4 process;
-  class D1,D2,D3,D4 store;
-  linkStyle default stroke:black,stroke-width:3px;
-  style SERVER fill:#ffffff,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray:6 4
-```
-
-</details>
 
 ### Pravila koja dijagram podrazumijeva
 
@@ -167,47 +113,13 @@ prava; migracije i administrativno odrzavanje su odvojeni od web zahtjeva.
 
 ## Dopuna: administratorsko otkljucavanje
 
-Ovaj tok postoji u implementaciji, a nije bio prikazan u polaznoj PDF skici.
+Ovo je dopunski prikaz zasebne operacije, a ne druga verzija glavnog dijagrama.
 Prikazana operacija uklanja blokadu lozinke; ne predstavlja zavrsenu integraciju
 otkljucavanja MFA blokade.
 
 ![DFD - administratorsko otkljucavanje i transakcioni Audit](diagrams/luka-dfd-unlock.png)
 
 [Vektorska verzija za uvecavanje](diagrams/luka-dfd-unlock.svg).
-
-<details>
-<summary>Mermaid izvor za uredjivanje dijagrama</summary>
-
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#ffffff", "primaryTextColor": "#111827", "lineColor": "#334155", "edgeLabelBackground": "#ffffff", "clusterBkg": "#ffffff", "clusterBorder": "#cbd5e1"}}}%%
-flowchart LR
-  E3["Administrator"]
-  subgraph SERVER["Serverska granica povjerenja"]
-    P5(("Provjera admin prava<br/>i otkljucavanje"))
-    D3[("Nalozi i blokade")]
-    P6(("Transakcioni<br/>Audit upis"))
-    D4[("Audit zapisi")]
-    D3 -->|"Ciljni nalog i aktivna blokada"| P5
-    P5 -->|"Uklanjanje blokade u transakciji"| D3
-    P5 -->|"account.unlocked i ista transakcija"| P6
-    P6 -->|"Validiran dogadjaj"| D4
-    D4 -->|"Potvrda ili neuspjeh upisa"| P6
-    P6 -->|"Recorded / Rejected / Unavailable"| P5
-  end
-  E3 -->|"Session cookie i ciljni nalog"| P5
-  P5 -->|"Rezultat operacije"| E3
-
-  classDef actor fill:#ffffff,stroke:#334155,color:#111827,stroke-width:2px;
-  classDef process fill:#e0f2fe,stroke:#075985,color:#111827,stroke-width:2px;
-  classDef store fill:#f1f5f9,stroke:#475569,color:#111827,stroke-width:2px;
-  class E3 actor;
-  class P5,P6 process;
-  class D3,D4 store;
-  linkStyle default stroke:black,stroke-width:3px;
-  style SERVER fill:#ffffff,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray:6 4
-```
-
-</details>
 
 `account.unlock` je sistemska akcija. Servis dodatno provjerava administratora
 i zabranjuje samootkljucavanje. Uspjesan `account.unlocked` ima potvrdenog aktera,
@@ -238,7 +150,6 @@ zajedno; neuspjeh pripreme dogadjaja ili upisa ne smije dovesti do commit-a.
 
 Za aktuelne zavisnosti i granice dokaza pogledati [KT2-STATUS](KT2-STATUS.md),
 a za arhitekturne odluke i transakcione granice [ADR-001](ADR-001.md).
-
 
 ## Dodatne veze sa kodom i dokazima
 
