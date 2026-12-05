@@ -7,7 +7,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services.Credentials;
-using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Enums.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
@@ -86,15 +86,11 @@ internal sealed class LoginService(
             ? AuthLevel.MfaPending
             : AuthLevel.Active;
 
-        IssuedSession? session;
-        try
-        {
-            session = await sessions.CreateAsync(check.AccountId, authLevel, ct);
-        }
-        catch (AccountNotActiveException)
-        {
-            // The account was blocked or archived after the status check above (IDN-03, SEC-03): same answer as a
-            // login that was refused up front, and no session exists that a later reactivation could revive.
+        var creation = await sessions.CreateAsync(check.AccountId, authLevel, ct);
+
+        // The account was blocked or archived after the status check above (IDN-03, SEC-03): same answer as a
+        // login that was refused up front, and no session exists that a later reactivation could revive.
+        if (creation.Outcome == SessionCreationOutcome.AccountNotActive)
             return await FailAsync(
                 LoginOutcome.InvalidCredentials,
                 "account_inactive",
@@ -103,9 +99,8 @@ internal sealed class LoginService(
                 sourceAddress,
                 ct,
                 actorConfirmed: true);
-        }
 
-        if (session is null)
+        if (creation.Session is not { } session)
             return await FailAsync(
                 LoginOutcome.Unavailable,
                 "session_unavailable",

@@ -1,3 +1,4 @@
+using Platform.Tests.LabVisibility;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -9,7 +10,6 @@ using Microsoft.Extensions.Logging;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Accounts;
 using Platform.Identity.Models.Accounts;
@@ -141,9 +141,13 @@ public sealed class CatalogAccessIntegrationTests
         {
             var lab = Laboratory.Create(Course, title, Author).Laboratory!;
             await laboratories.AddAsync(lab);
-            await metadata.SaveAsync(LaboratoryMetadata.Create(lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
+            await metadata.SaveAsync(LaboratoryMetadata.Create(
+                lab.Id, "Cilj laboratorije", LaboratoryDifficulty.Easy,
                 LaboratoryType.AccessControl, ["test"]).Value!);
-            content.Save(LabPublicContent.Create(lab.Id, Course, Author, state, title, "Cilj laboratorije", []));
+
+            content.Save(LabPublicContent.Create(
+                lab.Id, Course, Author, state, title,
+                "Cilj laboratorije", []).RequireSuccess());
             return lab.Id;
         }
 
@@ -198,10 +202,15 @@ public sealed class CatalogAccessIntegrationTests
         public Task<LaboratoryMetadata?> GetAsync(Guid laboratoryId, CancellationToken ct = default) =>
             Task.FromResult(items.GetValueOrDefault(laboratoryId));
 
-        public Task SaveAsync(LaboratoryMetadata value, CancellationToken ct = default)
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata value,
+            CancellationToken ct = default)
         {
             items[value.LaboratoryId] = value;
-            return Task.CompletedTask;
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.Success));
         }
     }
 

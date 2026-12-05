@@ -6,7 +6,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Platform.Api.Services.Identity;
 using Platform.Audit.Application;
 using Platform.Audit.Contracts;
 using Platform.Audit.Infrastructure.Persistence;

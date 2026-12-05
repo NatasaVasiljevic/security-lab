@@ -76,6 +76,7 @@ Trust boundary: the client is untrusted. The caller's identity comes only from t
 | Admin unlocks a currently locked account, whatever its status (see the first rule) | 200 `{ id, unlocked: true }` | – | Success, actor = admin, `lockoutEnd` = the exact cleared value (UTC, ISO 8601 ending with `Z`, with up to 7 fractional digits when the value has a fraction) |
 | Valid session, but no valid CSRF token | 403 | `csrf_invalid` | none: refused before the session check and Access, so there is no `access.denied` row either, also for a non-administrator |
 | No or invalid session | 401 | `session_invalid` | none (stopped before Access) |
+| Valid administrator session with `AuthLevel.MfaPending` | 401 | Access ProblemDetails: `application/problem+json`, title `Unauthorized`, `correlationId`, `Cache-Control: no-store`; no `code` field | no `account.unlocked` row; this regression does not assert a persisted `access.denied` row |
 | Caller is not an admin (with a valid CSRF token) | 403 | Access default | `access.denied` (central ACC-05 writer), no `account.unlocked` row |
 | Unknown account id | 404 | `account_not_found` | Failure, `reasonCode=account_not_found` |
 | Account is not locked (`lockout_end` null or ≤ now) | 409 | `account_not_locked` | Failure, `reasonCode=not_locked` |
@@ -158,3 +159,16 @@ Rules:
 - **Next steps:**
   - An administrator form in the frontend.
   - REV-05 (`KT2-STATUS.md`, "Stvarna operacija otključavanja") can now point to this endpoint. That row belongs to the REV-05 owner.
+
+
+## MFA-pending administrator: HTTP regression (#285)
+
+An administrator role does not complete MFA. A real MfaPending session must not reach the unlock handler. PendingAdminUnlockIntegrationTests uses IntegrationTestBase, the shared PostgreSQL fixture and existing UserTestData, SessionTestData and AuditTestData helpers. It creates a recognised administrator and a locked student, then sends POST /api/admin/accounts/{id}/unlock with the pending session cookie.
+
+The current host returns 401 application/problem+json with title Unauthorized, status 401, a correlationId and Cache-Control: no-store. This is the Access ProblemDetails response, not the session_invalid response for a missing or invalid session. The test also verifies the unchanged lockout end, failed counter and account status, that the session remains MfaPending, and that no account.unlocked record exists.
+
+This regression adds no production behavior, configuration, exception handling or MFA-unlock implementation. It covers #285 independently of the remaining MFA lockout-clearing work in #270. Existing CSRF test-client support supplies the request protection; no authorization or unlock service is replaced.
+
+Run from the repository root with Docker running:
+
+    dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter FullyQualifiedName~PendingAdminUnlockIntegrationTests

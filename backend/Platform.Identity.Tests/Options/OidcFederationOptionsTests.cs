@@ -191,9 +191,65 @@ public sealed class OidcFederationOptionsTests
             () => options.Validate(isDevelopment: false));
     }
 
+    [TestCase("")]
+    [TestCase("login")]
+    [TestCase("//evil.example.test")]
+    [TestCase("https://evil.example.test")]
+    [TestCase("/\\evil.example.test")]
+    [TestCase("/login\\test")]
+    [TestCase("/login\r\n")]
+    public void Validate_UnsafeMfaVerifyRedirect_RejectsConfiguration(
+        string redirect)
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        options.MfaVerifyRedirect = redirect;
+
+        // Act & Assert
+        Assert.Throws<InvalidOperationException>(
+            () => options.Validate(isDevelopment: false));
+    }
+
+    [TestCase("")]
+    [TestCase("login")]
+    [TestCase("//evil.example.test")]
+    [TestCase("https://evil.example.test")]
+    [TestCase("/\\evil.example.test")]
+    [TestCase("/login\\test")]
+    [TestCase("/login\r\n")]
+    public void Validate_UnsafeMfaEnrollRedirect_RejectsConfiguration(
+        string redirect)
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        options.MfaEnrollRedirect = redirect;
+
+        // Act & Assert
+        Assert.Throws<InvalidOperationException>(
+            () => options.Validate(isDevelopment: false));
+    }
+
+    [Test]
+    public void MfaRedirects_Defaults_MatchTheLoginPageContract()
+    {
+        // Arrange
+        var options = new OidcFederationOptions();
+
+        // Act & Assert
+        // The login page (useOidcMfaRedirect) accepts exactly these values.
+        Assert.Multiple(() =>
+        {
+            Assert.That(options.MfaVerifyRedirect, Is.EqualTo("/login?mfa=verify"));
+            Assert.That(options.MfaEnrollRedirect, Is.EqualTo("/login?mfa=enroll"));
+        });
+    }
+
     [TestCase("/")]
     [TestCase("/login")]
     [TestCase("/login?oidc=failed")]
+    [TestCase("/login?mfa=verify")]
     [TestCase("/dashboard")]
     public void Validate_ValidLocalRedirect_AcceptsConfiguration(
         string redirect)
@@ -203,6 +259,8 @@ public sealed class OidcFederationOptionsTests
 
         options.SuccessRedirect = redirect;
         options.FailureRedirect = redirect;
+        options.MfaVerifyRedirect = redirect;
+        options.MfaEnrollRedirect = redirect;
 
         // Act & Assert
         Assert.DoesNotThrow(

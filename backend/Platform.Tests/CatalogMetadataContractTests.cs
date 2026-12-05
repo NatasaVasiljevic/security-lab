@@ -25,6 +25,7 @@ using System.Threading.Tasks;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
+using Platform.TestSupport;
 
 namespace Platform.Tests;
 
@@ -110,7 +111,7 @@ public sealed class CatalogMetadataContractTests
         factory.Services
             .GetRequiredService<InMemoryLabPublicContentReader>()
             .Save(
-                LabPublicContent.Create(
+                TestLabs.NewLab(
                     lab.Id,
                     CourseId,
                     TeacherId,
@@ -183,12 +184,15 @@ public sealed class CatalogMetadataContractTests
             return Task.FromResult(value);
         }
 
-        public Task SaveAsync(
+        public Task<MetadataWriteResult> SaveAsync(
             LaboratoryMetadata value,
             CancellationToken ct = default)
         {
             metadata[value.LaboratoryId] = value;
-            return Task.CompletedTask;
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.Success));
         }
     }
 

@@ -45,6 +45,24 @@ public sealed class LaboratoryFilterHttpTests
         });
     }
 
+    [TestCase("/api/laboratories")]
+    [TestCase("/api/labs")]
+    public async Task Search_IntersectsTitleWithMetadataFilters(string route)
+    {
+        using var factory = new FilterHostFactory();
+        using var client = factory.CreateClient();
+        var match = await CreateLabAsync(client, "Access policy");
+        var otherTitle = await CreateLabAsync(client, "Network policy");
+        var otherTag = await CreateLabAsync(client, "Access review");
+        foreach (var lab in new[] { match, otherTitle, otherTag })
+            factory.Metadata.Items[lab.Id] = LaboratoryMetadata.Create(lab.Id, "Objective", LaboratoryDifficulty.Easy,
+                LaboratoryType.LogAnalysis, lab.Id == otherTag.Id ? ["network"] : ["security"]).Value!;
+
+        var result = await SearchAsync(client, route + "/search?q=Access&difficulty=Easy&type=LogAnalysis&tag=security");
+
+        Assert.That(result.Items.Select(item => item.Id), Is.EqualTo(new[] { match.Id }));
+    }
+
     [TestCase("?difficulty=Unknown")]
     [TestCase("?difficulty=0")]
     [TestCase("?difficulty=Easy&difficulty=Hard")]
@@ -246,7 +264,15 @@ public sealed class LaboratoryFilterHttpTests
             return Task.FromResult(Items.GetValueOrDefault(laboratoryId));
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) =>
-            throw new NotSupportedException("Laboratory search must not save metadata.");
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken ct = default)
+        {
+            Assert.Fail("Laboratory search must not save metadata.");
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.StorageUnavailable));
+        }
     }
 }

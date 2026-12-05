@@ -11,6 +11,9 @@ namespace Platform.Api.Modules.SessionSecurity.Audit;
 /// when the entry cannot be mapped or the record is not stored, so the rotation fails closed
 /// (AUD-10). The draft holds only the trigger and the reason code, never a token, a token hash,
 /// a session handle or a chain ID (AUD-03). The Audit module sets the event time.
+/// #323: a cancelled call returns false before anything is written. An error raised by the Audit
+/// module itself is not intercepted: it reaches the host (500), the rotation does not complete and
+/// its chain stays unusable (fail-closed).
 /// </summary>
 internal sealed class AuditSessionSecurityAuditWriter(
     ITrustedAuditWriter writer,
@@ -20,38 +23,30 @@ internal sealed class AuditSessionSecurityAuditWriter(
         SessionSecurityAuditEntry entry,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
         if (!TryCreate(entry, out var draft, out var context))
         {
             logger.LogError("Session security audit entry could not be mapped to the audit catalog");
             return false;
         }
 
-        try
+        var result = await writer.WriteAsync(draft, context, cancellationToken);
+        if (result.IsRecorded)
         {
-            var result = await writer.WriteAsync(draft, context, cancellationToken);
-            if (result.IsRecorded)
-            {
-                return true;
-            }
+            return true;
+        }
 
-            logger.LogError(
-                "Audit write failed for {EventType} with status {Status} ({RejectionCode}); correlation {CorrelationId}",
-                draft.EventType,
-                result.Status,
-                result.RejectionCode,
-                context.CorrelationId);
-            return false;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // AUD-10: any storage failure means the rotation is not audited. The caller treats
-            // false as a failed rotation, so the exception is not passed on; cancellation is.
-            logger.LogError(
-                "Audit writer failed unexpectedly for {EventType}; correlation {CorrelationId}",
-                draft.EventType,
-                context.CorrelationId);
-            return false;
-        }
+        logger.LogError(
+            "Audit write failed for {EventType} with status {Status} ({RejectionCode}); correlation {CorrelationId}",
+            draft.EventType,
+            result.Status,
+            result.RejectionCode,
+            context.CorrelationId);
+        return false;
     }
 
     private static bool TryCreate(

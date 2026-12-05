@@ -4,7 +4,9 @@ public enum MetadataReadStatus
 {
     Found,
     NotFound,
-    InvalidStoredData
+    InvalidStoredData,
+    Cancelled,
+    StorageUnavailable
 }
 
 public sealed record MetadataReadResult(

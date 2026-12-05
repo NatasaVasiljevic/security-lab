@@ -1,7 +1,5 @@
-﻿
-using Microsoft.AspNetCore.Hosting;
+﻿using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Platform.Prerequisites.Contracts;
@@ -19,25 +17,14 @@ public class PrerequisiteRepositoryRegistrationTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Production");
-
-                builder.ConfigureAppConfiguration((_, config) =>
-                {
-                    config.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["ConnectionStrings:Authoring"] = null
-                        });
-                });
+                builder.UseSetting("ConnectionStrings:Authoring", "");
             });
 
-        var repository = factory.Services
-            .GetRequiredService<IPrerequisiteRepository>();
+        using var scope = factory.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IPrerequisiteRepository>();
 
-        Assert.That(
-            repository,
-            Is.InstanceOf<UnavailablePrerequisiteRepository>());
+        Assert.That(repository, Is.InstanceOf<UnavailablePrerequisiteRepository>());
     }
-
 
     [Test]
     public void Development_WithoutDatabase_UsesInMemoryRepository()
@@ -46,25 +33,14 @@ public class PrerequisiteRepositoryRegistrationTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
-
-                builder.ConfigureAppConfiguration((_, config) =>
-                {
-                    config.AddInMemoryCollection(
-                        new Dictionary<string, string?>
-                        {
-                            ["ConnectionStrings:Authoring"] = null
-                        });
-                });
+                builder.UseSetting("ConnectionStrings:Authoring", "");
             });
 
-        var repository = factory.Services
-            .GetRequiredService<IPrerequisiteRepository>();
+        using var scope = factory.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IPrerequisiteRepository>();
 
-        Assert.That(
-            repository,
-            Is.InstanceOf<InMemoryPrerequisiteRepository>());
+        Assert.That(repository, Is.InstanceOf<InMemoryPrerequisiteRepository>());
     }
-
 
     [Test]
     public void Production_WithDatabase_UsesPostgresAdapter()
@@ -73,22 +49,15 @@ public class PrerequisiteRepositoryRegistrationTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Production");
-
-
+                // Only the registration is checked; no database connection is opened.
                 builder.UseSetting(
                     "ConnectionStrings:Authoring",
                     "Host=localhost;Port=5432;Database=test;Username=test;Password=test");
-
             });
 
         using var scope = factory.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IPrerequisiteRepository>();
 
-        var repository = scope.ServiceProvider
-            .GetRequiredService<IPrerequisiteRepository>();
-
-        Assert.That(
-            repository,
-            Is.InstanceOf<LabPrerequisiteStoreAdapter>());
+        Assert.That(repository, Is.InstanceOf<LabPrerequisiteStoreAdapter>());
     }
-
 }

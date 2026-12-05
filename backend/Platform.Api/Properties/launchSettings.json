@@ -5,7 +5,8 @@
       "applicationUrl": "http://localhost:5080",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "LabSearchDemo__Enabled": "true"
+        "LabSearchDemo__Enabled": "true",
+        "LabDemo__Enabled": "true"
       }
     },
     "AdministrationKt2": {

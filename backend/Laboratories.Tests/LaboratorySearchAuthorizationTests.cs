@@ -210,7 +210,16 @@ public sealed class LaboratorySearchAuthorizationTests
                 LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]).Value!);
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken ct = default)
+        {
+            Assert.Fail("Laboratory search must not save metadata.");
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.StorageUnavailable));
+        }
     }
 
     private sealed class SearchHostFactory(DenyReason reason) : WebApplicationFactory<Program>

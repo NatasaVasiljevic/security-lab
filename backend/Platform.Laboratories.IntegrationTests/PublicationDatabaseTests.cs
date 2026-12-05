@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Platform.Api.Development;
+using Platform.Api.Modules.Laboratories.Infrastructure;
 using Platform.Laboratories.Infrastructure.Composition;
-using Npgsql;
 using Platform.Laboratories.Domain.Enums;
 using Platform.Laboratories.Domain.Models;
 using Platform.Laboratories.Infrastructure.Persistence;
@@ -97,6 +99,37 @@ public partial class PublicationDatabaseTests
         });
     }
 
+    [Test]
+    public async Task DemoPolicySeed_AddsBothPoliciesAndPreservesExistingValuesOnRestart()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development
+        });
+        var connectionString = database.GetConnectionString();
+        builder.Configuration["ConnectionStrings:Laboratories"] = connectionString;
+        builder.Configuration[LaboratoryDemoSeed.EnabledSetting] = "true";
+        builder.Services.AddLaboratoriesPersistence(connectionString);
+        using var host = builder.Build();
+
+        var firstCourse = LaboratoryDemoSeed.DemoCourseId;
+        var secondCourse = LaboratoryDemoSeed.SecondDemoCourseId;
+        await host.Services.SeedCoursePublishPoliciesAsync();
+
+        await using var db = CreateContext();
+        var policies = db.CoursePublishPolicies.AsNoTracking().Where(policy =>
+            policy.CourseId == firstCourse || policy.CourseId == secondCourse);
+        Assert.That(await policies.ToDictionaryAsync(policy => policy.CourseId, policy => policy.RequiresIndependentApproval),
+            Is.EquivalentTo(new Dictionary<Guid, bool> { [firstCourse] = true, [secondCourse] = false }));
+
+        await policies.Where(policy => policy.CourseId == firstCourse)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(policy => policy.RequiresIndependentApproval, false));
+        await host.Services.SeedCoursePublishPoliciesAsync();
+
+        Assert.That(await policies.ToDictionaryAsync(policy => policy.CourseId, policy => policy.RequiresIndependentApproval),
+            Is.EquivalentTo(new Dictionary<Guid, bool> { [firstCourse] = false, [secondCourse] = false }));
+    }
+
     [TestCase(RevisionReviewDecision.Approved)]
     [TestCase(RevisionReviewDecision.ReturnedForChanges)]
     public async Task Decision_CanBeSavedAndLoadedInNewContext(RevisionReviewDecision decision)
@@ -140,20 +173,29 @@ public partial class PublicationDatabaseTests
         var decision = invalidField == "decision" ? 99 : 1;
         var hash = invalidField == "hash" ? "invalid" : ValidHash;
         var time = DateTimeOffset.UtcNow;
-        var error = Assert.ThrowsAsync<PostgresException>(async () =>
+
+        // Give nonempty revision ids a real parent, so the foreign key cannot mask a bad check.
+        if (revisionId != Guid.Empty)
         {
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
+            var revision = LabRevision.Create(revisionId, Guid.NewGuid(), Guid.NewGuid(), ValidHash);
+            Assert.That(revision, Is.TypeOf<LabRevision.CreationResult.Success>());
+            context.LabRevisions.Add(((LabRevision.CreationResult.Success)revision).Value);
+            await context.SaveChangesAsync();
+        }
+
+        var result = await PersistenceOperation.RunAsync(() =>
+            context.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO laboratories."RevisionDecisions"
                     ("Id", "RevisionId", "ReviewerId", "Decision", "DecidedAt", "ContentHash", "RequiresIndependentApproval")
                 VALUES ({id}, {revisionId}, {reviewerId}, {decision}, {time}, {hash}, {true})
-                """);
-        });
-        Assert.That(error, Is.Not.Null);
-        Assert.Multiple(() =>
-        {
-            Assert.That(error!.SqlState, Is.EqualTo(PostgresErrorCodes.CheckViolation));
-            Assert.That(error.ConstraintName, Is.EqualTo(constraint));
-        });
+                """));
+        Assert.That(result, Is.TypeOf<PersistenceResult<int>.Failure>());
+        var validatedChecks = await context.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM pg_constraint
+            WHERE conrelid = 'laboratories."RevisionDecisions"'::regclass
+                AND conname = {constraint} AND contype = 'c' AND convalidated
+            """).SingleAsync();
+        Assert.That(validatedChecks, Is.EqualTo(1));
         Assert.That(await context.RevisionDecisions.AnyAsync(value => value.Id == id), Is.False);
     }
 
@@ -173,9 +215,10 @@ public partial class PublicationDatabaseTests
         var duplicateCreation = CoursePublishPolicy.Create(courseId, false);
         Assert.That(duplicateCreation, Is.TypeOf<CoursePublishPolicy.CreationResult.Success>());
         duplicateContext.CoursePublishPolicies.Add(((CoursePublishPolicy.CreationResult.Success)duplicateCreation).Value);
-        var error = Assert.ThrowsAsync<DbUpdateException>(async () => { await duplicateContext.SaveChangesAsync(); });
-        Assert.That(error, Is.Not.Null);
-        Assert.That(error!.InnerException, Is.TypeOf<PostgresException>());
-        Assert.That(((PostgresException)error.InnerException!).SqlState, Is.EqualTo(PostgresErrorCodes.UniqueViolation));
+        var result = await PersistenceOperation.RunAsync(() => duplicateContext.SaveChangesAsync());
+        Assert.That(result, Is.TypeOf<PersistenceResult<int>.Failure>());
+        await using var reader = CreateContext();
+        var saved = await reader.CoursePublishPolicies.SingleAsync(value => value.CourseId == courseId);
+        Assert.That(saved.RequiresIndependentApproval, Is.True);
     }
 }

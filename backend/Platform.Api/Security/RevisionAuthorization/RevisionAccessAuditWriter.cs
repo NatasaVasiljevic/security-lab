@@ -3,6 +3,7 @@ using Platform.Access.Domain.Models;
 using Platform.Access.Domain.Enums;
 using Platform.Identity.Models.Audit;
 using Platform.Audit.Contracts;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Api.Security.RevisionAuthorization;
 
@@ -16,7 +17,11 @@ public sealed class RevisionAccessAuditWriter(
         AccessDecision decision,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            await Task.FromCanceled(cancellationToken);
+            return;
+        }
         if (decision.Outcome != AccessOutcome.Deny || !RevisionActions.IsKnown(request.Action))
             return;
 
@@ -34,30 +39,33 @@ public sealed class RevisionAccessAuditWriter(
     public async ValueTask<AuditWriteResult> WriteResultAsync(
         AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        var operation = await WriteOperationAsync(request, decision, cancellationToken);
+        if (operation is PersistenceResult<AuditWriteResult>.Success done)
+            return done.Value;
+        if (operation is PersistenceResult<AuditWriteResult>.Canceled && cancellationToken.IsCancellationRequested)
+            return await Task.FromCanceled<AuditWriteResult>(cancellationToken);
+
+        logger.LogWarning("REV-05 audit provider failed. CorrelationId: {CorrelationId}", decision.CorrelationId);
+        return AuditWriteResult.Unavailable();
+    }
+
+    /// <summary>Reports provider completion and cancellation without changing the public Audit contract.</summary>
+    public Task<PersistenceResult<AuditWriteResult>> WriteOperationAsync(
+        AccessRequest request, AccessDecision decision, CancellationToken cancellationToken = default) =>
+        PersistenceOperation.RunAsync(() => WriteCoreAsync(request, decision, cancellationToken), cancellationToken);
+
+    private async Task<AuditWriteResult> WriteCoreAsync(
+        AccessRequest request, AccessDecision decision, CancellationToken cancellationToken)
+    {
         var draft = RevisionAuditEventFactory.CreateDeniedEvent(request, decision);
         if (draft is null)
             return AuditWriteResult.Rejected(decision.Outcome != AccessOutcome.Deny
                 ? AuditRejectionCode.OutcomeNotAllowed : AuditRejectionCode.UnknownEventType);
 
-        try
-        {
-            var context = contextProvider.GetContext();
-            if (context is not AuditMappingResult<AuditContext>.Success created)
-                return AuditWriteResult.Rejected(context is AuditMappingResult<AuditContext>.Failure failure
-                    ? failure.Reason : AuditRejectionCode.InvalidContext);
-            return await auditWriter.WriteAsync(draft, created.Value, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // Convert provider failures; never propagate their potentially sensitive messages to logs/HTTP.
-            logger.LogWarning("REV-05 audit provider failed. ExceptionType: {ExceptionType}. CorrelationId: {CorrelationId}",
-                ex.GetType().Name, decision.CorrelationId);
-            return AuditWriteResult.Unavailable();
-        }
+        var context = contextProvider.GetContext();
+        if (context is not AuditMappingResult<AuditContext>.Success created)
+            return AuditWriteResult.Rejected(context is AuditMappingResult<AuditContext>.Failure failure
+                ? failure.Reason : AuditRejectionCode.InvalidContext);
+        return await auditWriter.WriteAsync(draft, created.Value, cancellationToken);
     }
 }

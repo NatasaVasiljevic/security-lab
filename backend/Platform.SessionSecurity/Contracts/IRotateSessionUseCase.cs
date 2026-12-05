@@ -14,12 +14,13 @@ namespace Platform.SessionSecurity.Contracts;
 /// </para>
 /// <para>
 /// Any failure before the activation leaves no active session in the chain, whatever its form:
-/// the audit writer returns false or throws, the request is cancelled, or the activation is
-/// refused or throws. The old session is already revoked and the replacement was never
-/// activated, so the client has to authenticate again; the old token never becomes valid again
-/// and the new token never leaves the server. An audit failure gives <c>AuditFailed</c>, an
-/// activation refused by the store gives <c>RotationConflict</c>, and cancellation and store
-/// exceptions are propagated to the caller.
+/// the audit writer returns false, the request is cancelled, or the activation is refused. The old
+/// session is already revoked and the replacement was never activated, so the client has to
+/// authenticate again; the old token never becomes valid again and the new token never leaves the
+/// server. An audit failure gives <c>AuditFailed</c>, an activation refused by the store gives
+/// <c>RotationConflict</c> and a cancelled request gives <c>Cancelled</c> (#323: every outcome is a
+/// result). An error of a database driver or of the Audit module is not intercepted; it reaches the
+/// host, which answers 500, and the chain stays unusable for the same reason.
 /// </para>
 /// <para>
 /// After such a failure the implementation also tries to revoke the whole chain with

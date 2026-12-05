@@ -12,6 +12,7 @@ export type AuthContextValue = {
   user: AuthUser | null
   isLoading: boolean
   isAuthenticated: boolean
+  sessionExpired: boolean
   initializationError: string | null
   refreshUser: () => Promise<ApiResult<AuthUser>>
   login: (email: string, password: string) => Promise<AuthActionResult>
