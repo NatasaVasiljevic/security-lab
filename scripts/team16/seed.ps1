@@ -103,7 +103,9 @@ if (-not $NoBuild -and -not $CheckOnly) {
 $dll = Join-Path $root 'backend/Platform.Api/bin/Debug/net10.0/Platform.Api.dll'
 if (-not $CheckOnly -and -not (Test-Path -LiteralPath $dll)) { Stop-Seed "Nema $dll. Pokreni bez -NoBuild." }
 
-$portFree = (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) -eq $null
+# Radi i u Windows PowerShell-u i u pwsh na macOS/Linuxu, bez hvatanja izuzetka.
+$listening = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+$portFree = -not ($listening | Where-Object { $_.Port -eq $Port })
 if (-not $portFree) { Stop-Seed "Port $Port je zauzet; prosledi drugi sa -Port." }
 Write-Host "  Port $Port je slobodan." -ForegroundColor Green
 
@@ -134,10 +136,12 @@ try {
     $env:AssignmentPrerequisites__UseDatabase = 'true'
     $env:ConnectionStrings__Assignments = $builder.ConnectionString
 
-    # Putanje idu pod navodnicima: Start-Process u Windows PowerShell 5.1 ne štiti razmake u argumentima.
+    # Argumenti su jedan string sa putanjama pod navodnicima: tako ih i Windows PowerShell 5.1 i pwsh 7
+    # prosleđuju doslovno, pa radi i putanja sa razmacima (niz argumenata Start-Process ne stavlja pod navodnike).
+    $contentRoot = Join-Path $root 'backend/Platform.Api'
+    $arguments = "`"$dll`" --contentRoot `"$contentRoot`" --urls http://127.0.0.1:$Port"
     $api = Start-Process -FilePath 'dotnet' -PassThru -NoNewWindow `
-        -RedirectStandardOutput $log -RedirectStandardError "$log.err" `
-        -ArgumentList @("`"$dll`"", '--contentRoot', "`"$(Join-Path $root 'backend/Platform.Api')`"", '--urls', "http://127.0.0.1:$Port")
+        -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $arguments
 
     for ($attempt = 0; $attempt -lt 120; $attempt++) {
         if ($api.HasExited) { break }
