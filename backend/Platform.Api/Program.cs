@@ -10,9 +10,12 @@ using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Assignments;
+using Platform.Api.Modules.Assignments.Commands;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
+using Platform.Api.Modules.Access.Development;
+using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
 using Platform.Api.Modules.Laboratories.Application;
@@ -46,6 +49,7 @@ using Platform.Authoring.Application;
 using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Membership.Infrastructure.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Interfaces.Access;
@@ -159,6 +163,9 @@ builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
 // ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
 builder.Services.AddAssignments(builder.Environment);
+// ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
+// fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
+builder.Services.AddAssignmentCommands();
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -295,11 +302,16 @@ builder.Services.AddSingleton(new AccessConfigurationOptions
     {
         AccessActions.PublicCatalogRead.Id,
         AccessActions.SystemConfigManage.Id,
-        AccessActions.ResultsSensitiveRead.Id,
-        AccessActions.EvaluationTaskProcess.Id
+        AccessActions.ResultsSensitiveRead.Id
     }
 });
 builder.Services.AddPrg04CompetencyOperations();
+// ACC-08: probni izvori clanstva i resursa. Rade samo u Development uz Access__DevelopmentSources=true.
+builder.Services.AddAccessDevelopmentSources(builder.Environment, builder.Configuration);
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSingleton<ICourseStatusAttributeReader, Team21CourseStatusAttributeReader>();
+}
 
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
@@ -323,6 +335,7 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
         "laboratory",
         true));
 
+builder.Services.AddDefaultContextualRules();
 builder.Services.AddAccessControl();
 if (builder.Services.AddRevisionRequestIdentity().Error is { } revisionIdentityError)
 {
@@ -346,6 +359,18 @@ AuthoringAccessSubjectProvider.Register(builder.Services);
 if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
     return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
+// ACC-08: decorate only after all identity provider decorators have selected the final subject.
+var subjectRegistration = builder.Services.AddSystemRoleSubjectProvider();
+if (subjectRegistration.Error is null &&
+    Acc08DevelopmentEndpoints.Enabled(builder.Environment, builder.Configuration))
+{
+    subjectRegistration = builder.Services.AddAcc08DevelopmentEndpoints();
+}
+if (subjectRegistration.Error is { } subjectRegistrationError)
+{
+    Console.Error.WriteLine($"Access startup validation failed ({subjectRegistrationError.Code}). {subjectRegistrationError.Message}");
+    return 1;
+}
 
 var app = builder.Build();
 if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
@@ -403,6 +428,8 @@ if (kt1Enabled)
 // IDN-01: politike i endpoint za kreiranje naloga
 app.MapAccountEndpoints();
 
+app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
+
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
@@ -442,9 +469,10 @@ if (app.Environment.IsDevelopment())
             await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(
                 builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!, startupCancellation);
         }
-        catch (Exception ex) when (!startupCancellation.IsCancellationRequested)
+        catch (Exception ex) when (!startupCancellation.IsCancellationRequested && DatabaseFailures.IsUnavailable(ex))
         {
-            app.Logger.LogWarning("The audit schema was not migrated: {Message}", ex.Message);
+            app.Logger.LogWarning("The audit schema was not migrated because the database was unavailable ({ErrorType}).",
+                ex.GetType().Name);
         }
 
         if (seedIdentity)

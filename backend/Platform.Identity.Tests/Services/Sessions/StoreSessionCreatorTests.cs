@@ -8,6 +8,8 @@ using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Sessions;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Tests.Services.Sessions;
@@ -111,10 +113,78 @@ public class StoreSessionCreatorTests
         Assert.That(_store.Created, Is.Null);
     }
 
+    private static VerifiedCredentialStamp Stamp(Guid accountId) =>
+        VerifiedCredentialStamp.From(accountId, "$2a$11$verified-hash-value");
+
+    [Test]
+    public async Task CreateForVerifiedCredentials_CurrentCredentials_IssuesTheSession()
+    {
+        Guid accountId = Guid.NewGuid();
+
+        SessionCreationResult result =
+            await _creator.CreateForVerifiedCredentialsAsync(Stamp(accountId), AuthLevel.Active);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.Created));
+        Assert.That(result.Session!.Token, Is.EqualTo(Token));
+        Assert.That(_store.Created!.UserId, Is.EqualTo(accountId));
+    }
+
+    [TestCase(AuthLevel.Active)]
+    [TestCase(AuthLevel.MfaPending)]
+    public async Task CreateForVerifiedCredentials_StaleCredentials_RefusesAndStoresNoSession(AuthLevel level)
+    {
+        _store.CredentialsAreCurrent = false;
+
+        SessionCreationResult result =
+            await _creator.CreateForVerifiedCredentialsAsync(Stamp(Guid.NewGuid()), level);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.CredentialsOutdated));
+        Assert.That(result.Session, Is.Null);
+        Assert.That(_store.Created, Is.Null);
+    }
+
+    [Test]
+    public async Task CreateForVerifiedCredentials_AccountNoLongerActive_ReturnsAccountNotActive()
+    {
+        _store.AccountIsActive = false;
+
+        SessionCreationResult result =
+            await _creator.CreateForVerifiedCredentialsAsync(Stamp(Guid.NewGuid()), AuthLevel.Active);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.AccountNotActive));
+        Assert.That(_store.Created, Is.Null);
+    }
+
+    [Test]
+    public async Task CreateForVerifiedCredentials_UndefinedLevel_ReturnsUnavailable_AndNeverCallsTheStore()
+    {
+        Mock<ISessionStore> store = new(MockBehavior.Strict);
+        StoreSessionCreator creator = new(store.Object, _options, NullLogger<StoreSessionCreator>.Instance);
+
+        SessionCreationResult result =
+            await creator.CreateForVerifiedCredentialsAsync(Stamp(Guid.NewGuid()), (AuthLevel)99);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.Unavailable));
+        store.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task CreateForVerifiedCredentials_DatabaseFailure_ReturnsUnavailable()
+    {
+        _store.Failure = new DbUpdateException("database is down");
+
+        SessionCreationResult result =
+            await _creator.CreateForVerifiedCredentialsAsync(Stamp(Guid.NewGuid()), AuthLevel.Active);
+
+        Assert.That(result.Outcome, Is.EqualTo(SessionCreationOutcome.Unavailable));
+        Assert.That(result.Session, Is.Null);
+    }
+
     private sealed class FakeStore : ISessionStore
     {
         public Exception? Failure { get; set; }
         public bool AccountIsActive { get; set; } = true;
+        public bool CredentialsAreCurrent { get; set; } = true;
         public Session? Created { get; private set; }
         public TimeSpan? LastLifetime { get; private set; }
 
@@ -131,6 +201,19 @@ public class StoreSessionCreatorTests
             LastLifetime = lifetime;
             Created = new Session(Guid.NewGuid(), userId, new byte[32], Guid.NewGuid(), level, now, now + lifetime);
             return Task.FromResult<(string RawToken, Session Session)?>((Token, Created));
+        }
+
+        public Task<StoredSessionCreation> CreateForVerifiedCredentialsAsync(
+            VerifiedCredentialStamp stamp, AuthLevel level, TimeSpan lifetime, CancellationToken ct)
+        {
+            if (Failure is not null) throw Failure;
+            if (!AccountIsActive) return Task.FromResult(StoredSessionCreation.AccountNotActive);
+            if (!CredentialsAreCurrent) return Task.FromResult(StoredSessionCreation.CredentialsOutdated);
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            LastLifetime = lifetime;
+            Created = new Session(Guid.NewGuid(), stamp.AccountId, new byte[32], Guid.NewGuid(), level, now, now + lifetime);
+            return Task.FromResult(StoredSessionCreation.Issued((Token, Created)));
         }
 
         public Task<Session?> FindByTokenAsync(string rawToken, CancellationToken ct) => throw new NotSupportedException();

@@ -117,6 +117,26 @@ public class AccessIntegrationTests
     }
 
     [Test]
+    public async Task CancellationDuringCentralDecisionStopsDirectServiceDraftWrite()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var baseline = new Kt1Factory();
+        using var factory = baseline.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IAccessDecision>();
+            services.AddSingleton<IAccessDecision>(new DecisionThatCancelsRequest(cancellation));
+        }));
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<AttemptService>();
+
+        var result = await service.Execute(
+            DemoStore.Ana, DemoStore.DraftAttempt, new("must not persist", 1), "cancelled-service", cancellation.Token);
+        Assert.That(result.Status, Is.EqualTo(404));
+        Assert.That(factory.Services.GetRequiredService<DemoStore>().FindAttempt(DemoStore.DraftAttempt).Value!.Version,
+            Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task LogoutRemovesKt1IdentityAndUnknownSyntheticActionsStayDenied()
     {
         using var factory = new Kt1Factory();
@@ -208,6 +228,15 @@ public class AccessIntegrationTests
             return providerUnavailable
                 ? ValueTask.FromCanceled<AccessDecision>(new CancellationToken(canceled: true))
                 : ValueTask.FromResult(AccessDecision.Deny(AccessDenialReason.PolicyDenied, request.CorrelationId));
+        }
+    }
+
+    private sealed class DecisionThatCancelsRequest(CancellationTokenSource cancellation) : IAccessDecision
+    {
+        public ValueTask<AccessDecision> DecideAsync(AccessRequest request, CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            return ValueTask.FromResult(AccessDecision.Allow("test-policy", request.CorrelationId));
         }
     }
 }

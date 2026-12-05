@@ -6,7 +6,7 @@ Specification §4.2: a student must not read another student's attempt even via 
 |---|---|---|
 | Read own attempt | Cookie subject → current active account → attempt metadata → current course membership → shared decision → snapshot-bound answer read | `ConcreteReadChecksOwnershipMembershipAndTeachingRole`; trusted account/membership/ATT adapters |
 | Reject direct URL/ID substitution | Foreign and missing attempt return the same public 404 JSON | `ForeignAndMissingAreIdenticalEvenWithMembershipOutage` |
-| Review an attempt awaiting manual review | Active Teacher in the same course, exact approved version; no historical or delegated assistant review | `UnsubmittedAnswerStaysPrivateFromTeacher`, read matrix |
+| Review an attempt awaiting manual review as course teacher (KT2 / ACC-08) | Active same-course Teacher membership, `AwaitingManualReview`, and an exact match to the ACC-08-approved snapshot, including its version | `Acc04CourseTeacherCanReviewOnlyAnAttemptAwaitingManualReview`, `Acc04CourseReviewRejectsAnAnswerWhenAccessApprovedADifferentVersion`, `DelegatedAssistantCannotReviewAndTeacherLosesAccessOnNextRequest` |
 | Update own unsubmitted draft | Student owner, active membership, InProgress, nonblank ≤4000 characters, expected version; one atomic write | `DraftUpdatePersistsAndStaleVersionFailsWithMetadataOnlyAudit`, CAS test |
 | Preserve historical states | Submitted and Completed attempts cannot be overwritten | `SubmittedAndCompletedAttemptsAreImmutable` |
 | Reject missing/blocked identity, missing membership, provider outage | Fail closed; denial has no answer or internal reason | `DependencyOutageDeniesOwnerReadAndWriteWithoutMutation` |
@@ -18,9 +18,12 @@ Actions: `attempt.read`, `attempt.read.course` (review), `attempt.draft.update`;
 Architecture and DFD: `diagrams/acc04-architecture.svg` and `diagrams/acc04-dfd.svg`. See `BACKLOG.md` for order/prerequisites and `CONTRACTS.md` for provider ownership.
 
 
-KT2 runtime progression is in `KT2.md`: real Identity sessions, the existing shared
+KT2 runtime progression is in `KT2.md`: real Identity sessions, the shared
 membership contract, central read policies, an ATT transport adapter and snapshot/CAS
-checks. `Acc04UsesPersistentMembershipAndRejectsSameSessionAfterLeavingCourse`
+checks. Course review passes the ACC-08-approved snapshot to `authorized-read`.
+If it differs from the service snapshot or cannot be established, the service returns
+the same public 404 as other denied reads without requesting the answer from ATT.
+`Acc04UsesPersistentMembershipAndRejectsSameSessionAfterLeavingCourse`
 uses the real ACC-02 PostgreSQL membership provider and an ATT contract double.
 The live demo uses doubles for ATT and course membership. Integration with a
 real ATT provider remains unverified. Current diagrams are

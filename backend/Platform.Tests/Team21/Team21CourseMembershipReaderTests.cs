@@ -89,13 +89,32 @@ public class Team21CourseMembershipReaderTests
         Assert.That(await ReadAsync(Membership(role: AccessCourseRole.Unknown)), Is.Null);
     }
 
-    [Test]
-    public async Task FindAsync_SourceUnavailable_ReturnsNoMembership()
+    [TestCase(true)]
+    [TestCase(false)]
+    public void FindAsync_SourceFailure_IsNotAnAbsenceOfMembership(bool technicalFailure)
     {
-        var source = new TestMembershipReader((_, _, _) =>
-            ValueTask.FromException<AccessMembership?>(new InvalidOperationException("Test source unavailable.")));
+        Exception failure = technicalFailure
+            ? new TimeoutException("Test source timeout.")
+            : new InvalidOperationException("Test source defect.");
+        var source = new TestMembershipReader((_, _, _) => ValueTask.FromException<AccessMembership?>(failure));
 
-        Assert.That(await CreateReader(source).FindAsync(AccountId, CourseId), Is.Null);
+        var actual = Assert.CatchAsync<Exception>(() => CreateReader(source).FindAsync(AccountId, CourseId));
+        Assert.That(actual, Is.SameAs(failure));
+    }
+
+    [Test]
+    public void FindAsync_CallerCancelsDuringDatabaseFailure_PreservesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var source = new TestMembershipReader((_, _, _) =>
+        {
+            cancellation.Cancel();
+            return ValueTask.FromException<AccessMembership?>(new TimeoutException("Test source timeout."));
+        });
+
+        var error = Assert.CatchAsync<OperationCanceledException>(() =>
+            CreateReader(source).FindAsync(AccountId, CourseId, cancellation.Token));
+        Assert.That(error!.CancellationToken, Is.EqualTo(cancellation.Token));
     }
 
     [Test]
@@ -234,6 +253,8 @@ public class Team21CourseMembershipReaderTests
         var store = new Mock<IMembershipStore>();
         store.Setup(s => s.FindActiveAsync(CourseId, AccountId, default))
             .ReturnsAsync(ReadResult<CourseMember>.Found(NewMember(MemberRole.Teacher)));
+        store.Setup(s => s.FindActiveAsync(LabCourseId, LabTeacherId, default))
+            .ReturnsAsync(ReadResult<CourseMember>.NotFound);
         using var factory = CreateDevelopmentHost("", services =>
             services.Replace(ServiceDescriptor.Singleton<IMembershipStore>(store.Object)));
         await using var scope = factory.Services.CreateAsyncScope();

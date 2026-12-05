@@ -5,8 +5,12 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Platform.Access.Middleware;
+using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
 
-namespace Platform.Access.Tests.AspNet;
+namespace Platform.Access.Tests.Middleware;
 
 [TestFixture]
 [Property("RequirementId", "ACC-05")]
@@ -51,5 +55,33 @@ public class ApiEndpointCoverageTests
         Assert.That(competencies.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
 
         Assert.That((await client.GetAsync("/api/test/no-metadata")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task ACC05_CatalogActionsRemainNoPolicyInRealApiComposition()
+    {
+        using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Development"));
+        var decisionService = factory.Services.GetRequiredService<IAccessDecision>();
+        var subject = new SubjectRef(Guid.NewGuid().ToString("D"), AccountState.Active);
+
+        var sensitive = await decisionService.DecideAsync(new AccessRequest(
+            subject,
+            AccessActions.ResultsSensitiveRead.Id,
+            new ResourceRef("attempt", Guid.NewGuid().ToString("D")),
+            "api-no-policy-sensitive"));
+        var removedEvaluationAction = await decisionService.DecideAsync(new AccessRequest(
+            subject,
+            "evaluation.task.process",
+            null,
+            "api-no-policy-evaluation"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sensitive.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(sensitive.DenialReason, Is.EqualTo(AccessDenialReason.NoPolicy));
+            Assert.That(removedEvaluationAction.Outcome, Is.EqualTo(AccessOutcome.Deny));
+            Assert.That(removedEvaluationAction.DenialReason, Is.EqualTo(AccessDenialReason.UnknownAction));
+        });
     }
 }

@@ -3,11 +3,11 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Contracts.Identity;
+using Platform.Api.Middleware;
 using Platform.Identity.Enums.Login;
 using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
 using Platform.Api.Modules.SessionSecurity.Rotation;
-using Platform.SessionSecurity.Domain;
 using Platform.Api.Security.IdentityAccess;
 using Microsoft.AspNetCore.RateLimiting;
 using Platform.Identity.Enums.Mfa;
@@ -133,6 +133,7 @@ public class AuthController(
             MfaOutcome.AlreadyEnabled => Conflict(new { code = "mfa_already_enabled" }),
             MfaOutcome.EnrollmentPending => Conflict(new { code = "mfa_enrollment_pending" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -142,37 +143,37 @@ public class AuthController(
     [HttpPost("mfa/enroll/confirm")]
     public async Task<IActionResult> MfaEnrollConfirm([FromBody] MfaVerifyRequest request, CancellationToken ct)
     {
-        var outcome = await _mfaService.ConfirmEnrollAsync(Request.Cookies[SessionCookie.Name], request.Code,
+        var (outcome, session) = await _mfaService.ConfirmEnrollAsync(Request.Cookies[SessionCookie.Name], request.Code,
             HttpContext.TraceIdentifier, ct);
         Response.Headers.CacheControl = "no-store";
-        if (outcome == MfaOutcome.Success)
+        switch (outcome)
         {
-            return await RotateAfterSensitiveChangeAsync();
+            case MfaOutcome.Success:
+                // IDN-11 / IDN-18: turning MFA on after the password step-up is a sensitive change
+                // confirmed by re-authentication. MfaService committed it in one transaction with the session
+                // rotation, so the old cookie is rejected from now on and this one is the only valid session.
+                Response.Cookies.Append(SessionCookie.Name, session!.Token, SessionCookie.Options(session.ExpiresAt));
+                // US-15: the CSRF token is bound to the session, so the one of the old session stops working now.
+                // Required, as in the rotation hook: without it the client would keep a token bound to the revoked
+                // session, so a missing registration must fail loudly.
+                HttpContext.Items[CsrfSessionBinding.SessionOverrideKey] = session.Token;
+                CsrfToken.Issue(HttpContext, HttpContext.RequestServices.GetRequiredService<IAntiforgery>());
+                return Ok();
+            case MfaOutcome.SessionRotationFailed:
+            case MfaOutcome.Unavailable:
+                // A refused rotation (in practice a failed session.rotated write) rolled everything back: MFA
+                // is off, the pending enrollment and the old session are unchanged. The cookie and the CSRF token
+                // stay as they are and the client may retry, as after any other temporary failure.
+                return StatusCode(503, new { code = "mfa_unavailable" });
+            case MfaOutcome.InvalidRequest:
+                return BadRequest(new { code = "invalid_request" });
+            case MfaOutcome.SessionInvalid:
+                return SessionInvalid();
+            default:
+                // AlreadyEnabled gets the same answer as a wrong code on purpose. This endpoint has no password
+                // step-up, so a different answer would tell anyone holding the cookie whether MFA is on.
+                return Unauthorized(new { code = "invalid_mfa" });
         }
-
-        return outcome switch
-        {
-            MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
-            MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
-            _ => Unauthorized(new { code = "invalid_mfa" })
-        };
-    }
-
-    // IDN-11 / IDN-18 (Team 09): turning MFA on after the password step-up (#252) is a sensitive change confirmed by
-    // re-authentication, so the session gets a new token and the old cookie is rejected from now on. The hook also
-    // issues a CSRF token for the new session. CancellationToken.None: MFA is already on, so an aborted request must
-    // not leave the old token valid. A refused rotation deletes the cookie (fail-closed); the user signs in again.
-    private async Task<IActionResult> RotateAfterSensitiveChangeAsync()
-    {
-        var rotation = await HttpContext.RequestServices
-            .GetRequiredService<ISessionPrivilegeChangeRotation>()
-            .RotateCurrentSessionAsync(
-                HttpContext,
-                RotationTrigger.ReauthenticatedForSensitiveChange,
-                SessionPrivilegeLevel.Authenticated,
-                CancellationToken.None);
-
-        return rotation.Rotated ? Ok() : Unauthorized(new { code = "session_invalid" });
     }
 
     // US-19: enrollment that the role requires, with a MfaPending session only. MfaService decides who may
@@ -190,6 +191,7 @@ public class AuthController(
             MfaOutcome.AlreadyEnabled => Conflict(new { code = "mfa_already_enabled" }),
             MfaOutcome.EnrollmentPending => Conflict(new { code = "mfa_enrollment_pending" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -207,6 +209,7 @@ public class AuthController(
             MfaOutcome.Success => Ok(),
             MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -237,7 +240,17 @@ public class AuthController(
         {
             MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
+    }
+
+    // IDN-07: MfaService checks the session again in its own transaction. A session revoked, expired or blocked
+    // after the session check middleware gets the same answer the middleware gives: 401 session_invalid and the
+    // cookie removed, so the client returns to sign-in at once instead of showing a wrong-code message.
+    private UnauthorizedObjectResult SessionInvalid()
+    {
+        Response.Cookies.Delete(SessionCookie.Name, SessionCookie.Options(DateTimeOffset.UnixEpoch));
+        return Unauthorized(new { code = SessionCheckMiddleware.InvalidSessionCode });
     }
 }

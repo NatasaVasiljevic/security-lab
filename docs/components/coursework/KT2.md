@@ -250,11 +250,14 @@ The source includes a real-session consumer API and adapters:
 | Route | Shared Access requirement | Additional application checks |
 |---|---|---|
 | GET `/api/resource-attempts/{id}` | existing `attempt.read` | Current owner/account/membership and exact snapshot |
-| GET `/{id}/review` | existing `attempt.read.course` | Active same-course teacher, AwaitingManualReview only; exact approved snapshot including version |
+| GET `/{id}/review` | existing `attempt.read.course` | Active same-course teacher, `AwaitingManualReview`, and exact ACC-08-approved snapshot including version |
 | PUT `/{id}/answer` | `attempt.draft.update` concrete policy | Student owner, InProgress, valid answer, exact snapshot/CAS and provider audit receipt |
 
-The shared read policies are preserved. A resolver decorator supplies trusted owner/
-course metadata and forwards unrelated resource types to the existing resolver. A
+The shared read policies are preserved. The ATT attribute resolver supplies the
+trusted course, owner, state and version. The course review service requires the
+snapshot from the same ACC-08 decision to match its initial metadata before
+dispatching `authorized-read`. A resolver decorator forwards unrelated resource
+types to the existing resolver. A
 fresh-scope bridge consumes `Platform.Access.Contracts.IMembershipReader`. Outside
 Development, [ACC-02 (#172)](https://github.com/owlCoder/security-lab/pull/172)
 registers the PostgreSQL membership reader; configure `ConnectionStrings:Membership`.
@@ -266,6 +269,20 @@ URL ending in `/`, no credentials/query/fragment) and external `ProviderToken`. 
 ATT adapter forwards no browser cookies or client credentials, follows no redirects,
 strictly validates/bounds responses at 64 KiB, and applies a five-second deadline to
 headers and body. It never automatically retries a mutation.
+
+**Choose one source in `Development`.** `CourseworkAttempts:Enabled` and
+`Access:DevelopmentSources` cannot both be `true`. ACC-04 registers the ATT
+attribute resolver for `attempt`. The host rejects this combination at startup
+because ACC-08 development sources require that no resource resolver is already
+registered.
+
+| Flow | `CourseworkAttempts:Enabled` | `Access:DevelopmentSources` |
+|---|---|---|
+| ACC-04 with a configured ATT provider | `true` | `false` |
+| ACC-08 demo with [seeded sources](../ACC-08-izvori-atributa.md) | `false` | `true` |
+
+The ACC-04 `-AttemptDemo` launcher runs the API in `Production` with an isolated
+ATT stub and does not use the ACC-08 development sources.
 
 The proposed `acc04-att-v1` transport contract is in `CONTRACTS.md`. Its provider must
 atomically bind Id/OwnerId/CourseId/State/Version, preserve historical answers and

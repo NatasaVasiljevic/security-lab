@@ -35,6 +35,7 @@ Nema promjene tog ugovora, kataloga dogadjaja ili baze.
 | AddRevisionAuditForwarding / AddRevisionRequestIdentity | nedostajuce ili nepodrzane registracije | AccessResult.Failure(InvalidConfiguration), bez djelimicne registracije; Program provjerava rezultat i zavrsava sa kodom 1 |
 | IdentityRateLimitingExtensions | audit kasni, ne uspije ili ignorise otkazivanje | posmatran rezultat, rok od jedne sekunde i alarm; HTTP ostaje 429, a kasniji pad se posmatra do zavrsetka |
 | UnlockAccount | kvar zavisnosti u operaciji ili obradi odbijanja | AccountOperationResult; neuspjela operacija daje Unavailable, odbijanje ostaje odbijanje, nema commit-a prije uspjesnog Audit upisa |
+| AccountLockoutAuditMapper | nedostaje sacuvani ID/korelacija ili interval nije pozitivan | AuditMappingResult.Failure sa stabilnim kodom; bez pristupa skladistu, novog ID-ja ili zamjenske korelacije |
 
 Kompatibilni `IAccessAuditWriter.WriteAsync` nema povratnu vrijednost. Njegov
 REV adapter zato za neuspjeh emituje alarm `AccessAuditEventIds.Lost`; ne baca
@@ -112,6 +113,25 @@ design-time ulazne tacke alatom koji moze vratiti neuspjesan rezultat i izlazni
 kod, uz ocuvanje odvojenih migracionih kredencijala. Ne zaobilaziti provjeru.
 
 ## Provjera
+
+### Priprema `account.locked` ugovora
+
+`AccountLockoutAuditMapper` priprema `AccountLockoutAuditMessage` (nacrt i Service
+kontekst) iz vec sacuvanih cinjenica prelaza. Detalji su nepromjenljivi i vremena
+normalizovana u UTC; ponovna priprema istih cinjenica daje isti Audit sadrzaj.
+Pripremljena poruka nije dokaz potvrdjene blokade ili isporuke. Katalog, validator
+i PostgreSQL testovi provjeravaju ugovor i ponovljenu isporuku; Identity outbox,
+migracija, atomsko hvatanje prelaza i dispatcher ostaju zasebna implementacija.
+Dogovor i granice su u [Audit ugovoru](../audit/CONTRACTS.md#password-lockout-transition-idn-05-accountlocked).
+
+### Evidencija AI pomoci za ovu dopunu
+
+Lukina dopuna `account.locked` od 4.12.2026. pripremljena je uz pomoc alata Codex:
+predlog implementacije, testovi, pregled ugovora i priprema dokumentacije. Provjere
+izvrsavanja ne zamjenjuju autorov samostalni pregled i objasnjenje koda na odbrani.
+Finalni review zajednickog kataloga ostaje kod vlasnika S-02.
+
+### Ranije provjere refaktora
 
 Jedinicni testovi provjeravaju negativne rezultate, odsustvo poziva writera,
 rollback otkljucavanja, alarm za izgubljen audit i propagaciju otkazivanja.

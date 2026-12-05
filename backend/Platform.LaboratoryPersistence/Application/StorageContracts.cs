@@ -1,4 +1,3 @@
-
 using Platform.LabMetadata;
 
 namespace Platform.LaboratoryPersistence.Application;
@@ -42,8 +41,9 @@ public sealed record RevisionWriteResult(
 
     public static readonly RevisionWriteResult NumberLimitReached =
         new(RevisionWriteStatus.NumberLimitReached);
+
     public static readonly RevisionWriteResult Cancelled =
-    new(RevisionWriteStatus.Cancelled);
+        new(RevisionWriteStatus.Cancelled);
 }
 
 public interface ILaboratoryStore
@@ -76,14 +76,25 @@ public interface ILaboratoryMetadataStore
         Guid laboratoryId,
         CancellationToken ct = default);
 
-    Task SaveAsync(
+    async Task<MetadataReadResult> ReadMetadataAsync(
+        Guid laboratoryId,
+        CancellationToken ct = default)
+    {
+        var metadata = await GetAsync(laboratoryId, ct);
+
+        return metadata is null
+            ? new MetadataReadResult(MetadataReadStatus.NotFound)
+            : new MetadataReadResult(MetadataReadStatus.Found, metadata);
+    }
+
+    Task<MetadataWriteResult> SaveAsync(
         LaboratoryMetadata metadata,
         CancellationToken ct = default);
 }
 
 public interface ILabPrerequisiteStore
 {
-    Task AddAsync(
+    Task<PrerequisiteStoreResult<bool>> AddAsync(
         Guid laboratoryId,
         Guid prerequisiteLabId,
         CancellationToken ct = default);
@@ -97,7 +108,7 @@ public interface ILabPrerequisiteStore
         Guid laboratoryId,
         CancellationToken ct = default);
 
-    Task<T> RunInPrerequisiteLockAsync<T>(
+    Task<PrerequisiteStoreResult<T>> RunInPrerequisiteLockAsync<T>(
         Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default);
 }

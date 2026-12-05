@@ -122,6 +122,7 @@ internal static class AuditDraftExamples
         yield return (StatusChange(), UserContext);
 
         yield return (Unlock(), UserContext);
+        yield return (Locked(), ServiceContext);
         yield return (AccountCreated(), UserContext);
 
         yield return (Rotation(), UserContext);
@@ -167,6 +168,8 @@ internal static class AuditDraftExamples
                 Details: Details(("action", "lab.key.read"), ("laboratoryId", TargetAccountId.ToString()))),
             ServiceContext);
 
+        yield return (ResultsSensitiveAccessed(), UserContext);
+
         yield return (
             new AuditEventDraft(
                 AuditEventTypes.AuditEventsViewed,
@@ -180,10 +183,23 @@ internal static class AuditDraftExamples
                     ("filterTo", "2026-11-08T00:00:00Z"),
                     ("resultCount", "3"))),
             UserContext);
+        yield return (DeadlineExtended(), UserContext);
+        yield return (AttemptStarted(), UserContext);
         foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
             yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
                 Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
     }
+
+    public static AuditEventDraft ResultsSensitiveAccessed() =>
+        new(
+            AuditEventTypes.ResultsSensitiveAccessed,
+            AuditOutcome.Success,
+            CourseId,
+            new AuditResourceRef(AuditResourceTypes.Attempt, TargetAccountId.ToString("D")),
+            Details(
+                ("grantId", DelegationId.ToString("D")),
+                ("policyId", "elevated-grant.results.sensitive.read"),
+                ("policyVersion", "v1")));
 
     public static AuditEventDraft StatusChange(
         AuditOutcome outcome = AuditOutcome.Success,
@@ -213,6 +229,13 @@ internal static class AuditDraftExamples
             Resource: TargetAccount,
             Details: details ?? Details(("lockoutEnd", "2026-11-23T10:15:00Z")));
 
+    public static AuditEventDraft Locked() =>
+        new(AuditEventTypes.AccountLocked, AuditOutcome.Success,
+            Resource: TargetAccount,
+            Details: Details(("lockoutKind", "password"),
+                ("lockoutStartedAt", "2026-12-04T10:00:00Z"), ("lockoutEnd", "2026-12-04T10:15:00Z")),
+            EventId: Guid.Parse("77777777-7777-7777-7777-777777777777"));
+
     public static AuditEventDraft Rotation(
         AuditOutcome outcome = AuditOutcome.Success,
         IReadOnlyDictionary<string, string>? details = null) =>
@@ -221,6 +244,36 @@ internal static class AuditDraftExamples
             outcome,
             Resource: TargetAccount,
             Details: details ?? Details(("trigger", "login")));
+
+    // ASN-06 (Team 15): a later deadline for one student; the resource is the student's account.
+    public static readonly Guid AssignmentId = Guid.Parse("88888888-8888-8888-8888-888888888888");
+    public static readonly Guid AttemptId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+
+    public static AuditResourceRef Attempt { get; } = new(AuditResourceTypes.Attempt, AttemptId.ToString());
+
+    public static AuditEventDraft DeadlineExtended(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.AssignmentDeadlineExtended,
+            outcome,
+            CourseId,
+            TargetAccount,
+            details ?? Details(
+                ("assignmentId", AssignmentId.ToString()),
+                ("previousDueAt", "2030-01-01T00:00:00Z"),
+                ("newDueAt", "2030-02-01T00:00:00Z")));
+
+    // ASN-04 (Team 15): a started attempt; the resource is the new attempt.
+    public static AuditEventDraft AttemptStarted(
+        AuditOutcome outcome = AuditOutcome.Success,
+        IReadOnlyDictionary<string, string>? details = null) =>
+        new(
+            AuditEventTypes.AssignmentAttemptStarted,
+            outcome,
+            CourseId,
+            outcome == AuditOutcome.Success ? Attempt : null,
+            details ?? Details(("assignmentId", AssignmentId.ToString())));
 
     public static IReadOnlyDictionary<string, string> Details(params (string Key, string Value)[] entries) =>
         entries.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);

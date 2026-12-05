@@ -27,6 +27,7 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
 {
     private const string Password = "Str0ng-Password!2026";
     private const string WrongPassword = "Wr0ng-Password!2026";
+    private const string NewPassword = "N3w-Password!2026";
     private const int MaxAttempts = 3;
     private const int LockoutMinutes = 15;
 
@@ -395,6 +396,76 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
         Assert.That(account.LockoutEnd, Is.Null);
     }
 
+    // #524: a password change or reset can commit while a login with the old password is in its hash check. That
+    // login verified the old password against the old hash, so it must not clear the counter or count as a success:
+    // the store clears only while the row still has the hash the password was verified against.
+    [Test]
+    public async Task Verify_OldPasswordInFlightWhenPasswordChanges_ShouldReturnInvalid_AndKeepAttemptCharged()
+    {
+        // Arrange
+        (Guid id, string email) = await CreateAccountAsync();
+        HoldHashChecks(1);
+        CredentialResult result;
+
+        try
+        {
+            // Act
+            Task<CredentialResult> inFlight = Task.Run(() => VerifyAsync(email, Password));
+            WaitUntilHeld();
+            await UserTestData.SetPasswordHashAsync(Factory, id, _bcrypt.Hash(NewPassword));
+            ReleaseHashChecks();
+            result = await inFlight;
+        }
+        finally
+        {
+            ReleaseHashChecks();
+        }
+
+        // Assert
+        Assert.That(result, Is.EqualTo(CredentialResult.Invalid));
+
+        UserAccount account = await FindAsync(id);
+        Assert.That(account.FailedLoginCount, Is.EqualTo(1), "the refused attempt stays charged");
+        Assert.That(account.LockoutEnd, Is.Null);
+
+        Assert.That((await VerifyAsync(email, NewPassword)).IsValid, Is.True);
+        Assert.That((await VerifyAsync(email, Password)).IsValid, Is.False);
+    }
+
+    // Same race, and the in-flight attempt is the one that reaches the limit: the guesses come first (counter 2),
+    // the in-flight attempt is charged as the third. Only the changed hash refuses its clear, so the attempt stays
+    // charged and LockIfLimitReachedAsync locks the account. Clearing by account id alone would let it in instead.
+    [Test]
+    public async Task Verify_OldPasswordInFlightAsLastAttemptWhenPasswordChanges_ShouldLockAccount()
+    {
+        // Arrange
+        (Guid id, string email) = await CreateAccountAsync();
+        await FailAsync(email, MaxAttempts - 1);
+        HoldHashChecks(1);
+        CredentialResult result;
+
+        try
+        {
+            // Act
+            Task<CredentialResult> inFlight = Task.Run(() => VerifyAsync(email, Password));
+            WaitUntilHeld();
+            await UserTestData.SetPasswordHashAsync(Factory, id, _bcrypt.Hash(NewPassword));
+            ReleaseHashChecks();
+            result = await inFlight;
+        }
+        finally
+        {
+            ReleaseHashChecks();
+        }
+
+        // Assert
+        Assert.That(result, Is.EqualTo(CredentialResult.LockedOut(id)));
+
+        UserAccount account = await FindAsync(id);
+        Assert.That(account.LockoutEnd, Is.EqualTo(_clock.GetUtcNow().AddMinutes(LockoutMinutes)));
+        Assert.That(account.FailedLoginCount, Is.EqualTo(0), "the lockout restarted the counter");
+    }
+
     [Test]
     public async Task Verify_AbandonedChecks_ShouldCount_AndLockUntilLockoutEnds()
     {
@@ -496,6 +567,30 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
         Assert.That((await FindAsync(id)).FailedLoginCount, Is.EqualTo(1));
     }
 
+    // #524 on the store itself: the hash a login verified against was replaced before the clear ran.
+    [Test]
+    public async Task TryClearFailures_HashChangedAfterVerification_ShouldReturnFalse_AndKeepCounter()
+    {
+        // Arrange
+        (Guid id, string email) = await CreateAccountAsync();
+        Assert.That(await ReserveAsync(email), Is.True);
+        string verifiedHash = (await FindAsync(id)).PasswordHash
+            ?? throw new InvalidOperationException("The test account has no password hash.");
+        string currentHash = _bcrypt.Hash(NewPassword);
+        await UserTestData.SetPasswordHashAsync(Factory, id, currentHash);
+
+        // Act
+        bool cleared = await TryClearAsync(id, verifiedHash);
+
+        // Assert
+        Assert.That(cleared, Is.False);
+        Assert.That((await FindAsync(id)).FailedLoginCount, Is.EqualTo(1));
+
+        // The refusal is about the hash: the current one clears the same row.
+        Assert.That(await TryClearAsync(id, currentHash), Is.True);
+        Assert.That((await FindAsync(id)).FailedLoginCount, Is.EqualTo(0));
+    }
+
     private void SetNow(DateTimeOffset now)
     {
         _now = now;
@@ -550,6 +645,13 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
             .ReserveAttemptAsync(email, MaxAttempts, now, now.AddMinutes(LockoutMinutes));
     }
 
+    private async Task<bool> TryClearAsync(Guid id, string verifiedPasswordHash)
+    {
+        using IServiceScope scope = _host.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ICredentialStore>()
+            .TryClearFailuresAsync(id, verifiedPasswordHash, _clock.GetUtcNow());
+    }
+
     // Commits an administrator unlock right after the attempt is charged and before the account is read:
     // the window a login in flight hits during a real unlock, made deterministic. Every other store call goes
     // to the real EF store. The verifier is built by hand because the mock store has to wrap this scope's
@@ -573,8 +675,9 @@ public sealed class AccountLockoutIntegrationTests : IntegrationTestBase
         storeMock.Setup(s => s.LockIfLimitReachedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(),
                 It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .Returns<string, int, DateTimeOffset, DateTimeOffset, CancellationToken>(inner.LockIfLimitReachedAsync);
-        storeMock.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
-            .Returns<Guid, DateTimeOffset, CancellationToken>(inner.TryClearFailuresAsync);
+        storeMock.Setup(s => s.TryClearFailuresAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<Guid, string, DateTimeOffset, CancellationToken>(inner.TryClearFailuresAsync);
 
         var store = storeMock.Object;
         var verifier = new CredentialVerifier(

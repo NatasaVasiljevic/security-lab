@@ -40,6 +40,8 @@ using Platform.Identity.Persistence.Federation;
 using Platform.Identity.Services.Federation;
 using Platform.Identity.Options.PasswordReset;
 using Platform.Identity.Persistence.PasswordReset;
+using Platform.Identity.Interfaces;
+using Platform.Identity.Services;
 
 namespace Platform.Identity.Composition;
 
@@ -103,6 +105,7 @@ public static class IdentityModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         services.TryAddSingleton<IResetTokenGenerator, ResetTokenGenerator>();
+        services.TryAddSingleton<IBackupCodeGenerator, BackupCodeGenerator>();
         services.AddOptions<PasswordResetLinkOptions>().Bind(configuration.GetSection(PasswordResetLinkOptions.Section));
         services.TryAddScoped<IPasswordResetRecipientReader, EfPasswordResetRecipientReader>();
         services.TryAddScoped<IPasswordResetMailTransport, SmtpPasswordResetMailTransport>();
@@ -125,6 +128,12 @@ public static class IdentityModule
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IMfaCredentialsStore, EfMfaCredentialsStore>();
         services.AddScoped<IMfaService, MfaService>();
+        // IDN-09: backup code generation and atomic single-use redemption.
+        services.TryAddScoped<EfBackupCodeStore>();
+        services.TryAddScoped<IBackupCodeStore>(provider => provider.GetRequiredService<EfBackupCodeStore>());
+        services.TryAddScoped<IBackupCodeConsumption>(provider => provider.GetRequiredService<EfBackupCodeStore>());
+        services.TryAddScoped<IBackupCodeGenerationService, BackupCodeGenerationService>();
+        services.TryAddScoped<IBackupCodeRedemptionService, BackupCodeRedemptionService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
         // IDN-08: the first link of a non-Student account needs an identity approved in advance;
         // an invalid or ambiguous approved link stops the start.

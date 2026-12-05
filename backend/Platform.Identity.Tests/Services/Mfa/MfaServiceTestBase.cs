@@ -13,6 +13,7 @@ using Platform.Identity.Options.Mfa;
 using Platform.Identity.Models.Credentials;
 using Platform.Identity.Services.Mfa;
 using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
 
 using Platform.Identity.Services.Audit;
 
@@ -40,6 +41,8 @@ public abstract class MfaServiceTestBase
     protected IOptions<SessionOptions> _sessionOptions = null!;
     protected Mock<ICredentialVerifier> _verifier = null!;
     protected Mock<IMfaPolicy> _mfaPolicy = null!;
+    protected Mock<ISensitiveChangeSessionRotation> _rotation = null!;
+    protected RotatedSession _rotatedSession = null!;
     protected MfaService _service = null!;
 
     protected sealed record AuditWrite(AuditEventDraft Draft, AuditContext Context, DbTransaction? Transaction);
@@ -89,6 +92,10 @@ public abstract class MfaServiceTestBase
         SetupAuditResults();
         _protector = new DataProtectionTotpSecretProtector(new EphemeralDataProtectionProvider());
         _mfaPolicy = new Mock<IMfaPolicy>();
+        // IDN-11: by default the session is rotated in the confirmation's transaction.
+        _rotatedSession = new RotatedSession("token-of-the-rotated-session", _now.AddMinutes(60));
+        _rotation = new Mock<ISensitiveChangeSessionRotation>(MockBehavior.Strict);
+        SetupRotation(_rotatedSession);
         _service = CreateService(new MfaLockoutOptions());
     }
 
@@ -97,7 +104,18 @@ public abstract class MfaServiceTestBase
             new IdentityAuditProducer(
                 _trustedAudit.Object, _transactionalAudit.Object, NullLogger<IdentityAuditProducer>.Instance),
             _clock.Object, _protector, Microsoft.Extensions.Options.Options.Create(lockout),
-            _sessionOptions, _verifier.Object, NullLogger<MfaService>.Instance, _mfaPolicy.Object);
+            _sessionOptions, _verifier.Object, NullLogger<MfaService>.Instance, _mfaPolicy.Object, _rotation.Object);
+
+    /// <param name="rotated">The session the rotation returns; null when the rotation is refused.</param>
+    protected void SetupRotation(RotatedSession? rotated) =>
+        _rotation.Setup(rotation => rotation.RotateInTransactionAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DbTransaction>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(rotated);
+
+    protected void VerifyRotatedInTransaction(Times times) =>
+        _rotation.Verify(rotation => rotation.RotateInTransactionAsync(
+            Token, UserId, It.IsAny<string>(), _transaction, It.IsAny<CancellationToken>()), times);
 
     protected void SetupPasswordCheck(CredentialResult result) =>
         _verifier.Setup(verifier => verifier.VerifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -171,6 +189,20 @@ public abstract class MfaServiceTestBase
         _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
             .ReturnsAsync(session);
     }
+
+    /// <summary>IDN-07: the store still finds the session by its token, but it was revoked after the middleware check.</summary>
+    protected void SetupRevokedSession(AuthLevel authLevel = AuthLevel.Active)
+    {
+        var session = new Session(
+            _sessionId, UserId, new byte[32], Guid.NewGuid(), authLevel, _now.AddMinutes(-1), _now.AddMinutes(10));
+        session.Revoke(_now);
+        _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session);
+    }
+
+    protected void SetupUnknownSession() =>
+        _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Session?)null);
 
     protected void SetupPendingCredentials(string ciphertext, DateTimeOffset? expiresAt = null)
     {
