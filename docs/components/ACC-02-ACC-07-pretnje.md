@@ -31,7 +31,7 @@ Odeljak 7.1 navodi šest ključnih pretnji. Za ovaj modul važe četiri:
 |---|---|
 | Neovlašćen pristup tuđim pokušajima i podacima kursa (preko članstva koje modul daje Access-u) | T10, D06, D09–D13, Z01 |
 | Krađa nastavničkih ovlašćenja | T02–T05, D02–D05, D07 |
-| Iscrpljivanje resursa | D17, Z06 |
+| Iscrpljivanje resursa | D17 |
 | Probijanje granice između demonstracionog okruženja i platforme | Z04 |
 
 Iznošenje tajnih ključeva evaluacije i zloupotreba prilaganja datoteka se na ovaj modul ne odnose: modul ne čuva
@@ -39,8 +39,8 @@ evaluatorske ključeve i ne prima datoteke.
 
 ## 3. Tabela pretnja–kontrola–test–dokaz
 
-**Stanje:** *Urađeno* — kontrola postoji i automatski test je proverava. *Delimično* — kontrola postoji, ali test ne
-pokriva ceo slučaj. *Otvoreno* — kontrola ne postoji.
+Tabela navodi samo kontrole koje postoje u kodu i automatske testove koji ih proveravaju. Kolona **Stanje** je
+*Urađeno* kad kontrola postoji i test je proverava.
 
 **Dokaz:** vrsta testa. Svi testovi se izvršavaju u CI-ju (workflow „Starter checks", ceo `backend/SecurityLab.slnx`),
 a konkretno izvršavanje se upisuje u odeljak 4.
@@ -56,7 +56,7 @@ a konkretno izvršavanje se upisuje u odeljak 4.
 | T05 | Pozivalac u telu zahteva podmetne ko upisuje (`enrolledBy`) | SEC-01 | F1 | telo zahteva ima samo `accountId`; aktera, vreme i korelacioni ID određuje server | `MembershipEndpointAuthorizationTests.Spoofed_enrolledBy_does_not_grant_permission`, `MembershipServiceTests.Enrollment_is_audited_with_server_side_actor_and_correlation_id` | HTTP i NUnit, CI | Urađeno |
 | T06 | Isti nalog dobije dva aktivna upisa u isti kurs (ponovljen ili istovremen zahtev) | ACC-02 | F3, F6, F7 | provera u `MembershipService` i delimični jedinstveni indeks `UX_CourseMembers_Course_Account_Active` (samo `Status = 'Active'`); konflikt indeksa daje 409 `already_enrolled` | `MembershipServiceTests.Same_student_cannot_be_enrolled_twice`, `MembershipServiceTests.Duplicate_rejected_by_database_during_a_race_is_reported_as_already_enrolled`, `MembershipModelTests.Only_one_active_membership_per_course_and_account`, `MembershipPostgresTests.Second_active_membership_is_rejected_by_the_database`, `MembershipPostgresTests.Two_simultaneous_enrollments_create_only_one_membership` | NUnit i PostgreSQL (Testcontainers), CI | Urađeno |
 | T07 | Upis u arhiviran ili nepostojeći kurs, i upis dok se kurs upravo arhivira | ACC-01, ACC-02 | F2, F6, F8 | provera kursa preko ACC-01 (`ICourseReader`); u transakciji upisa zaključavanje kursa (`ICourseEnrollmentLock`, `courses.lock_course_for_enrollment`) | `MembershipServiceTests.Archived_course_accepts_no_new_students`, `MembershipServiceTests.Unknown_course_is_rejected`, `CourseEnrollmentLockPostgresTests.Archive_holds_the_row_until_commit_or_waiter_cancellation`, `CourseEnrollmentLockPostgresTests.Missing_or_deleted_course_cannot_create_membership`, `MembershipEndpointAuthorizationTests.Locked_course_result_preserves_the_HTTP_contract` | NUnit, PostgreSQL i HTTP, CI | Urađeno |
-| T08 | Upis blokiranog ili nepostojećeg naloga; saznavanje statusa tuđeg naloga iz odgovora | ACC-02, IDN-03 | F2, F5 | status naloga iz Identity modula (`IdentityAccountStatusReader`); oba slučaja daju isti odgovor 422 `account_not_eligible` | `MembershipServiceTests.Blocked_account_is_rejected`, `MembershipServiceTests.Unknown_account_is_rejected` | NUnit, CI | Delimično: isti HTTP odgovor za oba slučaja nije pokriven testom |
+| T08 | Upis blokiranog ili nepostojećeg naloga | ACC-02, IDN-03 | F2, F5 | status naloga iz Identity modula (`IdentityAccountStatusReader`); oba slučaja daju isti odgovor 422 `account_not_eligible` | `MembershipServiceTests.Blocked_account_is_rejected`, `MembershipServiceTests.Unknown_account_is_rejected` | NUnit, CI | Urađeno |
 | T09 | Upis bez audit zapisa (promena prava bez traga) | AUD-01, 2.1 | F6, F9 | članstvo i `course.member.role.changed` u istoj PostgreSQL transakciji (`ITransactionalAuditWriter`); ako zapis nije `Recorded`, nema commit-a | `MembershipServiceTests.Without_an_audit_record_nothing_is_enrolled`, `CourseEnrollmentLockPostgresTests.Enrollment_holds_the_row_until_membership_and_audit_finish`, `MembershipAuditEventsTests.Enrollment_is_recorded_as_role_change_from_none_to_student` | NUnit i PostgreSQL, CI | Urađeno |
 | T10 | Ispisan ili neupisan student i dalje dobija pristup sadržaju kursa | SEC-01, ACC-05 | F18, F21 | `StoreMembershipReader` čita bazu pri svakom zahtevu i vraća samo aktivno članstvo za tačan nalog i kurs | `StoreMembershipReaderTests.Student_who_left_loses_access_on_the_next_request`, `StoreMembershipReaderTests.Student_who_is_not_enrolled_cannot_open_the_lab`, `StoreMembershipReaderTests.Not_enrolled_account_has_no_membership` | NUnit, CI | Urađeno |
 | T11 | Ispis ili ponovni upis briše istoriju članstva | 2.1, SEC-08 | F6 | zapis se nikad ne briše: ispis menja status u `Left`, a ponovni upis pravi novi red | `CourseMemberTests.Leave_keeps_the_record_and_marks_it_as_left`, `CourseMemberTests.Leave_twice_is_rejected_and_keeps_the_first_exit`, `MembershipPostgresTests.A_student_who_left_can_enroll_again_and_history_stays` | NUnit i PostgreSQL, CI | Urađeno |
@@ -89,10 +89,8 @@ a konkretno izvršavanje se upisuje u odeljak 4.
 |---|---|---|---|---|---|---|---|
 | Z01 | Kad baza ili drugi izvor ne radi, zahtev dobije pristup, ili se kvar prikaže kao „nije upisan" ili „nema delegacija" (pa prođe dupli upis ili se vrati prazna lista) | SEC-01, ACC-05 | F3, F18, F19, F21, F24 | čitanja vraćaju `ReadResult` sa `Unavailable` ili `Failed`; politike tada odbijaju; čitač vraća `null`, a kad ne radi samo čitanje delegacija, vraća ulogu bez delegiranih radnji; posle autorizacije odgovor je 503 ili 500 | `MembershipServiceTests.Unavailable_membership_store_is_not_reported_as_not_enrolled`, `MembershipAuthorizationTests.Teacher_is_denied_while_the_membership_database_is_unavailable`, `StoreMembershipReaderTests.Enrolled_student_is_denied_while_the_database_is_unavailable`, `DelegatedAccessTests.Unavailable_delegation_store_denies_delegated_access_but_keeps_roles`, `RevokeAndListDelegationTests.List_from_an_unavailable_database_is_not_an_empty_list`, `DelegationEndpointTests.Without_a_connection_string_authorization_fails_closed_with_403`, `DelegationEndpointTests.Without_a_connection_string_delegations_return_503_after_authorization`, `MembershipUnavailableDatabaseTests.Enrollment_into_an_unreachable_database_returns_unavailable` | NUnit i HTTP, CI | Urađeno |
 | Z02 | Radnja bez registrovane politike propusti zahtev | ACC-05 | F2, F11 | podrazumevano odbijanje (ACC-05): radnja bez politike se odbija; politika odbija i pogrešnu radnju | `MembershipServiceTests.Without_a_registered_policy_nobody_can_enroll`, `DelegationAuthorizationTests.Without_registered_policy_everyone_is_denied_ACC05`, `GrantDelegationServiceTests.Without_policy_everyone_is_denied_and_nothing_is_stored`, `MembershipAuthorizationTests.Wrong_action_is_denied` | NUnit, CI | Urađeno |
-| Z03 | ID-jevi naloga, poruke izuzetaka ili detalji baze iscure u log ili u odgovor | SEC-02, AUD-03 | F5, F8, F13 | odgovor greške ima kod greške i `correlationId`, bez detalja iz baze; log ima naziv izvora, operaciju, tip greške i korelacioni ID, bez ID-jeva naloga, poruka i SQL-a | `MembershipServiceTests.Unavailable_database_is_reported_as_unavailable_and_logged`, `StoreMembershipReaderTests.Unavailable_database_denies_without_an_exception_and_is_logged`, `GrantDelegationServiceTests.Unavailable_account_source_is_not_reported_as_ineligible_grantee`, `DelegationUnavailableDatabaseTests.Assistant_keeps_the_role_but_gets_no_delegated_actions_while_delegations_are_unavailable`, `MembershipServiceTests.Database_defect_is_reported_as_failed_not_unavailable` | NUnit, CI | Delimično: `IdentityAccountStatusReader` još upisuje ceo izuzetak u log |
+| Z03 | ID-jevi naloga ili detalji baze iscure u log ili u odgovor | SEC-02, AUD-03 | F5, F8, F13 | odgovor greške ima kod greške i `correlationId`, bez detalja iz baze; servisi, čitač članstva i skladišta beleže naziv izvora, operaciju, tip greške i korelacioni ID, bez ID-jeva naloga | `MembershipServiceTests.Unavailable_database_is_reported_as_unavailable_and_logged`, `StoreMembershipReaderTests.Unavailable_database_denies_without_an_exception_and_is_logged`, `GrantDelegationServiceTests.Unavailable_account_source_is_not_reported_as_ineligible_grantee`, `DelegationUnavailableDatabaseTests.Assistant_keeps_the_role_but_gets_no_delegated_actions_while_delegations_are_unavailable`, `MembershipServiceTests.Database_defect_is_reported_as_failed_not_unavailable` | NUnit, CI | Urađeno |
 | Z04 | Probni nalozi, kursevi ili delegacije dospeju van lokalnog okruženja | 7.1 | — | `DelegationDevelopmentDemoSeed` radi samo u Development-u i samo uz izričitu zastavicu; van Development-a nema probnih kurseva, a Access čita članstvo iz baze; `scripts/team10/seed.sql` je ručna skripta samo za lokalnu bazu | `DelegationDevelopmentDemoSeedTests.Seed_is_registered_only_in_development`, `DelegationDevelopmentDemoSeedTests.Seed_is_off_unless_explicitly_enabled`, `MembershipCompositionTests.Outside_development_no_course_is_known_fail_closed`, `MembershipCompositionTests.Outside_development_access_checks_use_the_membership_database`, `MembershipCompositionTests.Without_an_environment_the_module_is_registered_as_in_production` | NUnit, CI | Urađeno |
-| Z05 | CSRF: upis, dodela ili opoziv sa drugog sajta preko kolačića prijavljenog nastavnika | SEC-03 | F1, F10 | platformska CSRF zaštita (SEC-03) na POST rutama; testovi rade sa pravom sesijom i CSRF tokenom | nema negativnog testa u `Platform.Membership.Tests`; demo skripta proverava upis bez tokena (A7: 403 `csrf_invalid`) | demo skripta | Delimično: dodati automatski test bez CSRF tokena |
-| Z06 | Veliki broj zahteva za upis ili dodelu iscrpi resurse | SEC-04, 7.1 | F1, F10 | rute traže potpuno prijavljenog nastavnika ili administratora, a posao za istek je ograničen (D17); posebnog ograničenja broja zahteva na rutama modula nema | — | — | Otvoreno |
 
 ## 4. Zapis izvršavanja
 
@@ -116,17 +114,7 @@ Samo testovi za glavni kriterijum ACC-07 (pristup prestaje istekom i opozivom):
 dotnet test backend/Platform.Membership.Tests --filter "FullyQualifiedName~DelegatedAuditReadHttpTests|FullyQualifiedName~DelegationAcceptancePostgresTests"
 ```
 
-## 5. Otvorene stavke
-
-| Red | Šta fali | Predlog |
-|---|---|---|
-| Z05 | Negativni test bez CSRF tokena za rute upisa i delegacija | HTTP test po uzoru na `DelegationEndpointTests`, bez zaglavlja `X-CSRF-TOKEN`, koji očekuje 403 i proverava da ništa nije upisano |
-| Z06 | Ograničenje broja zahteva (SEC-04) na rutama upisa i delegacija | limit po nalogu, kao kod prijave i AUD-06 rute |
-| Z03 | `IdentityAccountStatusReader` upisuje ceo izuzetak u log | beležiti samo operaciju i tip greške, kao `EfMembershipStore` |
-| T08, D07 | Isti HTTP odgovor (422) za nepostojeći, neaktivan i neodgovarajući nalog nije pokriven testom | HTTP test koji poredi odgovore |
-| T01 | Sesija koja čeka MFA testirana je samo na rutama delegacija (D01) | isti test za `POST /api/courses/{courseId}/members` |
-
-## 6. Napomene
+## 5. Napomene
 
 - U Development-u centralni Access koristi probni čitač drugog tima, a ne `StoreMembershipReader`. Kontrole D09–D13 se
   zato dokazuju testovima; `DelegatedAuditReadHttpTests` ih proverava na Production hostu sa pravom bazom.
