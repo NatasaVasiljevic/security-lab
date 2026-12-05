@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { authoringErrorMessage, createDraftFromTemplate } from '../api/authoring'
+import { searchLabs, type LabSummary } from '../api/labs'
 import type { LabDraft, LabTemplate } from '../types/authoring'
 
 type Props = {
@@ -8,16 +9,35 @@ type Props = {
 }
 
 export default function TemplateDetailPage({ template, onBack }: Props) {
+  const [labs, setLabs] = useState<LabSummary[] | null>(null)
+  const [labsError, setLabsError] = useState<string | null>(null)
+  const [labId, setLabId] = useState('')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<LabDraft | null>(null)
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
 
+  // Spisak laboratorija dolazi iz LAB-05 pretrage; server i dalje proverava pravo nad izabranom laboratorijom.
+  useEffect(() => {
+    let cancelled = false
+    searchLabs('', null).then(r => {
+      if (cancelled) return
+      if (r.kind === 'ok') setLabs(r.items)
+      else if (r.kind === 'unauthenticated') setLabsError('Niste prijavljeni.')
+      else if (r.kind === 'forbidden') setLabsError('Nemate pravo da vidite laboratorije.')
+      else setLabsError('Spisak laboratorija trenutno nije moguće učitati.')
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  const selectedLab = labs?.find(l => l.id === labId) ?? null
+
   async function create() {
+    if (!labId) return
     setCreating(true)
     setError(null)
-    const r = await createDraftFromTemplate(template.id)
+    const r = await createDraftFromTemplate(template.id, labId)
     setCreating(false)
     if (r.ok) {
       setDraft(r.data)
@@ -38,9 +58,27 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
       <p>{template.goal}</p>
 
       {!draft && (
-        <button onClick={create} disabled={creating}>
-          {creating ? 'Kreiranje…' : 'Kreiraj zadatak iz šablona'}
-        </button>
+        <>
+          <label htmlFor="draft-lab">Laboratorija</label>
+          <select
+            id="draft-lab"
+            value={labId}
+            onChange={e => setLabId(e.target.value)}
+            disabled={labs == null || creating}
+          >
+            <option value="">Izaberite laboratoriju</option>
+            {labs?.map(l => <option key={l.id} value={l.id}>{l.title}</option>)}
+          </select>
+          {labs == null && !labsError && <p className="muted">Učitavanje laboratorija…</p>}
+          {labsError && <p className="alert alert-error" role="alert">{labsError}</p>}
+          {labs != null && labs.length === 0 && (
+            <p className="muted">Nema dostupnih laboratorija. Prvo napravite laboratoriju, pa se vratite ovde.</p>
+          )}
+
+          <button onClick={create} disabled={creating || !labId}>
+            {creating ? 'Kreiranje…' : 'Kreiraj zadatak iz šablona'}
+          </button>
+        </>
       )}
 
       {error && <p className="alert alert-error" role="alert">{error}</p>}
@@ -54,6 +92,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
           <h3>Novi zadatak (nacrt)</h3>
           <p className="muted">Novi ID: {draft.id}</p>
           <p className="muted">Izvorni šablon: {draft.sourceTemplateId ?? template.id} (ID se nije promenio)</p>
+          {selectedLab && <p className="muted">Laboratorija: {selectedLab.title}</p>}
           <p className="muted">Status: {draft.status} · Verzija: {draft.version}</p>
 
           <form onSubmit={e => e.preventDefault()}>
@@ -80,7 +119,12 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
             <p className="muted">Čuvanje unosa biće moguće kada backend izloži izmenu nacrta (AUT-01).</p>
           </form>
 
-          <button className="secondary" onClick={() => setDraft(null)}>Kreiraj još jedan</button>
+          <button
+            className="secondary"
+            onClick={() => { setDraft(null); setLabId('') }}
+          >
+            Kreiraj još jedan
+          </button>
         </>
       )}
     </section>
