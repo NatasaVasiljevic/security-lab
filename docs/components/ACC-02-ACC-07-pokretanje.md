@@ -3,7 +3,7 @@
 ACC-02 je upis studenta na kurs, a ACC-07 privremena delegirana dozvola. Ovo uputstvo vodi od praznog
 računara do demonstracije. Radi korake redom; posle svakog piše šta treba da vidiš.
 
-**Treba ti:** Windows, .NET 10 SDK, Docker Desktop i Git. Sve komande se kucaju u PowerShell-u, u korenu
+**Treba ti:** Windows (za macOS i Linux vidi poslednji red tabele na kraju), .NET 10 SDK, Docker Desktop i Git. Sve komande se kucaju u PowerShell-u, u korenu
 repozitorijuma (folder u kome je `README.md`), u **istom** prozoru od početka do kraja.
 
 ## Korak 1: upali Docker Desktop
@@ -132,21 +132,29 @@ dotnet test backend/Platform.Membership.Tests
 Testovi sa bazom traže da Docker radi. `DelegatedAuditReadHttpTests` pokazuje da saradnik čita audit kursa
 samo dok delegacija važi.
 
-## Ograničenja
+## Poznata ograničenja
 
 - Delegirati se može samo `audit.events.read` (čitanje audita kursa), jer druge rute još ne prihvataju delegaciju.
 - U Development-u Access ne čita naše delegacije, pa demo pokazuje stanje delegacije (`Active`, `Expired`), a
   sam pristup saradnika proverava test iznad.
 - Pristup prestaje tačno u roku. Zapis o isteku u auditu stiže najkasnije 5 minuta kasnije.
+- Seed ne menja postojeća članstva. Ako probni nalog u kursu već ima drugu aktivnu ulogu (na primer iz demo-a
+  drugog tima), seed to javi; tada koristi svežu bazu (`docker compose down -v`, pa ponovo koraci 3–7).
 
 ## Kad nešto ne radi
 
 | Problem | Rešenje |
 | --- | --- |
 | `docker` nije pronađen ili baza neće da se pokrene | Docker Desktop nije upaljen (korak 1). |
+| `docker compose up` javlja da je port 5432 zauzet | Na računaru već radi drugi PostgreSQL. Zaustavi ga (Windows: Services, servis `postgresql`, Stop), pa ponovi korak 3. |
+| `dotnet` nije pronađen ili build javlja grešku o verziji | Instaliraj .NET 10 SDK; `dotnet --version` treba da počinje sa `10`. |
+| Komanda ne nalazi fajl ili projekat | Nisi u korenu repozitorijuma: idi u folder u kome je `README.md`. |
+| `password authentication failed` (korak 4 ili 5) | Baza je napravljena sa drugom lozinkom. Vrati u `.env` lozinku iz prvog pokretanja, ili obriši bazu sa `docker compose down -v` (briše lokalne podatke) i kreni ponovo od koraka 3. |
 | Seed kaže da fali nalog, šema ili tabela | Uradi korak koji navede (4 ili 5), pa pokreni seed ponovo. Ako i dalje fale nalozi, `.env` je verovatno star: uradi proveru iz koraka 2, pa ponovo korak 5. |
 | Prijava vraća `503 login_unavailable` | Uradi korak 6. |
 | Port 5080 ili 5092 je zauzet | Ugasi API koji već radi, ili demo pokreni sa `-Port 5093`. |
 | Demo traži MFA kod | MFA nastavnika je ranije upisan van demo-a: unesi kod iz aplikacije za kodove. |
+| Demo javlja da MFA kod nije prihvaćen | Sat na računaru nije tačan: uključi automatsko podešavanje vremena i pokreni demo ponovo. |
 | Upis vraća `409 course_archived` | Neki drugi demo (npr. Tima 21) je arhivirao OIB-2026. Pokreni naš demo na svežoj bazi (`docker compose down -v` briše lokalne podatke; zatim ponovo koraci 3–8) ili pre njihovog. |
 | PowerShell ne dozvoljava skripte | Pokreći ih tačno kao gore, sa `powershell -ExecutionPolicy Bypass -File ...`. |
+| Radim na macOS-u ili Linux-u | Instaliraj PowerShell 7 i umesto `powershell -ExecutionPolicy Bypass -File` kucaj `pwsh -File`. Umesto `copy` koristi `cp`, a umesto `notepad` bilo koji editor; ostalo je isto. |
