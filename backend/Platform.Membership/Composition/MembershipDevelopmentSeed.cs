@@ -48,9 +48,9 @@ public static class MembershipDevelopmentSeed
         var clock = services.GetRequiredService<TimeProvider>();
         var seedAudit = new AuditContext(AuditActor.ForUser(DevelopmentMembers.SeedActor), "membership-dev-seed");
 
+        var contexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
         try
         {
-            var contexts = services.GetRequiredService<IDbContextFactory<MembershipDbContext>>();
             await using (var db = await contexts.CreateDbContextAsync(cancellationToken))
             {
                 if (migrate)
@@ -69,53 +69,52 @@ public static class MembershipDevelopmentSeed
                 logger.LogWarning("Development memberships were not seeded because Audit has pending migrations.");
                 return;
             }
-
-            if (!seed)
-                return;
-
-            // Only this seed can authorize its fixed fixtures, including the archived demo course.
-            var store = new EfMembershipStore(contexts, services.GetRequiredService<ITransactionalAuditWriter>(),
-                new DevelopmentSeedCourseLock());
-
-            foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
-            {
-                var existing = await store.FindActiveAsync(courseId, teacherId, cancellationToken);
-                if (existing.Status is ReadStatus.Unavailable or ReadStatus.Failed)
-                {
-                    logger.LogWarning(
-                        "Development memberships were not seeded: the membership database returned {Status}.",
-                        existing.Status);
-                    return;
-                }
-
-                if (existing.IsFound)
-                {
-                    continue;
-                }
-
-                // #323: upis i čuvanje vraćaju rezultat; neuspeh se samo beleži, bez izuzetka.
-                var teacher = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher,
-                    DevelopmentMembers.SeedActor, clock.GetUtcNow());
-                if (!teacher.IsSuccess)
-                {
-                    logger.LogWarning("Development membership is invalid ({Error}).", teacher.Error);
-                    continue;
-                }
-
-                var added = await store.AddAsync(teacher.Value, seedAudit, cancellationToken);
-                if (added is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
-                {
-                    logger.LogWarning("Development membership was not seeded ({Result}).", added);
-                }
-            }
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested
-            && exception is not OperationCanceledException
-            && (migrate || exception is DbException or TimeoutException))
+            && DatabaseFailures.IsUnavailable(exception))
         {
-            // Izuzetak biblioteke iz migracija (MigrateAsync nema verziju sa rezultatom) se samo beleži:
-            // API se lokalno pokreće i bez baze. Ovaj kod radi samo u Development-u.
-            logger.LogWarning(exception, "Development memberships were not seeded. Is the database running?");
+            logger.LogWarning("Development memberships were not seeded because migration readiness could not be established ({ErrorType}).",
+                exception.GetType().Name);
+            return;
+        }
+
+        if (!seed)
+            return;
+
+        // Only this seed can authorize its fixed fixtures, including the archived demo course.
+        var store = new EfMembershipStore(contexts, services.GetRequiredService<ITransactionalAuditWriter>(),
+            new DevelopmentSeedCourseLock());
+
+        foreach (var (courseId, teacherId) in DevelopmentMembers.Teachers)
+        {
+            var existing = await store.FindActiveAsync(courseId, teacherId, cancellationToken);
+            if (existing.Status is ReadStatus.Unavailable or ReadStatus.Failed)
+            {
+                logger.LogWarning(
+                    "Development memberships were not seeded: the membership database returned {Status}.",
+                    existing.Status);
+                return;
+            }
+
+            if (existing.IsFound)
+            {
+                continue;
+            }
+
+            // #323: upis i čuvanje vraćaju rezultat; neuspeh se samo beleži, bez izuzetka.
+            var teacher = CourseMember.Enroll(courseId, teacherId, MemberRole.Teacher,
+                DevelopmentMembers.SeedActor, clock.GetUtcNow());
+            if (!teacher.IsSuccess)
+            {
+                logger.LogWarning("Development membership is invalid ({Error}).", teacher.Error);
+                continue;
+            }
+
+            var added = await store.AddAsync(teacher.Value, seedAudit, cancellationToken);
+            if (added is not (AddMemberResult.Added or AddMemberResult.AlreadyActive))
+            {
+                logger.LogWarning("Development membership was not seeded ({Result}).", added);
+            }
         }
     }
 
