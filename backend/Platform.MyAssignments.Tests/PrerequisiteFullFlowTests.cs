@@ -87,6 +87,82 @@ public sealed class PrerequisiteFullFlowTests
         Assert.That(_attempts.CountFor(dependent, Student), Is.EqualTo(1));
     }
 
+    // Pokušaj koji nije uspešno ocenjen ne otključava: neuspeh, predat a neocenjen, tehnička greška.
+    [TestCase(AttemptState.Completed, EvaluationStatus.Completed, EvaluationOutcome.Failed)]
+    [TestCase(AttemptState.Submitted, null, null)]
+    [TestCase(AttemptState.Completed, EvaluationStatus.TechnicalError, null)]
+    public async Task RequiredNotPassed_AssignmentStaysLocked_AndStartIsRejected(
+        AttemptState state,
+        EvaluationStatus? evaluation,
+        EvaluationOutcome? outcome)
+    {
+        var (required, dependent) = await LinkedPairAsync();
+        var attemptId = await StartAsync(required);
+        _outcomes.Add(new AttemptOutcomeSnapshot(attemptId, required, Student, state, evaluation, outcome));
+
+        Assert.That((await StudentItemAsync(dependent)).GetProperty("isLocked").GetBoolean(), Is.True);
+        var start = await _client.SendAsync(PrerequisiteTestHost.StartAttempt(Student, dependent));
+        await AssertStartCodeAsync(start, HttpStatusCode.Conflict, "prerequisite_not_met");
+        Assert.That(_attempts.CountFor(dependent, Student), Is.EqualTo(0));
+    }
+
+    // Uspešan pokušaj drugog studenta ne otključava dodelu ovom studentu.
+    [Test]
+    public async Task OtherStudentPassedRequired_AssignmentStaysLocked()
+    {
+        var (required, dependent) = await LinkedPairAsync();
+        RecordOutcome(Guid.NewGuid(), required, Guid.NewGuid().ToString("D"), EvaluationOutcome.Passed);
+
+        Assert.That((await StudentItemAsync(dependent)).GetProperty("isLocked").GetBoolean(), Is.True);
+        var start = await _client.SendAsync(PrerequisiteTestHost.StartAttempt(Student, dependent));
+        await AssertStartCodeAsync(start, HttpStatusCode.Conflict, "prerequisite_not_met");
+    }
+
+    // Kasniji neuspeh ne poništava raniji uspeh (pravilo „urađeno“).
+    [Test]
+    public async Task LaterFailedAttempt_DoesNotRelockAssignment()
+    {
+        var (required, dependent) = await LinkedPairAsync();
+        RecordOutcome(await StartAsync(required), required, Student, EvaluationOutcome.Passed);
+        RecordOutcome(await StartAsync(required), required, Student, EvaluationOutcome.Failed);
+
+        Assert.That((await StudentItemAsync(dependent)).GetProperty("isLocked").GetBoolean(), Is.False);
+    }
+
+    // Nastavnik ukloni preduslov: dodela se otključava bez urađene prethodne.
+    [Test]
+    public async Task TeacherRemovesPrerequisite_AssignmentUnlocks_AndStartSucceeds()
+    {
+        var (required, dependent) = await LinkedPairAsync();
+
+        var remove = await _client.SendAsync(PrerequisiteTestHost.RemovePrerequisite(Teacher, Course, dependent, required));
+        Assert.That(remove.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+
+        Assert.That((await StudentItemAsync(dependent)).GetProperty("isLocked").GetBoolean(), Is.False);
+        var start = await _client.SendAsync(PrerequisiteTestHost.StartAttempt(Student, dependent));
+        Assert.That(start.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+    }
+
+    // Student ne može sam sebi da ukloni preduslov; dodela ostaje zaključana.
+    [Test]
+    public async Task StudentCannotRemovePrerequisite_AssignmentStaysLocked()
+    {
+        var (required, dependent) = await LinkedPairAsync();
+
+        var remove = await _client.SendAsync(PrerequisiteTestHost.RemovePrerequisite(Student, Course, dependent, required));
+        Assert.That(remove.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        Assert.That((await StudentItemAsync(dependent)).GetProperty("isLocked").GetBoolean(), Is.True);
+    }
+
+    private async Task<(Guid Required, Guid Dependent)> LinkedPairAsync()
+    {
+        var pair = await NewPairAsync();
+        var add = await _client.SendAsync(PrerequisiteTestHost.AddPrerequisite(Teacher, Course, pair.Dependent, pair.Required));
+        Assert.That(add.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        return pair;
+    }
+
     private async Task<(Guid Required, Guid Dependent)> NewPairAsync()
     {
         var required = new Assignment(Guid.NewGuid(), Course, "rev-required", null, Due, 3, AssignmentScope.Course);
