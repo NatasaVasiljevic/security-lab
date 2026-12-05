@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1370" viewBox="0 0 1900 1370" role="img" aria-labelledby="title desc">
+<title id="title">AUD-01 / AUD-06: data flow and trust boundaries</title>
+<desc id="desc">Write path, read path and operator path of the Audit component, with the trust boundaries from THREAT_MODEL.md.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1,1 L11,6 L1,11" fill="none" stroke="#3d7a56" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="1900" height="1370" fill="#f5f5f3"/>
+<text x="40" y="48" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#1c2430"><tspan x="40" dy="0">AUD-01 / AUD-06 — data flow and trust boundaries</tspan></text>
+<text x="40" y="74" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="14.5" font-weight="normal" fill="#4b5563"><tspan x="40" dy="0">State of main at e56aafce (2026-12-05). Trust boundaries are numbered as in THREAT_MODEL.md; orange marks who receives audit data.</tspan></text>
+<rect x="320" y="100" width="1020" height="370" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="344" y="130" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="344" dy="0">TRUST BOUNDARY 2 · PLATFORM.API PROCESS · WRITE PATH (AUD-01)</tspan></text>
+<rect x="1410" y="100" width="460" height="370" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="1434" y="130" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="1434" dy="0">TRUST BOUNDARY 3 · POSTGRESQL</tspan></text>
+<rect x="20" y="230" width="180" height="130" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="110.0" y="280.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="110.0" dy="0">Client</tspan></text>
+<text x="110.0" y="303.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="110.0" dy="0">browser or HTTP client,</tspan><tspan x="110.0" dy="18">all input untrusted</tspan></text>
+<rect x="360" y="220" width="220" height="150" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="470.0" y="262.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="470.0" dy="0">Request pipeline</tspan></text>
+<text x="470.0" y="285.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="470.0" dy="0">server correlation ID,</tspan><tspan x="470.0" dy="18">session check,</tspan><tspan x="470.0" dy="18">Access decision,</tspan><tspan x="470.0" dy="18">default deny</tspan></text>
+<rect x="690" y="215" width="280" height="160" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="830.0" y="262.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="830.0" dy="0">Producer modules</tspan></text>
+<text x="830.0" y="285.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="830.0" dy="0">Identity, SessionSecurity,</tspan><tspan x="830.0" dy="18">Membership, Review,</tspan><tspan x="830.0" dy="18">Team 21 courses, Assignments,</tspan><tspan x="830.0" dy="18">Laboratories, LabVisibility</tspan></text>
+<rect x="1080" y="205" width="230" height="180" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1195.0" y="253.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1195.0" dy="0">Audit write</tspan></text>
+<text x="1195.0" y="276.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1195.0" dy="0">catalog, detail allowlist,</tspan><tspan x="1195.0" dy="18">server actor, time, event ID,</tspan><tspan x="1195.0" dy="18">immutable AuditEvent,</tspan><tspan x="1195.0" dy="18">parameterized INSERT,</tspan><tspan x="1195.0" dy="18">result instead of exception</tspan></text>
+<path d="M1450,189 L1450,256 A190.0,14 0 0 0 1830,256 L1830,189" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<ellipse cx="1640.0" cy="189" rx="190.0" ry="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1640.0" y="224.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1640.0" dy="0">Producer tables</tspan></text>
+<text x="1640.0" y="247.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1640.0" dy="0">identity, membership, review, …</tspan></text>
+<path d="M1450,314 L1450,426 A190.0,14 0 0 0 1830,426 L1830,314" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<ellipse cx="1640.0" cy="314" rx="190.0" ry="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1640.0" y="362.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1640.0" dy="0">audit.audit_events</tspan></text>
+<text x="1640.0" y="385.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1640.0" dy="0">runtime role: SELECT and INSERT only,</tspan><tspan x="1640.0" dy="18">trigger rejects UPDATE and DELETE</tspan></text>
+<polyline points="200,265 360,265" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="255" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">HTTP request</tspan></text>
+<polyline points="360,330 200,330" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="350" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">response,</tspan><tspan x="260" dy="17">X-Correlation-ID</tspan></text>
+<polyline points="580,265 690,265" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="635" y="238" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="635" dy="0">Allow +</tspan><tspan x="635" dy="17">server subject</tspan></text>
+<polyline points="970,265 1080,265" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1025" y="238" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1025" dy="0">draft +</tspan><tspan x="1025" dy="17">trusted context</tspan></text>
+<polyline points="1080,325 970,325" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1025" y="345" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1025" dy="0">Recorded,</tspan><tspan x="1025" dy="17">Rejected (code),</tspan><tspan x="1025" dy="17">Unavailable</tspan></text>
+<polyline points="470,370 470,432 1195,432 1195,385" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="830" y="422" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="830" dy="0">Deny decision: access.denied, best effort with its own 1 s timeout</tspan></text>
+<polyline points="830,215 830,158 1640,158 1640,175" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1090" y="148" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1090" dy="0">business change; same transaction, commit only after Recorded</tspan></text>
+<polyline points="1310,365 1450,365" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1375" y="355" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1375" dy="0">INSERT</tspan></text>
+<rect x="320" y="505" width="1020" height="370" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="344" y="535" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="344" dy="0">TRUST BOUNDARY 2 · PLATFORM.API PROCESS · READ PATH (AUD-06, IDN-22)</tspan></text>
+<rect x="1410" y="505" width="460" height="370" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="1434" y="535" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="1434" dy="0">TRUST BOUNDARY 3 · POSTGRESQL</tspan></text>
+<rect x="20" y="560" width="180" height="130" rx="14" fill="#fbeee3" stroke="#e07b2a" stroke-width="2.2"/>
+<text x="110.0" y="610.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="110.0" dy="0">Teacher of K</tspan></text>
+<text x="110.0" y="633.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="110.0" dy="0">or an assistant with</tspan><tspan x="110.0" dy="18">a delegation for K</tspan></text>
+<rect x="360" y="550" width="320" height="150" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="520.0" y="592.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="520.0" dy="0">AUD-06 course audit view</tspan></text>
+<text x="520.0" y="615.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="520.0" dy="0">session subject, SEC-04 limit,</tspan><tspan x="520.0" dy="18">Access: audit.events.read on K,</tspan><tspan x="520.0" dy="18">query fixed to course K,</tspan><tspan x="520.0" dy="18">page without details</tspan></text>
+<rect x="1080" y="548" width="230" height="85" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1195.0" y="585.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1195.0" dy="0">Audit write</tspan></text>
+<text x="1195.0" y="608.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1195.0" dy="0">same process as above</tspan></text>
+<path d="M1450,574 L1450,686 A190.0,14 0 0 0 1830,686 L1830,574" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<ellipse cx="1640.0" cy="574" rx="190.0" ry="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1640.0" y="631.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1640.0" dy="0">audit.audit_events</tspan></text>
+<text x="1640.0" y="654.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1640.0" dy="0">same store as above</tspan></text>
+<rect x="20" y="755" width="180" height="95" rx="14" fill="#fbeee3" stroke="#e07b2a" stroke-width="2.2"/>
+<text x="110.0" y="797.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="110.0" dy="0">Account owner</tspan></text>
+<text x="110.0" y="820.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="110.0" dy="0">own login history</tspan></text>
+<rect x="360" y="750" width="320" height="100" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="520.0" y="785.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="520.0" dy="0">IDN-22 login history</tspan></text>
+<text x="520.0" y="808.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="520.0" dy="0">Team 09; only the session account,</tspan><tspan x="520.0" dy="18">503 when the store is unavailable</tspan></text>
+<polyline points="200,600 360,600" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="573" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">GET audit</tspan><tspan x="260" dy="17">events of K</tspan></text>
+<polyline points="360,655 200,655" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="675" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">page, or</tspan><tspan x="260" dy="17">400, 401, 403,</tspan><tspan x="260" dy="17">429, 503</tspan></text>
+<polyline points="680,590 1080,590" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="880" y="578" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="880" dy="0">audit.events.viewed; the page is returned only after Recorded</tspan></text>
+<polyline points="1310,610 1450,610" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1375" y="600" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1375" dy="0">INSERT</tspan></text>
+<polyline points="1450,675 680,675" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="665" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">SELECT … WHERE course_id = K, bounded page</tspan></text>
+<polyline points="1640,700 1640,800 680,800" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="790" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">SELECT auth.login WHERE account = session subject</tspan></text>
+<polyline points="200,785 360,785" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="758" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">GET own</tspan><tspan x="260" dy="17">history</tspan></text>
+<polyline points="360,830 200,830" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="850" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">list or 503</tspan></text>
+<rect x="320" y="910" width="1020" height="280" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="344" y="940" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="344" dy="0">TRUST BOUNDARY 4 · OPERATOR TOOLS (SEPARATE PROCESS)</tspan></text>
+<rect x="1410" y="910" width="460" height="280" rx="22" fill="#e5ece6" stroke="#3d7a56" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="1434" y="940" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#3d7a56"><tspan x="1434" dy="0">TRUST BOUNDARY 3 · POSTGRESQL</tspan></text>
+<rect x="20" y="960" width="180" height="170" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="110.0" y="1030.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="110.0" dy="0">Operator</tspan></text>
+<text x="110.0" y="1053.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="110.0" dy="0">separate accounts,</tspan><tspan x="110.0" dy="18">outside the API</tspan></text>
+<rect x="360" y="950" width="320" height="80" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="520.0" y="984.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="520.0" dy="0">Migrations and role bootstrap</tspan></text>
+<text x="520.0" y="1007.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="520.0" dy="0">dotnet ef, bootstrap-runtime.ps1</tspan></text>
+<rect x="360" y="1065" width="320" height="95" rx="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="520.0" y="1098.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="520.0" dy="0">AdministrationAuditRelay</tspan></text>
+<text x="520.0" y="1121.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="520.0" dy="0">relay-once, own AddAudit,</tspan><tspan x="520.0" dy="18">same validation as the API</tspan></text>
+<path d="M1450,959 L1450,1026 A190.0,14 0 0 0 1830,1026 L1830,959" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<ellipse cx="1640.0" cy="959" rx="190.0" ry="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1640.0" y="994.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1640.0" dy="0">audit.audit_events</tspan></text>
+<text x="1640.0" y="1017.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1640.0" dy="0">same store as above</tspan></text>
+<path d="M1450,1089 L1450,1156 A190.0,14 0 0 0 1830,1156 L1830,1089" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<ellipse cx="1640.0" cy="1089" rx="190.0" ry="14" fill="#fbfbf9" stroke="#1c2430" stroke-width="2.2"/>
+<text x="1640.0" y="1124.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#1c2430"><tspan x="1640.0" dy="0">coursework_admin.outbox</tspan></text>
+<text x="1640.0" y="1147.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13.5" font-weight="normal" fill="#4b5563"><tspan x="1640.0" dy="0">ADM-08 producer events</tspan></text>
+<polyline points="200,990 360,990" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="980" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">runs</tspan></text>
+<polyline points="200,1110 360,1110" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="260" y="1100" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="260" dy="0">runs</tspan></text>
+<polyline points="680,985 1450,985" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="975" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">DDL, grants, append-only trigger</tspan></text>
+<polyline points="680,1080 1375,1080 1375,1015 1450,1015" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="1070" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">INSERT through the same Audit validation, restricted runtime role</tspan></text>
+<polyline points="1450,1118 680,1118" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="1108" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">pending events</tspan></text>
+<polyline points="680,1148 1450,1148" fill="none" stroke="#3d7a56" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1010" y="1170" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="normal" fill="#1c2430"><tspan x="1010" dy="0">acknowledge only after Recorded</tspan></text>
+<text x="950.0" y="1232" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14.5" font-weight="normal" fill="#4b5563"><tspan x="950.0" dy="0">Audit write and audit.audit_events are repeated for readability; they are one Audit process and one logical store.</tspan><tspan x="950.0" dy="20">Same transaction (no commit without Recorded): status change, unlock, account.created, MFA enable with session.rotated, MFA verify,</tspan><tspan x="950.0" dy="20">revision review, enrollment and delegation, Team 21 courses and groups, deadline extension. The INSERT then uses the caller's connection.</tspan><tspan x="950.0" dy="20">Fail closed: the login record (new session revoked; 503, or the failure redirect for OIDC) and session.rotated when a password login</tspan><tspan x="950.0" dy="20">replaces a valid session (503). Best effort, for example: access denials, failed and throttled login, logout, laboratory visibility.</tspan><tspan x="950.0" dy="20">No active producer on main: account.locked (mapper only) and results.sensitive.accessed (policy still Deny).</tspan></text>
+</svg>

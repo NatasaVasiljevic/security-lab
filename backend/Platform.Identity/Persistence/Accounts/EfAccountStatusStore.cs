@@ -58,6 +58,29 @@ public sealed class EfAccountStatusStore(PlatformIdentityDbContext db, ISessionM
             return end;
         }
 
+        // IDN-05 (#270): the account row is locked first (FindForUpdateAsync, FOR UPDATE), then the MFA row. MFA
+        // operations in a unit of work also take the account row first (FOR SHARE in
+        // EfMfaCredentialsStore.TryLockActiveSessionAsync), so they queue behind this unlock.
+        // RecordFailedAttemptAsync runs as one statement outside a transaction: it locks only the MFA row and never
+        // waits on the account row, so there is no lock cycle either. A wrong code in flight during the unlock is
+        // that UPDATE, whose WHERE matches only unlocked rows: it skips the still-locked committed row, counts
+        // nothing and is refused as locked, so it is not a free guess. After the commit the next code is checked
+        // against the cleared row. NO KEY UPDATE and not UPDATE, because the key is not changed.
+        public async Task<DateTimeOffset?> ClearMfaLockoutAsync(Guid accountId, DateTimeOffset now, CancellationToken ct = default)
+        {
+            var credentials = await db.MfaCredentials.FromSqlInterpolated($"""
+                SELECT * FROM identity.mfa_credentials WHERE user_id = {accountId} FOR NO KEY UPDATE
+                """).SingleOrDefaultAsync(ct);
+
+            if (credentials?.MfaLockedUntil is not { } end || end <= now)
+                return null;
+
+            credentials.MfaFailedAttempts = 0;
+            credentials.MfaLockedUntil = null;
+            await db.SaveChangesAsync(ct);
+            return end;
+        }
+
         public Task CommitAsync(CancellationToken ct = default) => transaction.CommitAsync(ct);
 
         public ValueTask DisposeAsync() => transaction.DisposeAsync();

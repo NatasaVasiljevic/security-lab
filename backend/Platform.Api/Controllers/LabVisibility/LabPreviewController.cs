@@ -15,7 +15,7 @@ namespace Platform.Api.Controllers.LabVisibility;
 [ApiController]
 [Route("api/labs")]
 public sealed class LabPreviewController(
-    PreviewStudentView preview,
+    IPreviewStudentView preview,
     LabCaller labCaller) : ControllerBase
 {
     [HttpGet("{id:guid}/preview")]

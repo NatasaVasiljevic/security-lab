@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OtpNet;
 using Platform.Identity.Entities;
@@ -51,6 +52,32 @@ public static class MfaTestData
         db.MfaCredentials.Add(credentials);
         await db.SaveChangesAsync(ct);
         return credentials;
+    }
+
+    /// <summary>
+    /// IDN-05 (#270): locks the second factor of an account with an MFA row until <paramref name="lockedFor"/> from
+    /// now, with <paramref name="failedAttempts"/> stored as the counter. A negative <paramref name="lockedFor"/>
+    /// gives a lockout that has already expired. No code is sent, so the MFA rate limit plays no part.
+    /// </summary>
+    public static async Task LockAsync(
+        CustomWebApplicationFactory<Program> factory,
+        Guid userId,
+        int failedAttempts,
+        TimeSpan lockedFor,
+        CancellationToken ct = default)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>();
+        var lockedUntil = DateTimeOffset.UtcNow + lockedFor;
+
+        var updated = await db.MfaCredentials
+            .Where(credentials => credentials.UserId == userId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(credentials => credentials.MfaFailedAttempts, failedAttempts)
+                .SetProperty(credentials => credentials.MfaLockedUntil, lockedUntil), ct);
+
+        if (updated != 1)
+            throw new InvalidOperationException($"Account {userId} has no MFA credentials.");
     }
 
     /// <summary>The TOTP code of the current 30-second step.</summary>

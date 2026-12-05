@@ -49,6 +49,7 @@ using Platform.Authoring.Application;
 using Platform.Identity.Composition;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Mfa;
+using Platform.Membership.Infrastructure.Persistence;
 using Platform.Identity.Services;
 using Platform.Identity.Services.Audit;
 using Platform.Identity.Interfaces.Access;
@@ -136,6 +137,7 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+builder.Services.AddScoped<Platform.Authoring.Application.ILaboratoryDirectory, Platform.Api.Modules.Authoring.LaboratoryDirectoryAdapter>();
 // AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
 var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
 if (!string.IsNullOrWhiteSpace(authoringConnectionString))
@@ -386,7 +388,7 @@ if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team2
 
 app.UseRouting();
 
-// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
+// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; odmah posle UseRouting(), pre CSRF, sesije, Access-a i rate limita
 app.UseCorrelationContext();
 
 app.UseEvaluatorKeyNoStore();
@@ -468,9 +470,10 @@ if (app.Environment.IsDevelopment())
             await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(
                 builder.Configuration.GetConnectionString(IdentityModule.ConnectionStringName)!, startupCancellation);
         }
-        catch (Exception ex) when (!startupCancellation.IsCancellationRequested)
+        catch (Exception ex) when (!startupCancellation.IsCancellationRequested && DatabaseFailures.IsUnavailable(ex))
         {
-            app.Logger.LogWarning("The audit schema was not migrated: {Message}", ex.Message);
+            app.Logger.LogWarning("The audit schema was not migrated because the database was unavailable ({ErrorType}).",
+                ex.GetType().Name);
         }
 
         if (seedIdentity)

@@ -1,3 +1,5 @@
+using Platform.Authoring.Tests.Fakes;
+using Platform.Authoring.Application;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,6 +35,7 @@ internal static class TestHost
         services.AddSingleton(Config(authors));
         services.AddAuthoringAccess();
         services.AddAccessControl();
+        services.AddSingleton<ILaboratoryDirectory>(FakeLaboratoryDirectory.AllowAll());
         services.AddAuthoring();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true});
     }

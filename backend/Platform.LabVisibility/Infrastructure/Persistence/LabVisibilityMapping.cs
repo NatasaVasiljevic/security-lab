@@ -8,7 +8,7 @@ internal static class LabVisibilityMapping
 {
     public static LabVisibilityResult<LabPublicContent> ToDomain(LabPublicContentRow row)
     {
-        if (!Enum.TryParse<LabVisibilityState>(row.State, out var state) || !Enum.IsDefined(state))
+        if (ParseState(row.State) is not { } state)
             return new LabVisibilityResult<LabPublicContent>.Failure(LabVisibilityErrorCodes.UnknownState);
 
         var tasks = LabVisibilityResults.Collect(
@@ -23,6 +23,17 @@ internal static class LabVisibilityMapping
             row.Goal,
             validTasks));
     }
+
+    // B08: stanje iz baze važi samo kao tačno ime, onako kako ga ToRow i upisuje (Draft, Published, Archived).
+    // Enum.TryParse je prihvatao i broj ("1" je Published) i listu imena ("Draft, Published" je takođe 1),
+    // pa bi takav red prošao kao objavljen. Sve ostalo je nepoznato stanje: reader vraća null i diže alarm.
+    private static LabVisibilityState? ParseState(string? stored) => stored switch
+    {
+        nameof(LabVisibilityState.Draft) => LabVisibilityState.Draft,
+        nameof(LabVisibilityState.Published) => LabVisibilityState.Published,
+        nameof(LabVisibilityState.Archived) => LabVisibilityState.Archived,
+        _ => null
+    };
 
     public static LabPublicContentRow ToRow(LabPublicContent content) => new()
     {

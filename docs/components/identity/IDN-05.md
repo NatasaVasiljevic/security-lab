@@ -135,7 +135,7 @@ Bitne odluke na granicama poverenja:
 | Zaobilaženje limita lažnim `X-Forwarded-For` | Obrada headera isključena; ključ je IP konekcije | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, `ForwardedForFromUnlistedProxyIsIgnored`, `RotatingForwardedForHeader_DoesNotBypassTheLimit` (login i MFA) |
 | Rotacija IPv6 adresa unutar bloka | Grupisanje po /64 | `Ipv6AddressesInSameSlash64ShareLimit` |
 | Blokada drugih korisnika (pogrešna particija) | Odvojeni brojači po IP-u i politici | `DifferentClientsHaveSeparateLimits`, `Throttling_IsPerClient_*`, `LoginAndPasswordResetHaveSeparateCounters`, `LoginAndMfaHaveSeparateCounters`, `LoginAttempts_DoNotUseUpTheMfaLimit` |
-| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationStopsStartup` (i za MFA), `ApiRefusesToStartWithInvalidLimit` |
+| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationFailsValidation` (i za MFA), `ValidationRunsAtStartup`, `ApiValidatesRateLimitOptionsAtStartup` |
 | Email, lozinka ili TOTP kod u logu ili auditu (AUD-03) | Log i audit bez tela zahteva | `RejectionIsLoggedWithCorrelationIdButWithoutCredentials`, `ThrottledAttempt_IsLoggedWithCorrelationId_ButWithoutCredentials`, `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | MFA odbijanje zabeleženo kao odbijena prijava | Politika bira svoj audit događaj | `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | Nedostupan ili spor Audit propusti zahtev ili zadrži odgovor | Audit ne menja `429`; rok 1 s | `ThrottledAuditFailure_Keeps429AndDoesNotCheckPassword`, `ThrottledAuditFailure_Keeps429AndDoesNotCheckTheCode`, `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response` (login i MFA) |
@@ -152,7 +152,7 @@ Bitne odluke na granicama poverenja:
 | IDN-05 | Podrazumevana konfiguracija (`KnownProxies` prazno); limit 2. | 3 zahteva, svaki sa drugom lažnom adresom u `X-Forwarded-For`. | Header se ignoriše; treći dobija `429`. | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, prošao |
 | IDN-05 | Limit potrošen za postojeći i za nepostojeći email. | Po jedna prijava za svaki. | Oba odgovora `429` sa identičnim telom. | `Throttle429_IsIdenticalForExistingAndNonExistingEmail`, prošao |
 | IDN-05 | Audit writer ne odgovara (ignoriše otkazivanje). | Zahtev preko limita. | `429` stiže za manje od 5 s; u logu `Throttled mfa audit timed out`. | `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response`, prošao |
-| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Pokretanje aplikacije. | Aplikacija se ne pokreće (`OptionsValidationException`). | `InvalidConfigurationStopsStartup`, prošao |
+| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Validacija opcija pri pokretanju aplikacije. | Validator vraća grešku, pa se aplikacija ne pokreće. | `InvalidConfigurationFailsValidation`, `ValidationRunsAtStartup` |
 
 **Poznata ograničenja:**
 
@@ -272,26 +272,32 @@ prije commit-a. Detalji su u [Result Pattern dopuni](../REV-05-authorization/RES
 Detalj `lockoutKind` je dodatni, opcion u katalogu radi kompatibilnosti postojećih
 producenata i istorijskih zapisa; novi tok otključavanja treba uvijek da ga šalje.
 
-Postojeći password-only `UnlockAccount` sada koristi ovu factory metodu i
-upisuje `lockoutKind=password` u istoj transakciji. Duplirani timestamp helper
-je uklonjen. HTTP limiter i uklanjanje MFA blokade još nisu povezani. Preostala integracija u #270:
+`UnlockAccount` koristi ovu factory metodu i upisuje `lockoutKind` (`password`,
+`mfa` ili `both`) u istoj transakciji. Duplirani timestamp helper je uklonjen.
+HTTP limiter i uklanjanje MFA blokade su u međuvremenu povezani (stavke ispod).
+Stanje integracije u #270:
 
-- Otključavanje: store vraća uklonjene rokove za lozinku i MFA; servis poziva
-  factory, piše kroz `ITransactionalAuditWriter` u istoj transakciji i commit radi
-  samo za `IsRecorded`. Testirati MFA-only, password-only, obje blokade i rollback
-  pri grešci audita; zatim uspješnu prijavu novim važećim TOTP kodom.
+- Otključavanje: **urađeno na grani `feature/IDN-05-unlock-mfa-lockout`**
+  (`ClearMfaLockoutAsync` u `EfAccountStatusStore`, `UnlockAccount` šalje oba
+  uklonjena roka u factory; testirani MFA-only, password-only, obje blokade,
+  istekla MFA blokada, rollback pri grešci audita i grešci baze, te uspješna
+  prijava novim važećim TOTP kodom, u `UnlockAccountTests` i
+  `AccountUnlockIntegrationTests`); opis je u
+  [IDN-05-admin-unlock.md](IDN-05-admin-unlock.md).
 - HTTP limiter: **urađeno u [PR #349](https://github.com/owlCoder/security-lab/pull/349)**
   (politika `MfaVerify`, `auth.mfa.throttled` na odbijanju, testovi u
   `MfaEndpointRateLimitingTests`); opis je u odeljcima iznad.
 - Tim 12: pregled novog događaja i dozvoljenih vrijednosti `lockoutKind` prije
   spajanja. Nisu potrebne promjene Audit baze niti internih store/domain tipova.
 
-Ugovorni testovi su `MfaLockoutAuditContractTests`; oni ne dokazuju budući HTTP
-429 ili uklanjanje MFA blokade. `UnlockAccountTests` i HTTP/PostgreSQL test u
-`AccountUnlockIntegrationTests` provjeravaju da postojeći password-only tok
-stvarno upisuje `lockoutKind=password` zajedno sa uklonjenim rokom. Katalog ostaje
-kompatibilan sa starim zapisima bez novog detalja; novi uspješni tokovi treba da
-koriste factory kako bi slali i `lockoutKind` i `lockoutEnd`.
+Ugovorni testovi su `MfaLockoutAuditContractTests`; oni ne dokazuju HTTP 429 niti
+uklanjanje MFA blokade, to pokrivaju `MfaEndpointRateLimitingTests` i testovi
+ispod. `UnlockAccountTests` i HTTP/PostgreSQL testovi u
+`AccountUnlockIntegrationTests` provjeravaju da tok otključavanja stvarno upisuje
+`lockoutKind` (`password`, `mfa` ili `both`) zajedno sa najkasnijim uklonjenim
+rokom. Katalog ostaje kompatibilan sa starim zapisima bez novog detalja; novi
+uspješni tokovi treba da koriste factory kako bi slali i `lockoutKind` i
+`lockoutEnd`.
 
 Za Tim 12 ostaje eksplicitna odluka da li je za `both` dovoljan najkasniji
 `lockoutEnd`, ili je potreban i poseban MFA rok. Trenutni prijedlog šalje samo

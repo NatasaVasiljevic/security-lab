@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState, type FormEvent } from 'react'
 import { createLab, type TestUser } from '../../api/labs'
+import type { Team21Result } from '../../api/team21Http'
 import { courseService } from '../../services/courseService'
 import type { Course } from '../../types/course'
 import {
@@ -49,11 +50,17 @@ export default function TeacherMetadataForm({
     useEffect(() => {
         if (labId) return
         let cancelled = false
-        const coursesRequest = developmentCourses ? Promise.resolve(developmentCourses) : courseService.listCourses()
+        const coursesRequest = developmentCourses
+            ? Promise.resolve<Team21Result<Course[]>>({ ok: true, data: developmentCourses })
+            : courseService.listCourses()
         coursesRequest
-            .then((availableCourses) => {
+            .then((result) => {
                 if (cancelled) return
-                const activeCourses = availableCourses.filter((course) => course.status === 'Active')
+                if (!result.ok) {
+                    setCoursesError('Nije moguće učitati kurseve. Osvežite stranicu i pokušajte ponovo.')
+                    return
+                }
+                const activeCourses = result.data.filter((course) => course.status === 'Active')
                 setCourses(activeCourses)
                 if (activeCourses.length === 1) setCourseId(activeCourses[0].id)
                 if (activeCourses.length === 0) setCoursesError('Nema aktivnih kurseva na kojima možete napraviti laboratoriju.')

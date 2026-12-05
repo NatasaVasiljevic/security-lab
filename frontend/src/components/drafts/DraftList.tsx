@@ -4,9 +4,10 @@ import type { Draft } from './DraftTypes'
 type Props = {
   drafts: Draft[]
   onOpen: (draftId: string) => void
+  onEdit?: (draftId: string) => void
 }
 
-export default function DraftList({ drafts, onOpen }: Props) {
+export default function DraftList({ drafts, onOpen, onEdit }: Props) {
   if (drafts.length === 0) {
     return (
       <div className="drafts-empty">
@@ -43,6 +44,15 @@ export default function DraftList({ drafts, onOpen }: Props) {
                 >
                   Otvori
                 </button>
+                {onEdit && draft.status === 'Draft' && (
+                  <button
+                    type="button"
+                    aria-label={`Uredi nacrt ${draft.title}`}
+                    onClick={() => onEdit(draft.id)}
+                  >
+                    Uredi
+                  </button>
+                )}
               </td>
             </tr>
           ))}
