@@ -2,6 +2,9 @@ using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using ExtendResult = Platform.Assignments.Domain.Results.Result<
+    Platform.Assignments.Domain.Models.StudentDeadlineOverride,
+    Platform.Assignments.Application.ExtendDeadlineError>;
 
 namespace Platform.Tests.Assignments;
 
@@ -23,13 +26,15 @@ public sealed class ExtendDeadlineServiceTests
         var result = await fixture.Service.ExtendDeadlineAsync(
             Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
+        var value = ValueOf(result);
         var stored = await fixture.Store.GetAsync(fixture.Assignment.Id, Student);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.DueAtUtc, Is.EqualTo(Now.AddDays(2)));
-            Assert.That(result.PreviousDueAtUtc, Is.EqualTo(Due));
-            Assert.That(result.ExtendedById, Is.EqualTo(Instructor));
+            Assert.That(value, Is.Not.Null);
+            Assert.That(value!.DueAtUtc, Is.EqualTo(Now.AddDays(2)));
+            Assert.That(value.PreviousDueAtUtc, Is.EqualTo(Due));
+            Assert.That(value.ExtendedById, Is.EqualTo(Instructor));
             Assert.That(stored, Is.Not.Null);
             Assert.That(fixture.Store.SavedAudit, Has.Count.EqualTo(1));
             Assert.That(
@@ -53,69 +58,65 @@ public sealed class ExtendDeadlineServiceTests
     }
 
     [Test]
-    public void Extend_WhenCallerIsNotAuthorized_ThrowsAndChangesNothing()
+    public async Task Extend_WhenCallerIsNotAuthorized_ReturnsForbiddenAndChangesNothing()
     {
         var fixture = new Fixture();
 
-        var exception = Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                "student-1", fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            "student-1", fixture.Assignment.Id, Student, Now.AddDays(2));
 
         Assert.Multiple(() =>
         {
-            Assert.That(exception!.Message, Is.EqualTo("Access denied."));
+            Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Forbidden));
             Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
         });
     }
 
     [Test]
-    public void Extend_WhenInstructorBelongsToAnotherCourse_Throws()
+    public async Task Extend_WhenInstructorBelongsToAnotherCourse_ReturnsForbidden()
     {
         var fixture = new Fixture(instructors: ["teacher-of-other-course"]);
 
-        var exception = Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
-        Assert.That(exception!.Message, Is.EqualTo("Access denied."));
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Forbidden));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenAssignmentDoesNotExist_ReturnsSameErrorAsDenied()
+    public async Task Extend_WhenAssignmentDoesNotExist_ReturnsSameErrorAsDenied()
     {
         var fixture = new Fixture();
 
-        var exception = Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, Guid.NewGuid(), Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, Guid.NewGuid(), Student, Now.AddDays(2));
 
-        Assert.That(exception!.Message, Is.EqualTo("Access denied."));
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Forbidden));
     }
 
     [TestCase("")]
     [TestCase(" ")]
     [TestCase("teacher-1\n")]
     [TestCase("teacher 1")]
-    public void Extend_WhenActorIdIsInvalid_Throws(string actorId)
+    public async Task Extend_WhenActorIdIsInvalid_ReturnsForbidden(string actorId)
     {
         var fixture = new Fixture();
 
-        Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                actorId, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            actorId, fixture.Assignment.Id, Student, Now.AddDays(2));
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Forbidden));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenDenied_WritesDeniedAuditRecord()
+    public async Task Extend_WhenDenied_WritesDeniedAuditRecord()
     {
         var fixture = new Fixture();
 
-        Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                "student-1", fixture.Assignment.Id, Student, Now.AddDays(2)));
+        await fixture.Service.ExtendDeadlineAsync(
+            "student-1", fixture.Assignment.Id, Student, Now.AddDays(2));
 
         Assert.That(fixture.Audit.Entries, Has.Count.EqualTo(1));
         Assert.Multiple(() =>
@@ -130,96 +131,91 @@ public sealed class ExtendDeadlineServiceTests
     }
 
     [Test]
-    public void Extend_WhenAuditWriterFailsOnDenial_StillDenies()
+    public async Task Extend_WhenAuditWriterCannotStoreDenial_StillReturnsForbidden()
     {
         var fixture = new Fixture();
-        fixture.Audit.ThrowOnWrite = true;
+        fixture.Audit.StoreFails = true;
 
-        var exception = Assert.ThrowsAsync<UnauthorizedAccessException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                "student-1", fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            "student-1", fixture.Assignment.Id, Student, Now.AddDays(2));
 
-        Assert.That(exception!.Message, Is.EqualTo("Access denied."));
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Forbidden));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [TestCase("")]
     [TestCase("student 1")]
     [TestCase("student-1\n")]
-    public void Extend_WhenStudentIdIsInvalid_Throws(string studentId)
+    public async Task Extend_WhenStudentIdIsInvalid_ReturnsInvalidStudent(string studentId)
     {
         var fixture = new Fixture();
 
-        Assert.ThrowsAsync<ArgumentException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, studentId, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, studentId, Now.AddDays(2));
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.InvalidStudent));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenStudentIsNotEnrolled_Throws()
+    public async Task Extend_WhenStudentIsNotEnrolled_ReturnsNotEnrolled()
     {
         var fixture = new Fixture(enrolledStudents: ["student-2"]);
 
-        var exception = Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
-        Assert.That(
-            exception!.Message,
-            Is.EqualTo("Student is not an active member of the course."));
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.NotEnrolled));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenAssignmentIsArchived_Throws()
+    public async Task Extend_WhenAssignmentIsArchived_ReturnsArchived()
     {
         var fixture = new Fixture();
         fixture.Assignment.Archive();
 
-        var exception = Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
-        Assert.That(exception!.Message, Is.EqualTo("Assignment is archived."));
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Archived));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenNewDeadlineEqualsCurrentDeadline_Throws()
+    public async Task Extend_WhenNewDeadlineEqualsCurrentDeadline_ReturnsInvalidDeadline()
     {
         var fixture = new Fixture();
 
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Due));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Due);
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.InvalidDeadline));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenNewDeadlineIsEarlierThanCurrentDeadline_Throws()
+    public async Task Extend_WhenNewDeadlineIsEarlierThanCurrentDeadline_ReturnsInvalidDeadline()
     {
         var fixture = new Fixture();
 
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Due.AddDays(-1)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Due.AddDays(-1));
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.InvalidDeadline));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
-    public void Extend_WhenNewDeadlineIsAlreadyInThePast_Throws()
+    public async Task Extend_WhenNewDeadlineIsAlreadyInThePast_ReturnsInvalidDeadline()
     {
         var fixture = new Fixture();
 
         // Later than the assignment deadline, but earlier than "now": the extension would be useless.
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddHours(-1)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddHours(-1));
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.InvalidDeadline));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(0));
     }
 
@@ -231,62 +227,75 @@ public sealed class ExtendDeadlineServiceTests
         await fixture.Service.ExtendDeadlineAsync(
             Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
-        var second = await fixture.Service.ExtendDeadlineAsync(
-            Instructor, fixture.Assignment.Id, Student, Now.AddDays(5));
+        var second = ValueOf(await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(5)));
 
         Assert.Multiple(() =>
         {
-            Assert.That(second.PreviousDueAtUtc, Is.EqualTo(Now.AddDays(2)));
+            Assert.That(second, Is.Not.Null);
+            Assert.That(second!.PreviousDueAtUtc, Is.EqualTo(Now.AddDays(2)));
             Assert.That(second.DueAtUtc, Is.EqualTo(Now.AddDays(5)));
             Assert.That(fixture.Store.SavedAudit, Has.Count.EqualTo(2));
         });
     }
 
     [Test]
-    public async Task Extend_WhenSecondDeadlineIsNotLaterThanFirst_Throws()
+    public async Task Extend_WhenSecondDeadlineIsNotLaterThanFirst_ReturnsInvalidDeadline()
     {
         var fixture = new Fixture();
 
         await fixture.Service.ExtendDeadlineAsync(
             Instructor, fixture.Assignment.Id, Student, Now.AddDays(5));
 
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
+        Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.InvalidDeadline));
         Assert.That(fixture.Store.SaveCount, Is.EqualTo(1));
     }
 
     [Test]
-    public void Extend_WhenDeadlineChangedConcurrently_ThrowsAndKeepsOtherChange()
+    public async Task Extend_WhenDeadlineChangedConcurrently_ReturnsConflictAndKeepsOtherChange()
     {
         var fixture = new Fixture();
-        var concurrent = new StudentDeadlineOverride(
-            fixture.Assignment.Id, Student, Now.AddDays(9), Due, "teacher-2", Now);
+        var concurrent = StudentDeadlineOverride.Create(
+            fixture.Assignment.Id, Student, Now.AddDays(9), Due, "teacher-2", Now)
+            is Platform.Assignments.Domain.Results.Result<StudentDeadlineOverride,
+                OverrideCreationError>.Success created
+            ? created.Value
+            : null;
 
         // Another instructor saves between this request's read and its save.
-        fixture.Store.BeforeSave = () => fixture.Store.Seed(concurrent);
+        fixture.Store.BeforeSave = () => fixture.Store.Seed(concurrent!);
 
-        Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
         var stored = fixture.Store.Peek(fixture.Assignment.Id, Student);
-        Assert.That(stored!.DueAtUtc, Is.EqualTo(Now.AddDays(9)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.Conflict));
+            Assert.That(stored!.DueAtUtc, Is.EqualTo(Now.AddDays(9)));
+            Assert.That(fixture.Audit.Entries, Has.Count.EqualTo(1));
+            Assert.That(
+                fixture.Audit.Entries[0].ReasonCode,
+                Is.EqualTo(DeadlineExtensionReasonCodes.Conflict));
+        });
     }
 
     [Test]
-    public void Extend_WhenStoreFails_PropagatesAndWritesFailureAudit()
+    public async Task Extend_WhenStoreFails_ReturnsStorageFailedAndWritesFailureAudit()
     {
         var fixture = new Fixture();
         fixture.Store.FailOnSave = true;
 
-        Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        var result = await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
         Assert.Multiple(() =>
         {
+            Assert.That(ErrorOf(result), Is.EqualTo(ExtendDeadlineError.StorageFailed));
             Assert.That(fixture.Store.Peek(fixture.Assignment.Id, Student), Is.Null);
             Assert.That(fixture.Store.SavedAudit, Is.Empty);
             Assert.That(fixture.Audit.Entries, Has.Count.EqualTo(1));
@@ -300,13 +309,12 @@ public sealed class ExtendDeadlineServiceTests
     }
 
     [Test]
-    public void Extend_WhenValidationFails_WritesFailureAuditWithoutFreeText()
+    public async Task Extend_WhenValidationFails_WritesFailureAuditWithoutFreeText()
     {
         var fixture = new Fixture(enrolledStudents: []);
 
-        Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await fixture.Service.ExtendDeadlineAsync(
-                Instructor, fixture.Assignment.Id, Student, Now.AddDays(2)));
+        await fixture.Service.ExtendDeadlineAsync(
+            Instructor, fixture.Assignment.Id, Student, Now.AddDays(2));
 
         Assert.Multiple(() =>
         {
@@ -316,6 +324,12 @@ public sealed class ExtendDeadlineServiceTests
                 Is.EqualTo(DeadlineExtensionReasonCodes.NotEnrolled));
         });
     }
+
+    private static ExtendDeadlineError? ErrorOf(ExtendResult result)
+        => result is ExtendResult.Failure failure ? failure.Error : null;
+
+    private static StudentDeadlineOverride? ValueOf(ExtendResult result)
+        => result is ExtendResult.Success success ? success.Value : null;
 
     private sealed class Fixture
     {
@@ -369,17 +383,17 @@ public sealed class ExtendDeadlineServiceTests
         public ValueTask<IReadOnlyList<Assignment>> GetForCoursesAsync(
             IReadOnlyCollection<string> courseIds,
             CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => ValueTask.FromResult<IReadOnlyList<Assignment>>([]);
 
         public ValueTask AddAsync(
             Assignment assignment,
             CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => ValueTask.CompletedTask;
 
         public ValueTask UpdateAsync(
             Assignment assignment,
             CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => ValueTask.CompletedTask;
     }
 
     // Deny by default: only the listed instructors are allowed.
@@ -406,15 +420,15 @@ public sealed class ExtendDeadlineServiceTests
     {
         public List<DeadlineExtensionAuditEntry> Entries { get; } = [];
 
-        public bool ThrowOnWrite { get; set; }
+        public bool StoreFails { get; set; }
 
         public ValueTask<bool> TryWriteAsync(
             DeadlineExtensionAuditEntry entry,
             CancellationToken cancellationToken = default)
         {
-            if (ThrowOnWrite)
+            if (StoreFails)
             {
-                throw new InvalidOperationException("Audit storage is down.");
+                return ValueTask.FromResult(false);
             }
 
             Entries.Add(entry);
@@ -423,7 +437,7 @@ public sealed class ExtendDeadlineServiceTests
     }
 
     // Same contract as a real store: change and audit entry are saved together or not at all,
-    // and a save over a deadline that changed in the meantime is rejected.
+    // and a save over a deadline that changed in the meantime is reported as a conflict.
     private sealed class FakeDeadlineExtensionStore : IDeadlineExtensionStore
     {
         private readonly Dictionary<(Guid, string), StudentDeadlineOverride> _overrides = new();
@@ -448,7 +462,7 @@ public sealed class ExtendDeadlineServiceTests
             CancellationToken cancellationToken = default)
             => ValueTask.FromResult(Peek(assignmentId, studentId));
 
-        public ValueTask SaveAsync(
+        public ValueTask<DeadlineSaveOutcome> SaveAsync(
             StudentDeadlineOverride deadlineOverride,
             DeadlineExtensionAuditEntry auditEntry,
             CancellationToken cancellationToken = default)
@@ -457,7 +471,7 @@ public sealed class ExtendDeadlineServiceTests
 
             if (FailOnSave)
             {
-                throw new InvalidOperationException("Storage is down.");
+                return ValueTask.FromResult(DeadlineSaveOutcome.Failed);
             }
 
             var key = (deadlineOverride.AssignmentId, deadlineOverride.StudentId);
@@ -466,13 +480,13 @@ public sealed class ExtendDeadlineServiceTests
             if (_overrides.TryGetValue(key, out var stored)
                 && stored.DueAtUtc != deadlineOverride.PreviousDueAtUtc)
             {
-                throw new InvalidOperationException("Deadline was changed concurrently.");
+                return ValueTask.FromResult(DeadlineSaveOutcome.Conflict);
             }
 
             _overrides[key] = deadlineOverride;
             SavedAudit.Add(auditEntry);
             SaveCount++;
-            return ValueTask.CompletedTask;
+            return ValueTask.FromResult(DeadlineSaveOutcome.Saved);
         }
     }
 }

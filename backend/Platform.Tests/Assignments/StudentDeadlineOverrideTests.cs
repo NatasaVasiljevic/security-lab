@@ -1,4 +1,6 @@
+using Platform.Assignments.Domain.Enums;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 
 namespace Platform.Tests.Assignments;
 
@@ -11,7 +13,7 @@ public sealed class StudentDeadlineOverrideTests
     [Test]
     public void Create_WithValidValues_KeepsPreviousDeadlineAndActor()
     {
-        var deadlineOverride = new StudentDeadlineOverride(
+        var result = StudentDeadlineOverride.Create(
             Guid.NewGuid(),
             "student-1",
             Previous.AddDays(2),
@@ -19,30 +21,35 @@ public sealed class StudentDeadlineOverrideTests
             "teacher-1",
             Previous.AddDays(-1));
 
+        var value = result is Result<StudentDeadlineOverride, OverrideCreationError>.Success success
+            ? success.Value
+            : null;
+
         Assert.Multiple(() =>
         {
-            Assert.That(deadlineOverride.DueAtUtc, Is.EqualTo(Previous.AddDays(2)));
-            Assert.That(deadlineOverride.PreviousDueAtUtc, Is.EqualTo(Previous));
-            Assert.That(deadlineOverride.ExtendedById, Is.EqualTo("teacher-1"));
+            Assert.That(value, Is.Not.Null);
+            Assert.That(value!.DueAtUtc, Is.EqualTo(Previous.AddDays(2)));
+            Assert.That(value.PreviousDueAtUtc, Is.EqualTo(Previous));
+            Assert.That(value.ExtendedById, Is.EqualTo("teacher-1"));
         });
     }
 
     [Test]
-    public void Create_WhenDeadlineIsNotLaterThanPrevious_Throws()
+    public void Create_WhenDeadlineIsNotLaterThanPrevious_ReturnsInvalidDeadline()
     {
-        Assert.That(
-            () => new StudentDeadlineOverride(
-                Guid.NewGuid(), "student-1", Previous, Previous, "teacher-1", Previous),
-            Throws.TypeOf<ArgumentException>());
+        var result = StudentDeadlineOverride.Create(
+            Guid.NewGuid(), "student-1", Previous, Previous, "teacher-1", Previous);
+
+        Assert.That(ErrorOf(result), Is.EqualTo(OverrideCreationError.InvalidDeadline));
     }
 
     [Test]
-    public void Create_WithEmptyAssignmentId_Throws()
+    public void Create_WithEmptyAssignmentId_ReturnsInvalidAssignment()
     {
-        Assert.That(
-            () => new StudentDeadlineOverride(
-                Guid.Empty, "student-1", Previous.AddDays(1), Previous, "teacher-1", Previous),
-            Throws.TypeOf<ArgumentException>());
+        var result = StudentDeadlineOverride.Create(
+            Guid.Empty, "student-1", Previous.AddDays(1), Previous, "teacher-1", Previous);
+
+        Assert.That(ErrorOf(result), Is.EqualTo(OverrideCreationError.InvalidAssignment));
     }
 
     [TestCase("")]
@@ -50,11 +57,26 @@ public sealed class StudentDeadlineOverrideTests
     [TestCase("student 1")]
     [TestCase("student-1\n")]
     [TestCase("stud'; DROP TABLE x;--")]
-    public void Create_WithInvalidStudentId_Throws(string studentId)
+    public void Create_WithInvalidStudentId_ReturnsInvalidStudent(string studentId)
     {
-        Assert.That(
-            () => new StudentDeadlineOverride(
-                Guid.NewGuid(), studentId, Previous.AddDays(1), Previous, "teacher-1", Previous),
-            Throws.TypeOf<ArgumentException>());
+        var result = StudentDeadlineOverride.Create(
+            Guid.NewGuid(), studentId, Previous.AddDays(1), Previous, "teacher-1", Previous);
+
+        Assert.That(ErrorOf(result), Is.EqualTo(OverrideCreationError.InvalidStudent));
     }
+
+    [Test]
+    public void Create_WithInvalidExtenderId_ReturnsInvalidExtender()
+    {
+        var result = StudentDeadlineOverride.Create(
+            Guid.NewGuid(), "student-1", Previous.AddDays(1), Previous, "teacher 1", Previous);
+
+        Assert.That(ErrorOf(result), Is.EqualTo(OverrideCreationError.InvalidExtender));
+    }
+
+    private static OverrideCreationError? ErrorOf(
+        Result<StudentDeadlineOverride, OverrideCreationError> result)
+        => result is Result<StudentDeadlineOverride, OverrideCreationError>.Failure failure
+            ? failure.Error
+            : null;
 }
