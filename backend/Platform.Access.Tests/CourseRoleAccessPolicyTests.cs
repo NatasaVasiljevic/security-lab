@@ -8,6 +8,7 @@ using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Access.Infrastructure.Policies;
+using Platform.Access.Tests.Support;
 
 namespace Platform.Access.Tests;
 
@@ -116,6 +117,21 @@ public sealed class CourseRoleAccessPolicyTests
         Assert.That(await Evaluate("lab.read"), Is.False);
     }
 
+    [Test]
+    public async Task MembershipReaderException_IsDeniedByEngine()
+    {
+        var definition = CourseRolePolicies.All.Single(value => value.Action.Id == "lab.read");
+        var policy = new CourseRoleAccessPolicy(
+            definition,
+            new ThrowingMembershipReader(),
+            resources);
+        var fixture = new EngineFixture().WithPolicy("lab.read", policy);
+        var result = await fixture.Engine().DecideAsync(CreateRequest("lab.read"));
+
+        Assert.That(result.Outcome, Is.EqualTo(AccessOutcome.Deny));
+        Assert.That(result.DenialReason, Is.EqualTo(AccessDenialReason.PolicyError));
+    }
+
     [TestCase(MembershipStatus.Left)]
     [TestCase(MembershipStatus.Suspended)]
     [TestCase(MembershipStatus.Unknown)]
@@ -199,6 +215,8 @@ public sealed class CourseRoleAccessPolicyTests
         var services = new ServiceCollection();
         services.AddSingleton<IMembershipReader>(memberships);
         services.AddSingleton<IResourceDescriptorResolver>(resources);
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddSingleton<IResourceAttributeResolver>(new TestResourceAttributeResolver("laboratory", resources));
         services.AddAccessControl();
 
         using var provider = services.BuildServiceProvider();
@@ -209,6 +227,8 @@ public sealed class CourseRoleAccessPolicyTests
 
         Assert.That(result.Outcome, Is.EqualTo(AccessOutcome.Allow));
     }
+
+
 
     [Test]
     public async Task AddAccessControl_DefaultContextReaders_DenyCourseActions()
@@ -245,16 +265,66 @@ public sealed class CourseRoleAccessPolicyTests
         return new CourseRoleAccessPolicy(definition, memberships, resources);
     }
 
+    private sealed class TestResourceAttributeResolver
+    : IResourceAttributeResolver
+    {
+        private readonly InMemoryResourceDescriptorResolver resources;
+
+        public string ResourceType { get; }
+
+        public TestResourceAttributeResolver(
+            string resourceType,
+            InMemoryResourceDescriptorResolver resources)
+        {
+            ResourceType = resourceType;
+            this.resources = resources;
+        }
+
+        public async ValueTask<ResourceDescriptor?> ResolveAsync(
+            ResourceRef resource,
+            CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return await ValueTask.FromCanceled<ResourceDescriptor?>(cancellationToken);
+
+            if (!string.Equals(
+                    resource.Type,
+                    ResourceType,
+                    StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var courseId = await resources.ResolveCourseIdAsync(
+                resource,
+                cancellationToken);
+
+            var ownerId = await resources.ResolveOwnerIdAsync(
+                resource,
+                cancellationToken);
+
+            return new ResourceDescriptor(
+                resource.Type,
+                resource.Id,
+                courseId,
+                ownerId,
+                null,
+                new Dictionary<string, AttributeValue>());
+        }
+    }
+
     private ResourceRef ResourceForAction(string action)
     {
         var type = CourseRolePolicies.All.Single(x => x.Action.Id == action).Action.ResourceType;
-        return type switch
+        var resource = type switch
         {
             "laboratory" => laboratory,
             "assignment" => assignment,
             "attempt" => attempt,
-            _ => throw new InvalidOperationException($"No test resource for '{type}'.")
+            _ => null
         };
+        Assert.That(resource, Is.Not.Null, $"No test resource for '{type}'.");
+        return resource!;
     }
 
     private AccessRequest CreateRequest(string action, ResourceRef? resource = null) => new(
@@ -262,4 +332,13 @@ public sealed class CourseRoleAccessPolicyTests
         action,
         resource ?? ResourceForAction(action),
         Guid.NewGuid().ToString("N"));
+
+    private sealed class ThrowingMembershipReader : IMembershipReader
+    {
+        public ValueTask<CourseMembership?> GetAsync(
+            Guid accountId,
+            Guid courseId,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("membership source unavailable");
+    }
 }

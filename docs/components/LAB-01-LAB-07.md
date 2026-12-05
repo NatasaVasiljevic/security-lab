@@ -384,15 +384,15 @@ Prikaz po jeziku i prevod traze prijavu na `/login` (IDN) i backend sa bazom; pr
 
 Detaljan opis: [LAB-01-storage.md](LAB-01-storage.md).
 
-- **Ugovor:** `ILaboratoryRepository` je jedini ulaz u skladiste. Greske se ne bacaju kao izuzeci, nego se vraca `RepositoryResult` sa statusom `Ok`, `NotFound`, `DuplicateId` ili `InvalidInput`.
+- **Ugovor:** `ILaboratoryRepository` je jedini ulaz u skladiste. Greske se ne bacaju kao izuzeci, nego se vraca `RepositoryResult` sa statusom `Ok`, `NotFound`, `DuplicateId`, `InvalidInput` ili `Unavailable` (skladiste nije podeseno).
 - **Dve implementacije:** `InMemoryLaboratoryRepository` (memorija) i `PostgresLaboratoryRepository` (adapter Tima 20, tabele `authoring.laboratories` i `authoring.lab_revisions`).
-- **Testovi ugovora:** isti skup od 14 testova (`backend/Platform.Laboratories.IntegrationTests/Lab01Storage/`) prolazi nad obe implementacije, ukljucujuci kriterijum LAB-01: ID ostaje isti kroz revizije i promenu naslova. PostgreSQL deo radi nad privremenom bazom u Docker-u (Testcontainers); u CI-ju se izvrsava u proveri "REV-05 domain and persistence".
+- **Testovi ugovora:** isti skup od 14 testova (`backend/Platform.Laboratories.IntegrationTests/Lab01Storage/`) prolazi nad obe implementacije, ukljucujuci kriterijum LAB-01: ID ostaje isti kroz revizije i promenu naslova. PostgreSQL deo radi nad privremenom bazom u Docker-u (Testcontainers); u CI-ju se izvrsava u proveri "REV-05 domain and persistence". Tim 20 je u isti PostgreSQL deo dodao testove istovremenih revizija i ponovnih pokusaja (#459).
 - **Revizije i REV (Tim 4):** zvanicni broj revizije daje REV pri objavi; LAB-01 brojac je interni dokaz trajnog ID-a. Oba koriste isti `LaboratoryId`, bez izmene koda u bilo kom modulu.
 
 Pokretanje (potreban pokrenut Docker Desktop):
 
 ```powershell
-dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "Category=LAB-01"
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "TestCategory=LAB-01"
 ```
 
 ### Arhitektura skladista sa PostgreSQL-om
@@ -427,7 +427,7 @@ flowchart LR
     P3 -->|"sledeci broj u transakciji"| D2[("authoring.lab_revisions")]
     D1 -->|"red po ID-u"| P3
     D2 -->|"revizije po broju"| P3
-    P3 -->|"RepositoryResult: Ok / NotFound / DuplicateId / InvalidInput"| P2
+    P3 -->|"RepositoryResult: Ok / NotFound / DuplicateId / InvalidInput / Unavailable"| P2
   end
   P2 -->|"odgovor bez internih detalja baze"| C
   X --> C
@@ -457,4 +457,51 @@ docker compose down
 Semu `authoring` kreiraju migracije `LaboratoryDbContext` (Tim 20, `Platform.LaboratoryPersistence`). Testovi ugovora ih primenjuju sami nad privremenom bazom.
 
 
-**Istovremene revizije u PostgreSQL-u:** PostgresLaboratoryStore ponavlja celu Serializable transakciju kod konflikata 40001 i odgovarajuceg 23505. Svaki pokusaj ponovo cita poslednji broj revizije. Nakon najvise 20 pokusaja vraca se kontrolisani neuspeh (RepositoryResult.Unavailable), bez novog izuzetka za ocekivani konflikt. Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen potvrdio je uspesno kreiranje revizija 1-10. Cela LAB-01 grupa prosla je sa 29/29 testova.
+**Istovremene revizije u PostgreSQL-u:** PostgresLaboratoryStore ponavlja celu Serializable transakciju kod konflikata 40001 i odgovarajuceg 23505. Svaki pokusaj ponovo cita poslednji broj revizije. Nakon najvise 20 pokusaja vraca se kontrolisani neuspeh (RepositoryResult.Unavailable), bez novog izuzetka za ocekivani konflikt. Integracioni test ConcurrentRevisions_TenRequests_CreateNumbersOneToTen potvrdio je uspesno kreiranje revizija 1-10. Cela LAB-01 grupa prosla je tada sa 29/29 testova (rezultat Tima 20 iz #459); posle dodatnih testova ponovnih pokusaja trenutno je 33/33.
+
+### Pretnje, kontrole, testovi i dokaz (skladiste)
+
+Specifikacija 7.1: tabela pretnja–kontrola–test–dokaz za skladiste laboratorija i revizija. Detaljnije u [LAB-01-storage.md](LAB-01-storage.md).
+
+| Pretnja | Kontrola | Test | Dokaz |
+| --- | --- | --- | --- |
+| Postojeca laboratorija se pregazi novom sa istim ID-em | u memoriji `TryAdd`, u PostgreSQL-u primarni kljuc; vraca se `DuplicateId`, original ostaje | `Add_WithExistingId_ReturnsDuplicateIdAndKeepsOriginal` (jedinicni i ugovor) | test prolazi nad memorijom i PostgreSQL-om |
+| Izmena promeni ID, kurs, autora ili vreme kreiranja | izmena menja samo naslov i status; ID ostaje isti kroz revizije | `RevisionsAndRename_KeepTheSameLaboratoryId`, `Rename_KeepsIdAndChangesOnlyTitle` | testovi prolaze nad memorijom i PostgreSQL-om |
+| Nesacuvana izmena objekta zavrsi u skladistu | cuva se kopija podataka; citanje vraca novu instancu kroz `Laboratory.Rehydrate` | `ChangeWithoutUpdate_IsNotStored` | test prolazi |
+| Dve istovremene revizije dobiju isti broj | memorija: `lock`; PostgreSQL: Serializable transakcija, jedinstveni indeks i do 20 ponovljenih pokusaja (Tim 20, #459) | `ConcurrentRevisions_GetUniqueConsecutiveNumbers` (memorija), `ConcurrentRevisions_TenRequests_CreateNumbersOneToTen` (PostgreSQL, Tim 20) | testovi prolaze; brojevi bez duplikata i rupa |
+| Revizija za nepostojecu laboratoriju | `NotFound`, nista se ne upisuje | `AddRevision_ForMissingLaboratory_ReturnsNotFound` | test prolazi |
+| Neispravan ulaz srusi zahtev | `InvalidInput` i `LabRevisionResult` sa razlogom, bez izuzetaka | `Add_WithNull_ReturnsInvalidInput`, `Create_WithNumberBelowOne_IsRejected` | testovi prolaze |
+| Bez baze van Development-a podaci se tiho cuvaju u memoriji i nestanu | `UnavailableLaboratoryRepository` (fail closed): upis vraca `Unavailable`, citanje ne nalazi nista | `UnavailableLaboratoryRepositoryTests` (5 testova) | testovi prolaze |
+| Lozinka baze dospe u Git | samo lokalni `.env` (u `.gitignore`); testna baza ima nasumicnu lozinku | pregled `.gitignore` i `PostgresLaboratoryRepositoryContractTests` | `.env` i `.env.*` su u `.gitignore` |
+
+**Upotreba AI alata:** AI asistent mi je pomagao da razumem postojeci kod i ugovore drugih timova (adapter Tima 20, REV), da pripremim testove ugovora i dokumentaciju i da proverim uskladjenost sa `main` granom. Sve izmene sam pregledala, pokrenula testove lokalno i proverila da mogu da objasnim svaki deo koda.
+
+### Brzo pokretanje (LAB-01 skladiste)
+
+Sve komande se pokrecu iz korena repozitorijuma (`security-lab`).
+
+Jedinicni testovi skladista, revizije i `Unavailable` (bez baze, bez Docker-a):
+
+```powershell
+dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --filter "FullyQualifiedName~LaboratoryRepositoryTests|FullyQualifiedName~UnavailableLaboratoryRepositoryTests|FullyQualifiedName~LabRevisionTests"
+```
+
+Testovi ugovora nad memorijom i PostgreSQL-om (potreban pokrenut Docker Desktop):
+
+```powershell
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --filter "TestCategory=LAB-01"
+```
+
+Rucno pokretanje baze u Docker-u (u `.env` prvo zameniti `CHANGE_ME` vrednosti):
+
+```powershell
+copy .env.example .env
+docker compose up -d db
+docker compose ps
+```
+
+Gasenje baze:
+
+```powershell
+docker compose down
+```

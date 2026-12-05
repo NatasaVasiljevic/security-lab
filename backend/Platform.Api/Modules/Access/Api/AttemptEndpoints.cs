@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Middleware;
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
+using Platform.Access.Domain.Constants;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Access.Integration;
@@ -46,9 +47,11 @@ public static class AttemptEndpoints
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddSingleton<SharedMembershipAdapter>();
         services.TryAddSingleton<AttemptReviewAuthorization>();
+        services.AddSingleton<AttemptResourceAttributeResolver>();
+        services.AddSingleton<IResourceAttributeResolver>(sp => sp.GetRequiredService<AttemptResourceAttributeResolver>());
         services.AddSingleton<RuntimeDraftPolicy>();
         services.AddAccessAction<RuntimeDraftPolicy>(new(AttemptPolicy.Update, ActionScope.Course, "attempt", false));
-        // Existing attempt.read / attempt.read.course remain central course-role policies.
+        // Central attempt.read and attempt.read.course consume the trusted ATT descriptor.
         services.AddScoped<RuntimeAttemptService>();
         return flag;
     }
@@ -77,7 +80,8 @@ public static class AttemptEndpoints
         group.MapGet("/{id}", async (Guid id,HttpContext h,RuntimeAttemptService service,AdministrationSessions sessions,CancellationToken ct)
             => await Execute(h,service,sessions,id,null,AttemptPolicy.Read,ct)).RequireAccess(AttemptPolicy.Read,"attempt","id");
         group.MapGet("/{id}/review", async (Guid id,HttpContext h,RuntimeAttemptService service,AdministrationSessions sessions,CancellationToken ct)
-            => await Execute(h,service,sessions,id,null,"attempt.read.course",ct)).RequireAccess("attempt.read.course","attempt","id");
+            => await Execute(h,service,sessions,id,null,AccessActions.AttemptReadCourse.Id,ct))
+            .RequireAccess(AccessActions.AttemptReadCourse.Id,"attempt","id");
         group.MapPut("/{id}/answer", async (Guid id,UpdateDraftRequest input,HttpContext h,RuntimeAttemptService service,AdministrationSessions sessions,CancellationToken ct)
             => await Execute(h,service,sessions,id,input,AttemptPolicy.Update,ct)).RequireAccess(AttemptPolicy.Update,"attempt","id");
     }

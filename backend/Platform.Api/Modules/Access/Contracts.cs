@@ -8,7 +8,7 @@ public sealed record PortResult<T>(PortStatus Status, T? Value) where T : class
     public static PortResult<T> Offline() => new(PortStatus.Unavailable, null);
 }
 public enum CourseRole { Student, Teacher, Assistant }
-public enum AttemptState { InProgress, Submitted, Completed, AwaitingManualReview }
+public enum AttemptState { InProgress = 0, Submitted = 1, Completed = 2, AwaitingManualReview = 3 }
 public enum WriteStatus { Updated, Conflict, Denied, Unavailable }
 public sealed record AccountSnapshot(Guid Id, bool IsActive);
 public sealed record MembershipSnapshot(Guid AccountId, Guid CourseId, CourseRole Role, bool IsActive);
