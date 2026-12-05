@@ -165,3 +165,46 @@ jedan `auth.mfa.throttled` bez koda i tokena i očuvanje `429` pri odbijenom, ne
 sesije i privremeni PostgreSQL. Testovi `ManyFailuresForOneAccount_FromDifferentClients_BlockEvenTheCorrectPassword`
 i `AccountBlock_AppliesToUnknownEmail_Identically` tamo proveravaju blokadu sa razlicitih IP adresa,
 neizdavanje sesije i jednak javni odgovor za nepostojeci nalog. Nemaju `[Ignore]`.
+
+## IDN-04: Promena lozinke
+
+Endpoint `POST /api/auth/password-change` koristi dva nezavisna
+ogranicenja broja zahteva:
+
+- Po IP adresi klijenta.
+- Po autentifikovanom korisnickom nalogu.
+
+| Konfiguracioni kljuc | Podrazumevano |
+|---|---|
+| `RateLimiting__PasswordChange__PermitLimit` | 10 |
+| `RateLimiting__PasswordChange__WindowSeconds` | 900 |
+| `RateLimiting__PasswordChangePerAccount__PermitLimit` | 10 |
+| `RateLimiting__PasswordChangePerAccount__WindowSeconds` | 900 |
+
+Ogranicenje po nalogu koristi serverski utvrdjen identitet
+korisnika, nezavisno od IP adrese i konkretne sesije.
+
+Prekoracenje vraca HTTP 429, genericki kod `rate_limited`,
+`Retry-After`, serversku korelaciju i `Cache-Control: no-store`.
+
+Odbijen zahtev ne poziva servis za promenu lozinke.
+Brojaci su odvojeni od IDN-05 login lockout mehanizma.
+
+Promena lozinke zahteva aktivnu sesiju koja se ponovo
+proverava unutar transakcije pod PostgreSQL zakljucavanjem.
+Uspesna operacija atomski menja hash lozinke, invalidira
+neiskoriscene reset tokene i opoziva postojece sesije.
+
+Oba limitera koriste memoriju jedne instance aplikacije.
+Restart resetuje brojace. Distribuirano izvrsavanje zahteva
+deljenu infrastrukturu za rate limiting.
+
+Ogranicenje po nalogu trenutno ne emituje poseban trajni
+audit dogadjaj.
+
+Testovi:
+- `PasswordChangeAccountRateLimiterTests`
+- `PasswordControllerTests`
+- `PasswordChangeApiIntegrationTests`
+- `PasswordChangeSessionSecurityTests`
+- `PasswordChangeConcurrencyTests`

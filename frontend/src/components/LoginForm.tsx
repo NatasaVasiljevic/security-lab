@@ -105,8 +105,9 @@ export default function LoginForm({ onSuccess, onMfaRequired, onMfaEnrollmentReq
 				value={password} onChange={e => setPassword(e.target.value)} />
 		</div>
 
-		{throttled && <p className="login-error" role="alert" data-testid="throttle-message">
-			Too many login attempts. Please try again later (in <strong>{formatSeconds(remaining)}</strong>).
+		{throttled && <p className="login-throttle" role="alert" data-testid="throttle-message">
+			<span className="login-throttle-icon" aria-hidden="true">⏳</span>
+			<span>Too many login attempts. Please try again later (in <strong>{formatSeconds(remaining)}</strong>).</span>
 		</p>}
 		{!throttled && error !== '' && <p className="login-error" role="alert">{error}</p>}
 

@@ -28,8 +28,11 @@ public sealed record DraftResponse(
 
 public sealed record AuthoringErrorResponse(string Error, string CorrelationId);
 
-//the server assigns the identifiers, owner, status and initial version
-public sealed record CreateDraftRequest(string? Title, string? Goal, string? Type);
+//the server assigns the draft id, owner, status and initial version; LabId is the id of an existing laboratory (LAB)
+public sealed record CreateDraftRequest(Guid? LabId, string? Title, string? Goal, string? Type);
+
+//copying a template needs the laboratory the new draft belongs to
+public sealed record CopyTemplateRequest(Guid? LabId);
 
 //ExpectedVersion identifies the draft version the author last loaded
 public sealed record UpdateDraftRequest(string? Title, string? Goal, string? Type, int ExpectedVersion);
@@ -76,7 +79,7 @@ public static class AuthoringEndpoints
             return MapError(CodeOf(created), correlationId);
         }
 
-        var result = await drafts.CreateDraftAsync(actorId, content, cancellationToken);
+        var result = await drafts.CreateDraftAsync(actorId, request.LabId ?? Guid.Empty, content, cancellationToken);
 
         //translate the service result into the existing HTTP response
         return result switch
@@ -87,6 +90,12 @@ public static class AuthoringEndpoints
 
             AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Forbidden } =>
                 Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.LaboratoryNotFound } =>
+                Error(StatusCodes.Status404NotFound, "laboratory_not_found", correlationId),
+
+            AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.InvalidId } =>
+                Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId),
 
             AuthoringResult<LabDraft>.Failure { code: AuthoringErrorCodes.Conflict } =>
                 Error(StatusCodes.Status409Conflict, "conflict", correlationId),
@@ -227,7 +236,8 @@ public static class AuthoringEndpoints
         [FromKeyedServices("AuthoringSession")] IRequestSubjectResolver subjectResolver,
         AuthoringAccessDecision accessDecision,
         [FromServices] DraftService drafts,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromBody] CopyTemplateRequest? request = null)
     {
         var correlationId = Guid.NewGuid().ToString("N");
 
@@ -241,7 +251,7 @@ public static class AuthoringEndpoints
             cancellationToken);
         if (denied is not null) return denied;
 
-        var result = await drafts.CreateDraftFromTemplateAsync(actorId, templateId, cancellationToken);
+        var result = await drafts.CreateDraftFromTemplateAsync(actorId, templateId, request?.LabId ?? Guid.Empty, cancellationToken);
         return result switch
         {
             AuthoringResult<LabDraft>.Success success =>
@@ -289,6 +299,7 @@ public static class AuthoringEndpoints
     {
         AuthoringErrorCodes.Forbidden => Error(StatusCodes.Status403Forbidden, "forbidden", correlationId),
         AuthoringErrorCodes.NotFound => Error(StatusCodes.Status404NotFound, "template_not_found", correlationId),
+        AuthoringErrorCodes.LaboratoryNotFound => Error(StatusCodes.Status404NotFound, "laboratory_not_found", correlationId),
         AuthoringErrorCodes.Conflict => Error(StatusCodes.Status409Conflict, "conflict", correlationId),
         _ => Error(StatusCodes.Status400BadRequest, "invalid_request", correlationId),
     };

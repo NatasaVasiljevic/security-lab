@@ -36,9 +36,9 @@ public sealed class LabTemplate
     /// reused, so the template id is rejected as a draft id.
     /// </summary>
     /// <returns>The draft, or a failure with INVALID_ID.</returns>
-    public AuthoringResult<LabDraft> CreateDraft(Guid newDraftId, Guid ownerId)
+    public AuthoringResult<LabDraft> CreateDraft(Guid newDraftId, Guid ownerId, Guid? labId = null)
     {
         if (newDraftId == Id) return new AuthoringResult<LabDraft>.Failure(AuthoringErrorCodes.InvalidId);
-        return LabDraft.Create(newDraftId, ownerId, Content, sourceTemplateId: Id);
+        return LabDraft.Create(newDraftId, ownerId, Content, sourceTemplateId: Id, labId: labId);
     }
 }
