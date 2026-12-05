@@ -137,3 +137,20 @@ Kvalitet testova: imena odgovaraju proverama; negativni testovi proveravaju i od
 - **PR #535 nije spreman za spajanje u `main`** dok se F-01 ne reši; ASN-07 deo ne treba menjati zbog toga.
 
 Izmene u ovom pregledu (revizija `eb1445c3`, bez commit-a): regresioni testovi `Start_WhenAssignmentRepositoryThrows_PropagatesError_AndTouchesNothingElse` (`GuardedStartSecurityTests`) i `RegisteredDeadlineStoreUnavailable_Returns503_WithoutDataOrErrorDetails` (novi `MyAssignmentsDeadlineStoreUnavailableHttpTests`), označene ispravke u [KT1/KT2 pregledu](ASN-02-ASN-07-KT1-KT2.md) i [proveri pri startu](ASN-07-start-check.md), i ovaj dokument. Produkcioni kod nije menjan.
+
+## 13. Stanje nalaza posle pregleda (05.12.2026, KT2)
+
+Pregled iznad opisuje reviziju `eb1445c3` i ostaje nepromenjen. Posle njega su nalazi rešeni ovako:
+
+| ID | Stanje | Čime |
+|---|---|---|
+| F-01 | rešeno | #570: `DevelopmentDeadlineExtensionStore` u Developmentu, `UnavailableDeadlineExtensionStore` van njega (fail-closed). Backend CI za PR #535 prolazi. |
+| F-02 | rešeno | #571: `AssignmentAttemptsController` ide kroz `GuardedStartAttemptService`. HTTP dokaz: `AssignmentStartPrerequisiteHttpTests` i test celog toka `PrerequisiteFullFlowTests` (#584). |
+| F-03 | delimično | Ishod „zavisnost nedostupna“ koji vrati provera (`PrerequisiteReasonCodes.Unavailable`) i izuzeci nedostupnih portova tima 15 mapiraju se na `503`. Da li izuzetak EF-a iz skladišta preduslova i dalje stiže do `catch (InvalidOperationException)` (`409 assignment_unavailable`) nije ponovo provereno. |
+| F-04 | otvoreno | Nema pravog `IAttemptStore` (tim 15). |
+| F-05 | delimično | #564: PostgreSQL skladište se registruje i migracija primenjuje pri pokretanju (Development, `AssignmentPrerequisites__UseDatabase=true`). ATT/EVAL čitač i dalje ne postoji. |
+| F-06 | rešeno | #564: PostgreSQL testovi preduslova koriste Testcontainers i izvršavaju se u CI-ju bez `ConnectionStrings__Assignments`. |
+| F-10 | otvoreno | Politika O7 i upozorenje nastavniku (ASN-13) nisu menjani. |
+
+Novo posle pregleda: API nastavnika za preduslove sa proverom „samo nastavnik kursa“ (#583, [dokument](ASN-07-teacher-prerequisites-api.md)) i test celog toka (#584, [dokument](ASN-07-full-flow.md)). Ažurna matrica pretnja–kontrola–test je u [KT2 pregledu, odeljak 6.1](ASN-02-ASN-07-KT1-KT2.md#61-pretnja--kontrola--test).
+

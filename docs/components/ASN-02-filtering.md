@@ -13,7 +13,7 @@
   - `IMyAssignmentsService` (nudimo): koristi ga API endpoint `GET /api/me/assignments` (Lazar, tim 16).
   - `IStudentCourseReader` (tražimo): aktivni kursevi studenta, implementacija nad modulom za upise (tim 10, ACC-02).
   - `IAssignmentRepository` (koristimo): dodele kurseva, modul `Platform.Assignments` (tim 15).
-  - `IDeadlineExtensionStore` (koristimo, opciono): individualni rok studenta, tim 15 (ASN-06). Implementacija još ne postoji; dok je nema, koristi se opšti rok.
+  - `IDeadlineExtensionStore` (koristimo, opciono): individualni rok studenta, tim 15 (ASN-06). U Developmentu `DevelopmentDeadlineExtensionStore` (#570), a van njega `UnavailableDeadlineExtensionStore` (lista je tamo ionako `503`). Bez produženja važi opšti rok.
   - `VisibleAssignmentsService` (koristimo, opciono): dodele koje student sme da vidi s obzirom na grupe, tim 13 (ASN-05). Bez njega se grupne dodele ne prikazuju (fail closed).
 - Implementation status: modul `Platform.AssignmentOverview`, model `StudentAssignmentView`, oba ugovora, `MyAssignmentsService` i 4 NUnit testa su implementirani (PR #114). Endpoint `GET /api/me/assignments` (PR #132) i privremeni in-memory podaci za Development su implementirani. Ruta je zaštićena radnjom `assignment.list.visible` (ACC-05), servisi koriste result pattern (PR #454), a odbijeni zahtevi ostavljaju trag u logu i auditu. U sprintu 2 servis prikazuje samo `Active` dodele, uklanja duplikate (ASN-20), uzima u obzir individualni rok (ASN-06) i sklanja dodele tuđih grupa preko servisa tima 13 (ASN-05). Povezivanje sa pravim modulima tima 10 i 15 je planirano.
 
