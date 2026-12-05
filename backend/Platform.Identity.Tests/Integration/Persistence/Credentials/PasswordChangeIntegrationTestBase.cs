@@ -10,6 +10,8 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Credentials;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Helpers;
+using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Persistence.Credentials;
 
@@ -36,7 +38,7 @@ public abstract class PasswordChangeIntegrationTestBase
     }
 
     protected static EfPasswordChangeStore CreateStore(
-        IServiceProvider services)
+    IServiceProvider services)
     {
         return new EfPasswordChangeStore(
             services.GetRequiredService<
@@ -46,7 +48,9 @@ public abstract class PasswordChangeIntegrationTestBase
             services.GetRequiredService<
                 IPasswordPolicy>(),
             services.GetRequiredService<
-                TimeProvider>());
+                TimeProvider>(),
+            services.GetRequiredService<
+                IOptions<SessionOptions>>());
     }
 
     protected static PasswordChangeService CreateService(

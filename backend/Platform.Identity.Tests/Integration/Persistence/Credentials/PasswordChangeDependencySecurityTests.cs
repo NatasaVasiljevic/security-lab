@@ -5,6 +5,8 @@ using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
 using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Credentials;
+using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Persistence.Credentials;
 
@@ -70,7 +72,8 @@ public sealed class PasswordChangeDependencySecurityTests
                 db,
                 hasher.Object,
                 policy,
-                clock);
+                clock,
+                new OptionsWrapper<SessionOptions>(new SessionOptions()));
 
         // Act
         PasswordChangeOutcome outcome =
@@ -157,7 +160,8 @@ public sealed class PasswordChangeDependencySecurityTests
                 db,
                 hasher.Object,
                 policy,
-                clock.Object);
+                clock.Object,
+                new OptionsWrapper<SessionOptions>(new SessionOptions()));
 
         // Act
         PasswordChangeOutcome outcome =
@@ -260,7 +264,8 @@ public sealed class PasswordChangeDependencySecurityTests
                 db,
                 hasher.Object,
                 policy,
-                clock.Object);
+                clock.Object,
+                new OptionsWrapper<SessionOptions>(new SessionOptions()));
 
         // Act
         PasswordChangeOutcome outcome =
@@ -366,7 +371,8 @@ public sealed class PasswordChangeDependencySecurityTests
                 db,
                 hasher.Object,
                 policy,
-                clock);
+                clock,
+                new OptionsWrapper<SessionOptions>(new SessionOptions()));
 
         // Act & Assert
         await Assert.ThrowsAsync(
