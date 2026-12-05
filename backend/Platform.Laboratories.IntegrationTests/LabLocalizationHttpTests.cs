@@ -28,8 +28,7 @@ using Platform.LabLocalization.Infrastructure.Persistence;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
-using Platform.LabVisibility.Infrastructure.Persistence;
-using Testcontainers.PostgreSql;
+using Platform.LabVisibility.Infrastructure.Persistence;using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
 using Platform.Identity.Services.Sessions;
 
@@ -64,6 +63,9 @@ public sealed class LabLocalizationHttpTests
         await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(database.GetConnectionString());
         // LAB-07: prevodi su u PostgreSQL-u, u sopstvenoj šemi lab_localization.
         await PostgresLabLocalizationRepository.MigrateAsync(database.GetConnectionString());
+        await using var visibility = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<LabVisibilityDbContext>>().CreateDbContextAsync();
+        await visibility.Database.MigrateAsync();
     }
 
     // Production host nad izolovanom bazom. Drugi host nad istom bazom glumi restart API-ja.
@@ -76,7 +78,9 @@ public sealed class LabLocalizationHttpTests
                 {
                     ["ConnectionStrings:Identity"] = database.GetConnectionString(),
                     ["ConnectionStrings:Laboratories"] = database.GetConnectionString(),
-                    ["ConnectionStrings:Authoring"] = database.GetConnectionString()
+                    ["ConnectionStrings:Authoring"] = database.GetConnectionString(),
+                    // Pravi EF reader Tima 6: vidljivost se čita iz lab_visibility, kao u aplikaciji.
+                    ["ConnectionStrings:LabVisibility"] = database.GetConnectionString()
                 }));
             // Isti razlog kao u RevisionHttpWorkflowTests: minimalni host cita neke connection string-ove
             // pre odlozene test konfiguracije, pa se stvarni adapteri vezuju za izolovanu bazu.
@@ -95,9 +99,6 @@ public sealed class LabLocalizationHttpTests
                 // članstvo direktno, pa eksplicitno koristi in-memory članstvo.
                 services.RemoveAll<ICourseMembership>();
                 services.AddSingleton<ICourseMembership>(sp => sp.GetRequiredService<InMemoryCourseMembership>());
-                // Javni sadržaj (LabVisibility) test zadaje direktno, kao i članstvo.
-                services.RemoveAll<ILabPublicContentReader>();
-                services.AddSingleton<ILabPublicContentReader>(sp => sp.GetRequiredService<InMemoryLabPublicContentReader>());
             });
         });
 
@@ -123,6 +124,7 @@ public sealed class LabLocalizationHttpTests
         membership.Set(course, student, CourseRole.Student);
 
         lab = await AddLaboratory();
+        await SetVisibility(nameof(LabVisibilityState.Published));
         var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();
         // Kurs dozvoljava da autor sam objavi; nezavisno odobrenje pokrivaju REV-05 testovi.
         revisions.CoursePublishPolicies.Add(((CoursePublishPolicy.CreationResult.Success)
@@ -310,12 +312,25 @@ public sealed class LabLocalizationHttpTests
         Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
     }
 
-    [TestCase(LabVisibilityState.Draft)]
-    [TestCase(LabVisibilityState.Archived)]
-    public async Task WithdrawnPublicContent_IsHiddenFromStudent_ButAuthorStillReadsIt(LabVisibilityState state)
+    [TestCase(nameof(LabVisibilityState.Draft))]
+    [TestCase(nameof(LabVisibilityState.Archived))]
+    public async Task WithdrawnPublicContent_IsHiddenFromStudent_ButAuthorStillReadsIt(string state)
     {
         var revision = await PublishRevision("Analiza logova", english: "Log analysis");
-        SetPublicContent(state);
+        await SetVisibility(state);
+
+        await AssertHiddenFromStudent();
+        Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
+    }
+
+    // Reader vraća null i za nepostojeći i za neispravan zapis; stanje nije potvrđeno, pa student ne vidi
+    // sadržaj ni kada REV ima objavljenu reviziju.
+    [TestCase("Bogus")]
+    [TestCase(null)]
+    public async Task UnconfirmedVisibility_IsHiddenFromStudent_EvenWithPublishedRevision(string? storedState)
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+        await SetVisibility(storedState);
 
         await AssertHiddenFromStudent();
         Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
@@ -325,7 +340,6 @@ public sealed class LabLocalizationHttpTests
     public async Task PublishedPublicContent_KeepsContentVisibleToStudent()
     {
         var revision = await PublishRevision("Analiza logova", english: "Log analysis");
-        SetPublicContent(LabVisibilityState.Published);
 
         Assert.That((await ReadContent(studentClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
     }
@@ -591,10 +605,27 @@ public sealed class LabLocalizationHttpTests
         Assert.That(await repository.UpdateAsync(archived), Is.EqualTo(RepositoryResult.Ok));
     }
 
-    private void SetPublicContent(LabVisibilityState state) =>
-        host.Services.GetRequiredService<InMemoryLabPublicContentReader>().Save(
-            ((LabVisibilityResult<LabPublicContent>.Success)LabPublicContent.Create(
-                lab, course, teacher, state, "Analiza logova", Goal, [])).Value);
+    // Upisuje red u lab_visibility.lab_public_content; null briše red (laboratorija bez zapisa vidljivosti).
+    private async Task SetVisibility(string? state)
+    {
+        await using var db = await host.Services.GetRequiredService<IDbContextFactory<LabVisibilityDbContext>>()
+            .CreateDbContextAsync();
+        var row = await db.PublicContents.SingleOrDefaultAsync(value => value.LabId == lab);
+        if (state is null)
+        {
+            if (row is not null) db.PublicContents.Remove(row);
+        }
+        else if (row is null)
+        {
+            db.PublicContents.Add(new LabPublicContentRow
+                { LabId = lab, CourseId = course, AuthorId = teacher, State = state, Title = "Analiza logova", Goal = Goal });
+        }
+        else
+        {
+            row.State = state;
+        }
+        await db.SaveChangesAsync();
+    }
 
     // Prevod se dodaje dok je revizija nacrt, pa se revizija objavljuje.
     private async Task<Guid> PublishRevision(string title = "Analiza logova", string? english = null)

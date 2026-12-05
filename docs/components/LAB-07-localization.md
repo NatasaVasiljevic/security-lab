@@ -202,7 +202,7 @@ Specifikacija 7.1. Dokaz D4 je opisan u odeljku „Dokazi rada”. Unit testovi 
 - Prevod se dodaje nacrtu, ali nije deo snapshot-a koji REV pregled odobrava. Treba dogovoriti sa REV-om da li odobravalac treba da vidi i engleski tekst.
 - Mapiranje `Title`/`Goal`/`Question` na `title`/`description`/`instructions` treba potvrditi sa REV-om i AUT-04.
 - Sa AUT-04 treba dogovoriti da li se prevode i zadaci iz `LabPublicContent` i koji tekst student na kraju vidi.
-- `LabContentReadPolicy` sada odbija studenta za arhiviranu laboratoriju i za povučen javni sadržaj, isto kao LAB-03. Kada laboratorija nema zapis u LabVisibility, odlučuje objavljena REV revizija, jer REV objava taj zapis još ne upisuje. Taj izuzetak treba ukloniti kad se REV i LabVisibility povežu.
+- `LabContentReadPolicy` pušta studenta samo kada laboratorija nije arhivirana i kada je javni sadržaj u LabVisibility potvrđeno `Published`, isto kao LAB-03. Nepostojeći ili neispravan zapis vidljivosti (reader vraća `null`) znači odbijanje, i kada REV ima objavljenu reviziju. REV objava taj zapis još ne upisuje; za demo ga upisuje `scripts/lab07/seed.ps1`.
 - Uloga na kursu dolazi iz `InMemoryCourseMembership` u Development/Testing okruženju (demo kurs `aaaaaaaa-…` u `Program.cs`), a van njih iz ACC-02 (`AccCourseMembership`, #299).
 - Audit zapis prevoda nije u istoj transakciji sa prevodom (best effort, kao LAB-01). Za strogu atomarnost potreban je zajednički transactional/outbox tok sa Timom 12.
 - Novi tip `laboratory.translation.added` u AUD katalogu traži pregled Tima 12 (opis u [audit/CONTRACTS.md](audit/CONTRACTS.md)).

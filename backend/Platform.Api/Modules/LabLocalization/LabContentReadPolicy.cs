@@ -44,8 +44,8 @@ public sealed class LabContentReadPolicy(IServiceScopeFactory scopes) : IAccessP
         return LabOpenPolicy.DecideOpen(laboratory.CourseId, role, laboratory.CreatedBy == userId, isPublished).Allowed;
     }
 
-    // Isto pravilo kao LAB-03: arhivirana laboratorija i povucen javni sadrzaj nisu vidljivi studentu.
-    // Bez zapisa u LabVisibility odlucuje objavljena REV revizija (reader), jer REV objava jos ne upisuje taj zapis.
+    // Isto pravilo kao LAB-03: student vidi samo laboratoriju koja nije arhivirana i ciji je javni sadrzaj
+    // potvrdjeno objavljen. Reader vraca null i za nepostojeci i za neispravan zapis; oba znace odbijanje.
     private static async Task<bool> IsVisibleToStudentsAsync(
         Laboratory laboratory, IServiceProvider services, CancellationToken cancellationToken)
     {
@@ -56,9 +56,9 @@ public sealed class LabContentReadPolicy(IServiceScopeFactory scopes) : IAccessP
 
         var content = await services.GetRequiredService<ILabPublicContentReader>()
             .GetAsync(laboratory.Id, cancellationToken);
-        return content is null
-            || (content.LabId == laboratory.Id
-                && content.CourseId == laboratory.CourseId
-                && content.State == LabVisibilityState.Published);
+        return content is not null
+            && content.LabId == laboratory.Id
+            && content.CourseId == laboratory.CourseId
+            && content.State == LabVisibilityState.Published;
     }
 }

@@ -10,7 +10,8 @@
 --      takodje nastavnik demo kursa) odobrava, jer kurs ne dozvoljava da autor sam objavi;
 --   3. objavljenu reviziju (REV broj, nepromenljiv snapshot, evaluator event-set-v1) sa srpskim tekstom;
 --   4. engleski prevod te revizije (lab_localization.translations);
---   5. jedan nacrt bez prevoda, da se prevod doda uzivo kroz ekran (TranslationForm).
+--   5. jedan nacrt bez prevoda, da se prevod doda uzivo kroz ekran (TranslationForm);
+--   6. objavljen javni sadrzaj u lab_visibility, bez kog student ne vidi LAB-07 sadrzaj.
 --
 -- Objavljena revizija ima isti oblik kao posle REV toka (submit pa approve): status Published, RowVersion 3,
 -- dve operacije, odluka recenzenta i snapshot ciji SHA-256 je ContentHash revizije.
@@ -30,6 +31,9 @@ BEGIN
     END IF;
     IF to_regclass('lab_localization.translations') IS NULL THEN
         RAISE EXCEPTION 'Nema tabele lab_localization.translations: primeni LAB-07 migraciju (scripts/lab07/seed.ps1 to radi sam).';
+    END IF;
+    IF to_regclass('lab_visibility.lab_public_content') IS NULL THEN
+        RAISE EXCEPTION 'Nema tabele lab_visibility.lab_public_content: primeni LabVisibility migraciju (scripts/lab07/seed.ps1 to radi sam).';
     END IF;
 END
 $$;
@@ -132,6 +136,12 @@ BEGIN
         VALUES (draft, lab, draft_body, seeded_at + interval '3 minutes');
         RAISE NOTICE 'Nacrt % je dodat.', draft;
     END IF;
+
+    -- 6. Vidljivost (AUT-04, Tim 6): student vidi LAB-07 sadrzaj samo kada je javni sadrzaj objavljen.
+    INSERT INTO lab_visibility.lab_public_content (lab_id, course_id, author_id, state, title, goal)
+    VALUES (lab, course, author, 'Published', 'Analiza neuspešnih prijava',
+            'Pregledaj dnevnik prijava i pronađi pokušaje pogađanja lozinke.')
+    ON CONFLICT (lab_id) DO NOTHING;
 END
 $$;
 

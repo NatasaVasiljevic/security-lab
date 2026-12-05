@@ -10,6 +10,8 @@ using Platform.Laboratories.Domain.Enums;
 using Platform.Laboratories.Domain.Rules;
 using Platform.Laboratories.Infrastructure.Composition;
 using Platform.Laboratories.Infrastructure.Persistence;
+using Platform.LabVisibility.Domain;
+using Platform.LabVisibility.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 
 namespace Platform.Laboratories.IntegrationTests;
@@ -44,6 +46,10 @@ public sealed class LabLocalizationSeedTests
         using (var scope = services.CreateScope())
             await scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>().Database.MigrateAsync();
         await PostgresLabLocalizationRepository.MigrateAsync(connection);
+        await using (var visibility = new LabVisibilityDbContext(new DbContextOptionsBuilder<LabVisibilityDbContext>()
+                         .UseNpgsql(connection, postgres => postgres.MigrationsHistoryTable(
+                             "__EFMigrationsHistory", LabVisibilityDbContext.Schema)).Options))
+            await visibility.Database.MigrateAsync();
 
         // Dva puta: drugo pokretanje ne sme ništa da promeni ni da padne.
         await RunSeed();
@@ -112,6 +118,15 @@ public sealed class LabLocalizationSeedTests
     }
 
     [Test]
+    public async Task Seed_DemoLaboratoryIsPublishedInLabVisibility()
+    {
+        var content = await new EfLabPublicContentReader(new VisibilityContexts(database.GetConnectionString()))
+            .GetAsync(Lab);
+
+        Assert.That(content?.State, Is.EqualTo(LabVisibilityState.Published));
+    }
+
+    [Test]
     public async Task Seed_SecondRunChangesNothing()
     {
         await RunSeed();
@@ -122,7 +137,14 @@ public sealed class LabLocalizationSeedTests
             Assert.That(await Count("SELECT count(*) FROM laboratories.\"ReviewOperations\""), Is.EqualTo(2));
             Assert.That(await Count("SELECT count(*) FROM lab_localization.translations"), Is.EqualTo(1));
             Assert.That(await Count("SELECT count(*) FROM revision_security.\"CoursePermissions\""), Is.EqualTo(8));
+            Assert.That(await Count("SELECT count(*) FROM lab_visibility.lab_public_content"), Is.EqualTo(1));
         });
+    }
+
+    private sealed class VisibilityContexts(string connection) : IDbContextFactory<LabVisibilityDbContext>
+    {
+        public LabVisibilityDbContext CreateDbContext() =>
+            new(new DbContextOptionsBuilder<LabVisibilityDbContext>().UseNpgsql(connection).Options);
     }
 
     private StoredLabRevisionReader Reader() =>

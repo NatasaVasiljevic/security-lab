@@ -4,7 +4,8 @@
 #
 # 1. Proverava .env i Docker i ceka da baza (servis db) bude spremna.
 # 2. Primenjuje migracije koje LAB-07 koristi: REV revizije (sema laboratories), REV dozvole
-#    (sema revision_security) i prevode (sema lab_localization). Postojece migracije se preskacu.
+#    (sema revision_security), prevode (sema lab_localization) i vidljivost Tima 6 (sema lab_visibility).
+#    Postojece migracije se preskacu.
 # 3. Izvrsava scripts/lab07/seed.sql preko psql-a u kontejneru baze: objavljena revizija demo
 #    laboratorije 77777777-..., njen engleski prevod, jedan nacrt bez prevoda i REV dozvole.
 # 4. Proverava podatke u bazi i ispisuje ih.
@@ -129,7 +130,7 @@ try {
     else {
         if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'Nema dotnet komande: instaliraj .NET 10 SDK.' }
         # Promenljive vaze samo za ovaj proces; na kraju se vracaju stare vrednosti.
-        foreach ($name in 'ConnectionStrings__Laboratories', 'REVISION_SECURITY_MIGRATION_CONNECTION_STRING') {
+        foreach ($name in 'ConnectionStrings__Laboratories', 'REVISION_SECURITY_MIGRATION_CONNECTION_STRING', 'ConnectionStrings__LabVisibility') {
             $savedVariables[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $connection, 'Process')
         }
@@ -144,6 +145,9 @@ try {
         Invoke-Ef @('--context', 'RevisionSecurityDbContext',
             '--project', 'backend/Platform.Api',
             '--startup-project', 'backend/Platform.Api')
+        Invoke-Ef @('--context', 'LabVisibilityDbContext',
+            '--project', 'backend/Platform.LabVisibility',
+            '--startup-project', 'backend/Platform.LabVisibility')
         Write-Host '  Migracije su primenjene.' -ForegroundColor Green
     }
 
@@ -163,6 +167,7 @@ WHERE r."Id" IN ('$publishedRevision', '$draftRevision') ORDER BY r."Status" DES
 SELECT revision_id, language, title FROM lab_localization.translations
 WHERE revision_id IN ('$publishedRevision', '$draftRevision') ORDER BY revision_id, language;
 "@)
+    $visibility = @(Invoke-Psql $envValues "SELECT state FROM lab_visibility.lab_public_content WHERE lab_id = '$lab';")
     Write-Host '  Revizije laboratorije 7777... (id | stanje | REV broj):'
     $revisions | ForEach-Object { Write-Host "    $_" }
     Write-Host '  Prevodi (revizija | jezik | naslov):'
@@ -170,15 +175,21 @@ WHERE revision_id IN ('$publishedRevision', '$draftRevision') ORDER BY revision_
 
     if ($revisions.Count -lt 2) { throw "Ocekivane 2 revizije (objavljena i nacrt), pronadjeno $($revisions.Count)." }
     if ($translations.Count -lt 1) { throw 'Ocekivan engleski prevod objavljene revizije, nije pronadjen.' }
+    Write-Host "  Vidljivost (lab_visibility): $($visibility -join ', ')"
+    if ($visibility.Count -ne 1 -or $visibility[0] -ne 'Published') {
+        throw 'Javni sadrzaj demo laboratorije nije Published u lab_visibility; student ne bi video LAB-07 sadrzaj.'
+    }
 
     Write-Host ''
     Write-Host 'LAB-07 seed PASS: objavljena revizija, engleski prevod i nacrt su u bazi.' -ForegroundColor Green
-    $hasLaboratories = (Get-Content -LiteralPath (Join-Path $root '.env') |
-        Where-Object { $_ -match '^\s*ConnectionStrings__Laboratories\s*=' }).Count -gt 0
-    if (-not $hasLaboratories) {
-        Write-Host ''
-        Write-Host 'API treba da cita revizije i prevode iz ove baze. Dodaj u .env ovaj red (kao ConnectionStrings__Identity):' -ForegroundColor Yellow
-        Write-Host '  ConnectionStrings__Laboratories=Host=127.0.0.1;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}'
+    foreach ($name in 'ConnectionStrings__Laboratories', 'ConnectionStrings__LabVisibility') {
+        $present = (Get-Content -LiteralPath (Join-Path $root '.env') |
+            Where-Object { $_ -match "^\s*$name\s*=" }).Count -gt 0
+        if (-not $present) {
+            Write-Host ''
+            Write-Host "API treba da cita ove podatke iz baze. Dodaj u .env ovaj red (kao ConnectionStrings__Identity):" -ForegroundColor Yellow
+            Write-Host "  $name=Host=127.0.0.1;Port=5432;Database=`${POSTGRES_DB};Username=`${POSTGRES_USER};Password=`${POSTGRES_PASSWORD}"
+        }
     }
     Write-Host 'Zatim pokreni API (cd backend/Platform.Api; dotnet run --urls http://localhost:5080) i frontend.'
     Write-Host "Prikaz: laboratorija $lab, jezik sr ili en (ista revizija i evaluator). Nacrt za prevod: $draftRevision."
