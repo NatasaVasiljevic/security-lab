@@ -402,6 +402,17 @@ Bezbednost je primenjena kroz serversku proveru identiteta, autorizaciju, valida
 - Koristi se transakcijski advisory lock radi zaštite od konkurentnih upisa koji bi mogli da naprave ciklus.
 - Nedostupnost podataka o završenim laboratorijama ne sme da dovede do neosnovanog odobravanja pristupa.
 
+
+### 6.3.1. LAB-06 tabela pretnji, kontrola, testova i dokaza
+
+| Pretnja | Kontrola | Test | Dokaz |
+|---|---|---|---|
+| Ciklični lanac blokira laboratorije | Obilazak lanca i `WouldCreateCycle` | `AddAsync_TwoLaboratoryCycle_IsRejected`, `AddAsync_ThreeLaboratoryCycle_IsRejected` | Rezultat je `WouldCreateCycle`; veza se ne upisuje |
+| Dva nastavnika istovremeno dodaju suprotne preduslove | Provera ciklusa i upis u jednoj PostgreSQL transakciji pod `pg_advisory_xact_lock` | `AddAsync_TwoTeachersAtSameTime_OnlyOneDirectionIsSaved`, `AddAsync_CycleInDatabase_IsRejected` | Jedan zahtev dobija `Added`, drugi `WouldCreateCycle`; čuva se tačno jedan red |
+| Student nije završio obaveznu laboratoriju | `PrerequisiteAccessService` proverava završene laboratorije | `CheckAccessAsync_PrerequisiteNotCompleted_ReturnsLocked` | `IsUnlocked` je false i vraća se nedostajući preduslov |
+| Prosleđen je neispravan identifikator | Validacija ID-ja u domenu i servisu | `CheckAccessAsync_EmptyStudentId_ReturnsFailure`, `CheckAccessAsync_EmptyLaboratoryId_ReturnsFailure` | Vraća se neuspešan rezultat; pristup ostaje zaključan |
+| Klijent pokušava da zaobiđe proveru preduslova | Odluka se donosi na serveru; enforcement u toku pokretanja pokušaja čeka ASN-04 integraciju | Testovi API-ja i servisa preduslova | API ne veruje klijentskim tvrdnjama o završetku; puna kontrola pri startu pokušaja ostaje na integraciji sa Timom 15 |
+
 ## 6.4. Granice poverenja
 
 Pregledač i frontend predstavljaju nepouzdanu zonu.
@@ -471,7 +482,7 @@ Implementiran je interfejs za:
 - uklanjanje preduslova;
 - prikaz grešaka koje vraća backend.
 
-U trenutno dokumentovanoj implementaciji nastavnički ekran koristi ručni unos ID-ja laboratorije i prikazuje ID-jeve umesto naziva.
+U integrisanoj implementaciji na `main` nastavnički ekran koristi ručni unos ID-ja laboratorije i prikazuje ID-jeve umesto naziva. Izbor po nazivu iz autorizovanog kataloga nalazi se u otvorenom PR-u #545 i nije deo integrisane implementacije.
 
 # 8. Testiranje i verifikacija
 
@@ -514,7 +525,31 @@ Negativni scenariji:
 - nedostupnost podataka za proveru završetka laboratorija;
 - neautorizovan pristup.
 
-## 8.3. Evidentirani rezultati lokalnih provera
+
+### 8.2.1. LAB-06: zahtev → kod → test
+
+| Zahtev | Kod | Testovi |
+|---|---|---|
+| Laboratorija ne može biti sama sebi preduslov | `LabPrerequisite` | `Create_SameLaboratory_IsRejected` |
+| Nema dupliranih preduslova | `PrerequisiteRules.IsDuplicate`, `LabPrerequisiteStoreAdapter` | `IsDuplicate_SamePairExists_ReturnsTrue`, `AddAsync_Duplicate_IsRejected` |
+| Nema direktnih ni indirektnih ciklusa | `PrerequisiteRules.WouldCreateCycle`, `LabPrerequisiteStoreAdapter` | `AddAsync_TwoLaboratoryCycle_IsRejected`, `AddAsync_ThreeLaboratoryCycle_IsRejected`, `AddAsync_CycleInDatabase_IsRejected` |
+| Konkurentni upisi ne mogu napraviti ciklus | `PostgresLaboratoryStore.RunInPrerequisiteLockAsync` | `AddAsync_TwoTeachersAtSameTime_OnlyOneDirectionIsSaved` |
+| Uklanjanje briše postojeću vezu | `PostgresLaboratoryStore.RemoveAsync` | `RemoveAsync_ExistingPrerequisite_IsDeletedFromDatabase` |
+| Zaključana laboratorija prikazuje nedostajuće preduslove | `PrerequisiteAccessService` | `CheckAccessAsync_PrerequisiteNotCompleted_ReturnsLocked` |
+| API izlaže upravljanje preduslovima | `PrerequisitesController` | Testovi kontrolera/API-ja, gde su konfigurisani |
+| API izlaže procenu dostupnosti laboratorije | `LabAccessController` | Testovi kontrolera/API-ja, gde su konfigurisani |
+
+### 8.2.2. Izolovani PostgreSQL testovi
+
+Pokrenuti iz korena repozitorijuma, uz aktivan Docker Desktop:
+
+```powershell
+./scripts/test-prerequisites-postgres.ps1
+```
+
+Skripta kreira i uklanja sopstveni privremeni PostgreSQL kontejner vezan samo za loopback interfejs. Testna konekcija se prosleđuje kroz `LAB06_TEST_POSTGRES`; samo podešavanje `ConnectionStrings__Authoring` ne uključuje ove DB testove. Skripta proverava da su svi testovi izvršeni bez preskakanja i da je najmanje pet `PrerequisiteDatabaseTests` uspešno prošlo. Ne koristi razvojnu ili zajedničku bazu. Nikada ne prosleđivati kredencijale zajedničke baze.
+
+## 8.3. Evidentirani rezultati lokalnih provera i CI provera
 
 U prethodno dokumentovanim lokalnim proverama zabeleženi su sledeći rezultati:
 
@@ -523,17 +558,16 @@ U prethodno dokumentovanim lokalnim proverama zabeleženi su sledeći rezultati:
 | Odabrani frontend testovi | 74 uspešna testa |
 | Frontend produkcioni build | Uspešan |
 | Backend solution build | Uspešan, uz upozorenja |
-| `Platform.Prerequisites.Tests` | 92 uspešna, 0 neuspešnih, 5 preskočenih |
+| `Platform.Prerequisites.Tests` – lokalni run bez `LAB06_TEST_POSTGRES` | 92 uspešna, 0 neuspešnih, 5 preskočenih |
 | `Platform.LabMetadata.Tests` | 27 uspešnih, 0 neuspešnih |
-| Team 20 demo seed | Uspešan |
-| Ponovljena provera demo seed-a | Uspešna |
+| Team 20 demo seed | Uspešan na lokalnom testiranju izolovanog seed alata; alat je u PR-u #545 i još nije deo `main` |
+| Ponovljena provera demo seed-a | Uspešna na lokalnom testiranju izolovanog seed alata |
 
-Pet testova u `Platform.Prerequisites.Tests` bilo je preskočeno zato što promenljiva `LAB06_TEST_POSTGRES` nije bila podešena.
+Pet testova je bilo preskočeno u navedenom lokalnom pokretanju zato što `LAB06_TEST_POSTGRES` nije bio podešen. To nije rezultat kompletnog PostgreSQL testa.
 
-Backend build je završen uspešno, ali je prijavio upozorenja. Zato se rezultat ne opisuje kao build bez upozorenja.
+**CI rezultat prijavljen u pregledu PR-a:** `scripts/test-prerequisites-postgres.ps1` pokrenuo je LAB-06 testove uz izolovanu PostgreSQL bazu: 31/31 uspešnih, uključujući 5 DB testova; skripta pada ako ijedan test bude preskočen. Ovaj broj je prenet iz pregleda CI-ja i nije novo lokalno pokretanje u okviru ovog dokumentacionog PR-a.
 
-Ovi rezultati predstavljaju evidentirane lokalne provere, a ne potvrdu da je kompletna testna kolekcija celog projekta prošla.
-
+Backend build je završen uspešno, ali je prijavio upozorenja. Ovi rezultati predstavljaju evidentirane lokalne i prijavljene CI provere, a ne potvrdu da je kompletna testna kolekcija celog projekta prošla.
 # 9. Baza podataka i perzistencija
 
 LAB-02 i LAB-06 koriste definisane skladišne ugovore i odgovarajuće adaptere.
@@ -569,7 +603,7 @@ Sledeća tabela objedinjuje doprinose sa KT1 i KT2. U tabeli su navedeni članov
 | 5 | Sara Radojičić | `radojicicsara` | Implementacija kataloga laboratorija i API-ja za pregled liste i detalja. Filtriranje, pravila vidljivosti, testovi metapodataka i PostgreSQL integracija. Doprinos obradi grešaka i regresionim testovima. PR #545 sadrži dodatak za izbor preduslova po nazivu i demo pripremu, ali nije spojen u `main`. | [#139](https://github.com/owlCoder/security-lab/pull/139), [#385](https://github.com/owlCoder/security-lab/pull/385), [#519](https://github.com/owlCoder/security-lab/pull/519), [#536](https://github.com/owlCoder/security-lab/pull/536), [#545 – otvoren](https://github.com/owlCoder/security-lab/pull/545) |
 | 6 | Teodora Vasiljević | `teodorav79` | Implementacija nastavničke forme za unos i izmenu metapodataka laboratorije. Povezivanje forme sa API-jem, izbor kursa, prikaz serverskih grešaka, učitavanje nacrta i izmena podataka. Doprinos povezivanju laboratorijskih resursa sa centralnom proverom pristupa. | [#145](https://github.com/owlCoder/security-lab/pull/145), [#356](https://github.com/owlCoder/security-lab/pull/356) |
 | 7 | Sara Marković | `msara24` | Implementacija studentskog kataloga laboratorija, kartica sa metapodacima, pretrage i filtera. Prikaz zaključanih laboratorija i uslova otključavanja. Testovi prikaza otključanih i zaključanih laboratorija i dokumentovanje ograničenja. | [#159](https://github.com/owlCoder/security-lab/pull/159), [#388](https://github.com/owlCoder/security-lab/pull/388) |
-| 8 | Danijela Lučić | `danijela76` | Implementacija modela preduslova, pravila za zabranu samoreferenciranja, dupliranja i ciklusa. Bezbedan konkurentni upis preduslova u PostgreSQL transakciji uz advisory lock i integracioni testovi konkurentnih upisa. | [#41](https://github.com/owlCoder/security-lab/pull/41), [#213](https://github.com/owlCoder/security-lab/pull/213) |
+| 8 | Danijela Lučić | `danijela76` | Implementacija modela preduslova i pravila protiv samoreferenciranja, dupliranja i ciklusa. Bezbedan konkurentni upis u PostgreSQL: uzimanje advisory lock-a u postojećoj transakciji, uz izolovanu test bazu i CI skriptu `scripts/test-prerequisites-postgres.ps1` koja prosleđuje `LAB06_TEST_POSTGRES`. | [#41](https://github.com/owlCoder/security-lab/pull/41) (zatvoren bez spajanja; commitovi uključeni kroz [#79](https://github.com/owlCoder/security-lab/pull/79)), [#79](https://github.com/owlCoder/security-lab/pull/79) (koautor), [#213](https://github.com/owlCoder/security-lab/pull/213) |
 | 9 | Anđela Nosović | `nosa-18` | Implementacija serverske provere preduslova i dostupnosti laboratorije, servisa za procenu pristupa, API integracije i provere autentifikovane sesije. Testiranje odluka o pristupu. Integracija sa stvarnim podacima o završenim laboratorijama i tokom pokretanja pokušaja nije deo završene implementacije. | [#79](https://github.com/owlCoder/security-lab/pull/79), [#152](https://github.com/owlCoder/security-lab/pull/152), [#273](https://github.com/owlCoder/security-lab/pull/273), [#295](https://github.com/owlCoder/security-lab/pull/295) |
 | 10 | Emilija Rikić | `emilijarikic10` | Implementacija nastavničkog interfejsa za pregled, dodavanje i uklanjanje preduslova. API klijent i mapiranje grešaka. Studentski prikaz preduslova na stranici detalja laboratorije, validacija odgovora i frontend testovi. | [#155](https://github.com/owlCoder/security-lab/pull/155), [#381](https://github.com/owlCoder/security-lab/pull/381) |
 
@@ -665,6 +699,17 @@ docker compose ps
 Konekcioni stringovi moraju biti podešeni u skladu sa konfiguracijom aplikacije.
 
 Ne treba komitovati `.env` fajl niti lozinke i tajne u repozitorijum.
+
+### LAB-06 – izolovani PostgreSQL testovi
+
+Za pokretanje svih LAB-06 testova, uključujući testove konkurentnog upisa u PostgreSQL, pokrenuti iz korena repozitorijuma:
+
+```powershell
+./scripts/test-prerequisites-postgres.ps1
+```
+
+Skripta sama kreira i uklanja privremeni PostgreSQL kontejner, ograničen na loopback interfejs. Ne koristi razvojnu bazu. Interno postavlja `LAB06_TEST_POSTGRES`, proverava da nema preskočenih testova i zahteva najmanje pet uspešnih DB testova. Za ručnu konfiguraciju testova koristi se `LAB06_TEST_POSTGRES`; `ConnectionStrings__Authoring` sama po sebi ne uključuje testove nad PostgreSQL-om.
+
 
 # 13. Demonstracija funkcionalnosti
 
