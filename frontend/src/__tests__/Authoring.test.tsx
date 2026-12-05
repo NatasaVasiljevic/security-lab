@@ -351,3 +351,62 @@ it('prikazuje obavestenje kada je spisak laboratorija skracen (truncated: true)'
     expect(bodyOf(calls[0])).toEqual({ labId: 'l55' })
     expect(screen.getByText('Laboratorija: Mrežna bezbednost')).toBeTruthy()
   })
+
+  
+describe('izbor laboratorije posle promene pretrage (regresija)', () => {
+  const pretrazi = (upit: string) =>
+    fireEvent.change(screen.getByLabelText('Pretraga laboratorija'), { target: { value: upit } })
+
+  beforeEach(() => {
+    // Rezultat zavisi od upita: prazan upit = obe laboratorije, 'dva' = samo Lab dva, ostalo = nista.
+    searchLabsMock.mockImplementation(async upit => ({
+      kind: 'ok',
+      items: upit === '' ? [lab1, lab2] : upit === 'dva' ? [lab2] : [],
+      truncated: false,
+    }))
+  })
+
+  it('izabrana laboratorija koja nestane iz rezultata se ponistava, a kreiranje je onemoguceno', async () => {
+    const calls = server(() => json(201, { ...nacrt, correlationId: 'c' }))
+    render(<TemplateDetailPage template={sablon} onBack={() => {}} />)
+    await izaberiLaboratoriju('l1')
+
+    pretrazi('dva')
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Lab jedan' })).toBeNull())
+
+    expect((screen.getByLabelText('Laboratorija') as HTMLSelectElement).value).toBe('')
+    const dugme = screen.getByText('Kreiraj zadatak iz šablona') as HTMLButtonElement
+    expect(dugme.disabled).toBe(true)
+    fireEvent.click(dugme)
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('ponistena laboratorija se ne vraca sama kad se pretraga obrise', async () => {
+    server(() => json(201, nacrt))
+    render(<TemplateDetailPage template={sablon} onBack={() => {}} />)
+    await izaberiLaboratoriju('l1')
+
+    pretrazi('dva')
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Lab jedan' })).toBeNull())
+    pretrazi('')
+    await screen.findByRole('option', { name: 'Lab jedan' })
+
+    expect((screen.getByLabelText('Laboratorija') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByText('Kreiraj zadatak iz šablona') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('laboratorija koja je i dalje u rezultatima ostaje izabrana i salje se njen labId', async () => {
+    const calls = server(() => json(201, { ...nacrt, correlationId: 'c' }))
+    render(<TemplateDetailPage template={sablon} onBack={() => {}} />)
+    await izaberiLaboratoriju('l2')
+
+    pretrazi('dva')
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Lab jedan' })).toBeNull())
+
+    expect((screen.getByLabelText('Laboratorija') as HTMLSelectElement).value).toBe('l2')
+    await act(async () => { fireEvent.click(screen.getByText('Kreiraj zadatak iz šablona')) })
+    await screen.findByRole('status')
+    expect(bodyOf(calls[0])).toEqual({ labId: 'l2' })
+    expect(screen.getByText('Laboratorija: Lab dva')).toBeTruthy()
+  })
+})

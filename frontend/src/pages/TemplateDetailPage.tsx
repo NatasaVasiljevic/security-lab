@@ -15,7 +15,6 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
   const [labsError, setLabsError] = useState<string | null>(null)
   const [labQuery, setLabQuery] = useState('')
   const [labId, setLabId] = useState('')
-  const [selectedLabTitle, setSelectedLabTitle] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<LabDraft | null>(null)
@@ -36,6 +35,9 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
         if (r.kind === 'ok') {
           setLabs(r.items)
           setLabsTruncated(r.truncated)
+          // Izabrana laboratorija koja nije među novim rezultatima više nije izbor: ponistava se,
+          // da prikazani izbor i poslati labId uvek budu isti. Korisnik mora da izabere ponovo.
+          setLabId(current => (current !== '' && !r.items.some(l => l.id === current) ? '' : current))
         } else if (r.kind === 'unauthenticated') {
           setLabsError('Niste prijavljeni.')
         } else if (r.kind === 'forbidden') {
@@ -52,17 +54,16 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
     }
   }, [labQuery])
 
-  function handleLabChange(nextId: string) {
-    setLabId(nextId)
-    const found = labs?.find(l => l.id === nextId)
-    setSelectedLabTitle(found ? found.title : null)
-  }
+  // Izbor važi samo dok je laboratorija u prikazanom spisku. Naslov se uzima iz istog spiska,
+  // pa ekran i zahtev ne mogu da se razilaze.
+  const selectedLab = labs?.find(l => l.id === labId) ?? null
+  const activeLabId = selectedLab ? selectedLab.id : ''
 
   async function create() {
-    if (!labId) return
+    if (!activeLabId) return
     setCreating(true)
     setError(null)
-    const r = await createDraftFromTemplate(template.id, labId)
+    const r = await createDraftFromTemplate(template.id, activeLabId)
     setCreating(false)
     if (r.ok) {
       setDraft(r.data)
@@ -97,8 +98,8 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
           <label htmlFor="draft-lab">Laboratorija</label>
           <select
             id="draft-lab"
-            value={labId}
-            onChange={e => handleLabChange(e.target.value)}
+            value={activeLabId}
+            onChange={e => setLabId(e.target.value)}
             disabled={labs == null || labsLoading || creating}
           >
             <option value="">Izaberite laboratoriju</option>
@@ -119,7 +120,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
             <p className="muted">Nema laboratorija koje odgovaraju unetoj pretrazi.</p>
           )}
 
-          <button onClick={create} disabled={creating || !labId}>
+          <button onClick={create} disabled={creating || !activeLabId}>
             {creating ? 'Kreiranje…' : 'Kreiraj zadatak iz šablona'}
           </button>
         </>
@@ -136,7 +137,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
           <h3>Novi zadatak (nacrt)</h3>
           <p className="muted">Novi ID: {draft.id}</p>
           <p className="muted">Izvorni šablon: {draft.sourceTemplateId ?? template.id} (ID se nije promenio)</p>
-          {selectedLabTitle && <p className="muted">Laboratorija: {selectedLabTitle}</p>}
+          {selectedLab && <p className="muted">Laboratorija: {selectedLab.title}</p>}
           <p className="muted">Status: {draft.status} · Verzija: {draft.version}</p>
 
           <form onSubmit={e => e.preventDefault()}>
@@ -165,7 +166,7 @@ export default function TemplateDetailPage({ template, onBack }: Props) {
 
           <button
             className="secondary"
-            onClick={() => { setDraft(null); setLabId(''); setSelectedLabTitle(null); setLabQuery('') }}
+            onClick={() => { setDraft(null); setLabId(''); setLabQuery('') }}
           >
             Kreiraj još jedan
           </button>
