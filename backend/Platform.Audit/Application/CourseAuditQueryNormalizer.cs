@@ -51,13 +51,19 @@ internal sealed partial class CourseAuditQueryNormalizer(TimeProvider timeProvid
     [GeneratedRegex(@"^[0-9]{1,6}\z", RegexOptions.CultureInvariant)]
     private static partial Regex NumberPattern();
 
-    private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly TimeProvider _timeProvider = timeProvider;
 
+    /// <summary>
+    /// The errors, or none with <paramref name="normalized"/> set. A missing query has no course, so it is
+    /// refused as <c>CourseId: Required</c> (#336: a result, not an exception).
+    /// </summary>
     public IReadOnlyList<CourseAuditQueryError> Normalize(
         CourseAuditQuery query, out NormalizedCourseAuditQuery? normalized)
     {
-        ArgumentNullException.ThrowIfNull(query);
         normalized = null;
+        if (query is null)
+            return [new(CourseAuditQueryField.CourseId, CourseAuditQueryErrorCode.Required)];
+
         var errors = new List<CourseAuditQueryError>();
 
         if (query.CourseId == Guid.Empty)

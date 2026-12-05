@@ -2,7 +2,7 @@ using Platform.Access.Contracts;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
+using Platform.Identity.Interfaces.Accounts;
 using Microsoft.Extensions.Logging;
 
 namespace Platform.Api.Security.IdentityAccess;

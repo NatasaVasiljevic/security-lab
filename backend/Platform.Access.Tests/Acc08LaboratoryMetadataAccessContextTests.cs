@@ -13,7 +13,6 @@ using Platform.Audit.Contracts;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
@@ -292,14 +291,15 @@ public sealed class Acc08LaboratoryMetadataAccessContextTests
             Guid laboratoryId, CancellationToken cancellationToken = default) =>
             repository.GetByLaboratoryIdAsync(laboratoryId, cancellationToken);
 
-        public Task<bool> TryAddAsync(
+        public Task<MetadataWriteResult> TryAddAsync(
             LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref writeCalls);
             return repository.TryAddAsync(metadata, cancellationToken);
         }
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref writeCalls);
             return repository.SaveAsync(metadata, cancellationToken);

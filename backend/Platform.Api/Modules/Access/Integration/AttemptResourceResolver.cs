@@ -3,9 +3,11 @@ using Platform.Access.Domain.Models;
 
 namespace Platform.Api.Modules.Access.Integration;
 
-public sealed class AttemptResourceResolver(IResourceDescriptorResolver inner, AttemptResourceAttributeResolver attempts)
+public sealed class AttemptResourceResolver(AttemptResourceResolver.Original original, AttemptResourceAttributeResolver attempts)
     : IResourceDescriptorResolver, IResourceOwnershipResolver
 {
+    private readonly IResourceDescriptorResolver inner = original.Value;
+
     public async ValueTask<Guid?> ResolveCourseIdAsync(ResourceRef resource, CancellationToken ct = default)
         => resource.Type == AttemptResourceAttributeResolver.AttemptType
             ? (await attempts.LoadSnapshotAsync(resource, ct))?.CourseId

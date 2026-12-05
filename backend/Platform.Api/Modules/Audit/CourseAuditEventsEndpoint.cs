@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
 using Platform.Access.Domain.Constants;
 using Platform.Access.Middleware;
+using Platform.Audit.Application.CourseView;
 using Platform.Audit.Contracts;
 
 namespace Platform.Api.Modules.Audit;
@@ -18,6 +20,11 @@ namespace Platform.Api.Modules.Audit;
 /// same action again on every call, reads one bounded page, records <c>audit.events.viewed</c> and only
 /// then releases the page. This adapter only maps the S-15 result table (S15-COURSE-AUDIT-VIEW-QUERY.md):
 /// Ok 200 (no-store, allowlisted DTO), Unauthenticated 401, Forbidden 403, Invalid 400, Unavailable 503.
+/// </para>
+/// <para>
+/// SEC-04 (S-14): between the Access decision and S-15, one account gets a bounded number of views per
+/// window (<see cref="CourseAuditRateLimiter"/>); over it the answer is 429 with <c>Retry-After</c>, no
+/// query and no <c>audit.events.viewed</c> record.
 /// </para>
 /// <para>
 /// No exceptions (#336): S-15 returns typed results, every response is built without throwing, and a
@@ -57,9 +64,23 @@ public static class CourseAuditEventsEndpoint
         Guid courseId,
         HttpContext http,
         [FromServices] ICourseAuditViewQueryService views,
-        [FromServices] ICorrelationContext correlation)
+        [FromServices] ICorrelationContext correlation,
+        [FromServices] IAccessSubjectProvider subjects,
+        [FromServices] CourseAuditRateLimiter limiter,
+        [FromServices] ILoggerFactory loggers)
     {
         var correlationId = correlation.CorrelationId ?? string.Empty;
+
+        // SEC-04 (S-14): per-account limit. The middleware has already allowed the caller, so a refused
+        // caller never gets here and cannot use up a teacher's budget. It runs before the filters and S-15:
+        // refused filters count too, and a limited request reads nothing and records no view.
+        if (await AccountOfAsync(http, subjects) is { } accountId
+            && limiter.TryAcquire(accountId) is { Allowed: false } limited)
+        {
+            LogRateLimited(loggers, correlationId);
+            return Problem(
+                StatusCodes.Status429TooManyRequests, "Too Many Requests", correlationId, null, limited.RetryAfterSeconds);
+        }
 
         // S-07 receives one value per filter, so a repeated filter is refused here. Access has already
         // allowed the caller (middleware), so this 400 is never an answer to an outsider.
@@ -116,7 +137,8 @@ public static class CourseAuditEventsEndpoint
     private static string? Raw(IQueryCollection query, string name) =>
         query.TryGetValue(name, out StringValues values) && values.Count == 1 ? values[0] : null;
 
-    private static IResult Problem(int status, string title, string correlationId, FilterError[]? errors)
+    private static IResult Problem(
+        int status, string title, string correlationId, FilterError[]? errors, int? retryAfterSeconds = null)
     {
         var extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -129,8 +151,42 @@ public static class CourseAuditEventsEndpoint
             statusCode: status,
             title: title,
             type: "about:blank",
-            extensions: extensions));
+            extensions: extensions), retryAfterSeconds);
     }
+
+    /// <summary>
+    /// The account the Access middleware has just allowed, from the same trusted subject provider S-15
+    /// uses (the validated session is reused within the request). No account means no limit here:
+    /// S-15 resolves the caller again and refuses it, so such a request still reads nothing.
+    /// </summary>
+    private static async ValueTask<Guid?> AccountOfAsync(HttpContext http, IAccessSubjectProvider subjects)
+    {
+        try
+        {
+            var subject = await subjects.GetSubjectResultAsync(http, http.RequestAborted);
+            return subject is { Error: null, Value: { } value }
+                   && Guid.TryParse(value.Id, out var accountId) && accountId != Guid.Empty
+                ? accountId
+                : null;
+        }
+        catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // #336: a failing dependency is not a limit decision; S-15 refuses an unresolved caller.
+            return null;
+        }
+    }
+
+    // SEC-04: the account ID is not logged; the correlation ID links the refusal to the request.
+    private static void LogRateLimited(ILoggerFactory loggers, string correlationId) =>
+        loggers.CreateLogger(typeof(CourseAuditEventsEndpoint)).LogWarning(
+            new EventId(RateLimitedEventId), "audit.course_view.rate_limited correlationId={CorrelationId}", correlationId);
+
+    /// <summary>Log event of a request refused by the SEC-04 limit (429).</summary>
+    public const int RateLimitedEventId = 6303;
 
     /// <summary>One refused filter: its name and a stable code, never the rejected value.</summary>
     private sealed record FilterError(
@@ -144,12 +200,14 @@ public static class CourseAuditEventsEndpoint
             AccessProblemDetailsWriter.WriteAsync(httpContext, unauthenticated, correlationId);
     }
 
-    /// <summary>Error bodies are never cached either.</summary>
-    private sealed class NoStoreResult(IResult inner) : IResult
+    /// <summary>Error bodies are never cached either. A 429 also says when to retry (at least 1 s).</summary>
+    private sealed class NoStoreResult(IResult inner, int? retryAfterSeconds = null) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext)
         {
             httpContext.Response.Headers.CacheControl = "no-store";
+            if (retryAfterSeconds is { } seconds)
+                httpContext.Response.Headers.RetryAfter = Math.Max(1, seconds).ToString(CultureInfo.InvariantCulture);
             return inner.ExecuteAsync(httpContext);
         }
     }

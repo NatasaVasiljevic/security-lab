@@ -19,6 +19,9 @@ public sealed record AuditEventSchema(
 
     /// <summary>Additional ID format required by this schema.</summary>
     public AuditDetailFormat? ResourceIdFormat { get; init; }
+
+    /// <summary>A retryable producer must supply its persisted, non-empty event identifier.</summary>
+    public bool RequiresEventId { get; init; }
 }
 
 public enum AuditPresence

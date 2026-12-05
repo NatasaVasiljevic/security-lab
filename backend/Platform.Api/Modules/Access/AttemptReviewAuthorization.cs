@@ -11,18 +11,18 @@ public sealed class AttemptReviewAuthorization
     // A new server-created ResourceRef identifies this decision by reference, not by attempt ID.
     private readonly ConditionalWeakTable<ResourceRef, Resolution> pending = new();
 
-    internal async ValueTask<AttemptSnapshot?> AuthorizeAsync(
+    internal async ValueTask<(AccessDecision? Decision, AttemptSnapshot? Snapshot)> AuthorizeAsync(
         IAccessDecision access, AccessRequest request, CancellationToken ct)
     {
         if (request.Action != AccessActions.AttemptReadCourse.Id || request.Resource is not { } resource)
-            return null;
+            return (null, null);
 
         var resolution = new Resolution();
         pending.Add(resource, resolution);
         try
         {
             var decision = await access.DecideAsync(request, ct);
-            return decision.Outcome == AccessOutcome.Allow ? resolution.GetSnapshot() : null;
+            return (decision, decision?.Outcome == AccessOutcome.Allow ? resolution.GetSnapshot() : null);
         }
         finally
         {

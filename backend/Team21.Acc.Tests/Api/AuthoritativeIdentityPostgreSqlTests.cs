@@ -6,11 +6,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using Platform.Api.Interfaces.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Persistence;
+using Platform.Identity.Services.Csrf;
 using Platform.Identity.Services.Sessions;
 using Platform.Membership.Domain;
 using Team21.Acc.Tests.Support;
@@ -86,7 +85,7 @@ public class AuthoritativeIdentityPostgreSqlTests
             await memberships.SaveChangesAsync();
 
             var sessions = services.GetRequiredService<ISessionCreator>();
-            var session = await sessions.CreateAsync(id, AuthLevel.Active);
+            var session = (await sessions.CreateAsync(id, AuthLevel.Active)).Session;
             Assert.That(session is not null, Is.True, "The real Identity store must issue an active session.");
             var reader = services.GetRequiredService<Team21AccountStatusReader>();
             Assert.That(services.GetServices<Team21AccountStatusReader>(), Has.Exactly(1).Items);

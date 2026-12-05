@@ -9,7 +9,6 @@ using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
-using Platform.Identity.Exceptions.Sessions;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Interfaces.Sessions;
@@ -389,6 +388,10 @@ public sealed class FederatedLoginServiceTests
         FederatedLoginOutcome.AccountInactive,
         "oidc_account_inactive")]
 
+    [TestCase(
+        FederatedLoginOutcome.PrivilegedLinkRequiresApproval,
+        "oidc_privileged_link")]
+
     public async Task RefusedIdentity_GetsTheGenericAnswer_AndNoSession(
         FederatedLoginOutcome outcome,
         string reasonCode)
@@ -418,8 +421,7 @@ public sealed class FederatedLoginServiceTests
                 AccountId,
                 It.IsAny<AuthLevel>(),
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(
-                new AccountNotActiveException(AccountId));
+            .ReturnsAsync(SessionCreationResult.AccountNotActive);
 
         // Act
         var result = await _login.ExecuteAsync(
@@ -913,12 +915,17 @@ public sealed class FederatedLoginServiceTests
             .ReturnsAsync(result);
 
     private void GivenSession(IssuedSession? session) =>
+        GivenSessionCreation(session is null
+            ? SessionCreationResult.Unavailable
+            : SessionCreationResult.Issued(session));
+
+    private void GivenSessionCreation(SessionCreationResult result) =>
         _sessions
             .Setup(s => s.CreateAsync(
                 It.IsAny<Guid>(),
                 It.IsAny<AuthLevel>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(session);
+            .ReturnsAsync(result);
 
     private void GivenAudit(AuditWriteResult result) =>
         _audit

@@ -1,5 +1,7 @@
 # KT2 increment 1 — local verification
 
+See the [Team 8 Result Pattern follow-up](#team-8-result-pattern-follow-up--2026-12-03) for the current branch checks.
+
 Verified on 2026-11-14. Source base: current `origin/main`, commit
 `5bca4e41187a3f4354bfdc342fa4f6479637e48c`, plus the ADM-08 persistence diff.
 The source branch is `feature/kt2-acc04-adm08`. Nothing in this record certifies a
@@ -200,9 +202,9 @@ The child receives an explicit fixture environment, not inherited provider secre
 An initial smoke found an environment-copy problem on Unix systems containing
 case-distinct variable names. The runner now copies only named OS/runtime essentials
 before adding isolated fixture settings; final runs pass. Failure output persists
-only stage/type/status data, never exception messages or raw credential-bearing
+only stage/type/status data, never raw error messages or raw credential-bearing
 responses. The explicit partial-failure smoke uses a temporary repository marker
-without an operator DLL, expects FileNotFoundException/nonzero status and verifies
+without an operator DLL, expects a nonzero status and verifies
 cleanup rather than interpreting the failed demonstration as success.
 
 CI adds one focused live-demo step using the existing solution build; existing jobs
@@ -248,3 +250,18 @@ survived a restart and that the same session lost access after delegation was re
 The [baseline GitHub Actions run](https://github.com/owlCoder/security-lab/actions/runs/46151876600)
 passed for backend and frontend. It predates the dedicated ACC-04 CI step;
 the ACC-04 result above is from the local run.
+
+## Team 8 Result Pattern follow-up — 2026-12-03
+
+Local checks on the follow-up to [PR #448](https://github.com/owlCoder/security-lab/pull/448) at
+`87956d27`:
+
+| Check | Local result |
+|---|---:|
+| Coursework suite, including real Kestrel and isolated PostgreSQL | 117 passed, 0 failed, 0 skipped |
+| Release build of `Platform.Coursework.AdminTool` | 0 errors, 0 warnings |
+
+The added tests verify fail-closed draft authorization with missing DI registration and the
+unavailable audit relay result when its batch cannot open the database. The existing suite covers
+native Kestrel 413, the Coursework limit, real ACC-02 membership, and safe audit delivery retries.
+This is local evidence for the follow-up; GitHub CI must verify its published commit.

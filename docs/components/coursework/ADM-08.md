@@ -19,7 +19,7 @@ Capabilities:
 - `ManageSettings`: change only course display name, with version check.
 - `ManageDelegations`: seeded root administrators only. This capability cannot be delegated. No self-grant, redelegation, cross-course revocation or root revocation is allowed.
 
-Actions: `course.admin.read`, `course.settings.update`, `course.delegation.create`, `course.delegation.revoke`; resource type `course`; policy `adm08.scoped.delegation`, version `adm08:v1`.
+Actions: `course.admin.read`, `course.settings.update`, `course.delegation.create`, `course.delegation.revoke`; resource type `course`; policy `adm08.scoped.delegation`, Access policy version `v1`. The existing ADM-08 producer outbox keeps its separate `adm08:v1` version and event ID namespace.
 
 A delegation is Active or Revoked. Creation version is 1; revocation increments it. Concurrent writes compare the captured active authority under the same simulator lock as the mutation. An account is checked again on every request; no capability is trusted from cookie claims, headers, query or request body.
 

@@ -1,17 +1,18 @@
-
+﻿
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Platform.Access.Middleware;
-using Platform.Access.Domain.Enums;
-using Platform.Access.Domain.Constants;
-using Platform.Access.Domain.Models;
-using Platform.Access.Infrastructure.Membership;
-using Platform.Access.Infrastructure.Resources;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Newtonsoft.Json.Linq;
 using Platform.Access.Contracts;
-using Microsoft.AspNetCore.Hosting;
+using Platform.Access.Domain.Constants;
+using Platform.Access.Domain.Enums;
+using Platform.Access.Domain.Models;
+using Platform.Access.Infrastructure.Membership;
+using Platform.Access.Infrastructure.Resources;
+using Platform.Access.Middleware;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
@@ -205,12 +206,12 @@ public sealed class LaboratoryMetadataApiTests
     .GetRequiredService<ILaboratoryMetadataRepository>();
 
 
-        var existingMetadata = new LaboratoryMetadata(
+        var existingMetadata = LaboratoryMetadata.Create(
             laboratoryId,
             "Pocetni cilj laboratorije",
             LaboratoryDifficulty.Easy,
             LaboratoryType.AccessControl,
-            new List<string> { "osnove" });
+            new List<string> { "osnove" }).Value!;
 
 
         await metadataRepository.SaveAsync(existingMetadata);
@@ -341,8 +342,8 @@ public sealed class LaboratoryMetadataApiTests
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
             LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
-            new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
-                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
+           LaboratoryMetadata.Create(MetadataTestData.LaboratoryId, "Tajni cilj",
+                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()).Value!);
 
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.StudentId.ToString());
         using var response = await client.GetAsync($"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata");
@@ -367,8 +368,8 @@ public sealed class LaboratoryMetadataApiTests
             MetadataTestData.LaboratoryId, MetadataTestData.CourseId, "Privatni nacrt",
             LabStatus.Draft, MetadataTestData.TeacherId, DateTimeOffset.UtcNow).Laboratory!);
         await factory.Services.GetRequiredService<ILaboratoryMetadataRepository>().SaveAsync(
-            new LaboratoryMetadata(MetadataTestData.LaboratoryId, "Tajni cilj",
-                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()));
+            LaboratoryMetadata.Create(MetadataTestData.LaboratoryId, "Tajni cilj",
+                LaboratoryDifficulty.Easy, LaboratoryType.AccessControl, new List<string>()).Value!);
 
         client.DefaultRequestHeaders.Add(TestMetadataSubjectProvider.HeaderName, MetadataTestData.OtherTeacherId.ToString());
         using var response = await client.GetAsync($"/api/laboratories/{MetadataTestData.LaboratoryId}/metadata");

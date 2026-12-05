@@ -4,7 +4,7 @@ using Platform.Identity.Enums.Login;
 using Platform.Identity.Models.Login;
 using Platform.Identity.Enums;
 using Platform.Identity.Enums.Federation;
-using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Enums.Sessions;
 using Platform.Identity.Interfaces.Failures;
 using Platform.Identity.Interfaces.Federation;
 using Platform.Identity.Interfaces.Mfa;
@@ -126,25 +126,14 @@ internal sealed class FederatedLoginService(
             ? AuthLevel.MfaPending
             : AuthLevel.Active;
 
-        IssuedSession? session;
+        SessionCreationResult creation;
 
         try
         {
-            session = await sessions.CreateAsync(
+            creation = await sessions.CreateAsync(
                 accountId,
                 authLevel,
                 ct);
-        }
-        catch (AccountNotActiveException)
-        {
-            // IDN-03: blocked or archived accounts cannot receive sessions.
-            // This exception belongs to the existing Sessions contract.
-            return await FailAsync(
-                "account_inactive",
-                correlationId,
-                accountId,
-                ct,
-                actorConfirmed: true);
         }
         catch (Exception ex)  when (failures.IsDatabaseFailure(ex))
         {
@@ -162,7 +151,18 @@ internal sealed class FederatedLoginService(
                 outcome: LoginOutcome.Unavailable);
         }
 
-        if (session is null)
+        if (creation.Outcome == SessionCreationOutcome.AccountNotActive)
+        {
+            // IDN-03: blocked or archived accounts cannot receive sessions.
+            return await FailAsync(
+                "account_inactive",
+                correlationId,
+                accountId,
+                ct,
+                actorConfirmed: true);
+        }
+
+        if (creation.Session is not { } session)
         {
             return await FailAsync(
                 "session_unavailable",
@@ -302,8 +302,11 @@ internal sealed class FederatedLoginService(
         FederatedLoginOutcome.AccountAlreadyLinked =>
             "oidc_account_already_linked",
 
-        FederatedLoginOutcome.AccountInactive =>
+                FederatedLoginOutcome.AccountInactive =>
             "oidc_account_inactive",
+
+        FederatedLoginOutcome.PrivilegedLinkRequiresApproval =>
+            "oidc_privileged_link",
 
         _ => "oidc_refused"
     };

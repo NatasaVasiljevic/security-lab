@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Web;
 using Platform.Api.Contracts.Identity;
-using Platform.Api.Services.Identity;
 using Platform.Identity.Entities;
 using Platform.Identity.Options.Mfa;
 using Platform.Identity.Tests.Helpers;

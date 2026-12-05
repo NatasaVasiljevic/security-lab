@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Access.Middleware;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Security.IdentityAccess;
+using Platform.Identity.Interfaces.Accounts;
 
 namespace Platform.Access.Tests;
 

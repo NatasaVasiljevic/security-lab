@@ -22,6 +22,7 @@ public static class AuditEventTypes
     public const string AuthSessionRevoked = "auth.session.revoked";
     public const string AccountStatusChanged = "account.status.changed";
     public const string AccountUnlocked = "account.unlocked";
+    public const string AccountLocked = "account.locked";
     public const string AccountCreated = "account.created";
     public const string SessionRotated = "session.rotated";
     public const string CourseCreated = "course.created";

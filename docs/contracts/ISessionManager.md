@@ -60,7 +60,7 @@ The contract is for trusted server-side callers and does not authorize them. Cal
 
 ## Verification
 
-Identity tests cover validation/revocation/listing, middleware handling of missing and invalid sessions, and the behavior of `SessionInfo`. Relevant tests include `SessionManagerTests`, `SessionManagerValidationTests`, and `SessionCheckMiddlewareTests` in `backend/Platform.Identity.Tests` (`Services/` and `Middleware/`).
+Identity tests cover validation/revocation/listing, middleware handling of missing and invalid sessions, and the behavior of `SessionInfo`. Relevant tests include `SessionManagerTests`, `SessionManagerValidationTests`, and `SessionCheckMiddlewareTests` in `backend/Platform.Identity.Tests` (`Integration/Persistence/Sessions/` and `Middleware/`).
 
 ## Change history
 

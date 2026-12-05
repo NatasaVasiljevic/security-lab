@@ -10,7 +10,10 @@ import './competencies.css'
 
 type Props = { laboratoryId: string }
 type WorkspaceData = { laboratory: LaboratoryData; catalog: Competency[] | null; catalogError: string | null }
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: WorkspaceData }
+type LoadState =
+  | { status: 'loading' }
+  | { status: 'error'; title?: string; message: string }
+  | { status: 'ready'; data: WorkspaceData }
 
 function Icon({ kind }: { kind: 'back' | 'remove' | 'lock' }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -88,7 +91,10 @@ function CompetencyWorkspace({ laboratoryId, request }: Props & { request: AuthC
     } else {
       setState({
         status: 'error',
-        message: `Izmena nije potvrđena. ${result.error.message} Učitajte prikaz ponovo da proverite sačuvano stanje.`,
+        title: 'Izmena nije potvrđena.',
+        message: result.error.code === 'competency_not_found'
+          ? result.error.message
+          : `${result.error.message} Učitajte prikaz ponovo da proverite sačuvano stanje.`,
       })
       setAnnouncement('')
     }
@@ -108,11 +114,13 @@ function CompetencyWorkspace({ laboratoryId, request }: Props & { request: AuthC
       <p>Učitavanje kompetencija…</p>
     </section>}
 
-    {state.status === 'error' && <section className="competencies-feedback">
-      <h2>Kompetencije nisu dostupne</h2>
-      <p role="alert">{state.message}</p>
-      <button type="button" onClick={retry}>Učitaj ponovo</button>
-    </section>}
+    {state.status === 'error' && <div>
+      <div className="alert alert-error feedback-notice" role="alert">
+        <h2 className="feedback-title">{state.title ?? 'Kompetencije nisu dostupne'}</h2>
+        <p>{state.message}</p>
+      </div>
+      <button type="button" className="secondary" onClick={retry}>Učitaj ponovo</button>
+    </div>}
 
     {state.status === 'ready' && <><section className="competencies-workspace" aria-label="Kompetencije izabrane laboratorije" aria-busy={pendingId !== null}>
       <div className="competencies-context">
