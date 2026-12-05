@@ -42,4 +42,7 @@ public static class AuditEventTypes
     public const string LabVisibilityAccessed = "lab.visibility.accessed";
     public const string LaboratoryCreated = "laboratory.created";
     public const string LaboratoryRenamed = "laboratory.renamed";
+    // ASN-06 / ASN-04 (Team 15): individual deadline extension and attempt start. Refusals stay access.denied.
+    public const string AssignmentDeadlineExtended = "assignment.deadline.extended";
+    public const string AssignmentAttemptStarted = "assignment.attempt.started";
 }

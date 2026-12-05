@@ -55,13 +55,18 @@ Klijent nikada ne šalje pouzdanu ulogu, članstvo, kurs, broj pokušaja, aktera
 
 `AssignmentAuditWriter` beleži **akter, radnju, vreme, ishod, korelacioni ID**, ID dodele, kursa i studenta, raniji i novi rok i reason code. Nikad ne beleži telo zahteva, token, cookie, odgovore ni slobodan tekst; reason code koji ne odgovara formatu `^[a-z][a-z0-9_]{0,31}$` se ne upisuje.
 
-| Ishod | Bezbednosni log | Centralni Audit (Tim 12) |
+| Ishod | Bezbednosni log | Centralni Audit (Tim 12 katalog, schema v1) |
 |-|-|-|
-| Success | da (Information) | ne: katalog još nema tip; uspešno produženje čuva `IDeadlineExtensionStore.SaveAsync` zajedno sa izmenom (član 1) |
-| Denied | da (Warning) | da, postojeći tip `access.denied`: `action`, `denialReason=policy_denied`, `policyId` (`asn04.forbidden`, `asn04.attempt_limit`, `asn06.forbidden`), `policyVersion=v1` |
-| Failure | da (Warning) | ne, isto kao Success |
+| Success, ASN-04 | da (Information) | `assignment.attempt.started`, resurs `Attempt` (UUID novog pokušaja) |
+| Success, ASN-06 | da (Information) | `assignment.deadline.extended`, upisuje ga `IDeadlineExtensionStore.SaveAsync` preko `ITransactionalAuditWriter` u istoj transakciji kao rok (član 1, D3); API ga ne piše drugi put |
+| Denied | da (Warning) | samo `access.denied`: `action`, `denialReason=policy_denied`, `policyId` (`asn04.forbidden`, `asn04.attempt_limit`, `asn06.forbidden`), `policyVersion=v1`. Jedan zapis po odbijanju, kako je dogovoreno sa timom 12 |
+| Failure | da (Warning) | `assignment.attempt.started` ili `assignment.deadline.extended` sa `reasonCode` iz zatvorenog skupa |
 
-Katalog Audit modula nije menjan (AUD-01 do AUD-06 su posao drugog tima). Predlog tipa `assignment.deadline.extended` ostaje otvoren za Tim 12 (vidi [../contracts/ASN-06-contracts.md](../contracts/ASN-06-contracts.md)). Neuspeh audit upisa nikad ne menja odluku: zabrana ostaje zabrana, a adapter podiže alarm u logu.
+Oba tipa su dodata u katalog u ovom PR-u (tim koji proizvodi događaj dodaje tip, tim 12 radi review): konstante u
+`AuditEventTypes`, šeme u `AuditEventCatalog`, tip resursa `Attempt`, testovi validatora u
+`Platform.Audit.Tests/AssignmentAuditContractTests.cs` i redovi u `docs/components/audit/CONTRACTS.md`.
+Kurs je uvek GUID kursa platforme iz sačuvane dodele: ako ga nema, ništa se ne izmišlja, centralni zapis se ne
+šalje, a adapter podiže alarm. Neuspeh audit upisa nikad ne menja odluku: zabrana ostaje zabrana.
 
 ## Bezbednosni zahtevi
 
@@ -74,8 +79,8 @@ Katalog Audit modula nije menjan (AUD-01 do AUD-06 su posao drugog tima). Predlo
 
 ## Dokaz rada
 
-- **Novi fajlovi:** `backend/Platform.Api/Controllers/Assignments/AssignmentAttemptsController.cs`, `DeadlineExtensionsController.cs`; `backend/Platform.Api/Modules/Assignments/Commands/` (`AssignmentCommandAccess.cs`, `AssignmentAuditWriter.cs`, `AssignmentCommandContracts.cs`, `AssignmentCommandsModule.cs`, `FailClosedAssignmentPorts.cs`); testovi `backend/Platform.Tests/Assignments/AssignmentAuditWriterTests.cs`, `AssignmentCommandsHttpTests.cs`, `AssignmentCommandsCompositionTests.cs`; ovaj dokument i dijagrami.
-- **Izmenjeni fajlovi:** `backend/Platform.Api/Program.cs` (poziv `AddAssignmentCommands()` posle `AddAssignments`); `backend/Platform.Assignments/Application/StartAttemptService.cs` (dve konstante).
+- **Novi fajlovi:** `backend/Platform.Api/Controllers/Assignments/AssignmentAttemptsController.cs`, `DeadlineExtensionsController.cs`; `backend/Platform.Api/Modules/Assignments/Commands/` (`AssignmentCommandAccess.cs`, `AssignmentAuditWriter.cs`, `AssignmentCommandContracts.cs`, `AssignmentCommandsModule.cs`, `FailClosedAssignmentPorts.cs`, `AssignmentAuditDrafts.cs`); testovi `backend/Platform.Tests/Assignments/AssignmentAuditWriterTests.cs`, `AssignmentCommandsHttpTests.cs`, `AssignmentCommandsCompositionTests.cs`, `backend/Platform.Audit.Tests/AssignmentAuditContractTests.cs`; ovaj dokument i dijagrami.
+- **Izmenjeni fajlovi:** `backend/Platform.Api/Program.cs` (poziv `AddAssignmentCommands()` posle `AddAssignments`); `backend/Platform.Assignments/Application/StartAttemptService.cs` (dve konstante); Audit katalog (uz review tima 12): `AuditEventTypes.cs`, `AuditResourceRef.cs` (`Attempt`), `AuditEventCatalog.cs`, `Platform.Audit.Tests/AuditDraftExamples.cs`, `docs/components/audit/CONTRACTS.md`, `docs/contracts/ASN-06-contracts.md`.
 - **Pokretanje:** `dotnet build backend/SecurityLab.slnx --configuration Release`, zatim `dotnet test backend/SecurityLab.slnx --configuration Release --no-build`.
 - **Testovi (NUnit):** audit adapter (centralni `access.denied`, polja loga, bez tajni, kvar Audita, prihvatanje u pravom katalogu); HTTP kroz pravi pipeline (201, limit 409 bez novog pokušaja, idempotentnost, ID iz tela ignorisan, 401/403/404/400/409, CSRF, samo nastavnik kursa produžava, `actorId` u telu odbijen, produženje važi samo za jednog studenta); kompozicija hosta (fail-closed portovi, tačno jedna Access akcija po ruti, samo POST).
 

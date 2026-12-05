@@ -111,10 +111,41 @@ public sealed class AssignmentCommandsHttpTests
 
         await _client.SendAsync(Start(StudentAId, assignment, Guid.NewGuid()));
 
+        // One record per refusal: access.denied only, no assignment.attempt.started Denied.
+        var denied = _factory.Central.Drafts.Where(d => d.Outcome == AuditOutcome.Denied).ToList();
+        Assert.That(denied, Has.Count.EqualTo(1));
+        Assert.That(denied[0].EventType, Is.EqualTo(AuditEventTypes.AccessDenied));
+        Assert.That(denied[0].CourseId, Is.EqualTo(CourseX));
+        Assert.That(denied[0].Details!["policyId"], Is.EqualTo("asn04.attempt_limit"));
+    }
+
+    [Test]
+    public async Task Start_Success_IsAuditedAsAttemptStarted_WithTheNewAttempt()
+    {
+        var assignment = await AddAsync(CourseX, maxAttempts: 2);
+
+        var response = await _client.SendAsync(Start(StudentAId, assignment, Guid.NewGuid()));
+        var attemptId = await AttemptIdAsync(response);
+
         var draft = _factory.Central.Drafts.Single();
-        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AccessDenied));
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentAttemptStarted));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Success));
         Assert.That(draft.CourseId, Is.EqualTo(CourseX));
-        Assert.That(draft.Details!["policyId"], Is.EqualTo("asn04.attempt_limit"));
+        Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Attempt, attemptId.ToString("D"))));
+        Assert.That(draft.Details!["assignmentId"], Is.EqualTo(assignment.ToString("D")));
+    }
+
+    [Test]
+    public async Task Start_ExpiredAssignment_IsAuditedAsAttemptStartedFailure()
+    {
+        var assignment = await AddAsync(CourseX, maxAttempts: 3, due: new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        await _client.SendAsync(Start(StudentAId, assignment, Guid.NewGuid()));
+
+        var draft = _factory.Central.Drafts.Single();
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentAttemptStarted));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+        Assert.That(draft.Details!["reasonCode"], Is.EqualTo("not_available"));
     }
 
     // ATT-01 with ASN-04: a repeated request (double click) returns the same attempt and uses one slot only.
@@ -267,6 +298,32 @@ public sealed class AssignmentCommandsHttpTests
         var saved = _factory.Deadlines.Saved.Single(s => s.Override.AssignmentId == assignment);
         Assert.That(saved.Override.ExtendedById, Is.EqualTo(TeacherId), "the actor comes from the session");
         Assert.That(saved.Audit.Outcome, Is.EqualTo(DeadlineExtensionAuditOutcome.Success));
+    }
+
+    // The successful extension is recorded by the store in its transaction (member 1), not by the API.
+    [Test]
+    public async Task Extend_Success_IsNotWrittenTwiceByTheApi()
+    {
+        var assignment = await AddAsync(CourseX, maxAttempts: 3);
+
+        await _client.SendAsync(Extend(TeacherId, assignment, StudentAId, "2031-01-01T00:00:00Z"));
+
+        Assert.That(_factory.Central.Drafts, Is.Empty);
+    }
+
+    [Test]
+    public async Task Extend_StudentNotEnrolled_IsAuditedAsDeadlineExtendedFailure()
+    {
+        var assignment = await AddAsync(CourseX, maxAttempts: 3);
+
+        await _client.SendAsync(Extend(TeacherId, assignment, OutsiderId, "2031-01-01T00:00:00Z"));
+
+        var draft = _factory.Central.Drafts.Single();
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentDeadlineExtended));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+        Assert.That(draft.CourseId, Is.EqualTo(CourseX));
+        Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Account, OutsiderId)));
+        Assert.That(draft.Details!["reasonCode"], Is.EqualTo("not_enrolled"));
     }
 
     [Test]

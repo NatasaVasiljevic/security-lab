@@ -57,7 +57,7 @@ public sealed class AssignmentAttemptsController(
         {
             var attemptId = await startAttempt.StartAttemptAsync(id, studentId, requestId, cancellationToken);
 
-            await AuditAsync(id, studentId, AuditOutcome.Success, null);
+            await AuditAsync(id, studentId, AuditOutcome.Success, null, attemptId);
             return StatusCode(StatusCodes.Status201Created, new StartAttemptResponse(attemptId, id));
         }
         catch (KeyNotFoundException)
@@ -97,7 +97,12 @@ public sealed class AssignmentAttemptsController(
 
     // The course is taken from the stored assignment, only for the audit record. A failure here never changes
     // the answer that was already decided.
-    private async Task AuditAsync(Guid assignmentId, string studentId, AuditOutcome outcome, string? reasonCode)
+    private async Task AuditAsync(
+        Guid assignmentId,
+        string studentId,
+        AuditOutcome outcome,
+        string? reasonCode,
+        Guid? attemptId = null)
     {
         string? courseId = null;
         try
@@ -119,7 +124,8 @@ public sealed class AssignmentAttemptsController(
                 assignmentId,
                 courseId,
                 studentId,
-                reasonCode),
+                reasonCode,
+                AttemptId: attemptId),
             CancellationToken.None);
     }
 

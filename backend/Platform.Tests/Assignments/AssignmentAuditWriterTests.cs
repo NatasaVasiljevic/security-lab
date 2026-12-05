@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Platform.Api.Modules.Assignments.Commands;
 using Platform.Assignments.Contracts;
+using Platform.Assignments.Domain.Models;
 using Platform.Audit.Contracts;
 
 namespace Platform.Tests.Assignments;
@@ -85,19 +86,153 @@ public sealed class AssignmentAuditWriterTests
         });
     }
 
+    // ASN-04: a started attempt goes to the catalog type assignment.attempt.started, with the attempt as resource.
     [Test]
-    public async Task SuccessAndFailure_StayInSecurityLog_AndAreNotSentAsAccessDenied()
+    public async Task AttemptSuccess_IsWrittenAsAttemptStarted_WithAttemptResource()
+    {
+        var (writer, central, logger) = Create();
+        var attemptId = Guid.Parse("cccccccc-0000-0000-0000-00000000000c");
+
+        var stored = await writer.TryWriteAsync(
+            Record(AssignmentCommandActions.AttemptStart, AuditOutcome.Success, null) with { AttemptId = attemptId });
+
+        var draft = central.Drafts.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored, Is.True);
+            Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentAttemptStarted));
+            Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Success));
+            Assert.That(draft.CourseId, Is.EqualTo(CourseId));
+            Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Attempt, attemptId.ToString("D"))));
+            Assert.That(draft.Details!.Keys, Is.EquivalentTo(new[] { "assignmentId" }));
+            Assert.That(draft.Details["assignmentId"], Is.EqualTo(AssignmentId.ToString("D")));
+            Assert.That(logger.Entries.Single().Level, Is.EqualTo(LogLevel.Information));
+        });
+    }
+
+    [Test]
+    public async Task AttemptFailure_IsWrittenAsAttemptStartedFailure_WithReason()
+    {
+        var (writer, central, _) = Create();
+
+        var stored = await writer.TryWriteAsync(Record(
+            AssignmentCommandActions.AttemptStart, AuditOutcome.Failure, AssignmentAuditReasonCodes.NotAvailable));
+
+        var draft = central.Drafts.Single();
+        Assert.That(stored, Is.True);
+        Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentAttemptStarted));
+        Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+        Assert.That(draft.Resource, Is.Null);
+        Assert.That(draft.Details!["reasonCode"], Is.EqualTo("not_available"));
+    }
+
+    // ASN-06: a failed extension goes to assignment.deadline.extended; the student is the Account resource.
+    [Test]
+    public async Task DeadlineFailure_IsWrittenAsDeadlineExtendedFailure()
+    {
+        var (writer, central, _) = Create();
+        IDeadlineExtensionAuditWriter port = writer;
+
+        var stored = await port.TryWriteAsync(new DeadlineExtensionAuditEntry(
+            DeadlineExtensionAuditOutcome.Failure, AssignmentId, CourseId.ToString("D"), StudentId,
+            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2029, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            DeadlineExtensionReasonCodes.InvalidDeadline));
+
+        var draft = central.Drafts.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored, Is.True);
+            Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentDeadlineExtended));
+            Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Failure));
+            Assert.That(draft.CourseId, Is.EqualTo(CourseId));
+            Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Account, StudentId)));
+            Assert.That(draft.Details!["reasonCode"], Is.EqualTo("invalid_deadline"));
+            Assert.That(draft.Details["previousDueAt"], Is.EqualTo("2030-01-01T00:00:00.0000000Z"));
+            Assert.That(draft.Details["newDueAt"], Is.EqualTo("2029-01-01T00:00:00.0000000Z"));
+        });
+    }
+
+    // The successful extension is written by the store in the transaction of the new deadline (D3).
+    [Test]
+    public async Task DeadlineSuccess_IsOnlyLogged_TheStoreRecordsItTransactionally()
     {
         var (writer, central, logger) = Create();
 
-        var success = await writer.TryWriteAsync(Record(AssignmentCommandActions.AttemptStart, AuditOutcome.Success, null));
-        var failure = await writer.TryWriteAsync(Record(
-            AssignmentCommandActions.AttemptStart, AuditOutcome.Failure, AssignmentAuditReasonCodes.NotAvailable));
+        var stored = await writer.TryWriteAsync(Record(AssignmentCommandActions.DeadlineExtend, AuditOutcome.Success, null));
 
-        Assert.That(success, Is.True);
-        Assert.That(failure, Is.True);
+        Assert.That(stored, Is.True);
         Assert.That(central.Drafts, Is.Empty);
-        Assert.That(logger.Entries.Select(e => e.Level), Is.EqualTo(new[] { LogLevel.Information, LogLevel.Warning }));
+        Assert.That(logger.Entries.Single().Level, Is.EqualTo(LogLevel.Information));
+    }
+
+    // Team 12: the course is the platform course GUID; it is never invented.
+    [TestCase(AssignmentCommandActions.AttemptStart, "not_available", "course-oib")]
+    [TestCase(AssignmentCommandActions.DeadlineExtend, "not_enrolled", "course-oib")]
+    [TestCase(AssignmentCommandActions.DeadlineExtend, "not_enrolled", null)]
+    [TestCase(AssignmentCommandActions.AttemptStart, "attempt_limit", "10000000-0000-0000-0000-000000000001")]
+    [TestCase(AssignmentCommandActions.DeadlineExtend, "forbidden", "10000000-0000-0000-0000-000000000001")]
+    public async Task FailureThatTheCatalogWouldRefuse_IsNotSentCentrally_AndRaisesAlarm(
+        string action, string reason, string? course)
+    {
+        var (writer, central, logger) = Create();
+
+        var stored = await writer.TryWriteAsync(
+            Record(action, AuditOutcome.Failure, reason) with { CourseId = course });
+
+        Assert.That(stored, Is.False);
+        Assert.That(central.Drafts, Is.Empty);
+        Assert.That(logger.Entries.Any(e => e.Level == LogLevel.Error), Is.True);
+    }
+
+    [Test]
+    public async Task DeniedWithoutPlatformCourse_IsStillAccessDenied_WithoutCourse()
+    {
+        var (writer, central, _) = Create();
+
+        await writer.TryWriteAsync(
+            Record(AssignmentCommandActions.AttemptStart, AuditOutcome.Denied, "forbidden") with { CourseId = "course-oib" });
+
+        Assert.That(central.Drafts.Single().EventType, Is.EqualTo(AuditEventTypes.AccessDenied));
+        Assert.That(central.Drafts.Single().CourseId, Is.Null);
+    }
+
+    // For member 1: the Success draft and trusted context for ITransactionalAuditWriter in SaveAsync.
+    [Test]
+    public void StoreDraft_ForSuccessfulExtension_HasCourseStudentAndDeadlines()
+    {
+        var value = new StudentDeadlineOverride(
+            AssignmentId, StudentId,
+            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ActorId, Now);
+
+        var draft = AssignmentAuditDrafts.DeadlineExtended(value, CourseId.ToString("D"))!;
+        var context = AssignmentAuditDrafts.ContextFor(value, Correlation)!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(draft.EventType, Is.EqualTo(AuditEventTypes.AssignmentDeadlineExtended));
+            Assert.That(draft.Outcome, Is.EqualTo(AuditOutcome.Success));
+            Assert.That(draft.CourseId, Is.EqualTo(CourseId));
+            Assert.That(draft.Resource, Is.EqualTo(new AuditResourceRef(AuditResourceTypes.Account, StudentId)));
+            Assert.That(draft.Details!.Keys, Is.EquivalentTo(new[] { "assignmentId", "previousDueAt", "newDueAt" }));
+            Assert.That(context.Actor, Is.EqualTo(AuditActor.ForUser(Guid.Parse(ActorId))));
+            Assert.That(context.CorrelationId, Is.EqualTo(Correlation));
+        });
+    }
+
+    [TestCase("course-oib", StudentId)]
+    [TestCase("10000000-0000-0000-0000-000000000001", "student-2021-0136")]
+    public void StoreDraft_WithoutPlatformCourseOrAccountStudent_IsNull(string course, string student)
+    {
+        var value = new StudentDeadlineOverride(
+            AssignmentId, student,
+            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ActorId, Now);
+
+        Assert.That(AssignmentAuditDrafts.DeadlineExtended(value, course), Is.Null);
     }
 
     [Test]
@@ -203,6 +338,43 @@ public sealed class AssignmentAuditWriterTests
             new AssignmentAuditRecord(action, AuditOutcome.Denied, AssignmentId, CourseId.ToString("D"), StudentId, reason));
 
         var result = await trusted.WriteAsync(draft, new AuditContext(AuditActor.ForUser(Guid.NewGuid()), "asn-test"));
+
+        Assert.That(result.Status, Is.Not.EqualTo(AuditWriteStatus.Rejected), result.RejectionCode.ToString());
+    }
+
+    // The assignment drafts follow the real catalog as well (Team 12 review): Success and Failure of both types.
+    [TestCase("success")]
+    [TestCase("attempt_failure")]
+    [TestCase("deadline_failure")]
+    [TestCase("deadline_failure_without_student")]
+    [TestCase("store_success")]
+    public async Task AssignmentDraft_IsAcceptedByRealAuditCatalog(string kind)
+    {
+        var draft = kind switch
+        {
+            "success" => AssignmentAuditDrafts.AttemptStarted(
+                AuditOutcome.Success, AssignmentId, CourseId.ToString("D"), Guid.NewGuid(), null),
+            "attempt_failure" => AssignmentAuditDrafts.AttemptStarted(
+                AuditOutcome.Failure, AssignmentId, CourseId.ToString("D"), null, "storage_unavailable"),
+            "deadline_failure" => AssignmentAuditDrafts.DeadlineExtended(
+                AuditOutcome.Failure, AssignmentId, CourseId.ToString("D"), StudentId,
+                new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), Now, "invalid_deadline"),
+            "deadline_failure_without_student" => AssignmentAuditDrafts.DeadlineExtended(
+                AuditOutcome.Failure, AssignmentId, CourseId.ToString("D"), null, null, null, "invalid_student"),
+            _ => AssignmentAuditDrafts.DeadlineExtended(
+                new StudentDeadlineOverride(
+                    AssignmentId, StudentId,
+                    new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero),
+                    new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                    ActorId, Now),
+                CourseId.ToString("D")),
+        };
+
+        using var factory = new HostFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var trusted = scope.ServiceProvider.GetRequiredService<ITrustedAuditWriter>();
+
+        var result = await trusted.WriteAsync(draft!, new AuditContext(AuditActor.ForUser(Guid.NewGuid()), "asn-test"));
 
         Assert.That(result.Status, Is.Not.EqualTo(AuditWriteStatus.Rejected), result.RejectionCode.ToString());
     }

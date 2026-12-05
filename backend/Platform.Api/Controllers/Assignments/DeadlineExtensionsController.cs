@@ -4,6 +4,7 @@ using Platform.Access.Domain.Enums;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments.Commands;
 using Platform.Assignments.Application;
+using Platform.Assignments.Contracts;
 using Platform.Assignments.Infrastructure;
 using Platform.Audit.Contracts;
 
@@ -25,6 +26,7 @@ public sealed class DeadlineExtensionsController(
     IAccessSubjectProvider subjects,
     AssignmentRequestActor actor,
     ExtendDeadlineService extendDeadline,
+    IAssignmentRepository assignments,
     IAssignmentAuditWriter audit) : ControllerBase
 {
     [HttpPost("{id:guid}/deadline-extensions")]
@@ -77,6 +79,7 @@ public sealed class DeadlineExtensionsController(
                     AssignmentCommandActions.DeadlineExtend,
                     AuditOutcome.Failure,
                     id,
+                    CourseId: await CourseOfAsync(id),
                     ReasonCode: AssignmentAuditReasonCodes.StorageUnavailable),
                 CancellationToken.None);
             return Error(StatusCodes.Status503ServiceUnavailable, AssignmentCommandErrorCodes.ServiceUnavailable);
@@ -94,6 +97,19 @@ public sealed class DeadlineExtensionsController(
         {
             // Archived assignment, student not enrolled, or a concurrent change by another instructor.
             return Error(StatusCodes.Status409Conflict, AssignmentCommandErrorCodes.ExtensionRejected);
+        }
+    }
+
+    // The platform course of the stored assignment, only for the audit record; never from the request.
+    private async Task<string?> CourseOfAsync(Guid assignmentId)
+    {
+        try
+        {
+            return (await assignments.GetByIdAsync(assignmentId, CancellationToken.None))?.CourseId;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

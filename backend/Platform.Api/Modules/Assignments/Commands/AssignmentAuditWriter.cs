@@ -18,7 +18,8 @@ public sealed record AssignmentAuditRecord(
     string? StudentId = null,
     string? ReasonCode = null,
     DateTimeOffset? PreviousDueAtUtc = null,
-    DateTimeOffset? NewDueAtUtc = null);
+    DateTimeOffset? NewDueAtUtc = null,
+    Guid? AttemptId = null);
 
 /// <summary>Records assignment command outcomes. Returns false when the record could not be stored.</summary>
 public interface IAssignmentAuditWriter
@@ -40,16 +41,18 @@ public static class AssignmentAuditReasonCodes
 /// <see cref="IDeadlineExtensionAuditWriter"/> and <see cref="IAssignmentAuditWriter"/> and writes every record to:
 /// <list type="number">
 /// <item>the structured security log: actor, action, time, outcome, correlation ID, identifiers, reason code;</item>
-/// <item>the central Audit module (<see cref="IAuditWriter"/>, Team 12) for refusals, as <c>access.denied</c>,
-///   an event type that already exists in catalog schema version 1. Success and Failure have no catalog type yet
-///   (<c>assignment.deadline.extended</c> is proposed to Team 12, see docs/contracts/ASN-06-contracts.md), so they
-///   stay in the security log; the successful extension itself is stored with its audit entry by
-///   IDeadlineExtensionStore.SaveAsync (member 1).</item>
+/// <item>the central Audit module (<see cref="IAuditWriter"/>, Team 12), catalog schema version 1:
+///   a refusal as <c>access.denied</c> (one record per refusal, as agreed with Team 12);
+///   a failure as <c>assignment.deadline.extended</c> or <c>assignment.attempt.started</c>;
+///   a started attempt as <c>assignment.attempt.started</c>.
+///   A successful extension is written by IDeadlineExtensionStore.SaveAsync (member 1) through
+///   ITransactionalAuditWriter in the transaction of the new deadline (D3), so it is only logged here.</item>
 /// </list>
 /// Actor: <see cref="AssignmentRequestActor"/> (session). Time: <see cref="TimeProvider"/>. Correlation ID:
-/// <see cref="ICorrelationContext"/>. A failed write never throws and never changes the decision of the use case;
-/// it is a technical alarm in the log. The central write uses CancellationToken.None, so a cancelled HTTP request
-/// does not lose the record of a decision that was already made.
+/// <see cref="ICorrelationContext"/>. The course is the platform course GUID read from the stored assignment;
+/// without it nothing is invented and the record is not sent centrally (alarm, result false). A failed write never
+/// throws and never changes the decision of the use case. The central write uses CancellationToken.None, so a
+/// cancelled HTTP request does not lose the record of a decision that was already made.
 /// </summary>
 public sealed class AssignmentAuditWriter(
     IAuditWriter central,
@@ -71,15 +74,25 @@ public sealed class AssignmentAuditWriter(
 
         var logged = WriteSecurityLog(record);
 
-        if (record.Outcome != AuditOutcome.Denied)
+        // The store records a successful extension in its own transaction (D3).
+        if (record.Outcome == AuditOutcome.Success && record.Action == AssignmentCommandActions.DeadlineExtend)
         {
             return logged;
+        }
+
+        var draft = ToCentralDraftOrNull(record);
+        if (draft is null)
+        {
+            logger.LogError(
+                "Assignment audit not recorded centrally: no platform course or no valid record. Action={Action} Outcome={Outcome} CorrelationId={CorrelationId}",
+                record.Action, record.Outcome, CorrelationId);
+            return false;
         }
 
         try
         {
             // The decision is already made: a cancelled request must not lose its record.
-            var result = await central.WriteAsync(ToCentralDraft(record), CancellationToken.None);
+            var result = await central.WriteAsync(draft, CancellationToken.None);
             if (result.IsRecorded)
             {
                 return true;
@@ -98,6 +111,39 @@ public sealed class AssignmentAuditWriter(
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The central draft of a record: <c>access.denied</c> for Denied, otherwise the assignment event type.
+    /// Null when the catalog would not accept it (no platform course, no valid identifiers, unknown reason).
+    /// </summary>
+    public static AuditEventDraft? ToCentralDraftOrNull(AssignmentAuditRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        if (record.Outcome == AuditOutcome.Denied)
+        {
+            return ToCentralDraft(record);
+        }
+
+        return record.Action switch
+        {
+            AssignmentCommandActions.DeadlineExtend => AssignmentAuditDrafts.DeadlineExtended(
+                record.Outcome,
+                record.AssignmentId,
+                record.CourseId,
+                record.StudentId,
+                record.PreviousDueAtUtc,
+                record.NewDueAtUtc,
+                record.ReasonCode),
+            AssignmentCommandActions.AttemptStart => AssignmentAuditDrafts.AttemptStarted(
+                record.Outcome,
+                record.AssignmentId,
+                record.CourseId,
+                record.AttemptId,
+                record.ReasonCode),
+            _ => null,
+        };
     }
 
     // ASN-06 port. ExtendDeadlineService calls it for Denied and Failure.
@@ -131,7 +177,7 @@ public sealed class AssignmentAuditWriter(
     public static AuditEventDraft ToCentralDraft(AssignmentAuditRecord record) => new(
         AuditEventTypes.AccessDenied,
         AuditOutcome.Denied,
-        CourseId: Guid.TryParse(record.CourseId, out var course) && course != Guid.Empty ? course : null,
+        CourseId: Guid.TryParseExact(record.CourseId, "D", out var course) && course != Guid.Empty ? course : null,
         Details: new Dictionary<string, string>
         {
             ["action"] = record.Action,
@@ -165,7 +211,7 @@ public sealed class AssignmentAuditWriter(
                 new EventId(5404, "AssignmentAudit"),
                 "Assignment audit. Actor={Actor} Action={Action} Time={Time} Outcome={Outcome} CorrelationId={CorrelationId} " +
                 "AssignmentId={AssignmentId} CourseId={CourseId} StudentId={StudentId} Reason={Reason} " +
-                "PreviousDueAt={PreviousDueAt} NewDueAt={NewDueAt}",
+                "PreviousDueAt={PreviousDueAt} NewDueAt={NewDueAt} AttemptId={AttemptId}",
                 actor.ActorId ?? Anonymous,
                 record.Action,
                 timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
@@ -176,7 +222,8 @@ public sealed class AssignmentAuditWriter(
                 record.StudentId ?? "-",
                 IsCode(record.ReasonCode) ? record.ReasonCode : "-",
                 Timestamp(record.PreviousDueAtUtc),
-                Timestamp(record.NewDueAtUtc));
+                Timestamp(record.NewDueAtUtc),
+                record.AttemptId?.ToString("D") ?? "-");
 
             return true;
         }

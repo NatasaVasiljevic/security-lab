@@ -11,4 +11,7 @@ public static class AuditResourceTypes
     public const string Group = "Group";
     public const string Delegation = "Delegation";
     public const string Revision = "Revision";
+
+    // ASN-04 (Team 15): an assignment attempt, UUID. Accepted only by schemas that name it, like Group.
+    public const string Attempt = "Attempt";
 }
