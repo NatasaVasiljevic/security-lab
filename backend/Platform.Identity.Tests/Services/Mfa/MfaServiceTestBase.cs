@@ -190,6 +190,20 @@ public abstract class MfaServiceTestBase
             .ReturnsAsync(session);
     }
 
+    /// <summary>IDN-07: the store still finds the session by its token, but it was revoked after the middleware check.</summary>
+    protected void SetupRevokedSession(AuthLevel authLevel = AuthLevel.Active)
+    {
+        var session = new Session(
+            _sessionId, UserId, new byte[32], Guid.NewGuid(), authLevel, _now.AddMinutes(-1), _now.AddMinutes(10));
+        session.Revoke(_now);
+        _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session);
+    }
+
+    protected void SetupUnknownSession() =>
+        _sessions.Setup(store => store.FindByTokenAsync(Token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Session?)null);
+
     protected void SetupPendingCredentials(string ciphertext, DateTimeOffset? expiresAt = null)
     {
         _credentials.Setup(store => store.GetAsync(UserId, It.IsAny<CancellationToken>()))

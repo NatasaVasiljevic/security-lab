@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Middleware;
 using Platform.Api.Contracts.Identity;
+using Platform.Api.Middleware;
 using Platform.Identity.Enums.Login;
 using Platform.Identity.Interfaces.Login;
 using Platform.Api.Modules.Identity.RateLimiting;
@@ -132,6 +133,7 @@ public class AuthController(
             MfaOutcome.AlreadyEnabled => Conflict(new { code = "mfa_already_enabled" }),
             MfaOutcome.EnrollmentPending => Conflict(new { code = "mfa_enrollment_pending" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -165,6 +167,8 @@ public class AuthController(
                 return StatusCode(503, new { code = "mfa_unavailable" });
             case MfaOutcome.InvalidRequest:
                 return BadRequest(new { code = "invalid_request" });
+            case MfaOutcome.SessionInvalid:
+                return SessionInvalid();
             default:
                 // AlreadyEnabled gets the same answer as a wrong code on purpose. This endpoint has no password
                 // step-up, so a different answer would tell anyone holding the cookie whether MFA is on.
@@ -187,6 +191,7 @@ public class AuthController(
             MfaOutcome.AlreadyEnabled => Conflict(new { code = "mfa_already_enabled" }),
             MfaOutcome.EnrollmentPending => Conflict(new { code = "mfa_enrollment_pending" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -204,6 +209,7 @@ public class AuthController(
             MfaOutcome.Success => Ok(),
             MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
     }
@@ -234,7 +240,17 @@ public class AuthController(
         {
             MfaOutcome.InvalidRequest => BadRequest(new { code = "invalid_request" }),
             MfaOutcome.Unavailable => StatusCode(503, new { code = "mfa_unavailable" }),
+            MfaOutcome.SessionInvalid => SessionInvalid(),
             _ => Unauthorized(new { code = "invalid_mfa" })
         };
+    }
+
+    // IDN-07: MfaService checks the session again in its own transaction. A session revoked, expired or blocked
+    // after the session check middleware gets the same answer the middleware gives: 401 session_invalid and the
+    // cookie removed, so the client returns to sign-in at once instead of showing a wrong-code message.
+    private UnauthorizedObjectResult SessionInvalid()
+    {
+        Response.Cookies.Delete(SessionCookie.Name, SessionCookie.Options(DateTimeOffset.UnixEpoch));
+        return Unauthorized(new { code = SessionCheckMiddleware.InvalidSessionCode });
     }
 }

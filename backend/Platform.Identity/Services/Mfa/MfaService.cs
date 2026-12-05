@@ -60,10 +60,12 @@ public sealed class MfaService(
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(rawToken))
-            return (MfaOutcome.Unauthorized, null);
+            return (MfaOutcome.SessionInvalid, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !IsActiveSession(session))
+        if (session is null || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return (MfaOutcome.SessionInvalid, null);
+        if (session.AuthLevel != AuthLevel.Active)
             return (MfaOutcome.Unauthorized, null);
 
         if (string.IsNullOrEmpty(password) || password.Length > CredentialVerifier.MaxPasswordLength)
@@ -121,7 +123,7 @@ public sealed class MfaService(
             await using var work = await _mfaCredentialsStore.BeginAsync(ct);
             var now = _clock.GetUtcNow();
             if (!await work.TryLockActiveSessionAsync(session.UserId, session.Id, AuthLevel.Active, now, ct))
-                return (MfaOutcome.Unauthorized, null);
+                return (MfaOutcome.SessionInvalid, null);
 
             if (!await work.TryCreatePendingAsync(
                     session.UserId, encryptedSecret, SecretKeyVersion, now.Add(EnrollmentLifetime), now, ct))
@@ -147,11 +149,11 @@ public sealed class MfaService(
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(rawToken))
-            return (MfaOutcome.Unauthorized, null);
+            return (MfaOutcome.SessionInvalid, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null)
-            return (MfaOutcome.Unauthorized, null);
+        if (session is null || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return (MfaOutcome.SessionInvalid, null);
 
         var credentials = await _mfaCredentialsStore.GetAsync(session.UserId, ct);
         if (!await IsRequiredEnrollmentAsync(session, credentials, ct))
@@ -170,7 +172,7 @@ public sealed class MfaService(
             await using var work = await _mfaCredentialsStore.BeginAsync(ct);
             var now = _clock.GetUtcNow();
             if (!await work.TryLockActiveSessionAsync(session.UserId, session.Id, AuthLevel.MfaPending, now, ct))
-                return (MfaOutcome.Unauthorized, null);
+                return (MfaOutcome.SessionInvalid, null);
 
             if (!await work.TryCreatePendingAsync(
                     session.UserId, encryptedSecret, SecretKeyVersion, now.Add(EnrollmentLifetime), now, ct))
@@ -200,10 +202,12 @@ public sealed class MfaService(
             return (MfaOutcome.InvalidRequest, null);
 
         if (string.IsNullOrWhiteSpace(rawToken))
-            return (MfaOutcome.Unauthorized, null);
+            return (MfaOutcome.SessionInvalid, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || !IsActiveSession(session))
+        if (session is null || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return (MfaOutcome.SessionInvalid, null);
+        if (session.AuthLevel != AuthLevel.Active)
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -289,7 +293,7 @@ public sealed class MfaService(
             return (await RefuseEnableAsync(
                 userId, "session_rotation_failed", correlationId, MfaOutcome.SessionRotationFailed, ct), null);
         return sessionInactive
-            ? (await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct), null)
+            ? (await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.SessionInvalid, ct), null)
             : (await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct), null);
     }
 
@@ -303,11 +307,11 @@ public sealed class MfaService(
             return MfaOutcome.InvalidRequest;
 
         if (string.IsNullOrWhiteSpace(rawToken))
-            return MfaOutcome.Unauthorized;
+            return MfaOutcome.SessionInvalid;
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null)
-            return MfaOutcome.Unauthorized;
+        if (session is null || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return MfaOutcome.SessionInvalid;
 
         var userId = session.UserId;
         // No row yet means confirm without /mfa/enroll: a client error like every other missing enrollment.
@@ -371,7 +375,7 @@ public sealed class MfaService(
 
         // The transaction above is closed here; it changed nothing.
         return sessionInactive
-            ? await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.Unauthorized, ct)
+            ? await RefuseEnableAsync(userId, "session_inactive", correlationId, MfaOutcome.SessionInvalid, ct)
             : await RefuseEnableAsync(userId, "no_valid_enrollment", correlationId, MfaOutcome.InvalidCode, ct);
     }
 
@@ -384,10 +388,12 @@ public sealed class MfaService(
         if (string.IsNullOrWhiteSpace(code))
             return (MfaOutcome.InvalidRequest, null);
         if (string.IsNullOrWhiteSpace(rawToken))
-            return (MfaOutcome.Unauthorized, null);
+            return (MfaOutcome.SessionInvalid, null);
 
         var session = await _sessionStore.FindByTokenAsync(rawToken, ct);
-        if (session is null || session.AuthLevel != AuthLevel.MfaPending || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+        if (session is null || !IsSessionActiveAt(session, _clock.GetUtcNow()))
+            return (MfaOutcome.SessionInvalid, null);
+        if (session.AuthLevel != AuthLevel.MfaPending)
             return (MfaOutcome.Unauthorized, null);
 
         var userId = session.UserId;
@@ -453,7 +459,7 @@ public sealed class MfaService(
             if (!await work.TryLockActiveSessionAsync(userId, session.Id, AuthLevel.MfaPending, now, ct))
             {
                 // Blocked, revoked or expired since it was read: nothing is consumed or replaced.
-                (refusal, refusalOutcome) = ("session_inactive", MfaOutcome.Unauthorized);
+                (refusal, refusalOutcome) = ("session_inactive", MfaOutcome.SessionInvalid);
             }
             else if (!await work.TryConsumeTimeStepAsync(userId, result.timeStepMatched, now, ct))
             {
@@ -468,7 +474,7 @@ public sealed class MfaService(
                      is not { } active)
             {
                 // Revoked or expired in the meantime: leaving without a commit also gives the step back.
-                (refusal, refusalOutcome) = ("session_inactive", MfaOutcome.Unauthorized);
+                (refusal, refusalOutcome) = ("session_inactive", MfaOutcome.SessionInvalid);
             }
             else
             {
@@ -499,9 +505,6 @@ public sealed class MfaService(
     // A TOTP step can be used once: the same step and every older one are refused.
     private static bool IsReplayed(MfaCredentials credentials, long timeStep) =>
         credentials.LastTotpTimeStep is { } last && timeStep <= last;
-
-    private bool IsActiveSession(Session session) =>
-        session.AuthLevel == AuthLevel.Active && IsSessionActiveAt(session, _clock.GetUtcNow());
 
     private bool IsSessionActiveAt(Session session, DateTimeOffset now) =>
         session.IsActiveAt(

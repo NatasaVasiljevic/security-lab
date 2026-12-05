@@ -14,7 +14,7 @@ namespace Platform.Identity.Tests.Services.Mfa;
 public sealed class MfaServiceEnrollTests : MfaServiceTestBase
 {
     [Test]
-    public async Task Enroll_WithoutToken_IsUnauthorized_AndWritesNoAudit()
+    public async Task Enroll_WithoutToken_IsSessionInvalid_AndWritesNoAudit()
     {
         // Arrange
         const string? noToken = null;
@@ -23,14 +23,14 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         var result = await _service.EnrollAsync(noToken, Password, "corr-1", CancellationToken.None);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.SessionInvalid));
         Assert.That(result.Uri, Is.Null);
         Assert.That(_auditWrites, Is.Empty);
     }
 
     [Test]
     [Category("US-14")]
-    public async Task Enroll_WithActiveSessionPastItsActivityTimeout_IsUnauthorized_AndWritesNoAudit()
+    public async Task Enroll_WithActiveSessionPastItsActivityTimeout_IsSessionInvalid_AndWritesNoAudit()
     {
         // Arrange
         // Within its absolute lifetime, but its last request was longer ago than the activity timeout.
@@ -40,7 +40,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         var result = await _service.EnrollAsync(Token, Password, "corr-idle", CancellationToken.None);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.SessionInvalid));
         Assert.That(result.Uri, Is.Null);
         Assert.That(_auditWrites, Is.Empty);
     }
@@ -227,7 +227,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
 
     // IDN-03 and IDN-07: the session and the account are checked again under a lock in the writing transaction.
     [Test]
-    public async Task Enroll_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsUnauthorized_AndStoresNothing()
+    public async Task Enroll_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsSessionInvalid_AndStoresNothing()
     {
         // Arrange
         SetupSession();
@@ -243,7 +243,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         var result = await _service.EnrollAsync(Token, Password, "corr-enroll-blocked", CancellationToken.None);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.SessionInvalid));
         Assert.That(result.Uri, Is.Null);
         VerifyLockedSession(AuthLevel.Active);
         VerifyCreatePending(Times.Never());
@@ -437,7 +437,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
     }
 
     [Test]
-    public async Task Enroll_WithoutSession_IsUnauthorized_AndChecksNoPassword()
+    public async Task Enroll_WithoutSession_IsSessionInvalid_AndChecksNoPassword()
     {
         // Arrange
         const string? noToken = null;
@@ -446,7 +446,7 @@ public sealed class MfaServiceEnrollTests : MfaServiceTestBase
         var result = await _service.EnrollAsync(noToken, Password, "corr-no-session", CancellationToken.None);
 
         // Assert
-        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result.Outcome, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyPasswordChecked(Times.Never());
     }
 }
