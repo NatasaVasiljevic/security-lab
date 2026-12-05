@@ -12,6 +12,16 @@ public static class IdentityAuthenticationAccessRegistration
         services
             .AddAccessAction<PublicAuthenticationPolicy>(
                 new ActionDefinition(IdentityAccessActions.Login, ActionScope.Public, null, false))
+            .AddAccessAction<PasswordResetAccessPolicy>(
+                new ActionDefinition(
+                    IdentityAccessActions.PasswordResetRequest,
+                    ActionScope.Public,
+                    default,
+                    false))
+            .AddAccessAction<PasswordResetAccessPolicy>(
+                new ActionDefinition(IdentityAccessActions.PasswordResetComplete, ActionScope.Public, default, false))
+            .AddAccessAction<PasswordChangeAccessPolicy>(
+                new ActionDefinition(IdentityAccessActions.PasswordChange, ActionScope.Authenticated, default, false))
             .AddAccessAction<PublicAuthenticationPolicy>(
                 new ActionDefinition(IdentityAccessActions.Logout, ActionScope.Public, null, false))
             .AddAccessAction<CsrfTokenPolicy>(
