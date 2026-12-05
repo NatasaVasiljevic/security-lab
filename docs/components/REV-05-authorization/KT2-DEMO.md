@@ -1,70 +1,132 @@
-# KT2 — demonstracija Lukinog dijela REV-05 / IDN-05
+# Demonstracija — Lukin dio REV-05 / IDN-05
 
-Uputstvo uskladjeno 29.11.2026. sa main-om `4698b77f`.
-Obim: eksplicitna prava i Audit integracija. Brojevi provjera od 23.11. ispod su
-historijski rezultati za osnovu `e2c97fe`, ne rezultati danasnjeg main-a.
+**Autor:** Luka Kukić · Tim 4
 
-## Priprema
+**Uputstvo pregledano:** 5.12.2026, osnova `main` commit `c667b7ac`.
 
-Komande se izvrsavaju iz korijena repozitorijuma, sa projektnim .NET SDK-om.
-Za HTTP/PostgreSQL dokaze potreban je Docker sa Linux kontejnerima. Testcontainers
-pravi zasebne baze sa sintetskim korisnicima; razvojna baza se ne mijenja.
-Ovo je automatizovana demonstracija stvarnog API toka; browser prikaz je zaseban
-timski korak. Za browser koristiti cookie prijavu i pripremljene serverske grantove,
-a ne stari Bearer mock UI prototipa.
+Demonstracija prati eksplicitna prava i Audit integraciju. Status zajedničkih
+operacija je u [KT2-STATUS](KT2-STATUS.md), a prikaz tokova u [DFD-u](DATA-FLOW.md).
 
-## Tehnicka uloga nije pravo odobravanja
+## Priprema okruženja i podataka
+
+Komande se izvršavaju iz korijena repozitorijuma. Potreban je .NET SDK za `net10.0`,
+a za PostgreSQL integracione testove aktivan Docker sa Linux kontejnerima.
+
+Testcontainers fixture-i sami pripremaju izolovane baze i sintetske korisnike,
+sesije, laboratorije i grantove za testne scenarije. Njihovi podaci nisu seed
+lokalne baze koju koristi browser. Ne treba kopirati lokalne tajne u repozitorijum.
+
+Za ručno pokretanje API-ja pratiti [zajedničko Development uputstvo](../../DEVELOPMENT.md)
+i [pripremu Audit runtime naloga](../../DEVELOPMENT.md#local-audit-database-required-by-identity-login).
+Za demonstraciju revizija dodatno moraju postojati:
+
+| Podaci | Zašto su potrebni |
+| --- | --- |
+| Aktivni autor i pregledavač sa stvarnim sesijama | REV rute ne koriste stari Bearer mock kao zamjenu za Identity. |
+| Laboratorija sa poznatim autorom i pouzdanim kursom | Kreiranje ne prihvata izmišljenu pripadnost kursu. |
+| Politika objave za taj kurs | Određuje nezavisno odobravanje; odsustvo politike nije dozvola. |
+| Eksplicitna prava autora i pregledavača | Uloga ne zamjenjuje course/action grantove. |
+| Primijenjene poslovne, permission i Audit migracije | REV promjena i Audit koriste istu fizičku PostgreSQL bazu za zajedničku transakciju. |
+
+Za dodjelu jednog prava koristi se [provision-permission.sql](provision-permission.sql)
+sa administrativnim kredencijalima i psql parametrima `user_id`, `course_id`, `action`.
+Runtime nalog ne dodjeljuje prava. Konkretni ID-jevi moraju odgovarati pripremljenim
+podacima; skripta nije kompletan seed svih timskih modula.
+
+Migracije odgovarajućih konteksta, nakon postavljanja migracionih konekcija:
+
+```powershell
+dotnet tool restore
+dotnet ef database update --project backend/Platform.Laboratories.Infrastructure --context LaboratoriesDbContext
+dotnet ef database update --project backend/Platform.Api --context RevisionSecurityDbContext
+dotnet ef database update --project backend/Platform.Audit --context AuditDbContext
+```
+
+Za `RevisionSecurityDbContext` koristi se `REVISION_SECURITY_MIGRATION_CONNECTION_STRING`,
+a za Audit `AUDIT_MIGRATION_CONNECTION_STRING`; stvarne vrijednosti se ne upisuju u
+ovaj dokument. Identity i LAB/Authoring pripremu pratiti prema uputstvima njihovih vlasnika.
+
+## 1. Tehnička uloga nije pravo odobravanja
 
 ```powershell
 dotnet test backend/Platform.Tests/Platform.Tests.csproj --configuration Release --filter "FullyQualifiedName~RevisionAuthoritativePermissionTests"
 ```
 
-Administrator, nastavnik i saradnik sa imenovanom approve delegacijom ne zaobilaze
-autoritativni izvor grantova. Nedostajuci, opozvani, istekli i grant drugog kursa
-daju Deny. Nova odluka ponovo cita pravo. Ova grupa koristi stvarni permission
-reader i politike uz EF InMemory; ne dokazuje SQL ili HTTP.
+Pokazati da nedostajuće, opozvano, isteklo i pravo drugog kursa daju Deny, bez
+rezervnog prava na osnovu administratorske ili saradničke uloge. Nova odluka
+ponovo čita grant. Ova grupa koristi stvarne politike i permission reader uz EF
+InMemory; nije dokaz SQL ili HTTP ponašanja.
 
-## Predaja, vracanje, odobrenje i trajan audit
+## 2. REV tok i transakcioni Audit
 
 ```powershell
-dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --configuration Release --filter "FullyQualifiedName~RevisionHttpWorkflowTests.AuthorizedHttpFlow|FullyQualifiedName~RevisionHttpWorkflowTests.SelfApprovalHttp|FullyQualifiedName~RevisionHttpWorkflowTests.FailedAudit_RollsBackHttpSubmitAndReceipt|FullyQualifiedName~RevisionHttpWorkflowTests.RevokedCourseGrant|FullyQualifiedName~RevisionHttpWorkflowTests.CreateRevision_UsesPersistedLaboratoryCourse"
+dotnet test backend/Platform.Laboratories.IntegrationTests/Platform.Laboratories.IntegrationTests.csproj --configuration Release --filter "FullyQualifiedName~RevisionHttpWorkflowTests"
 ```
 
-Markov API pokrece operaciju, Lukine politike provjeravaju pravo i nezavisnost,
-a Audit ugovor cuva dogadjaj u istoj transakciji. Pokazati submitted/returned/approved,
-ID revizije, autora, ID operacije, korelaciju i broj objave. Retry ne pravi drugu
-objavu. Samoodobravanje zavisi od politike kursa; uloga ne nadoknadjuje nedostajuce
-pravo. Kada audit mutacije ne uspije, nema commit-a.
+Pokazati predaju, vraćanje i odobrenje, ID revizije/operacije, serversku korelaciju
+i broj objave. Isti idempotentni zahtjev ne pravi novu objavu. Politika kursa
+određuje samoodobravanje, uz obavezna eksplicitna prava. Neuspješan Audit upis
+poništava poslovnu promjenu i potvrdu operacije.
 
-## IP limit i zakljucavanje
+Ovo su stvarni HTTP/PostgreSQL tokovi. Poslovni servis, domenska pravila i Audit
+persistence su timske zavisnosti; njihovo testiranje ne predstavlja isključivo
+Lukino autorstvo.
+
+## 3. Login/MFA IP ograničenje i Audit
 
 ```powershell
 dotnet test backend/Platform.RateLimiting.Tests/Platform.RateLimiting.Tests.csproj --configuration Release
-dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~IdentityAuditIntegrationTests"
+dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~IdentityAuditIntegrationTests|FullyQualifiedName~MfaLockoutAuditContractTests"
 ```
 
-Prva grupa koristi pravi Program pipeline sa testnim credential/session adapterima;
-druga potvrdjuje upise u izolovanom PostgreSQL-u sa ogranicenim Audit runtime nalogom.
-IP limit daje 429 + Retry-After prije provjere lozinke. auth.login.throttled ima
-Anonymous aktera i serversku korelaciju, bez naloga, emaila, lozinke i tokena.
+Rate-limiting grupa koristi pravi Program pipeline uz testne Identity adaptere.
+Identity Audit integraciona grupa provjerava trajni upis u izolovanom PostgreSQL-u;
+ugovorni testovi provjeravaju mapiranje i ishode writera.
 
-AccountLockout testovi dokazuju prag i kasniji pokusaj: auth.login/Failure sa
-account_locked, nalog kao cilj, Anonymous akter, genericki 401 i bez nove sesije.
-To nije poseban dogadjaj nastanka blokade. Password-only administratorsko
-otkljucavanje je povezano. Pokrenuti:
+Pokazati 429 sa `Retry-After` prije provjere lozinke, Anonymous aktera i serversku
+korelaciju, bez prepisivanja emaila, lozinke, cookie-ja ili tokena u throttle događaj.
+Prijava zaključanog naloga daje `auth.login/Failure` sa `account_locked`, generički
+401 i bez nove sesije. To nije garantovan zapis trenutka nastanka blokade.
+
+## 4. Administratorsko otključavanje
 
 ```powershell
-dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~AccountUnlockIntegrationTests|FullyQualifiedName~MfaLockoutAuditContractTests|FullyQualifiedName~AccountAdministrationDecisionTests"
+dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~AccountUnlockIntegrationTests|FullyQualifiedName~AccountAdministrationDecisionTests"
 ```
 
-HTTP/PostgreSQL grupa pokazuje stvarno otkljucavanje, novu uspjesnu prijavu,
-account.unlocked/Success sa lockoutKind=password, UTC rok i rollback pri padu
-audita. Zasebna grupa provjerava stvarnu administratorsku politiku. Ugovorni MFA
-testovi provjeravaju katalog i producent; ne dokazuju buduci MFA HTTP 429 ili
-uklanjanje MFA blokade. Ti dijelovi i dalje pripadaju #270. Stanje dogovora sa
-Timom 12 i granice odgovornosti su u [KT2-STATUS](KT2-STATUS.md).
+Na pregledanoj osnovi main-a demonstrira se password otključavanje. Pokazati
+provjeru administratora, zabranu samootključavanja, `account.unlocked/Success`,
+UTC rok blokade i rollback kada Audit ne uspije. MFA-only/both proširenje iz
+[#547](https://github.com/owlCoder/security-lab/pull/547) nije predstavljeno kao
+mergovano; nakon spajanja proširiti demonstraciju prema novim testovima.
 
-## Evidencija ove provjere
+## 5. Priprema i ponovljena isporuka `account.locked`
+
+```powershell
+dotnet test backend/Platform.Identity.Tests/Platform.Identity.Tests.csproj --configuration Release --filter "FullyQualifiedName~AccountLockoutAuditMapperTests|FullyQualifiedName~AccountLockoutAuditIntegrationTests"
+```
+
+Pokazati mapiranje sačuvanih činjenica prelaza, Service kontekst, isti ID i sadržaj
+pri retry-u i odbijanje promijenjenog sadržaja pod istim ID-jem. Integracioni test
+upisuje pripremljenu poruku kroz javni writer. Time nije dokazan runtime outbox,
+atomsko hvatanje prelaza u credential store-u ili aktivan dispatcher.
+
+## Šira provjera i trag rezultata
+
+```powershell
+./scripts/audit/test-postgres.ps1
+```
+
+Broj prošlih, neuspješnih i preskočenih testova čita se iz konkretnog izvršavanja.
+Uz rezultat navesti commit i datum; ciljane grupe se ne dodaju ponovo zbiru pune
+kampanje. Logovi i TRX ostaju u git-ignored `TestResults` direktorijumu.
+
+Ova dokumentaciona dopuna nije nova puna backend kampanja. Prije odbrane treba
+probno izvršiti odabranu demonstraciju prema uputstvu, na verziji koja se predaje.
+Na odbrani samostalno objasniti politike, Audit mapere, transakciju i ponašanje
+pri kvaru. [AI-USAGE](AI-USAGE.md) bilježi pomoć pri pripremi rada.
+
+## Istorijska evidencija — 23.11.2026.
 
 Lokalna Release provjera 23.11.2026, osnova e2c97fe + ovaj paket:
 
