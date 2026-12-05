@@ -47,7 +47,15 @@ public class CatalogModuleTests
         public Task<LaboratoryMetadata?> GetAsync(Guid id, CancellationToken ct = default) =>
             throw new NotSupportedException("This test only inspects route registration.");
 
-        public Task SaveAsync(LaboratoryMetadata metadata, CancellationToken ct = default) =>
-            throw new NotSupportedException("This test only inspects route registration.");
+        public Task<MetadataWriteResult> SaveAsync(
+            LaboratoryMetadata metadata,
+            CancellationToken ct = default)
+        {
+            Assert.Fail("This test only inspects route registration.");
+
+            return Task.FromResult(
+                new MetadataWriteResult(
+                    MetadataWriteStatus.StorageUnavailable));
+        }
     }
 }

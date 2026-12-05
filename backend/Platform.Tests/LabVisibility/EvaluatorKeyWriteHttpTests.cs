@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Csrf;
 using Platform.LabVisibility.Application.EvaluatorKeys;
 
 namespace Platform.Tests.LabVisibility;

@@ -1,0 +1,50 @@
+digraph DFD {
+  rankdir=LR; splines=true; nodesep=0.45; ranksep=0.9;
+  fontname="Helvetica"; node [fontname="Helvetica", fontsize=11]; edge [fontname="Helvetica", fontsize=9, color="#334155"];
+  label="DFD - ASN-04 i ASN-06, Celina 5 (Audit i API)\nplavo = moj deo, sivo isprekidano = deo saradnika / drugog tima, zuto = skladista"; labelloc=t; fontsize=14;
+
+  subgraph cluster_client { label="Granica poverenja: klijent (pregledac)"; style="dashed"; color="#dc2626"; fontcolor="#dc2626";
+    S [label="Student", shape=box, style="bold"];
+    I [label="Nastavnik", shape=box, style="bold"];
+  }
+
+  subgraph cluster_server { label="Granica poverenja: server (Platform.Api)"; style="dashed"; color="#dc2626"; fontcolor="#dc2626";
+    node [shape=circle, style=filled, fixedsize=false, width=1.6];
+    P1 [label="1\nCorrelation +\nCSRF + Access\nmiddleware", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    P2 [label="2\nAssignment\nAttempts\nController\n(ASN-04)", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    P3 [label="3\nDeadline\nExtensions\nController\n(ASN-06)", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    P4 [label="4\nAssignment\nAuditWriter", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    U1 [label="StartAttempt\nService\n(clan 2)", fillcolor="#f1f5f9", color="#64748b", style="filled,dashed"];
+    U2 [label="ExtendDeadline\nService\n(clan 3)", fillcolor="#f1f5f9", color="#64748b", style="filled,dashed"];
+    AZ [label="Autorizacioni\nportovi\n(clan 4)", fillcolor="#f1f5f9", color="#64748b", style="filled,dashed"];
+    node [shape=cylinder, style=filled, fillcolor="#fef9c3", color="#a16207", width=1.2];
+    D1 [label="D1 Sesije\n(Identity)"];
+    D2 [label="D2 Dodele\n(clan 1)"];
+    D3 [label="D3 Pokusaji\n(clan 1)"];
+    D4 [label="D4 Individualni rokovi\n+ audit zapis (clan 1)"];
+    D5 [label="D5 Centralni audit log\n(Tim 12)"];
+    D6 [label="D6 Bezbednosni log\n(strukturisan)"];
+  }
+
+  S -> P1 [label="POST /attempts\ncookie, CSRF, Idempotency-Key"];
+  I -> P1 [label="POST /deadline-extensions\ncookie, CSRF, studentId, newDueAtUtc"];
+  P1 -> D1 [label="token sesije"];
+  D1 -> P1 [label="UserId, AuthLevel"];
+  P1 -> P2 [label="subjekat iz sesije\ncorrelationId"];
+  P1 -> P3 [label="subjekat iz sesije\ncorrelationId"];
+  P2 -> U1 [label="assignmentId, studentId = sesija,\nrequestId"];
+  P3 -> U2 [label="actorId = sesija, assignmentId,\nstudentId, novi rok (UTC)"];
+  U1 -> AZ [label="sme li student?"];
+  U2 -> AZ [label="nastavnik kursa?"];
+  U1 -> D2 [label="citanje dodele"];
+  U2 -> D2 [label="citanje dodele"];
+  U1 -> D3 [label="atomska rezervacija\ndo MaxAttempts"];
+  U2 -> D4 [label="rok + audit zapis\n(oba ili nijedan)"];
+  U2 -> P4 [label="Denied / Failure"];
+  P2 -> P4 [label="Success / Denied / Failure"];
+  P3 -> P4 [label="Success / storage Failure"];
+  P4 -> D6 [label="akter, radnja, vreme, ishod,\ncorrelationId, ID-jevi, reasonCode"];
+  P4 -> D5 [label="access.denied: radnja, kurs,\npolicyId (bez tajni)"];
+  P2 -> S [label="201 attemptId | 400 | 403 | 409 | 503", constraint=false, color="#16a34a", fontcolor="#16a34a"];
+  P3 -> I [label="200 novi rok | 400 | 403 | 409 | 503", constraint=false, color="#16a34a", fontcolor="#16a34a"];
+}

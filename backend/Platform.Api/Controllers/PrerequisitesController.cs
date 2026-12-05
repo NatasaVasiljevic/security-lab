@@ -21,7 +21,10 @@ public sealed class PrerequisitesController(
 {
     [HttpGet]
     [RequireAccess(PrerequisiteActions.Read, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
-    public async Task<IActionResult> Get(
+    public Task<IActionResult> Get(Guid laboratoryId, CancellationToken cancellationToken)
+        => ExecuteAsync(() => GetCoreAsync(laboratoryId, cancellationToken), cancellationToken);
+
+    private async Task<IActionResult> GetCoreAsync(
     Guid laboratoryId,
     CancellationToken cancellationToken)
     {
@@ -65,9 +68,13 @@ public sealed class PrerequisitesController(
 
     [HttpPost]
     [RequireAccess(PrerequisiteActions.Add, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
-    public async Task<IActionResult> Add(
+    public Task<IActionResult> Add(Guid laboratoryId, [FromBody] AddPrerequisiteRequest request,
+        CancellationToken cancellationToken)
+        => ExecuteAsync(() => AddCoreAsync(laboratoryId, request, cancellationToken), cancellationToken);
+
+    private async Task<IActionResult> AddCoreAsync(
     Guid laboratoryId,
-    [FromBody] AddPrerequisiteRequest request,
+    AddPrerequisiteRequest request,
     CancellationToken cancellationToken)
     {
         var subject = await labCaller.GetSubjectAsync(cancellationToken);
@@ -149,7 +156,11 @@ public sealed class PrerequisitesController(
 
     [HttpDelete("{requiredLaboratoryId:guid}")]
     [RequireAccess(PrerequisiteActions.Remove, ResourceType = "laboratory", IdRouteParam = "laboratoryId")]
-    public async Task<IActionResult> Remove(
+    public Task<IActionResult> Remove(Guid laboratoryId, Guid requiredLaboratoryId,
+        CancellationToken cancellationToken)
+        => ExecuteAsync(() => RemoveCoreAsync(laboratoryId, requiredLaboratoryId, cancellationToken), cancellationToken);
+
+    private async Task<IActionResult> RemoveCoreAsync(
     Guid laboratoryId,
     Guid requiredLaboratoryId,
     CancellationToken cancellationToken)
@@ -210,6 +221,11 @@ public sealed class PrerequisitesController(
         return NoContent();
 
     }
+
+    private Task<IActionResult> ExecuteAsync(Func<Task<IActionResult>> operation, CancellationToken ct)
+        => LaboratoryStorageOperation.RunAsync(operation,
+            () => StatusCode(503, new { code = "prerequisite_storage_unavailable" }),
+            () => StatusCode(499), ct);
 
     public sealed record AddPrerequisiteRequest(Guid RequiredLaboratoryId);
 }

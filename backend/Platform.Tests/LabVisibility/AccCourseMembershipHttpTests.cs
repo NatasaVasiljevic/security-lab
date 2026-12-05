@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
-using Platform.Api.Services.Identity;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
 using Platform.TestSupport;

@@ -102,7 +102,7 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
 
     [Test]
     [Category("US-14")]
-    public async Task Verify_WithMfaPendingSessionPastItsTimeout_IsUnauthorized_AndConsumesNothing()
+    public async Task Verify_WithMfaPendingSessionPastItsTimeout_IsSessionInvalid_AndConsumesNothing()
     {
         // Arrange
         // Within its absolute lifetime, but idle for the whole MFA-pending timeout. The strict mocks fail the
@@ -115,13 +115,13 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
         var (result, session) = await _service.VerifyAsync(Token, "123456", "corr-idle", CancellationToken.None);
 
         // Assert
-        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result, Is.EqualTo(MfaOutcome.SessionInvalid));
         Assert.That(session, Is.Null);
         Assert.That(_auditWrites, Is.Empty);
     }
 
     [Test]
-    public async Task Verify_WhenSessionWasRevokedMeanwhile_RollsBackTheConsumedStep()
+    public async Task Verify_WhenSessionWasRevokedMeanwhile_IsSessionInvalid_AndRollsBackTheConsumedStep()
     {
         var current = DateTimeOffset.UtcNow;
         var secret = TotpHelpers.GenerateSecret();
@@ -134,13 +134,13 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
 
         var (result, _) = await _service.VerifyAsync(Token, code, "corr-revoked", CancellationToken.None);
 
-        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyCommitted(false);
         VerifyDisposed();
     }
 
     [Test]
-    public async Task Verify_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsUnauthorized_AndConsumesNothing()
+    public async Task Verify_WhenSessionOrAccountIsNoLongerActiveAtTheWrite_IsSessionInvalid_AndConsumesNothing()
     {
         var current = DateTimeOffset.UtcNow;
         var secret = TotpHelpers.GenerateSecret();
@@ -152,7 +152,7 @@ public sealed class MfaServiceVerifyTests : MfaServiceTestBase
 
         var (result, _) = await _service.VerifyAsync(Token, code, "corr-verify-blocked", CancellationToken.None);
 
-        Assert.That(result, Is.EqualTo(MfaOutcome.Unauthorized));
+        Assert.That(result, Is.EqualTo(MfaOutcome.SessionInvalid));
         VerifyLockedSession(AuthLevel.MfaPending);
         VerifyNoStepConsumed();
         VerifyReplaced(Times.Never());

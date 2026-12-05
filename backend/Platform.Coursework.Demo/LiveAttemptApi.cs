@@ -1,3 +1,4 @@
+using FluentResults;
 using System.Collections.Frozen;
 using System.Net;
 using Microsoft.AspNetCore.DataProtection;
@@ -63,8 +64,9 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
             .Get<IServerAddressesFeature>()!.Addresses.Single();
         Console.WriteLine($"ATT_DEMO_READY {apiAddress}");
         var stopping = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
-        try { await Task.Delay(Timeout.InfiniteTimeSpan, stopping); }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = stopping.Register(() => stopped.TrySetResult());
+        await stopped.Task;
         return 0;
     }
 
@@ -88,17 +90,14 @@ internal sealed class LiveAttemptApi(Uri stubAddress, byte[] stubPin, IMembershi
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            try
+            var sent = await Result.Try<HttpResponseMessage>(() => base.SendAsync(request, ct));
+            if (sent.ValueOrDefault is not { } response)
             {
-                var response = await base.SendAsync(request, ct);
-                Console.WriteLine($"ATT_DEMO_DIAG att_http_{(int)response.StatusCode}");
-                return response;
-            }
-            catch (HttpRequestException error)
-            {
-                Console.WriteLine($"ATT_DEMO_DIAG att_transport_{error.HttpRequestError}");
+                Console.WriteLine("ATT_DEMO_DIAG att_transport_unavailable");
                 return new(HttpStatusCode.ServiceUnavailable);
             }
+            Console.WriteLine($"ATT_DEMO_DIAG att_http_{(int)response.StatusCode}");
+            return response;
         }
     }
 

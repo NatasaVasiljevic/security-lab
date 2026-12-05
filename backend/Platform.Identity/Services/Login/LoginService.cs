@@ -7,7 +7,7 @@ using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Services.Credentials;
-using Platform.Identity.Exceptions.Sessions;
+using Platform.Identity.Enums.Sessions;
 using Platform.Identity.Interfaces.Sessions;
 using Platform.Identity.Models.Sessions;
 using Platform.Identity.Services.Audit;
@@ -61,6 +61,18 @@ internal sealed class LoginService(
                 ct,
                 actorConfirmed: true);
 
+        // #524: a password login without proof of the verified password hash must not reach the session store
+        // (fail closed). The verifier always sets it for a valid result, so a missing stamp is a defect, not a user error.
+        if (check.CredentialStamp is not { } credentialStamp)
+            return await FailAsync(
+                LoginOutcome.Unavailable,
+                "credential_stamp_missing",
+                correlationId,
+                check.AccountId,
+                sourceAddress,
+                ct,
+                actorConfirmed: true);
+
         // IDN-06: without the MFA state the level of the session is unknown, so no session is created.
         bool mfaEnabled;
         try
@@ -86,15 +98,23 @@ internal sealed class LoginService(
             ? AuthLevel.MfaPending
             : AuthLevel.Active;
 
-        IssuedSession? session;
-        try
-        {
-            session = await sessions.CreateAsync(check.AccountId, authLevel, ct);
-        }
-        catch (AccountNotActiveException)
-        {
-            // The account was blocked or archived after the status check above (IDN-03, SEC-03): same answer as a
-            // login that was refused up front, and no session exists that a later reactivation could revive.
+        SessionCreationResult creation =
+            await sessions.CreateForVerifiedCredentialsAsync(credentialStamp, authLevel, ct);
+
+        // The password changed or was reset after it was verified (#524): the old password must not open a session.
+        // Same answer as a wrong password; the audit event tells them apart.
+        if (creation.Outcome == SessionCreationOutcome.CredentialsOutdated)
+            return await FailAsync(
+                LoginOutcome.InvalidCredentials,
+                "credentials_outdated",
+                correlationId,
+                check.AccountId,
+                sourceAddress,
+                ct);
+
+        // The account was blocked or archived after the status check above (IDN-03, SEC-03): same answer as a
+        // login that was refused up front, and no session exists that a later reactivation could revive.
+        if (creation.Outcome == SessionCreationOutcome.AccountNotActive)
             return await FailAsync(
                 LoginOutcome.InvalidCredentials,
                 "account_inactive",
@@ -103,9 +123,8 @@ internal sealed class LoginService(
                 sourceAddress,
                 ct,
                 actorConfirmed: true);
-        }
 
-        if (session is null)
+        if (creation.Session is not { } session)
             return await FailAsync(
                 LoginOutcome.Unavailable,
                 "session_unavailable",

@@ -1,0 +1,59 @@
+digraph ARCH {
+  rankdir=TB; compound=true; nodesep=0.35; ranksep=0.55; newrank=true;
+  fontname="Helvetica"; node [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled"]; edge [fontname="Helvetica", fontsize=9, color="#334155"];
+  label="Arhitektura - Celina 5 (Audit i API) za ASN-04 i ASN-06\nplavo = moj deo, sivo isprekidano = saradnici, narandzasto = drugi timovi / platforma"; labelloc=t; fontsize=14;
+
+  CLIENT [label="Frontend (React) / HTTP klijent", fillcolor="#fef3c7", color="#b45309"];
+
+  subgraph cluster_api { label="Platform.Api (host)"; style="rounded"; color="#475569";
+    subgraph cluster_pipe { label="HTTP pipeline"; color="#94a3b8";
+      CORR [label="CorrelationMiddleware (AUD-04)", fillcolor="#fef3c7", color="#b45309"];
+      CSRF [label="CsrfProtectionMiddleware (SEC-03)", fillcolor="#fef3c7", color="#b45309"];
+      ACC  [label="Access middleware (ACC-05)\nRequireAccess(assignment.attempt.start |\nassignment.deadline.extend)", fillcolor="#fef3c7", color="#b45309"];
+      SUBJ [label="AssignmentCommandSubjectProvider\nsubjekat samo iz sesije", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+      POL  [label="AssignmentAttemptStartPolicy\nAssignmentDeadlineExtendPolicy", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    }
+    subgraph cluster_ctrl { label="Controllers/Assignments"; color="#1d4ed8";
+      AC [label="AssignmentAttemptsController\nPOST /api/assignments/{id}/attempts", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+      DC [label="DeadlineExtensionsController\nPOST /api/assignments/{id}/deadline-extensions", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    }
+    subgraph cluster_cmd { label="Modules/Assignments/Commands"; color="#1d4ed8";
+      INP [label="AssignmentCommandInput\nIdempotency-Key, strogi JSON,\nrok sa vremenskom zonom", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+      ACT [label="AssignmentRequestActor\n(scoped, akter iz sesije)", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+      AW  [label="AssignmentAuditWriter\nIAssignmentAuditWriter +\nIDeadlineExtensionAuditWriter", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+      FC  [label="Fail-closed podrazumevani portovi\nDenyAll* / Unavailable*", fillcolor="#dbeafe", color="#1d4ed8", penwidth=2];
+    }
+  }
+
+  subgraph cluster_asn { label="Platform.Assignments (domen i use-case-ovi)"; color="#64748b"; style="rounded,dashed";
+    SA [label="StartAttemptService (clan 2)", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+    ED [label="ExtendDeadlineService (clan 3)", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+    PORTS [label="Portovi: IAttemptStore, IDeadlineExtensionStore,\nIStartAttemptAuthorization, IDeadlineExtensionAuthorization", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+    DOM [label="Assignment (MaxAttempts),\nStudentDeadlineOverride (clan 1)", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+  }
+
+  subgraph cluster_ext { label="Drugi moduli i timovi"; color="#b45309"; style="rounded";
+    AUD  [label="Platform.Audit (Tim 12)\nIAuditWriter, ICorrelationContext", fillcolor="#fef3c7", color="#b45309"];
+    LOG  [label="ILogger\nbezbednosni log", fillcolor="#fef3c7", color="#b45309"];
+    IDN  [label="Platform.Identity\nISessionManager", fillcolor="#fef3c7", color="#b45309"];
+    AUTHZ [label="IAccessDecision adapteri (clan 4)", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+    DB   [label="PostgreSQL adapteri, migracije,\nseed (clan 1)", fillcolor="#f1f5f9", color="#64748b", style="rounded,filled,dashed"];
+  }
+
+  CLIENT -> CORR -> CSRF -> ACC;
+  ACC -> SUBJ; SUBJ -> IDN [label="validacija sesije"];
+  ACC -> POL;
+  ACC -> AC; ACC -> DC;
+  AC -> INP; DC -> INP;
+  AC -> ACT; DC -> ACT;
+  AC -> SA [label="use-case"]; DC -> ED [label="use-case"];
+  AC -> AW; DC -> AW;
+  ED -> AW [label="Denied / Failure\n(port)"];
+  AW -> ACT [label="akter"];
+  AW -> AUD [label="access.denied"];
+  AW -> LOG [label="sve ishode"];
+  SA -> PORTS; ED -> PORTS; SA -> DOM; ED -> DOM;
+  FC -> PORTS [style=dashed, label="podrazumevano\n(deny / 503)"];
+  AUTHZ -> PORTS [style=dashed, label="implementira"];
+  DB -> PORTS [style=dashed, label="implementira"];
+}

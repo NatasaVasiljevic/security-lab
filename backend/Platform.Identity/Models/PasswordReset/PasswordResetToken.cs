@@ -2,6 +2,8 @@ namespace Platform.Identity.Models.PasswordReset;
 
 public sealed class PasswordResetToken
 {
+    private const int HashLength = 64;
+
     private PasswordResetToken()
     {
     }
@@ -29,9 +31,11 @@ public sealed class PasswordResetToken
     {
         token = new PasswordResetToken();
 
-        if (userId == Guid.Empty ||
-            tokenHash.AsSpan().Trim().IsEmpty ||
-            expiresAt <= createdAt)
+        if (!HasValidCoreData(
+                userId,
+                tokenHash,
+                createdAt,
+                expiresAt))
         {
             return false;
         }
@@ -47,10 +51,23 @@ public sealed class PasswordResetToken
 
     public bool IsValid()
     {
-        return Id != Guid.Empty &&
-               UserId != Guid.Empty &&
-               !TokenHash.AsSpan().Trim().IsEmpty &&
-               ExpiresAt > CreatedAt;
+        if (Id == Guid.Empty ||
+            !HasValidCoreData(
+                UserId,
+                TokenHash,
+                CreatedAt,
+                ExpiresAt))
+        {
+            return false;
+        }
+
+        if (!IsUsed)
+        {
+            return UsedAt == default;
+        }
+
+        return UsedAt >= CreatedAt &&
+               UsedAt < ExpiresAt;
     }
 
     public bool IsExpired(DateTimeOffset now)
@@ -75,6 +92,39 @@ public sealed class PasswordResetToken
 
         IsUsed = true;
         UsedAt = now;
+
+        return true;
+    }
+
+    private static bool HasValidCoreData(
+        Guid userId,
+        string tokenHash,
+        DateTimeOffset createdAt,
+        DateTimeOffset expiresAt)
+    {
+        return userId != Guid.Empty &&
+               IsValidTokenHash(tokenHash) &&
+               createdAt != default &&
+               expiresAt > createdAt;
+    }
+
+    private static bool IsValidTokenHash(string tokenHash)
+    {
+        if (tokenHash is not { Length: HashLength })
+        {
+            return false;
+        }
+
+        foreach (char character in tokenHash)
+        {
+            bool isDigit = character is >= '0' and <= '9';
+            bool isUppercaseHex = character is >= 'A' and <= 'F';
+
+            if (!isDigit && !isUppercaseHex)
+            {
+                return false;
+            }
+        }
 
         return true;
     }

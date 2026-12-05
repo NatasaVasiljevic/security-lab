@@ -73,6 +73,10 @@ public sealed class CompetencyPersistenceTests
     }
 
     [Test]
+    public Task MappingWorkflow_PreservesAuthorizedLinksInPostgres() =>
+        CompetencyEndpointsTests.VerifyMappingWorkflowAsync(connectionString);
+
+    [Test]
     public async Task TwoCompetencies_SurviveDisposingAndRecreatingApplicationServices()
     {
         Guid laboratoryId = Guid.NewGuid();

@@ -36,14 +36,28 @@ public static class LaboratoriesModule
             services.AddHostedService<LaboratoryDemoSeed>();
         }
 
-        if (environment.IsDevelopment())
+        var accessDevelopmentSourcesEnabled =
+            environment.IsDevelopment() &&
+            string.Equals(
+                configuration?[AccessDevelopmentServiceCollectionExtensions.DevelopmentSourcesKey],
+                "true",
+                StringComparison.OrdinalIgnoreCase);
+
+        if (environment.IsDevelopment() && !accessDevelopmentSourcesEnabled)
         {
             // Metadata routes use the central course-role policy. Bridge only the local demo
-            // membership/resource sources; production keeps its configured central providers.
+            // membership/resource sources unless ACC-08's complete development source bundle is enabled.
             services.TryAddSingleton<Platform.Access.Contracts.IMembershipReader, DevelopmentLaboratoryMembershipReader>();
-            services.TryAddSingleton<Platform.Access.Contracts.IResourceDescriptorResolver, DevelopmentLaboratoryResourceDescriptorResolver>();
         }
 
+        if (!(environment.IsDevelopment() && accessDevelopmentSourcesEnabled))
+        {
+            services.AddSingleton<LaboratoryResourceAccessResolver>();
+            services.TryAddSingleton<Platform.Access.Contracts.IResourceDescriptorResolver>(sp =>
+                sp.GetRequiredService<LaboratoryResourceAccessResolver>());
+            services.AddSingleton<Platform.Access.Contracts.IResourceAttributeResolver>(sp =>
+                sp.GetRequiredService<LaboratoryResourceAccessResolver>());
+        }
         if (!string.IsNullOrWhiteSpace(configuration?.GetConnectionString("Authoring")))
         {
             services.TryAddScoped<ILaboratoryMetadataRepository, PersistentMetadataRepository>();

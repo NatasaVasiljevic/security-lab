@@ -341,9 +341,14 @@ internal sealed class CountingMfaService : IMfaService
         string? rawToken, string correlationId, CancellationToken ct) =>
         Task.FromResult<(MfaOutcome, string?)>((MfaOutcome.InvalidRequest, null));
 
-    public Task<MfaOutcome> ConfirmEnrollAsync(
-        string? rawToken, string? code, string correlationId, CancellationToken ct) =>
-        Task.FromResult(Check(code));
+    // IDN-11: a confirmed enrollment comes back with the session that replaced the current one.
+    public Task<(MfaOutcome Outcome, RotatedSession? Session)> ConfirmEnrollAsync(
+        string? rawToken, string? code, string correlationId, CancellationToken ct)
+    {
+        var outcome = Check(code);
+        return Task.FromResult<(MfaOutcome, RotatedSession?)>((outcome,
+            outcome == MfaOutcome.Success ? new RotatedSession("rotated-session-token", DateTimeOffset.UtcNow.AddHours(1)) : null));
+    }
 
     public Task<MfaOutcome> ConfirmEnrollRequiredAsync(
         string? rawToken, string? code, string correlationId, CancellationToken ct) =>

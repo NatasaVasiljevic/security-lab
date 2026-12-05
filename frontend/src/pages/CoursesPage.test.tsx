@@ -906,15 +906,19 @@ it('clears the courses on logout and drops a list that arrives late', async () =
 
   await screen.findByRole('link', { name: 'Prijavi se' })
 
+  // The signed-out UI can appear before passive unmount cleanup aborts the request.
+  // Keep the response pending until that cleanup has actually run.
+  await vi.waitFor(() => {
+    expect(
+      courseCalls('GET').every(
+        call => call.init?.signal?.aborted,
+      ),
+    ).toBe(true)
+  })
+
   await act(async () =>
     late.resolve(json(200, [oib, web, old])),
   )
-
-  expect(
-    courseCalls('GET').every(
-      call => call.init?.signal?.aborted,
-    ),
-  ).toBe(true)
 
   expect(
     screen.queryByRole('heading', {

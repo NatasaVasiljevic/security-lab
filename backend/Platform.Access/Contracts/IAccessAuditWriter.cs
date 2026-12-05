@@ -18,6 +18,13 @@ public interface IAccessAuditWriter
         AccessDecision decision,
         CancellationToken cancellationToken = default);
 
+    ValueTask WriteAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace trace,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(request, decision, cancellationToken);
+
     async ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
         AccessRequest request,
         AccessDecision decision,
@@ -26,4 +33,11 @@ public interface IAccessAuditWriter
         await WriteAsync(request, decision, cancellationToken).ConfigureAwait(false);
         return AccessAuditWriteOutcome.Recorded;
     }
+
+    ValueTask<AccessAuditWriteOutcome> WriteResultAsync(
+        AccessRequest request,
+        AccessDecision decision,
+        DecisionTrace trace,
+        CancellationToken cancellationToken = default) =>
+        WriteResultAsync(request, decision, cancellationToken);
 }

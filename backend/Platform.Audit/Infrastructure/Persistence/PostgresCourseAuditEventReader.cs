@@ -10,15 +10,17 @@ namespace Platform.Audit.Infrastructure.Persistence;
 /// or paged (T07). The order <c>occurred_at DESC, id DESC</c> follows the index
 /// <c>ix_audit_events_course_time_id</c>. Only the DTO columns are selected; <c>details</c> stays
 /// in the database.
+/// Without a course there is no course to read (T07): the reader sends no SQL and returns no rows
+/// (#336: no exception). The refusal the caller sees comes earlier: the normalizer answers
+/// <c>CourseId: Required</c> before the reader is called.
 /// </summary>
 internal sealed class PostgresCourseAuditEventReader(AuditDbContext context) : ICourseAuditEventReader
 {
     public async Task<IReadOnlyList<CourseAuditEventDto>> ReadPageAsync(
         NormalizedCourseAuditQuery query, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        if (query.CourseId == Guid.Empty)
-            throw new ArgumentException("A course audit read needs a course.", nameof(query));
+        if (query is null || query.CourseId == Guid.Empty)
+            return [];
 
         return await BuildQuery(context, query).ToListAsync(cancellationToken);
     }

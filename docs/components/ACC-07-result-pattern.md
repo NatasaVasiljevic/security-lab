@@ -152,45 +152,32 @@ bazi, upis i dodela vraćaju `Unavailable` ili `Failed` (nema delimičnog upisa 
   `IMembershipReader`, pa mu ovaj refaktor ne menja ugovor. Fajlovi delegacija više nisu identični
   onima iz #409: kad se ACC-07 i ACC-08 sretnu u `main`-u, u tim fajlovima važi verzija iz ACC-07.
 
-## Lokalna demonstracija (Development, privremeno dok ACC-03 nema vlasnika)
+## Lokalna demonstracija
 
-ACC-03 (dodela nastavnika i saradnika) nije dodeljen nijednom timu, a ACC-02 upisuje samo studente, pa
-asistent ne može da se doda kroz API. Za lokalni prikaz dodele, pregleda i opoziva delegacije postoji
-probni seed `DelegationDevelopmentDemoSeed` (samo Development, podrazumevano isključen):
+Postupak od praznog računara do demonstracije je u [uputstvu za pokretanje](ACC-02-ACC-07-pokretanje.md).
+Ukratko: `scripts/team10/seed.ps1` upisuje probne kurseve i članstva direktno u lokalnu bazu
+(`scripts/team10/seed.sql`), a `scripts/team10/demo.ps1` pokreće API, prijavljuje nastavnika sa MFA-om i CSRF
+tokenom i prolazi kroz upis, dodelu, opoziv i istek delegacije (29 provera).
+
+ACC-03 (dodela nastavnika i saradnika) nije dodeljen nijednom timu, a ACC-02 upisuje samo studente, pa saradnik
+ne može da se doda kroz API. Zato seed upisuje probne uloge:
 
 | Šta | Vrednost |
 | --- | --- |
-| Kurs | `WEB-2026` (`21000000-0000-0000-0000-000000000002`), iz probnih kurseva Tima 21 |
-| Nastavnik | `teacher@example.com` (`44444444-4444-4444-4444-444444444444`) |
-| Saradnik (asistent) | `student@example.com` (`22222222-2222-2222-2222-222222222222`) |
+| Kurs za delegacije | `WEB-2026` (`21000000-0000-0000-0000-000000000002`) |
+| Nastavnik | `teacher@example.com` (`44444444-4444-4444-4444-444444444444`), na `OIB-2026` i `WEB-2026` |
+| Saradnik (asistent) | `student@example.com` (`22222222-2222-2222-2222-222222222222`), samo na `WEB-2026` |
 
-Uloga važi po kursu: isti nalog ostaje student za demo upisa u `OIB-2026` (Tim 21, M1-07), pa se ta dva
-prikaza ne sudaraju. Za poseban nalog `assistant@example.com` trebalo bi menjati `DevelopmentAccountSeeder`
-i testove Identity tima (OPS-01), pa je izabran postojeći nalog.
+Uloga važi po kursu: isti nalog je student u demo upisu na `OIB-2026`, a saradnik na `WEB-2026`.
 
-Uključivanje, uz podešavanje iz README-a Tima 21 (ista baza za Courses, Membership i Audit, M1-08 lock):
+U Development-u centralni Access čita probni `IMembershipReader` LAB tima, koji ne zna za delegacije. Zato demo
+prikazuje stanje delegacije (`Active`, `Revoked`, `Expired`), a da saradnik zaista dobija i gubi pristup proverava
+`DelegatedAuditReadHttpTests` na Production hostu sa pravom bazom. Van Development-a delegirani pristup daje
+`StoreMembershipReader`.
 
-```
-Team21__DemoSeed__Enabled=true
-Membership__Development__SeedDelegationDemo=true
-```
-
-Seed upisuje kroz pravi ACC-02 store (lock kursa i audit u istoj transakciji). Postojeće članstvo se ne
-menja, a opozvano se ne vraća. Ako nalog, kurs, connection string ili baza nedostaju, ostaje samo
-upozorenje u log-u i API se normalno pokreće.
-
-Prikaz: prijava kao `teacher@example.com` (sa MFA), pa sa sesijom i CSRF tokenom, kao za ACC-02:
-
-1. `POST /api/courses/21000000-0000-0000-0000-000000000002/delegations` sa
-   `{"granteeId":"22222222-2222-2222-2222-222222222222","action":"audit.events.read","expiresAt":"<za 7 dana, UTC>"}` daje `201`.
-2. Isti zahtev još jednom daje `409 delegation_already_active`.
-3. `GET /api/courses/21000000-0000-0000-0000-000000000002/delegations` prikazuje delegaciju.
-4. `POST .../delegations/{delegationId}/revoke` daje `204`, a lista je prikazuje kao opozvanu.
-
-Probni podaci služe samo ACC-07 rutama. U Development-u centralni Access čita LAB-ov probni
-`IMembershipReader`, koji ne zna za delegacije, pa se delegirani pristup lokalno ne vidi; van
-Development-a ga daje `StoreMembershipReader`. Kad ACC-03 dobije vlasnika, seed i njegova
-registracija u `MembershipApiExtensions` se brišu.
+Stariji probni seed `DelegationDevelopmentDemoSeed` (zastavica `Membership__Development__SeedDelegationDemo=true`,
+samo Development, podrazumevano isključen) i dalje postoji u kodu, ali ga demo ne koristi. Kad ACC-03 dobije
+vlasnika, seed i njegova registracija u `MembershipApiExtensions` se brišu.
 
 ## Provera
 

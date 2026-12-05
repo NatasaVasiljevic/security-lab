@@ -12,6 +12,10 @@ public sealed class InMemoryPrerequisiteRepository : IPrerequisiteRepository
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
+        if (prerequisite is null)
+            return Task.FromResult(PrerequisiteRepositoryResult<AddPrerequisiteResult>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite));
+
         lock (_lock)
         {
             if (PrerequisiteRules.IsDuplicate(_prerequisites, prerequisite))
@@ -40,6 +44,10 @@ public sealed class InMemoryPrerequisiteRepository : IPrerequisiteRepository
         LabPrerequisite prerequisite,
         CancellationToken cancellationToken = default)
     {
+        if (prerequisite is null)
+            return Task.FromResult(PrerequisiteRepositoryResult<bool>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite));
+
         lock (_lock)
         {
             int removed = _prerequisites.RemoveAll(item =>
@@ -55,6 +63,10 @@ public sealed class InMemoryPrerequisiteRepository : IPrerequisiteRepository
         Guid laboratoryId,
         CancellationToken cancellationToken = default)
     {
+        if (laboratoryId == Guid.Empty)
+            return Task.FromResult(PrerequisiteRepositoryResult<IReadOnlyList<LabPrerequisite>>
+                .Failure(PrerequisiteRepositoryError.InvalidPrerequisite));
+
         lock (_lock)
         {
             IReadOnlyList<LabPrerequisite> result = _prerequisites

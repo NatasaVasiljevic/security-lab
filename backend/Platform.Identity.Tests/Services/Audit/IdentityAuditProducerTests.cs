@@ -574,6 +574,7 @@ public sealed class IdentityAuditProducerTests
     [TestCase("enabled", "already_enabled")]
     [TestCase("enabled", "invalid_enrollment")]
     [TestCase("enabled", "session_inactive")]
+    [TestCase("enabled", "session_rotation_failed")]
     [TestCase("verified", "invalid_code")]
     [TestCase("verified", "replayed_code")]
     [TestCase("verified", "invalid_secret")]

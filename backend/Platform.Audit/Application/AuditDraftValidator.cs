@@ -44,6 +44,9 @@ internal sealed partial class AuditDraftValidator
         if (!IsValidResource(schema, draft.Outcome, draft.Resource))
             return AuditRejectionCode.InvalidResource;
 
+        if (schema.RequiresEventId && (draft.EventId is null || draft.EventId == Guid.Empty))
+            return AuditRejectionCode.EventIdConflict;
+
         if (schema.RequiredDetails is not null && schema.RequiredDetails.Any(key =>
                 draft.Details is null || !draft.Details.ContainsKey(key)))
             return AuditRejectionCode.InvalidDetailValue;

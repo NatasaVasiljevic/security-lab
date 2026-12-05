@@ -1,7 +1,5 @@
 using System.Net.Mail;
 using Microsoft.Extensions.Logging;
-using Platform.Identity.Enums;
-using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Interfaces.PasswordReset;
 using Platform.Identity.Models.PasswordReset;
 using Platform.Identity.Services.Credentials;
@@ -9,47 +7,77 @@ using Platform.Identity.Services.Credentials;
 namespace Platform.Identity.Services.PasswordReset;
 
 public sealed class PasswordResetRequestService(
-    ICredentialStore credentialStore,
-    IPasswordResetTokenIssuer tokenIssuer,
+    IPasswordResetRequestQueue requestQueue,
     ILogger<PasswordResetRequestService> logger)
     : IPasswordResetRequestService
 {
     private const int MaxEmailLength = 254;
 
-    public async Task<PasswordResetRequestResult> RequestAsync(
+    public Task<PasswordResetRequestResult> RequestAsync(
         string email,
         CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<PasswordResetRequestResult>(
+                cancellationToken);
+        }
+
         if (email is not { Length: > 0 and <= MaxEmailLength })
         {
-            return PasswordResetRequestResult.InvalidEmail();
+            return Task.FromResult(
+                PasswordResetRequestResult.InvalidEmail());
         }
 
-        var normalizedEmail = CredentialVerifier.NormalizeEmail(email);
+        foreach (char character in email)
+        {
+            if (char.IsControl(character))
+            {
+                return Task.FromResult(
+                    PasswordResetRequestResult.InvalidEmail());
+            }
+        }
+
+        string normalizedEmail =
+            CredentialVerifier.NormalizeEmail(email);
 
         if (normalizedEmail.Length == 0 ||
-            !MailAddress.TryCreate(normalizedEmail, out var parsed) || 
-            !string.Equals(parsed.Address, normalizedEmail, StringComparison.Ordinal))
+            normalizedEmail.Length > MaxEmailLength ||
+            !MailAddress.TryCreate(
+                normalizedEmail,
+                out MailAddress? parsed) ||
+            parsed is not MailAddress address ||
+            !string.Equals(
+                address.Address,
+                normalizedEmail,
+                StringComparison.Ordinal))
         {
-            return PasswordResetRequestResult.InvalidEmail();
+            return Task.FromResult(
+                PasswordResetRequestResult.InvalidEmail());
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         try
         {
-            var account = await credentialStore.FindByEmailAsync(
-                normalizedEmail, cancellationToken);
+            bool queued =
+                requestQueue.TryEnqueue(normalizedEmail);
 
-            if (account is { Status: AccountStatus.Active })
+            if (!queued)
             {
-                await tokenIssuer.IssueAsync(
-                    account.AccountId, cancellationToken);
+                logger.LogWarning(
+                    "Password reset request could not be queued.");
             }
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception)
         {
-            logger.LogWarning("Password reset request could not be processed.");
+            cancellationToken.ThrowIfCancellationRequested();
+
+            logger.LogWarning(
+                "Password reset request could not be processed.");
         }
 
-        return PasswordResetRequestResult.Accepted();
+        return Task.FromResult(
+            PasswordResetRequestResult.Accepted());
     }
 }

@@ -4,8 +4,8 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Access.Infrastructure.Membership;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Security.RevisionAuthorization;
+using Platform.Identity.Interfaces.Accounts;
 using IAccessDecision = Platform.Access.Contracts.IAccessDecision;
 
 namespace Platform.Tests.RevisionAuthorization;

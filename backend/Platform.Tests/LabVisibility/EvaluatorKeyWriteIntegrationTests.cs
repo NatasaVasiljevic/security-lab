@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Platform.Api.Services.Identity;
+using Platform.Identity.Services.Csrf;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Persistence;
 

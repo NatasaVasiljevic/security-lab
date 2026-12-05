@@ -9,36 +9,79 @@ public sealed class InMemoryLaboratoryMetadataRepository
     private readonly ConcurrentDictionary<Guid, LaboratoryMetadata>
         metadata = new();
 
-    public Task<bool> TryAddAsync(
-        LaboratoryMetadata laboratoryMetadata,
-        CancellationToken cancellationToken = default)
+    public Task<MetadataWriteResult> TryAddAsync(
+    LaboratoryMetadata laboratoryMetadata,
+    CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(laboratoryMetadata);
-        return Task.FromResult(metadata.TryAdd(laboratoryMetadata.LaboratoryId, laboratoryMetadata));
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromResult(
+                new MetadataWriteResult(MetadataWriteStatus.Cancelled));
+
+        if (laboratoryMetadata is null)
+            return Task.FromResult(
+                new MetadataWriteResult(MetadataWriteStatus.InvalidMetadata));
+
+        var added = metadata.TryAdd(
+            laboratoryMetadata.LaboratoryId,
+            laboratoryMetadata);
+
+        return Task.FromResult(
+            new MetadataWriteResult(
+                added
+                    ? MetadataWriteStatus.Success
+                    : MetadataWriteStatus.AlreadyExists));
     }
 
-    public Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(
+    public async Task<LaboratoryMetadata?> GetByLaboratoryIdAsync(
+     Guid laboratoryId,
+     CancellationToken cancellationToken = default)
+    {
+        var result = await ReadMetadataAsync(
+            laboratoryId,
+            cancellationToken);
+
+        return result.Metadata;
+    }
+
+    public Task<MetadataReadResult> ReadMetadataAsync(
         Guid laboratoryId,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromResult(
+                new MetadataReadResult(
+                    MetadataReadStatus.Cancelled));
+        }
 
-        metadata.TryGetValue(laboratoryId, out var result);
+        if (!metadata.TryGetValue(laboratoryId, out var result))
+        {
+            return Task.FromResult(
+                new MetadataReadResult(
+                    MetadataReadStatus.NotFound));
+        }
 
-        return Task.FromResult(result);
+        return Task.FromResult(
+            new MetadataReadResult(
+                MetadataReadStatus.Found,
+                result));
     }
 
-    public Task SaveAsync(
-        LaboratoryMetadata laboratoryMetadata,
-        CancellationToken cancellationToken = default)
+    public Task<MetadataWriteResult> SaveAsync(
+    LaboratoryMetadata laboratoryMetadata,
+    CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromResult(
+                new MetadataWriteResult(MetadataWriteStatus.Cancelled));
 
-        ArgumentNullException.ThrowIfNull(laboratoryMetadata);
+        if (laboratoryMetadata is null)
+            return Task.FromResult(
+                new MetadataWriteResult(MetadataWriteStatus.InvalidMetadata));
 
         metadata[laboratoryMetadata.LaboratoryId] = laboratoryMetadata;
 
-        return Task.CompletedTask;
+        return Task.FromResult(
+            new MetadataWriteResult(MetadataWriteStatus.Success));
     }
 }

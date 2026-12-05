@@ -15,6 +15,10 @@ using Platform.Access.Infrastructure.Catalog;
 using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Policies;
 using Platform.Access.Infrastructure.Resources;
+using Platform.Access.Application.Rules;
+using Platform.Access.Application.Snapshots;
+using Platform.Access.Infrastructure.Guards;
+using Platform.Access.Infrastructure.Grants;
 
 namespace Platform.Access.Composition;
 
@@ -118,6 +122,15 @@ public static class AccessServiceCollectionExtensions
         services.AddSingleton<IAccessDecision, DefaultDenyAccessDecision>();
         services.AddSingleton<AccessConfigurationStartupCheck>();
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<AccessConfigurationStartupCheck>());
+        services.TryAddSingleton<IEvaluationSnapshotLoader>(sp => new EvaluationSnapshotLoader(
+            sp.GetRequiredService<IMembershipReader>(),
+            sp.GetServices<IResourceAttributeResolver>(),
+            new ActionScopedElevatedGrantReader(
+                sp.GetRequiredService<IElevatedGrantReader>(), [AccessActions.ResultsSensitiveRead.Id]),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<ICourseStatusAttributeReader>()));
+        services.TryAddSingleton<IElevatedGrantReader, EmptyElevatedGrantReader>();
+        services.TryAddSingleton<OwnershipScopeGuard>();
 
         return services;
     }
@@ -139,10 +152,37 @@ public static class AccessServiceCollectionExtensions
         var membershipReader = services.GetRequiredService<IMembershipReader>();
         var resourceResolver = services.GetRequiredService<IResourceDescriptorResolver>();
 
+        var rulesByAction = new Dictionary<string, RuleSet<EvaluationSnapshot>>(StringComparer.Ordinal);
+        foreach (var registration in services.GetServices<ContextualRuleSetRegistration>())
+        {
+            if (!rulesByAction.TryAdd(registration.Action, registration.Rules))
+            {
+                return AccessResult<InMemoryAccessPolicyRegistry>.Failure(AccessErrorCode.DuplicatePolicy,
+                    "A contextual rule set was registered more than once.");
+            }
+        }
+
+        var snapshotLoader = services.GetRequiredService<IEvaluationSnapshotLoader>();
+        if (snapshotLoader is EvaluationSnapshotLoader { Configuration.Error: { } loaderError })
+        {
+            return AccessResult<InMemoryAccessPolicyRegistry>.Failure(loaderError);
+        }
+
+        var ownershipGuard = services.GetRequiredService<OwnershipScopeGuard>();
+
         foreach (var definition in CourseRolePolicies.All)
         {
-            var result = registry.Register(definition.Action.Id,
-                new CourseRoleAccessPolicy(definition, membershipReader, resourceResolver));
+            var action = definition.Action.Id;
+            rulesByAction.TryGetValue(action, out var rules);
+            var rolePolicy = new CourseRoleAccessPolicy(definition, membershipReader, resourceResolver);
+            var policy = ContextualAccessPolicy.Create(action, rolePolicy, snapshotLoader, ownershipGuard, rules,
+                ContextualAccessRules.RequiredActions.Contains(action), resourceResolver as IResourceDecisionScope);
+            if (policy.Error is { } policyError)
+            {
+                return AccessResult<InMemoryAccessPolicyRegistry>.Failure(policyError);
+            }
+
+            var result = registry.Register(action, policy.Value);
             if (result.Error is { } error)
             {
                 return AccessResult<InMemoryAccessPolicyRegistry>.Failure(error);
@@ -192,7 +232,7 @@ public static class AccessServiceCollectionExtensions
         return AccessResult.Success;
     }
 
-    private static IServiceCollection RecordFailure(IServiceCollection services, AccessResult result)
+    internal static IServiceCollection RecordFailure(IServiceCollection services, AccessResult result)
     {
         if (result.Error is { } error && services is { IsReadOnly: false })
         {
@@ -226,5 +266,82 @@ public static class AccessServiceCollectionExtensions
 
     private sealed class AccessControlServicesRegistered
     {
+    }
+
+    public static IServiceCollection AddContextualRules(
+        this IServiceCollection services, string action, RuleSet<EvaluationSnapshot> rules) =>
+        RecordFailure(services, services.TryAddContextualRules(action, rules));
+
+    public static AccessResult TryAddContextualRules(
+        this IServiceCollection services, string action, RuleSet<EvaluationSnapshot> rules)
+    {
+        var result = ValidateContextualRegistration(services, action, rules);
+        if (result.Error is null)
+        {
+            services.AddSingleton(new ContextualRuleSetRegistration(action, rules));
+        }
+
+        return result;
+    }
+
+    private static AccessResult ValidateContextualRegistration(
+        IServiceCollection services, string action, RuleSet<EvaluationSnapshot> rules)
+    {
+        if (!IsRegistrationOpen(services))
+        {
+            return RegistrationClosed();
+        }
+
+        if (!CourseRolePolicies.All.Any(definition => definition.Action.Id == action))
+        {
+            return AccessResult.Failure(AccessErrorCode.UnknownAction,
+                "Contextual rules require a known core course action.");
+        }
+
+        if (services.Any(descriptor => !descriptor.IsKeyedService &&
+            descriptor.ImplementationInstance is ContextualRuleSetRegistration registration &&
+            registration.Action == action))
+        {
+            return AccessResult.Failure(AccessErrorCode.DuplicatePolicy,
+                $"Contextual rules for '{action}' are already registered.");
+        }
+
+        return ContextualRuleIds.Validate(rules);
+    }
+
+    internal sealed record ContextualRuleSetRegistration(string Action, RuleSet<EvaluationSnapshot> Rules);
+
+    public static IServiceCollection AddDefaultContextualRules(this IServiceCollection services) =>
+        RecordFailure(services, services.TryAddDefaultContextualRules());
+
+    public static AccessResult TryAddDefaultContextualRules(this IServiceCollection services)
+    {
+        if (!IsRegistrationOpen(services))
+        {
+            return RegistrationClosed();
+        }
+
+        var defaults = ContextualAccessRules.Create();
+        if (defaults.Error is { } error)
+        {
+            return AccessResult.Failure(error.Code, error.Message);
+        }
+
+        var definitions = defaults.Value!;
+        foreach (var (action, rules) in definitions)
+        {
+            var result = ValidateContextualRegistration(services, action, rules);
+            if (result.Error is not null)
+            {
+                return result;
+            }
+        }
+
+        foreach (var (action, rules) in definitions)
+        {
+            services.AddSingleton(new ContextualRuleSetRegistration(action, rules));
+        }
+
+        return AccessResult.Success;
     }
 }

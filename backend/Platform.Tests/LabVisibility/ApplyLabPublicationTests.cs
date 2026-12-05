@@ -186,7 +186,7 @@ public sealed class ApplyLabPublicationTests
         var auditEvent = new LabVisibilityAuditEvent(
             action, Guid.NewGuid(), Guid.NewGuid().ToString(), outcome, "corr-1");
 
-        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var draft = LabVisibilityAuditDrafts.Of(auditEvent);
         var context = LabVisibilityAuditMapping.ToContext(auditEvent);
 
         Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);
@@ -220,7 +220,7 @@ public sealed class ApplyLabPublicationTests
         }
 
         var auditEvent = audit.Events.Single();
-        var draft = LabVisibilityAuditMapping.ToDraft(auditEvent);
+        var draft = LabVisibilityAuditDrafts.Of(auditEvent);
         var context = LabVisibilityAuditMapping.ToContext(auditEvent);
 
         Assert.That(AuditEventCatalog.TryGet(draft.EventType, out var schema), Is.True);

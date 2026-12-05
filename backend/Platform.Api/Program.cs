@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Antiforgery;
 using Team21.Acc.Api;
 using Team21.Acc.Core.Courses;
 using Team21.Acc.Infrastructure.Courses.Services;
@@ -11,9 +10,12 @@ using Platform.Api.Security.AccessPolicies;
 using Platform.Api.Security.IdentityAccess;
 using Platform.Api.Modules.Kt1;
 using Platform.Api.Modules.Assignments;
+using Platform.Api.Modules.Assignments.Commands;
 using Platform.Api.Modules.Competencies;
 using Platform.Api.Modules.Administration.Api;
 using Platform.Api.Modules.Access.Api;
+using Platform.Api.Modules.Access.Development;
+using Platform.Api.Modules.Access.Integration;
 using Platform.Api.Modules.RevisionReviews;
 using Platform.Api.Modules.SessionSecurity;
 using Platform.Api.Modules.Laboratories.Application;
@@ -34,10 +36,8 @@ using Platform.Api.Authorization;
 using Platform.Api.Development;
 using Platform.Api.Endpoints;
 using Platform.Api.Endpoints.Identity;
-using Platform.Api.Interfaces.Identity;
 using Platform.Api.Middleware;
 using Platform.Api.Modules.Identity.RateLimiting;
-using Platform.Api.Services.Identity;
 using Platform.Api.Security.LabAccess;
 using Platform.Api.Services.Audit;
 using Platform.Api.Modules.Audit;
@@ -65,6 +65,8 @@ using Platform.Prerequisites.Infrastructure;
 using Platform.Identity.Interfaces.Accounts;
 
 using Platform.Api.Security.AuthoringAccess;
+using Platform.Identity.Development;
+using Platform.Identity.Services.Csrf;
 
 using LabVisibilityCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 using MembershipCourseReader = Platform.Membership.Contracts.ICourseReader;
@@ -120,6 +122,8 @@ builder.Services.AddIdentityModule(builder.Configuration);
 builder.Services.AddAudit(builder.Configuration);
 // AUD-06 S-15 (#450): zaštićeno čitanje kursnog audita; HTTP ruta je MapCourseAuditEvents() ispod (#441).
 builder.Services.AddCourseAuditViewQueries();
+// AUD-06 S-14 / SEC-04: limit po nalogu za istu rutu (429 posle Access odluke, pre S-15).
+builder.Services.AddCourseAuditRateLimit();
 builder.Services.AddScoped<IAuditContextProvider, ServerAuditContextProvider>();
 
 // PRG-04 uses its own schema, but can share the already configured PostgreSQL server.
@@ -150,7 +154,6 @@ builder.Services.AddAntiforgery(options =>
     // module limit, so antiforgery must never read (buffer) a form body to look for the token there.
     options.SuppressReadingTokenFromFormBody = true;
 });
-builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, CsrfSessionBinding>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton(TimeProvider.System);
 
@@ -159,6 +162,9 @@ builder.Configuration.GetConnectionString("Laboratories"));
 builder.Services.AddRevisionReviews();
 // ASN-05: assignment list (action, policy and subject provider must be registered before AddAccessControl()).
 builder.Services.AddAssignments(builder.Environment);
+// ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
+// fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
+builder.Services.AddAssignmentCommands();
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -216,8 +222,6 @@ builder.Services
 // AUT-04 / AUT-07 / #185: LabVisibility radnje i politike, pre AddAccessControl() (strogi ACC-05).
 builder.Services.AddLabVisibilityAccess();
 
-builder.Services.AddSingleton<IAdminDirectory, ConfigAdminDirectory>();
-builder.Services.AddSingleton<IAccountAdministrationDecision, AdminOnlyAccountAdministrationDecision>();
 // IDN-08: login via an external OIDC identity (IFederatedLoginService is registered by AddIdentityModule)
 var oidcEnabled = builder.Services.AddOidcFederation(builder.Configuration, builder.Environment);
 
@@ -297,11 +301,16 @@ builder.Services.AddSingleton(new AccessConfigurationOptions
     {
         AccessActions.PublicCatalogRead.Id,
         AccessActions.SystemConfigManage.Id,
-        AccessActions.ResultsSensitiveRead.Id,
-        AccessActions.EvaluationTaskProcess.Id
+        AccessActions.ResultsSensitiveRead.Id
     }
 });
 builder.Services.AddPrg04CompetencyOperations();
+// ACC-08: probni izvori clanstva i resursa. Rade samo u Development uz Access__DevelopmentSources=true.
+builder.Services.AddAccessDevelopmentSources(builder.Environment, builder.Configuration);
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSingleton<ICourseStatusAttributeReader, Team21CourseStatusAttributeReader>();
+}
 
 // LAB-06: registracija akcija i politike autorizacije
 builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
@@ -325,8 +334,13 @@ builder.Services.AddAccessAction<PrerequisiteModificationPolicy>(
         "laboratory",
         true));
 
+builder.Services.AddDefaultContextualRules();
 builder.Services.AddAccessControl();
-builder.Services.AddRevisionRequestIdentity();
+if (builder.Services.AddRevisionRequestIdentity().Error is { } revisionIdentityError)
+{
+    Console.Error.WriteLine(revisionIdentityError.Message);
+    return 1;
+}
 if (builder.Services.AddTeam21SessionAccess().Error is { } team21AccessError)
 {
     Console.Error.WriteLine(team21AccessError.Message);
@@ -344,6 +358,18 @@ AuthoringAccessSubjectProvider.Register(builder.Services);
 if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
     return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
 builder.Services.AddPrg04RequestIdentity();
+// ACC-08: decorate only after all identity provider decorators have selected the final subject.
+var subjectRegistration = builder.Services.AddSystemRoleSubjectProvider();
+if (subjectRegistration.Error is null &&
+    Acc08DevelopmentEndpoints.Enabled(builder.Environment, builder.Configuration))
+{
+    subjectRegistration = builder.Services.AddAcc08DevelopmentEndpoints();
+}
+if (subjectRegistration.Error is { } subjectRegistrationError)
+{
+    Console.Error.WriteLine($"Access startup validation failed ({subjectRegistrationError.Code}). {subjectRegistrationError.Message}");
+    return 1;
+}
 
 var app = builder.Build();
 if ((accessAuditRegistration.Error ?? app.Services.ValidateAccessConfiguration().Error) is { } configurationError)
@@ -401,6 +427,8 @@ if (kt1Enabled)
 // IDN-01: politike i endpoint za kreiranje naloga
 app.MapAccountEndpoints();
 
+app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
+
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
@@ -430,6 +458,7 @@ if (app.Environment.IsDevelopment())
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
     var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
     var startupCancellation = app.Lifetime.ApplicationStopping;
+    await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,
@@ -467,7 +496,7 @@ if (app.Environment.IsDevelopment())
     }
     // LAB-03 drugi demo kurs: 3333 je student samo ovde, ne na prvom kursu.
     // Primer: X-Test-User: 11111111-1111-1111-1111-111111111111:Teacher pravi laboratoriju na prvom kursu.
-    var secondDemoCourse = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+    var secondDemoCourse = LaboratoryDemoSeed.SecondDemoCourseId;
     membership.Set(secondDemoCourse, Guid.Parse("33333333-3333-3333-3333-333333333333"), LabVisibilityCourseRole.Student);
 }
 
