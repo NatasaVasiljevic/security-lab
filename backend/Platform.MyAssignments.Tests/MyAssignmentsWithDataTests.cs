@@ -64,6 +64,48 @@ public class MyAssignmentsWithDataTests
         Assert.That(names[DevelopmentAssignmentData.SecurityAssignmentId], Is.EqualTo("Bezbednost veb aplikacija"));
     }
 
+    // ASN-07: zaključana dodela navodi ID dodele koju treba prvo uraditi, a ta dodela u istoj listi ima naziv.
+    [Test]
+    public async Task LockedAssignment_RequiredAssignmentHasLabTitle()
+    {
+        using var factory = CreateFactory("Development", Guid.Parse(DevelopmentAssignmentData.StudentId));
+        using var client = factory.CreateClient();
+
+        var response = await GetAsync(client);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var items = json.RootElement.GetProperty("assignments").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("assignmentId").GetGuid());
+
+        var required = items[DevelopmentLockData.LockedAssignmentId]
+            .GetProperty("missingAssignmentIds").EnumerateArray().Single().GetGuid();
+        Assert.That(items[required].GetProperty("labTitle").GetString(), Is.EqualTo("SQL injection: osnove"));
+        Assert.That(items[DevelopmentLockData.LockedAssignmentId].GetProperty("labTitle").GetString(),
+            Is.EqualTo("SQL injection: napredno"));
+    }
+
+    // Dodela bez poznatog naziva laboratorije i dalje je u listi, sa labTitle = null.
+    [Test]
+    public async Task AssignmentWithoutKnownLabTitle_IsListedWithNullTitle()
+    {
+        var unknown = new Assignment(
+            Guid.NewGuid(), DevelopmentAssignmentData.CourseOib, "rev-nepoznata", null,
+            new DateTimeOffset(2030, 1, 31, 22, 59, 0, TimeSpan.Zero), 3, AssignmentScope.Course);
+
+        using var factory = CreateFactory("Development", Guid.Parse(DevelopmentAssignmentData.StudentId));
+        await factory.Services.GetRequiredService<IAssignmentRepository>().AddAsync(unknown);
+        using var client = factory.CreateClient();
+
+        var response = await GetAsync(client);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = json.RootElement.GetProperty("assignments").EnumerateArray()
+            .Single(a => a.GetProperty("assignmentId").GetGuid() == unknown.Id);
+        Assert.That(item.GetProperty("labTitle").ValueKind, Is.EqualTo(JsonValueKind.Null));
+    }
+
     [Test]
     public async Task EnrolledStudent_GetsOnlyAssignmentsOfOwnCourses()
     {

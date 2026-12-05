@@ -22,6 +22,7 @@ const oib: MyAssignment = {
   missingAssignmentIds: [],
   availability: 'available',
   courseName: 'Osnove informacione bezbednosti',
+  labTitle: null,
 }
 const security: MyAssignment = {
   ...oib,
@@ -98,6 +99,7 @@ describe('getMyAssignments (API contract)', () => {
       { ...oib, availability: 1 },
       { ...oib, courseName: undefined },
       { ...oib, courseName: 42 },
+      { ...oib, labTitle: 42 },
     ]) {
       ok([bad])
       const r = await getMyAssignments()
@@ -227,6 +229,31 @@ describe('MyAssignmentsPage', () => {
     expect(screen.getByText('Zaključano')).toBeTruthy()
     expect(container.textContent).not.toContain(hiddenId)
     expect(container.textContent).not.toContain('Prvo uradite')
+  })
+
+  it('accepts a response without a lab title and shows the lab revision instead', async () => {
+    const { labTitle: _omitted, ...withoutTitle } = oib
+    ok([withoutTitle])
+    const r = await getMyAssignments()
+    expect(r.ok && r.data[0].labTitle).toBe(null)
+  })
+
+  it('names the prerequisite by its lab title when the server has it (ASN-07)', async () => {
+    ok([{ ...oib, labTitle: 'SQL injection: osnove' }, { ...lockedOib, labTitle: 'SQL injection: napredno' }])
+    await renderPage()
+    const [, openRow, lockedRow] = screen.getAllByRole('row')
+    expect(openRow.textContent).toContain('SQL injection: osnove')
+    expect(lockedRow.textContent).toContain('SQL injection: napredno')
+    expect(lockedRow.textContent).toContain('Prvo uradite: SQL injection: osnove')
+    expect(lockedRow.textContent).not.toContain('Prvo uradite: rev-sql-injection-1')
+  })
+
+  it('renders lab titles as plain text, never as HTML (SEC-05)', async () => {
+    const payload = '<img src=x onerror="alert(1)">'
+    ok([{ ...oib, labTitle: payload }, lockedOib])
+    const { container } = await renderPage()
+    expect(screen.getByText(`Prvo uradite: ${payload}`)).toBeTruthy()
+    expect(container.querySelector('img')).toBeNull()
   })
 
   it('renders prerequisite names as plain text, never as HTML (SEC-05)', async () => {

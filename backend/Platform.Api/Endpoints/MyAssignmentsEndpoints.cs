@@ -20,7 +20,9 @@ public sealed record MyAssignmentResponse(
     IReadOnlyList<Guid> MissingAssignmentIds,
     string Availability,
     // Samo za prikaz; null kada naziv kursa nije dostupan.
-    string? CourseName);
+    string? CourseName,
+    // ASN-07: naziv laboratorije, da student zna koju vežbu prvo treba da uradi; null kada nije dostupan.
+    string? LabTitle);
 
 /// <summary>
 /// ASN-10: osnovni razlog (ne)dostupnosti koji student sme da vidi. Frontend prikazuje samo ove vrednosti;
@@ -76,6 +78,7 @@ public static class MyAssignmentsEndpoints
         [FromServices] IAssignmentLockService locks,
         [FromServices] ICorrelationContext correlation,
         [FromServices] ICourseNameReader courseNames,
+        [FromServices] ILabTitleReader labTitles,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -116,6 +119,10 @@ public static class MyAssignmentsEndpoints
                 assignments.Select(a => a.CourseId).Distinct(StringComparer.Ordinal).ToList(),
                 cancellationToken);
 
+            var titles = await labTitles.GetTitlesAsync(
+                assignments.Select(a => a.PublishedLabRevisionId).Distinct(StringComparer.Ordinal).ToList(),
+                cancellationToken);
+
             return Results.Ok(new MyAssignmentsResponse(
                 assignments
                     .Select(a => new MyAssignmentResponse(
@@ -128,7 +135,8 @@ public static class MyAssignmentsEndpoints
                         lockStatuses[a.AssignmentId].IsLocked,
                         lockStatuses[a.AssignmentId].MissingAssignmentIds,
                         MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked),
-                        names.GetValueOrDefault(a.CourseId)))
+                        names.GetValueOrDefault(a.CourseId),
+                        titles.GetValueOrDefault(a.PublishedLabRevisionId)))
                     .ToList(),
                 correlationId));
         }

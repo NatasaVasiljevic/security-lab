@@ -23,6 +23,11 @@ const AVAILABILITY_TEXT: Record<string, string> = {
   archived: 'Arhivirano',
 }
 
+// ASN-07: the lab title when the server has it, otherwise the lab revision.
+function labLabel(assignment: MyAssignment) {
+  return assignment.labTitle ?? assignment.publishedLabRevisionId
+}
+
 // ASN-07: a missing prerequisite is named only when it is an assignment already in this list,
 // so the page never reveals anything the student cannot see.
 function AvailabilityStatus({ assignment, byId }: { assignment: MyAssignment; byId: Map<string, MyAssignment> }) {
@@ -37,7 +42,7 @@ function AvailabilityStatus({ assignment, byId }: { assignment: MyAssignment; by
     {text}
     {missing.length > 0 && <>
       <br />
-      <span className="muted">Prvo uradite: {missing.map(a => a.publishedLabRevisionId).join(', ')}</span>
+      <span className="muted">Prvo uradite: {missing.map(labLabel).join(', ')}</span>
     </>}
   </>
 }
@@ -115,7 +120,7 @@ export default function MyAssignmentsPage({ load = getMyAssignments, start = sta
           <thead>
             <tr>
               <th scope="col">Kurs</th>
-              <th scope="col">Revizija laboratorije</th>
+              <th scope="col">Laboratorija</th>
               <th scope="col">Dostupno od</th>
               <th scope="col">Rok</th>
               <th scope="col">Najviše pokušaja</th>
@@ -127,7 +132,10 @@ export default function MyAssignmentsPage({ load = getMyAssignments, start = sta
             {items.map(a => (
               <tr key={a.assignmentId}>
                 <td>{a.courseName ?? <span className="muted">Naziv kursa nije dostupan</span>}</td>
-                <td>{a.publishedLabRevisionId}</td>
+                <td>
+                  {labLabel(a)}
+                  {a.labTitle != null && <><br /><span className="muted">{a.publishedLabRevisionId}</span></>}
+                </td>
                 <td>{a.availableFromUtc ? formatUtcForDisplay(a.availableFromUtc) : 'Odmah'}</td>
                 <td>{formatUtcForDisplay(a.dueAtUtc)}</td>
                 <td>{a.maxAttempts}</td>

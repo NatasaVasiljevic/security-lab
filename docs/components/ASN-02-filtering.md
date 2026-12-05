@@ -117,14 +117,15 @@ P2 je centralni Access middleware: ruta traži `RequireAccess("assignment.list.v
       "isLocked": false,
       "missingAssignmentIds": [],
       "availability": "available",
-      "courseName": "Osnove informacione bezbednosti"
+      "courseName": "Osnove informacione bezbednosti",
+      "labTitle": "SQL injection: osnove"
     }
   ],
   "correlationId": "526bc5edf9f346f6bebb5994898349e8"
 }
 ```
 
-Datumi su UTC, `availableFromUtc` može biti `null`. Odgovor ima `Cache-Control: no-store`. `correlationId` u telu je isti kao `X-Correlation-ID` header. Vrednosti `availability` (`available`, `notYetAvailable`, `deadlinePassed`, `locked`, `archived`, `unavailable`) su stabilne: nova vrednost se samo dodaje, jer ih frontend prevodi. `courseName` je naziv kursa samo za prikaz: u Developmentu dolazi iz privremenih podataka, a van njega iz modula kurseva Tima 21 (`ICourseService`, koji sam proverava članstvo pozivaoca); kad naziv nije dostupan, vrednost je `null`, a lista i dalje radi. Naziva vežbe nema, jer dodela (tim 15) čuva samo ID revizije. Vremenska zona kursa ne postoji u backendu, pa se rok prikazuje u lokalnoj zoni sa oznakom.
+Datumi su UTC, `availableFromUtc` može biti `null`. Odgovor ima `Cache-Control: no-store`. `correlationId` u telu je isti kao `X-Correlation-ID` header. Vrednosti `availability` (`available`, `notYetAvailable`, `deadlinePassed`, `locked`, `archived`, `unavailable`) su stabilne: nova vrednost se samo dodaje, jer ih frontend prevodi. `courseName` je naziv kursa samo za prikaz: u Developmentu dolazi iz privremenih podataka, a van njega iz modula kurseva Tima 21 (`ICourseService`, koji sam proverava članstvo pozivaoca); kad naziv nije dostupan, vrednost je `null`, a lista i dalje radi. `labTitle` (ASN-07) je naziv laboratorije samo za prikaz, da student zna koju vežbu prvo treba da uradi. Dodela čuva samo ID revizije, pa naziv u Developmentu dolazi iz privremenih podataka (`DevelopmentLabTitleReader`), a van njega izvor još ne postoji (`UnavailableLabTitleReader`, vrednost `null`). Lista radi i bez naziva. Vremenska zona kursa ne postoji u backendu, pa se rok prikazuje u lokalnoj zoni sa oznakom.
 
 Podaci za Development (privremeni): student `student@example.com` (`22222222-2222-2222-2222-222222222222`) je upisan na kurseve „Osnove informacione bezbednosti“ (`21000000-0000-0000-0000-000000000001`) i „Bezbednost veb aplikacija“ (`…0002`), sa istim ID-jevima i nazivima kao razvojni kursevi Tima 21, a postoji i dodela na kursu `…0003` koju ne sme da vidi.
 

@@ -157,7 +157,7 @@ public class MyAssignmentsEndpointTests
         {
             "assignmentId", "courseId", "publishedLabRevisionId",
             "availableFromUtc", "dueAtUtc", "maxAttempts",
-            "isLocked", "missingAssignmentIds", "availability", "courseName"
+            "isLocked", "missingAssignmentIds", "availability", "courseName", "labTitle"
         }));
     }
 
@@ -175,6 +175,7 @@ public class MyAssignmentsEndpointTests
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var item = json.RootElement.GetProperty("assignments").EnumerateArray().Single();
         Assert.That(item.GetProperty("courseName").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        Assert.That(item.GetProperty("labTitle").ValueKind, Is.EqualTo(JsonValueKind.Null));
     }
 
     // ASN-10: frontend (ASN-02) zavisi od ovih tačnih vrednosti; promena mora da ide i u frontend.

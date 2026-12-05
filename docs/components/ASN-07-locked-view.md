@@ -11,7 +11,7 @@
 - Processes and user scenarios: student otvori „Moji zadaci“ i za svaku dodelu vidi da li je zaključana i koji zadatak prvo mora da uradi. Zaključanost računa server, a klijent je samo prikazuje. Ovo je obaveštenje za studenta, ne zaštita: pravu zabranu pokretanja zaključanog zadatka radi provera pri startu pokušaja (Kristina).
 - Contracts with other modules:
   - `AssignmentLockService` (nudimo): za listu dodela jednog studenta vraća `AssignmentLockStatus` (`IsLocked`, `MissingAssignmentIds`) po dodeli.
-  - `GET /api/me/assignments` (proširujemo, Lazar): svaka dodela u odgovoru dobija polja `isLocked` i `missingAssignmentIds`.
+  - `GET /api/me/assignments` (proširujemo, Lazar): svaka dodela u odgovoru dobija polja `isLocked` i `missingAssignmentIds`, a `labTitle` daje naziv vežbe koju treba prvo uraditi (stranica: „Prvo uradite: naziv“).
   - `IMyAssignmentsService` (koristimo, Danica): lista dodela koje student sme da vidi.
   - `IAssignmentPrerequisiteStore` i `CompletionPolicy.FindMissing` (koristimo, Jovan): preduslovi dodele i pravilo šta znači „urađeno“. Isto pravilo koristi i provera pri startu, pa prikaz i zabrana uvek govore isto.
   - `IAttemptOutcomeReader` (koristimo, predlog za ATT/EVAL): pokušaji studenta sa stanjem i ishodom evaluacije.
