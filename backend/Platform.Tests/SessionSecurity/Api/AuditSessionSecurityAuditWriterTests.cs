@@ -266,6 +266,42 @@ public sealed class AuditSessionSecurityAuditWriterTests
     }
 
     [Test]
+    public async Task TryWriteAsync_InCallerTransaction_AfterAFailedWrite_SkipsLaterWritesWithoutACommand()
+    {
+        var transactional = new RecordingTransactionalAuditWriter(AuditWriteResult.Unavailable());
+        var rotationTransaction = new SessionRotationTransaction();
+        var writer = CreateWriter(new RecordingTrustedAuditWriter(), transactional, rotationTransaction);
+
+        bool first;
+        bool second;
+        using (rotationTransaction.Enter(new StubDbTransaction()))
+        {
+            first = await writer.TryWriteAsync(Entry());
+            second = await writer.TryWriteAsync(Entry());
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.False);
+            Assert.That(second, Is.False);
+            Assert.That(transactional.Writes, Has.Count.EqualTo(1));
+            Assert.That(rotationTransaction.HasFailedWrite, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task TryWriteAsync_WithoutCallerTransaction_AfterAFailedWrite_StillWritesLaterEntries()
+    {
+        var trusted = new RecordingTrustedAuditWriter(AuditWriteResult.Unavailable());
+        var writer = CreateWriter(trusted, new RecordingTransactionalAuditWriter(), new SessionRotationTransaction());
+
+        await writer.TryWriteAsync(Entry());
+        await writer.TryWriteAsync(Entry());
+
+        Assert.That(trusted.Writes, Has.Count.EqualTo(2));
+    }
+
+    [Test]
     public async Task TryWriteAsync_WithoutCallerTransaction_WritesThroughTrustedWriterOnly()
     {
         var trusted = new RecordingTrustedAuditWriter();

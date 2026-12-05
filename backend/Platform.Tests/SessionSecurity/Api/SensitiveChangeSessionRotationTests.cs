@@ -189,6 +189,33 @@ public sealed class SensitiveChangeSessionRotationTests
     }
 
     [Test]
+    public void MarkFailedWrite_InATransaction_IsKeptUntilTheScopeIsDisposed()
+    {
+        var holder = new SessionRotationTransaction();
+
+        var scope = holder.Enter(new StubDbTransaction());
+        holder.MarkFailedWrite();
+        var markedInScope = holder.HasFailedWrite;
+        scope!.Dispose();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(markedInScope, Is.True);
+            Assert.That(holder.HasFailedWrite, Is.False);
+        });
+    }
+
+    [Test]
+    public void MarkFailedWrite_WithoutATransaction_MarksNothing()
+    {
+        var holder = new SessionRotationTransaction();
+
+        holder.MarkFailedWrite();
+
+        Assert.That(holder.HasFailedWrite, Is.False);
+    }
+
+    [Test]
     public void Enter_WhenATransactionIsHeld_ReturnsNull_AndKeepsIt()
     {
         var holder = new SessionRotationTransaction();

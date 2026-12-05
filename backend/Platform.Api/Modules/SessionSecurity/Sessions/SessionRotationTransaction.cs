@@ -10,11 +10,20 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// the audit adapter writes <c>session.rotated</c> in this transaction. Every other rotation (login retirement,
 /// the privilege change hook) finds it empty and keeps its own transaction and audit. The mode is chosen
 /// explicitly here and never from a transaction that happens to be open on the context.
+/// After a failed audit write the caller's transaction may be aborted by PostgreSQL, so
+/// <see cref="HasFailedWrite"/> tells the adapters to run no further command in it; the caller rolls back on the
+/// refused rotation anyway.
 /// Scoped: one per request, like the PlatformIdentityDbContext it belongs to.
 /// </summary>
 internal sealed class SessionRotationTransaction
 {
     public DbTransaction? Current { get; private set; }
+
+    /// <summary>True after an audit write in <see cref="Current"/> was not recorded, until the scope ends.</summary>
+    public bool HasFailedWrite { get; private set; }
+
+    /// <summary>Records a failed audit write in <see cref="Current"/>; does nothing without one.</summary>
+    public void MarkFailedWrite() => HasFailedWrite = Current is not null;
 
     /// <summary>
     /// Sets <paramref name="transaction"/> until the returned scope is disposed. Returns null, and changes
@@ -33,6 +42,10 @@ internal sealed class SessionRotationTransaction
 
     internal sealed class Scope(SessionRotationTransaction owner) : IDisposable
     {
-        public void Dispose() => owner.Current = null;
+        public void Dispose()
+        {
+            owner.Current = null;
+            owner.HasFailedWrite = false;
+        }
     }
 }

@@ -51,7 +51,9 @@ namespace Platform.Api.Modules.SessionSecurity.Sessions;
 /// opens and commits none of its own: the locks and the token replacement run in the caller's transaction, which
 /// must be the context's current one (otherwise the replacement is refused), and are committed or rolled back by
 /// the caller. Only an <c>Active</c> session is rotated in that mode, so a sensitive change can never turn a
-/// <c>MfaPending</c> session into an active one.
+/// <c>MfaPending</c> session into an active one. <see cref="RevokeChainAsync"/>, the cleanup after a failed
+/// rotation, runs no command in that mode: the caller rolls back on the refused rotation, which undoes the
+/// rotation, and its transaction may already be aborted by a failed audit write.
 /// </para>
 /// <para>
 /// A reused old token is reported as not found instead of revoked. The client gets the same generic
@@ -202,6 +204,12 @@ internal sealed class IdentitySessionRotationStore(
         if (cancellationToken.IsCancellationRequested)
         {
             return Result<int>.Fail(SessionRotationCodes.Cancelled);
+        }
+
+        // #485: in a caller's transaction the cleanup is the caller's rollback (see the remarks).
+        if (rotationTransaction.Current is not null)
+        {
+            return Result<int>.Ok(0);
         }
 
         // D4: the chain is the one session with this handle; other sessions of the subject are not touched.

@@ -217,6 +217,38 @@ public sealed class SensitiveChangeSessionRotationIntegrationTests : Integration
         });
     }
 
+    // #485 review: a PostgreSQL error of the transactional audit write aborts the caller's transaction. The port
+    // must still return null, not raise "current transaction is aborted" from a cleanup in that transaction.
+    [Test]
+    public async Task RotateInTransaction_AuditWriteAbortsTheTransaction_ShouldReturnNull_AndAfterRollbackKeepOldToken()
+    {
+        // Arrange
+        var (userId, oldToken) = await SeedSessionAsync(UserA);
+        var audit = new Mock<ITransactionalAuditWriter>(MockBehavior.Strict);
+        audit
+            .Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<DbTransaction>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((AuditEventDraft _, AuditContext _, DbTransaction transaction, CancellationToken ct) =>
+                AbortTransactionAndReportUnavailableAsync(transaction, ct));
+        using var host = HostWithTransactionalAudit(audit.Object);
+
+        // Act
+        var rotated = await RotateInCallerTransactionAsync(host, oldToken, userId, commit: false);
+
+        // Assert
+        var session = (await SessionTestData.GetForUserAsync(Factory, userId)).Single();
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(rotated, Is.Null);
+            Assert.That(await IsAcceptedBySessionCheckAsync(oldToken), Is.True);
+            Assert.That(session.RevokedAt, Is.Null);
+        });
+        audit.Verify(writer => writer.WriteAsync(
+            It.IsAny<AuditEventDraft>(), It.IsAny<AuditContext>(), It.IsAny<DbTransaction>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Test]
     public async Task RotateSession_AfterACommittedRotationInTheSameScope_ShouldUseItsOwnTransaction_AndTrustedWriter()
     {
@@ -249,6 +281,26 @@ public sealed class SensitiveChangeSessionRotationIntegrationTests : Integration
             Assert.That(await IsAcceptedBySessionCheckAsync(second.NewToken!), Is.True);
             Assert.That(await RotationRowsAsync(userId), Has.Count.EqualTo(2));
         });
+    }
+
+    // What the Audit module does on a database error inside the caller's transaction: the statement fails, PostgreSQL
+    // marks the transaction as aborted, and the writer reports the record as not stored.
+    private static async ValueTask<AuditWriteResult> AbortTransactionAndReportUnavailableAsync(
+        DbTransaction transaction, CancellationToken ct)
+    {
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT 1 / 0";
+        try
+        {
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        catch (PostgresException)
+        {
+            // Expected: division by zero, the transaction is now aborted.
+        }
+
+        return AuditWriteResult.Unavailable();
     }
 
     private async Task<(Guid UserId, string RawToken)> SeedSessionAsync(string email)

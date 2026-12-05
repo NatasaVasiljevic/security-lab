@@ -17,7 +17,9 @@ namespace Platform.Api.Modules.SessionSecurity.Audit;
 /// its chain stays unusable (fail-closed).
 /// #485: while <see cref="SessionRotationTransaction"/> holds a caller's transaction, the record is written in
 /// that transaction through <see cref="ITransactionalAuditWriter"/>, so it is committed or rolled back with the
-/// rotation and the caller's change. Every other rotation writes through <see cref="ITrustedAuditWriter"/>.
+/// rotation and the caller's change. After one write there is not recorded, later writes of the same call are
+/// skipped (false, no command): a PostgreSQL error may have aborted that transaction, and the caller rolls it back.
+/// Every other rotation writes through <see cref="ITrustedAuditWriter"/>.
 /// </summary>
 internal sealed class AuditSessionSecurityAuditWriter(
     ITrustedAuditWriter writer,
@@ -40,6 +42,11 @@ internal sealed class AuditSessionSecurityAuditWriter(
             return false;
         }
 
+        if (rotationTransaction.HasFailedWrite)
+        {
+            return false;
+        }
+
         var result = rotationTransaction.Current is { } transaction
             ? await transactionalWriter.WriteAsync(draft, context, transaction, cancellationToken)
             : await writer.WriteAsync(draft, context, cancellationToken);
@@ -47,6 +54,8 @@ internal sealed class AuditSessionSecurityAuditWriter(
         {
             return true;
         }
+
+        rotationTransaction.MarkFailedWrite();
 
         logger.LogError(
             "Audit write failed for {EventType} with status {Status} ({RejectionCode}); correlation {CorrelationId}",
