@@ -1,62 +1,99 @@
-using Microsoft.AspNetCore.Identity;
-using Platform.Identity.Entities;
-using Platform.Identity.Enums;
+using Microsoft.Extensions.Logging;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
 
 namespace Platform.Identity.Services.Credentials;
 
-public sealed class PasswordChangeService(UserManager<AppUser> userManager)
+/// <summary>
+/// Validates authenticated password change requests and
+/// delegates the atomic operation to the password change store.
+/// </summary>
+public sealed class PasswordChangeService(
+    IPasswordChangeStore passwordChangeStore,
+    IPasswordPolicy passwordPolicy,
+    ILogger<PasswordChangeService> logger)
     : IPasswordChangeService
 {
-    private const int MaxPasswordLength = 128;
-
     public async Task<PasswordChangeResult> ChangePasswordAsync(
         Guid authenticatedUserId,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested)
-            return await Task.FromCanceled<PasswordChangeResult>(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (authenticatedUserId == Guid.Empty)
-            return new(PasswordChangeOutcome.NotAuthenticated);
-
-        if (currentPassword is not { Length: > 0 })
-            return new(PasswordChangeOutcome.InvalidCurrentPassword);
-
-        if (newPassword is not { Length: > 0 and <= MaxPasswordLength })
-            return new(PasswordChangeOutcome.InvalidNewPassword);
-
-        var user = await userManager.FindByIdAsync(authenticatedUserId.ToString());
-
-        if (user is not { Status: AccountStatus.Active })
-            return new(PasswordChangeOutcome.Failed);
-
-        if (cancellationToken.IsCancellationRequested)
-            return await Task.FromCanceled<PasswordChangeResult>(cancellationToken);
-
-        var result = await userManager.ChangePasswordAsync(
-            user,
-            currentPassword,
-            newPassword);
-
-        if (result.Succeeded)
-            return new(PasswordChangeOutcome.Success);
-
-        foreach (var error in result.Errors)
         {
-            if (error.Code == nameof(IdentityErrorDescriber.PasswordMismatch))
-                return new(PasswordChangeOutcome.InvalidCurrentPassword);
+            return new PasswordChangeResult(
+                PasswordChangeOutcome.NotAuthenticated);
         }
 
-        foreach (var error in result.Errors)
+        if (string.IsNullOrEmpty(currentPassword) ||
+            currentPassword.Length >
+                CredentialVerifier.MaxPasswordLength)
         {
-            if (error.Code.StartsWith("Password", StringComparison.Ordinal))
-                return new(PasswordChangeOutcome.InvalidNewPassword);
+            return new PasswordChangeResult(
+                PasswordChangeOutcome.InvalidCurrentPassword);
         }
 
-        return new(PasswordChangeOutcome.Failed);
+        try
+        {
+            IReadOnlyList<string> passwordErrors =
+                passwordPolicy.Check(newPassword);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (passwordErrors.Count > 0)
+            {
+                return new PasswordChangeResult(
+                    PasswordChangeOutcome.InvalidNewPassword);
+            }
+
+            PasswordChangeOutcome outcome =
+                await passwordChangeStore.TryChangeAsync(
+                    authenticatedUserId,
+                    currentPassword,
+                    newPassword,
+                    cancellationToken);
+
+            return new PasswordChangeResult(
+                NormalizeOutcome(outcome));
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            logger.LogWarning(
+                "Password change could not be completed.");
+
+            return new PasswordChangeResult(
+                PasswordChangeOutcome.Failed);
+        }
+    }
+
+    private static PasswordChangeOutcome NormalizeOutcome(
+        PasswordChangeOutcome outcome)
+    {
+        return outcome switch
+        {
+            PasswordChangeOutcome.Success =>
+                PasswordChangeOutcome.Success,
+
+            PasswordChangeOutcome.NotAuthenticated =>
+                PasswordChangeOutcome.NotAuthenticated,
+
+            PasswordChangeOutcome.InvalidCurrentPassword =>
+                PasswordChangeOutcome.InvalidCurrentPassword,
+
+            PasswordChangeOutcome.InvalidNewPassword =>
+                PasswordChangeOutcome.InvalidNewPassword,
+
+            _ => PasswordChangeOutcome.Failed
+        };
     }
 }
