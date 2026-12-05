@@ -23,7 +23,7 @@ proveren identitet i pravo za konkretnu radnju.
 - D1, D2 i D3 su tabele u istoj PostgreSQL šemi `laboratories`.
   P3 potvrđuje promenu D2 i upis u D3 u jednoj transakciji.
 - P1 odgovara ulazu na [Markovom dijagramu](../REV-05-use-cases/DFD-MARKO.md)
-  i proveri prava na [Lukinom dijagramu](../REV-05-authorization/DFD-LUKA.md).
+  i proveri prava na [Lukinom dijagramu](../REV-05-authorization/DATA-FLOW.md).
 
 ## Šta je moj deo
 

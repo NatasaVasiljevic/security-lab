@@ -14,7 +14,9 @@ using Platform.Audit.Composition;
 using Platform.Audit.Contracts;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Options.Login;
+using Platform.Identity.Options.Mfa;
 using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Platform.Identity.Testing;
@@ -40,6 +42,7 @@ public sealed class AccountUnlockIntegrationTests : IntegrationTestBase
     private const string WrongPassword = "Wrong-Password123!";
 
     private int _maxFailedAttempts;
+    private int _maxFailedMfaAttempts;
 
     [OneTimeSetUp]
     public async Task MigrateAuditSchema() =>
@@ -49,6 +52,11 @@ public sealed class AccountUnlockIntegrationTests : IntegrationTestBase
     [OneTimeSetUp]
     public void ReadLockoutThreshold() =>
         _maxFailedAttempts = GetService<IOptions<IdentityLockoutOptions>>().Value.MaxFailedAccessAttempts;
+
+    // IDN-05 (#270): the MFA threshold the host really runs with.
+    [OneTimeSetUp]
+    public void ReadMfaLockoutThreshold() =>
+        _maxFailedMfaAttempts = GetService<IOptions<MfaLockoutOptions>>().Value.MaxFailedAttempts;
 
     [Test]
     public async Task Unlock_LockedAccount_ShouldReturn200_AndAllowLogin_AndAuditSuccess()
@@ -85,8 +93,160 @@ public sealed class AccountUnlockIntegrationTests : IntegrationTestBase
         using var auditDetails = JsonDocument.Parse(details);
         Assert.That(auditDetails.RootElement.GetProperty("lockoutKind").GetString(), Is.EqualTo("password"));
         // The exact value that was cleared, in UTC, with the microseconds PostgreSQL stored.
-        Assert.That(details, Does.Contain(
-            lockedUntil.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture)));
+        Assert.That(auditDetails.RootElement.GetProperty("lockoutEnd").GetString(), Is.EqualTo(InAudit(lockedUntil)));
+    }
+
+    [Test]
+    public async Task Unlock_MfaLockedOnly_ShouldReturn200_AndClearMfaLockout_AndAuditKindMfa()
+    {
+        // Arrange
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        await MfaTestData.AddEnabledAsync(Factory, student.Id, TotpHelpers.GenerateSecret());
+        await MfaTestData.LockAsync(Factory, student.Id, _maxFailedMfaAttempts, TimeSpan.FromMinutes(15));
+        var mfaLockedUntil = (await GetAsync<MfaCredentials>(student.Id))!.MfaLockedUntil!.Value;
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+
+        // Act
+        var response = await SendAsync(UnlockUrl(student.Id), adminSession.RawToken);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await response.Content.ReadFromJsonAsync<UnlockResponse>(), Is.EqualTo(new UnlockResponse(student.Id, true)));
+
+        var credentials = (await GetAsync<MfaCredentials>(student.Id))!;
+        Assert.That(credentials.MfaFailedAttempts, Is.Zero);
+        Assert.That(credentials.MfaLockedUntil, Is.Null);
+        Assert.That(credentials.MfaEnabled, Is.True, "an unlock does not turn MFA off");
+        var account = (await UserTestData.GetAsync(Factory, student.Id))!;
+        Assert.That(account.LockoutEnd, Is.Null, "the password lockout stays as it was");
+
+        var record = (await UnlockRowsAsync(student.Id)).Single();
+        Assert.That(record.Outcome, Is.EqualTo("Success"));
+        Assert.That(record.ActorId, Is.EqualTo(admin.Id));
+        using var details = JsonDocument.Parse(DetailsOf(record));
+        Assert.That(details.RootElement.GetProperty("lockoutKind").GetString(), Is.EqualTo("mfa"));
+        // The exact value that was cleared, in UTC, with the microseconds PostgreSQL stored.
+        Assert.That(details.RootElement.GetProperty("lockoutEnd").GetString(), Is.EqualTo(InAudit(mfaLockedUntil)));
+    }
+
+    // IDN-05 (#270): an administrator unlock ends the MFA lockout, so the correct code works again without waiting.
+    [Test]
+    public async Task Unlock_MfaLockedOnly_ShouldReturn200_AndCorrectCodeWorksAgain()
+    {
+        // Arrange
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        var secret = TotpHelpers.GenerateSecret();
+        await MfaTestData.AddEnabledAsync(Factory, student.Id, secret);
+        await MfaTestData.LockAsync(Factory, student.Id, _maxFailedMfaAttempts, TimeSpan.FromMinutes(15));
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+
+        // While locked no code is checked and no step is consumed (MfaService.VerifyAsync), so the same current
+        // code is still unused after the unlock.
+        var loginWhileLocked = await LoginAsync(student.Email, Password);
+        var verifyWhileLocked = await PostWithSessionAsync("/api/auth/mfa/verify",
+            SessionTokenFrom(loginWhileLocked), new { Code = MfaTestData.CurrentCode(secret) });
+
+        // Act
+        var unlock = await SendAsync(UnlockUrl(student.Id), adminSession.RawToken);
+        var login = await LoginAsync(student.Email, Password);
+        var verify = await PostWithSessionAsync("/api/auth/mfa/verify",
+            SessionTokenFrom(login), new { Code = MfaTestData.CurrentCode(secret) });
+
+        // Assert
+        Assert.That(loginWhileLocked.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the password is not locked");
+        Assert.That(verifyWhileLocked.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized),
+            "the correct code is refused while the second factor is locked");
+        Assert.That(unlock.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(verify.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var session = await SessionTestData.FindByTokenAsync(Factory, SessionTokenFrom(verify));
+        Assert.That(session, Is.Not.Null);
+        Assert.That(session!.AuthLevel, Is.EqualTo(AuthLevel.Active));
+        Assert.That(session.RevokedAt, Is.Null);
+    }
+
+    [Test]
+    public async Task Unlock_PasswordAndMfaLocked_ShouldReturn200_AndClearBoth_AndAuditKindBoth()
+    {
+        // Arrange
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        await MfaTestData.AddEnabledAsync(Factory, student.Id, TotpHelpers.GenerateSecret());
+        await LockAsync(student.Id, failedLogins: 2);
+        // The MFA lockout ends later than the password lockout (15 minutes), so it is the one in the record.
+        await MfaTestData.LockAsync(Factory, student.Id, _maxFailedMfaAttempts, TimeSpan.FromMinutes(30));
+        var mfaLockedUntil = (await GetAsync<MfaCredentials>(student.Id))!.MfaLockedUntil!.Value;
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+
+        // Act
+        var response = await SendAsync(UnlockUrl(student.Id), adminSession.RawToken);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var account = (await UserTestData.GetAsync(Factory, student.Id))!;
+        Assert.That(account.LockoutEnd, Is.Null);
+        Assert.That(account.FailedLoginCount, Is.Zero);
+        var credentials = (await GetAsync<MfaCredentials>(student.Id))!;
+        Assert.That(credentials.MfaLockedUntil, Is.Null);
+        Assert.That(credentials.MfaFailedAttempts, Is.Zero);
+
+        var record = (await UnlockRowsAsync(student.Id)).Single();
+        Assert.That(record.Outcome, Is.EqualTo("Success"));
+        using var details = JsonDocument.Parse(DetailsOf(record));
+        Assert.That(details.RootElement.GetProperty("lockoutKind").GetString(), Is.EqualTo("both"));
+        Assert.That(details.RootElement.GetProperty("lockoutEnd").GetString(), Is.EqualTo(InAudit(mfaLockedUntil)));
+    }
+
+    [Test]
+    public async Task Unlock_ExpiredMfaLockout_ShouldReturn409_AndKeepMfaCounter_AndAuditFailure()
+    {
+        // Arrange
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        await MfaTestData.AddEnabledAsync(Factory, student.Id, TotpHelpers.GenerateSecret());
+        await MfaTestData.LockAsync(Factory, student.Id, _maxFailedMfaAttempts, TimeSpan.FromMinutes(-1));
+        var expiredAt = (await GetAsync<MfaCredentials>(student.Id))!.MfaLockedUntil;
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+
+        // Act
+        var response = await SendAsync(UnlockUrl(student.Id), adminSession.RawToken);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("account_not_locked"));
+        var credentials = (await GetAsync<MfaCredentials>(student.Id))!;
+        Assert.That(credentials.MfaFailedAttempts, Is.EqualTo(_maxFailedMfaAttempts), "the MFA counter is not reset");
+        Assert.That(credentials.MfaLockedUntil, Is.EqualTo(expiredAt));
+        var record = (await UnlockRowsAsync(student.Id)).Single();
+        Assert.That(record.Outcome, Is.EqualTo("Failure"));
+        Assert.That(record.ActorId, Is.EqualTo(admin.Id));
+        Assert.That(DetailsOf(record), Does.Contain("not_locked"));
+    }
+
+    [Test]
+    public async Task Unlock_MfaLocked_AuditUnavailable_ShouldReturn503_AndKeepMfaLockout()
+    {
+        // Arrange
+        var (admin, student) = await ArrangeAdminAndStudentAsync();
+        await MfaTestData.AddEnabledAsync(Factory, student.Id, TotpHelpers.GenerateSecret());
+        await MfaTestData.LockAsync(Factory, student.Id, _maxFailedMfaAttempts, TimeSpan.FromMinutes(15));
+        var mfaLockedUntil = (await GetAsync<MfaCredentials>(student.Id))!.MfaLockedUntil;
+        var adminSession = await SessionTestData.CreateAsync(Factory, admin.Id);
+        var probe = new AuditProbe();
+        var writer = FailingAuditWriter(GetService<ITransactionalAuditWriter>(), AuditFailurePoint.AfterWrite, probe);
+        using var host = HostWithTransactionalAudit(writer.Object);
+        using var client = host.CreateCsrfClient();
+
+        // Act
+        var response = await SendAsync(UnlockUrl(student.Id), adminSession.RawToken, client);
+
+        // Assert
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        var credentials = (await GetAsync<MfaCredentials>(student.Id))!;
+        Assert.That(credentials.MfaLockedUntil, Is.EqualTo(mfaLockedUntil));
+        Assert.That(credentials.MfaFailedAttempts, Is.EqualTo(_maxFailedMfaAttempts));
+        Assert.That(await UnlockRowsAsync(student.Id), Is.Empty);
+        // The audit row did exist inside the transaction, so the rollback is what removed it.
+        Assert.That(probe.Recorded, Is.True);
+        Assert.That(probe.RowsInTransaction, Is.EqualTo(1));
     }
 
     [Test]
@@ -434,6 +594,10 @@ public sealed class AccountUnlockIntegrationTests : IntegrationTestBase
     }
 
     private static string UnlockUrl(Guid accountId) => $"/api/admin/accounts/{accountId}/unlock";
+
+    /// <summary>A lockout end as the Audit record carries it: UTC, with the microseconds PostgreSQL stored.</summary>
+    private static string InAudit(DateTimeOffset lockoutEnd) =>
+        lockoutEnd.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
 
     private static async Task<(UserAccount Admin, UserAccount Student)> ArrangeAdminAndStudentAsync()
     {

@@ -133,6 +133,24 @@ Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. D
 - The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
 - A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
 
+## Audit module – demo data (AUD-01 / AUD-06)
+
+Do steps 1–4 of the LAB setup above first, so the Audit table and database role exist. Then load ten demo events and print a summary:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/audit/demo-audit.ps1
+```
+
+Running it again adds nothing. How to show the events as a teacher through the course audit endpoint, and what each account should get: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), section "Audit demo data".
+
+To check the whole flow automatically, stop a running API (the build needs its files) and run:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/audit/demo-audit-live.ps1
+```
+
+It runs the Audit tests, then starts its own API on port 5097 against a temporary database, signs in as the student and the teacher (with MFA), calls the course audit endpoint and checks the audit record of each request. It should end with `Checks: 29, passed: 29, failed: 0` and `S-19 audit demo PASS`. The temporary database is dropped at the end.
+
 ## Team 20 — LAB-02/LAB-06 Documentation and Demo
 
 The complete documentation for Team 20's LAB-02 and LAB-06 implementation is available in the following document:

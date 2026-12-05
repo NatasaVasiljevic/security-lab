@@ -36,5 +36,16 @@ public interface IAccountStatusUnitOfWork : IAsyncDisposable
     /// </summary>
     Task<DateTimeOffset?> ClearLockoutAsync(UserAccount account, DateTimeOffset now, CancellationToken ct = default);
 
+    /// <summary>
+    /// IDN-05 (#270): clears the MFA lockout of the account in the same transaction (<c>identity.mfa_credentials</c>:
+    /// counter to 0, no lockout end). Call it after <see cref="FindForUpdateAsync"/> has locked the account row.
+    /// Returns the MFA lockout end that was cleared, or null when the account has no MFA row or no MFA lockout is
+    /// active at <paramref name="now"/> (expired, or ends exactly at <paramref name="now"/>); in that case nothing
+    /// changes. Whether MFA is enabled, the secret and the last time step are never touched. The MFA row must not
+    /// already be tracked by this context: as with <see cref="FindForUpdateAsync"/>, the read would not refresh a
+    /// tracked instance.
+    /// </summary>
+    Task<DateTimeOffset?> ClearMfaLockoutAsync(Guid accountId, DateTimeOffset now, CancellationToken ct = default);
+
     Task CommitAsync(CancellationToken ct = default);
 }
