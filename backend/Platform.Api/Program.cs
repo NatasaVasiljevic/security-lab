@@ -252,7 +252,7 @@ else
 builder.Services.AddScoped<LabCaller>();
 
 // ASN-02: lista dodela studenta
-builder.Services.AddMyAssignments(builder.Environment);
+builder.Services.AddMyAssignments(builder.Environment, builder.Configuration);
 
 // Laboratories modul
 builder.Services.AddLaboratories(builder.Environment, builder.Configuration);
@@ -434,6 +434,9 @@ if (app.Environment.IsDevelopment())
 
     // ASN-02: razvojni upisi liste "Moji zadaci" i u centralnom citacu clanstava (provera upisa tima 13).
     app.Services.SeedMyAssignmentsDevelopmentMemberships();
+
+    // ASN-07: migracija i razvojni preduslovi u PostgreSQL-u, samo uz AssignmentPrerequisites__UseDatabase=true.
+    await app.PrepareMyAssignmentsDevelopmentDatabaseAsync(app.Lifetime.ApplicationStopping);
 
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.
     await app.Services.SeedLabVisibilityDemoAsync();

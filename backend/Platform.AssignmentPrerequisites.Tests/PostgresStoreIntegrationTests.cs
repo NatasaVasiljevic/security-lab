@@ -2,40 +2,40 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Platform.AssignmentPrerequisites.Domain;
 using Platform.AssignmentPrerequisites.Infrastructure.Persistence;
+using Testcontainers.PostgreSql;
 using static Platform.AssignmentPrerequisites.Tests.Support.TestData;
 
 namespace Platform.AssignmentPrerequisites.Tests;
 
+// ASN-07: PostgreSQL skladište nad pravom bazom. Testcontainers pokreće privremeni PostgreSQL (ista verzija kao
+// docker-compose), pa se testovi izvršavaju i u CI-ju, a ne samo uz lokalni .env. Potreban je pokrenut Docker.
 [TestFixture]
 [Category("Integration")]
 [NonParallelizable]
 public class PostgresStoreIntegrationTests
 {
+    private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:17-alpine")
+        .WithDatabase("asn07_store")
+        .WithUsername("asn07_test")
+        .WithPassword(Guid.NewGuid().ToString("N"))
+        .Build();
+
     private string _connectionString = null!;
 
     private string _course = null!;
 
     [OneTimeSetUp]
-    public async Task MigrateDatabase()
+    public async Task StartDatabaseAndMigrate()
     {
-        string? connectionString = LocalConnectionString.Find(TestContext.CurrentContext.TestDirectory);
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            Assert.Ignore("No local connection string; PostgreSQL integration tests skipped.");
-            return;
-        }
-
-        _connectionString = new NpgsqlConnectionStringBuilder(connectionString) { Timeout = 3 }.ConnectionString;
+        await _database.StartAsync();
+        _connectionString = _database.GetConnectionString();
 
         await using AssignmentPrerequisitesDbContext db = CreateContext();
-        if (!await db.Database.CanConnectAsync())
-        {
-            Assert.Ignore("PostgreSQL is not running; start it with 'docker compose up -d db'.");
-            return;
-        }
-
         await db.Database.MigrateAsync();
     }
+
+    [OneTimeTearDown]
+    public async Task StopDatabase() => await _database.DisposeAsync();
 
     [SetUp]
     public void NewCourse() => _course = "it-" + Guid.NewGuid().ToString("N")[..20];
