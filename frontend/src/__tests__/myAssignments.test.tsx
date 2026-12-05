@@ -1,8 +1,12 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { session, setFetcher } from '../api/http'
-import { getMyAssignments, MY_ASSIGNMENTS_PATH, type MyAssignment } from '../api/myAssignments'
+import {
+  getMyAssignments, MY_ASSIGNMENTS_PATH, startAttempt, startAttemptErrorMessage, startAttemptPath,
+  type MyAssignment, type StartedAttempt,
+} from '../api/myAssignments'
+import type { ApiResult } from '../api/http'
 import MyAssignmentsPage from '../pages/MyAssignmentsPage'
 
 // ASN-02 (team 16): frontend for GET /api/me/assignments.
@@ -239,5 +243,118 @@ describe('MyAssignmentsPage', () => {
     const dueCell = screen.getAllByRole('cell')[3]
     expect(dueCell.textContent).toMatch(/2027/)
     expect(dueCell.textContent).toMatch(/GMT|UTC|CES?T|[+-]\d/)
+  })
+})
+
+// ASN-04 (team 15) + ASN-07: starting an attempt. The server decides; the page only sends and reports.
+describe('startAttempt (API contract)', () => {
+  const started = (assignmentId: string) => ({ attemptId: 'b0000000-0000-0000-0000-000000000009', assignmentId })
+
+  it('sends POST without a body or a student ID and with a new Idempotency-Key each time', async () => {
+    const calls = server(201, started(oib.assignmentId))
+    await startAttempt(oib.assignmentId)
+    await startAttempt(oib.assignmentId)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].url).toBe(`/api/assignments/${oib.assignmentId}/attempts`)
+    expect(calls[0].url).not.toContain('?')
+    expect(calls[0].init?.method).toBe('POST')
+    expect(calls[0].init?.body).toBeUndefined()
+    const keys = calls.map(c => (c.init?.headers as Record<string, string>)['Idempotency-Key'])
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it('cannot be pointed at another route through the assignment ID', () => {
+    expect(startAttemptPath('../../admin?x=1')).toBe('/api/assignments/..%2F..%2Fadmin%3Fx%3D1/attempts')
+  })
+
+  it('rejects a success response for a different assignment', async () => {
+    server(201, started('a0000000-0000-0000-0000-0000000000ff'))
+    const r = await startAttempt(oib.assignmentId)
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.error.code).toBe('invalid_response')
+  })
+
+  it('maps every agreed refusal to its own text and anything unknown to a generic one', () => {
+    const msg = (status: number, code: string) => startAttemptErrorMessage({ status, code, message: 'server text' })
+    expect(msg(409, 'prerequisite_not_met')).toBe('Prvo uradite prethodne zadatke.')
+    expect(msg(409, 'attempt_limit_reached')).toBe('Iskoristili ste sve pokušaje za ovaj zadatak.')
+    expect(msg(409, 'assignment_unavailable')).toBe('Zadatak trenutno nije dostupan.')
+    expect(msg(403, 'access_denied')).toBe('Nemate dozvolu da započnete ovaj zadatak.')
+    expect(msg(503, 'assignments_unavailable')).toBe('Servis trenutno nije dostupan. Pokušajte kasnije.')
+    expect(msg(401, 'unauthenticated')).toBe('Sesija je istekla ili niste prijavljeni.')
+    expect(msg(409, 'something_new')).toBe('Pokušaj nije pokrenut. Pokušajte ponovo.')
+    expect(msg(409, 'toString')).toBe('Pokušaj nije pokrenut. Pokušajte ponovo.')
+  })
+})
+
+describe('MyAssignmentsPage: start attempt', () => {
+  type StartFn = (id: string) => Promise<ApiResult<StartedAttempt>>
+
+  async function renderWith(list: MyAssignment[], start: StartFn) {
+    const load = async (): Promise<ApiResult<MyAssignment[]>> => ({ ok: true, data: list })
+    let loads = 0
+    const countedLoad = async () => { loads++; return load() }
+    await act(async () => {
+      render(<MemoryRouter><MyAssignmentsPage load={countedLoad} start={start} /></MemoryRouter>)
+    })
+    return { loads: () => loads }
+  }
+
+  const refused = (status: number, code: string): StartFn =>
+    async () => ({ ok: false, error: { status, code, message: 'server text' } })
+
+  it('offers the button only when the server says the assignment is available', async () => {
+    await renderWith([
+      oib,
+      { ...oib, assignmentId: 'a2', availability: 'locked', isLocked: true },
+      { ...oib, assignmentId: 'a3', availability: 'deadlinePassed' },
+      { ...oib, assignmentId: 'a4', availability: 'notYetAvailable' },
+      { ...oib, assignmentId: 'a5', availability: 'somethingNew' },
+    ], async id => ({ ok: true, data: { attemptId: 'x', assignmentId: id } }))
+    expect(screen.getAllByRole('button', { name: /Započni pokušaj/ })).toHaveLength(1)
+  })
+
+  it('starts the attempt, reports success and reloads the list', async () => {
+    const calls: string[] = []
+    const view = await renderWith([oib], async id => { calls.push(id); return { ok: true, data: { attemptId: 'x', assignmentId: id } } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Započni pokušaj/ })) })
+    expect(calls).toEqual([oib.assignmentId])
+    expect(screen.getByRole('status').textContent).toContain('Pokušaj je pokrenut.')
+    expect(view.loads()).toBe(2)
+  })
+
+  it('a double click sends only one start request', async () => {
+    const calls: string[] = []
+    let finish!: () => void
+    await renderWith([oib], id => new Promise(resolve => {
+      calls.push(id)
+      finish = () => resolve({ ok: true, data: { attemptId: 'x', assignmentId: id } })
+    }))
+    const button = screen.getByRole('button', { name: /Započni pokušaj/ })
+    await act(async () => { fireEvent.click(button); fireEvent.click(button) })
+    expect(calls).toHaveLength(1)
+    await act(async () => { finish() })
+  })
+
+  it('shows the server refusal for unmet prerequisites (ASN-07)', async () => {
+    await renderWith([oib], refused(409, 'prerequisite_not_met'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Započni pokušaj/ })) })
+    expect(screen.getByRole('alert').textContent).toContain('Prvo uradite prethodne zadatke.')
+  })
+
+  it('shows the attempt limit refusal (ASN-04)', async () => {
+    await renderWith([oib], refused(409, 'attempt_limit_reached'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Započni pokušaj/ })) })
+    expect(screen.getByRole('alert').textContent).toContain('Iskoristili ste sve pokušaje')
+  })
+
+  it('never reports success for an unknown refusal and never shows the server text', async () => {
+    await renderWith([oib], refused(409, '<img src=x onerror=alert(1)>'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Započni pokušaj/ })) })
+    expect(screen.getByRole('alert').textContent).toContain('Pokušaj nije pokrenut.')
+    expect(screen.queryByText('Pokušaj je pokrenut.')).toBeNull()
+    expect(screen.queryByText('server text')).toBeNull()
+    expect(document.querySelector('img')).toBeNull()
   })
 })
