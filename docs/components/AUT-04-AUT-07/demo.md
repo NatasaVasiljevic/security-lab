@@ -4,7 +4,7 @@ Demo pokazuje ceo tok nad PostgreSQL-om, kroz pravu prijavu: student vidi objavl
 
 ## Priprema (jednom, pre demonstracije)
 
-Potrebni su Docker Desktop, .NET 10 SDK, Node 20 i authenticator aplikacija na telefonu.
+Potrebni su Docker Desktop, .NET 10 SDK, Node.js 22.12 ili noviji (README, „Requirements“) i authenticator aplikacija na telefonu.
 
 1. **`.env`:** kopirati `.env.example` u `.env` i zameniti svaki `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` svojom vrednošću (README, korak 4). Red koji uključuje PostgreSQL za ovaj modul već je u `.env.example`; ako je `.env` napravljen ranije, dodati ga ručno:
 
