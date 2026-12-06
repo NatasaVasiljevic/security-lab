@@ -176,7 +176,7 @@ Tests with a real PostgreSQL (real login and logout, prerequisite store, migrati
 - Assignments, attempts and attempt outcomes are development data in memory: they are lost when the API restarts.
 - The attempt and evaluation modules (ATT/EVAL) do not exist, so in Development the outcome of the required assignment is fixed development data.
 - Lab titles exist only for the development lab revisions.
-- Open security findings R-1, R-2 and R-3 ([final ASN-07 audit](docs/components/ASN-07-final-security-audit.md)): in Development, when the prerequisite database or the outcome source fails, the attempt start answers `409 assignment_unavailable` or `500` with a stack trace, and the teacher API answers `500` with database connection details, instead of `503` without details. The list already answers `503`. No attempt and no prerequisite link is created in these cases.
+- Open security finding R-2 ([final ASN-07 audit](docs/components/ASN-07-final-security-audit.md)): when a dependency of the attempt start throws `InvalidOperationException`, the start answers `409 assignment_unavailable` instead of `503`. No attempt is created. On the ASN-02 / ASN-07 routes any other unhandled exception (database down, timeout) answers `503 service_unavailable` with only the correlation ID, in every environment (R-1 and R-3 fixed).
 
 ## Running the checks
 

@@ -29,7 +29,7 @@ Telo za `POST`:
 - **Brisanje:** briše se samo veza čiji je kurs isti kao kurs iz rute. Veza drugog kursa izgleda kao nepostojeća (`404`).
 - **CSRF:** `POST` i `DELETE` prolaze kroz globalnu CSRF proveru kao ostale izmene.
 - **Fail-closed:** van Developmenta skladište preduslova i dodele nisu povezani (`UnavailablePrerequisiteManagement`). Odgovor je `503 service_unavailable` bez podataka, a detalj ide samo u log.
-- **Bez izuzetaka:** servis vraća `PrerequisiteManagementStatus`, a endpoint ga mapira na HTTP status.
+- **Bez izuzetaka:** servis vraća `PrerequisiteManagementStatus`, a endpoint ga mapira na HTTP status. Ako skladište ipak baci izuzetak (baza nedostupna, timeout), obrađivač izuzetaka za rute ASN-02/ASN-07 (`UseUnhandledExceptionResponse` u `Program.cs`) daje `503 service_unavailable` samo sa correlation ID-jem, bez poruke, hosta i porta baze (`DependencyFailureHttpTests`).
 - **Log:** uspešno dodavanje i uklanjanje beleže kurs, obe dodele, nastavnika i `correlationId`, bez tajni.
 
 ## Registracija
