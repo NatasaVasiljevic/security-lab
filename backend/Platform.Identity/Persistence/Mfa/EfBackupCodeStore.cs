@@ -7,11 +7,24 @@ using Platform.Identity.Helpers.Mfa;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 using Platform.Identity.Models.Mfa;
+using System.Data.Common;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Options;
+using Platform.Audit.Contracts;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Options.Sessions;
+using Platform.Identity.Interfaces.Sessions;
+using Platform.Identity.Models.Sessions;
+using Platform.Identity.Services.Sessions;
 
 namespace Platform.Identity.Persistence.Mfa;
 
 public sealed class EfBackupCodeStore(
-    PlatformIdentityDbContext db)
+    PlatformIdentityDbContext db,
+    TimeProvider clock,
+    IOptions<SessionOptions> sessionOptions,
+    ITransactionalAuditWriter auditWriter,
+    ISensitiveChangeSessionRotation sessionRotation)
     : IBackupCodeStore, IBackupCodeConsumption
 {
     private const int TicksPerMicrosecond = 10;
@@ -141,11 +154,29 @@ public sealed class EfBackupCodeStore(
         return updatedRows == 1;
     }
 
-    public async Task<bool> TryReplaceUnusedAsync(
-        Guid userId,
-        IReadOnlyList<BackupCodeRecord> records,
-        DateTimeOffset revokedAt,
-        CancellationToken cancellationToken = default)
+    public Task<bool> TryReplaceUnusedAsync(
+    Guid userId,
+    IReadOnlyList<BackupCodeRecord> records,
+    DateTimeOffset revokedAt,
+    CancellationToken cancellationToken = default)
+    {
+        return ReplaceUnusedCoreAsync(
+            userId,
+            records,
+            revokedAt,
+            token => LockActiveAccountAsync(userId, token),
+            (_, _, _) => Task.FromResult(true),
+            cancellationToken);
+    }
+
+    private async Task<bool> ReplaceUnusedCoreAsync(
+    Guid userId,
+    IReadOnlyList<BackupCodeRecord> records,
+    DateTimeOffset revokedAt,
+    Func<CancellationToken, Task<bool>> lockAndAuthorizeAsync,
+    Func<int, DbTransaction, CancellationToken, Task<bool>>
+        finalizeAsync,
+    CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -201,9 +232,7 @@ public sealed class EfBackupCodeStore(
                 IsolationLevel.ReadCommitted,
                 cancellationToken);
 
-        if (!await LockActiveAccountAsync(
-                userId,
-                cancellationToken))
+        if (!await lockAndAuthorizeAsync(cancellationToken))
         {
             return false;
         }
@@ -240,11 +269,12 @@ public sealed class EfBackupCodeStore(
             return false;
         }
 
-        await db.Set<BackupCodeStorageEntry>()
-            .Where(entry =>
-                entry.UserId == userId &&
-                !entry.IsUsed &&
-                !entry.IsRevoked)
+        int revokedRows =
+            await db.Set<BackupCodeStorageEntry>()
+                .Where(entry =>
+                    entry.UserId == userId &&
+                    !entry.IsUsed &&
+                    !entry.IsRevoked)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(
@@ -264,12 +294,253 @@ public sealed class EfBackupCodeStore(
                 return false;
             }
         }
+                if (!await finalizeAsync(
+                revokedRows,
+                transaction.GetDbTransaction(),
+                cancellationToken))
+                {
+                    return false;
+                }
 
         cancellationToken.ThrowIfCancellationRequested();
 
         await transaction.CommitAsync(cancellationToken);
 
         return true;
+    }
+            public async Task<(bool Stored, RotatedSession? Session)>
+        TryReplaceForVerifiedSessionAsync(
+            string rawToken,
+            Session session,
+            VerifiedCredentialStamp stamp,
+            IReadOnlyList<BackupCodeRecord> records,
+            DateTimeOffset revokedAt,
+            string correlationId,
+            CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(rawToken) ||
+            session.UserId == Guid.Empty ||
+            session.Id == Guid.Empty ||
+            session.AuthLevel != AuthLevel.Active ||
+            stamp.AccountId != session.UserId ||
+            string.IsNullOrWhiteSpace(correlationId))
+        {
+            return (false, default);
+        }
+
+        byte[] tokenHash =
+            SessionTokenGenerator.Hash(rawToken);
+
+        if (!CryptographicOperations.FixedTimeEquals(
+                tokenHash,
+                session.TokenHash))
+        {
+            return (false, default);
+        }
+
+        RotatedSession? rotatedSession = default;
+
+        bool stored = await ReplaceUnusedCoreAsync(
+            session.UserId,
+            records,
+            revokedAt,
+            token => LockAndAuthorizeGenerationAsync(
+                session,
+                stamp,
+                token),
+            async (revokedRows, transaction, token) =>
+            {
+                bool auditRecorded =
+                    await WriteGenerationAuditAsync(
+                        session.UserId,
+                        revokedRows,
+                        correlationId,
+                        transaction,
+                        token);
+
+                if (!auditRecorded)
+                {
+                    return false;
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                rotatedSession =
+                    await sessionRotation.RotateInTransactionAsync(
+                        rawToken,
+                        session.UserId,
+                        correlationId,
+                        transaction,
+                        token);
+
+                return rotatedSession is not null;
+            },
+            cancellationToken);
+
+        return stored && rotatedSession is { } rotated
+            ? (true, rotated)
+            : (false, default);
+    }
+
+    private async Task<bool> LockAndAuthorizeGenerationAsync(
+        Session session,
+        VerifiedCredentialStamp stamp,
+        CancellationToken cancellationToken)
+    {
+        List<UserAccount> accounts =
+            await db.Accounts
+                .FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM identity.accounts
+                    WHERE id = {session.UserId}
+                    FOR UPDATE
+                    """)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+
+        if (accounts.Count != 1)
+        {
+            return false;
+        }
+
+        UserAccount account = accounts[0];
+
+        if (account.Status != AccountStatus.Active ||
+            !stamp.Matches(account.Id, account.PasswordHash))
+        {
+            return false;
+        }
+
+        List<Session> sessions =
+            await db.Sessions
+                .FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM identity.sessions
+                    WHERE id = {session.Id}
+                    FOR NO KEY UPDATE
+                    """)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+
+        if (sessions.Count != 1)
+        {
+            return false;
+        }
+
+        Session current = sessions[0];
+
+        if (current.UserId != account.Id ||
+            current.AuthLevel != AuthLevel.Active ||
+            !CryptographicOperations.FixedTimeEquals(
+                current.TokenHash,
+                session.TokenHash))
+        {
+            return false;
+        }
+
+        List<MfaCredentials> credentials =
+            await db.MfaCredentials
+                .FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM identity.mfa_credentials
+                    WHERE user_id = {account.Id}
+                    FOR NO KEY UPDATE
+                    """)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+
+        if (credentials.Count != 1 ||
+            !credentials[0].MfaEnabled)
+        {
+            return false;
+        }
+
+        DateTimeOffset now = clock.GetUtcNow();
+
+        if (account.LockoutEnd is { } accountLockedUntil &&
+            accountLockedUntil > now)
+        {
+            return false;
+        }
+
+        if (credentials[0].MfaLockedUntil is { } mfaLockedUntil &&
+            mfaLockedUntil > now)
+        {
+            return false;
+        }
+
+        return current.CreatedAt <= now &&
+               current.LastActivityAt <= now &&
+               current.IsActiveAt(
+                   now,
+                   sessionOptions.Value.ActivityTimeout,
+                   sessionOptions.Value.MfaPendingTimeout);
+    }
+
+    private async Task<bool> WriteGenerationAuditAsync(
+        Guid userId,
+        int revokedRows,
+        string correlationId,
+        DbTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        AuditContext context = new(
+            AuditActor.ForUser(userId),
+            correlationId);
+
+        AuditResourceRef resource = new(
+            AuditResourceTypes.Account,
+            userId.ToString("D"));
+
+        if (revokedRows > 0)
+        {
+            AuditWriteResult revoked =
+                await WriteBackupCodeAuditAsync(
+                    AuditEventTypes.AuthMfaBackupCodesRevoked,
+                    resource,
+                    context,
+                    transaction,
+                    cancellationToken);
+
+            if (!revoked.IsRecorded)
+            {
+                return false;
+            }
+        }
+
+        AuditWriteResult generated =
+            await WriteBackupCodeAuditAsync(
+                AuditEventTypes.AuthMfaBackupCodesGenerated,
+                resource,
+                context,
+                transaction,
+                cancellationToken);
+
+        return generated.IsRecorded;
+    }
+
+    private ValueTask<AuditWriteResult> WriteBackupCodeAuditAsync(
+        string eventType,
+        AuditResourceRef resource,
+        AuditContext context,
+        DbTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        AuditEventDraft draft = new(
+            eventType,
+            AuditOutcome.Success,
+            Resource: resource);
+
+        return auditWriter.WriteAsync(
+            draft,
+            context,
+            transaction,
+            cancellationToken);
     }
 
     private async Task<bool> LockActiveAccountAsync(

@@ -133,6 +133,7 @@ public static class IdentityModule
         services.TryAddScoped<IBackupCodeStore>(provider => provider.GetRequiredService<EfBackupCodeStore>());
         services.TryAddScoped<IBackupCodeConsumption>(provider => provider.GetRequiredService<EfBackupCodeStore>());
         services.TryAddScoped<IBackupCodeGenerationService, BackupCodeGenerationService>();
+        services.TryAddScoped<IAuthenticatedBackupCodeGenerationService, AuthenticatedBackupCodeGenerationService>();
         services.TryAddScoped<IBackupCodeRedemptionService, BackupCodeRedemptionService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
         // IDN-08: the first link of a non-Student account needs an identity approved in advance;

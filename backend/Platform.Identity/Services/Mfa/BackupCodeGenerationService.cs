@@ -7,6 +7,9 @@ using Platform.Identity.Interfaces;
 using Platform.Identity.Interfaces.Mfa;
 using Platform.Identity.Models;
 using Platform.Identity.Models.Mfa;
+using Platform.Identity.Entities;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Identity.Services.Mfa;
 
@@ -20,9 +23,78 @@ public sealed class BackupCodeGenerationService(
     private const int BackupCodeCount = 10;
     private const int MaximumGenerationAttempts = 30;
 
-    public async Task<BackupCodeGenerationResult> GenerateAsync(
+    public Task<BackupCodeGenerationResult> GenerateAsync(
+    Guid userId,
+    CancellationToken cancellationToken = default)
+    {
+        return GenerateCoreAsync(
+            userId,
+            backupCodeStore.TryReplaceUnusedAsync,
+            cancellationToken);
+    }
+            public async Task<BackupCodeGenerationResult>
+        GenerateForVerifiedSessionAsync(
+            string rawToken,
+            Session session,
+            VerifiedCredentialStamp stamp,
+            string correlationId,
+            CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(rawToken) ||
+            session.UserId == Guid.Empty ||
+            stamp.AccountId != session.UserId ||
+            string.IsNullOrWhiteSpace(correlationId))
+        {
+            return BackupCodeGenerationResult.Rejected();
+        }
+
+        RotatedSession? rotatedSession = default;
+
+        BackupCodeGenerationResult result =
+            await GenerateCoreAsync(
+                session.UserId,
+                async (userId, records, timestamp, token) =>
+                {
+                    (bool stored, RotatedSession? rotated) =
+                        await backupCodeStore
+                            .TryReplaceForVerifiedSessionAsync(
+                                rawToken,
+                                session,
+                                stamp,
+                                records,
+                                timestamp,
+                                correlationId,
+                                token);
+
+                    rotatedSession = rotated;
+
+                    return stored;
+                },
+                cancellationToken);
+
+        if (!result.IsSuccessful)
+        {
+            return result;
+        }
+
+        return rotatedSession is { } active
+            ? BackupCodeGenerationResult.Success(
+                result.Codes,
+                active)
+            : BackupCodeGenerationResult.Unavailable();
+    }
+
+    private async Task<BackupCodeGenerationResult> GenerateCoreAsync(
         Guid userId,
-        CancellationToken cancellationToken = default)
+        Func<
+            Guid,
+            IReadOnlyList<BackupCodeRecord>,
+            DateTimeOffset,
+            CancellationToken,
+            Task<bool>> replaceUnusedAsync,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -99,7 +171,7 @@ public sealed class BackupCodeGenerationService(
             cancellationToken.ThrowIfCancellationRequested();
 
             bool stored =
-                await backupCodeStore.TryReplaceUnusedAsync(
+                await replaceUnusedAsync(
                     userId,
                     records,
                     now,
