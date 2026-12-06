@@ -80,7 +80,9 @@ public sealed class CompetencyPersistenceTests
     public async Task TwoCompetencies_SurviveDisposingAndRecreatingApplicationServices()
     {
         Guid laboratoryId = Guid.NewGuid();
-        using (var app = new ServiceCollection().AddCompetencyPersistence(connectionString).BuildServiceProvider(validateScopes: true))
+        var services = new ServiceCollection();
+        Assert.That(services.TryAddCompetencyPersistence(connectionString), Is.True);
+        using (var app = services.BuildServiceProvider(validateScopes: true))
         {
             using var scope = app.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>();
@@ -89,7 +91,7 @@ public sealed class CompetencyPersistenceTests
             Assert.That(await store.AddAsync(laboratoryId, BuiltInCompetencies.LogAnalysisId),
                 Is.EqualTo(new CompetencyResult<bool>(CompetencyResultStatus.Ok, true)));
         }
-        using (var restartedApp = new ServiceCollection().AddCompetencyPersistence(connectionString).BuildServiceProvider(validateScopes: true))
+        using (var restartedApp = services.BuildServiceProvider(validateScopes: true))
         {
             using var scope = restartedApp.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>();

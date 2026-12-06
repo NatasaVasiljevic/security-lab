@@ -2,10 +2,8 @@ using Platform.Access.Middleware;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Primitives;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
-using Platform.LabMetadata;
 
 namespace Platform.Api.Modules.Laboratories.Api;
 
@@ -26,8 +24,6 @@ public static class LaboratoriesEndpoints
     // Naslov ima najvise 200 znakova; vece telo se ne parsira.
     private const long MaxBodyBytes = 4 * 1024;
 
-    public const string SearchQueryParameter = "q";
-
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static IEndpointRouteBuilder MapLaboratoriesEndpoints(this IEndpointRouteBuilder app)
@@ -41,57 +37,12 @@ public static class LaboratoriesEndpoints
     {
         // Svaka ruta ima tacno jedan RequireAccess (ACC-05) i postojeci RequireLabAccess filter
         // sa istom radnjom; LaboratoryService dodatno proverava kurs i vlasnistvo.
-        group.WithTags("Laboratories")
-            .AddEndpointFilter(SafeErrors);
+        group.WithTags("Laboratories");
+        LaboratorySearchEndpoints.MapRoutes(group);
+        group = group.MapGroup("").AddEndpointFilter(SafeErrors);
 
         group.MapGet("/", () => Results.Ok(Array.Empty<object>()))
             .RequireAccess(LabActions.List).RequireLabAccess(LabActions.List);
-
-        group.MapGet("/search", async (HttpContext http, [FromServices] LaboratorySearchService service, [FromServices] IIdentityContext caller) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-
-            IQueryCollection parameters = http.Request.Query;
-            StringValues query = parameters[SearchQueryParameter];
-            if (parameters.Keys.Any(key => key is not (SearchQueryParameter or "difficulty" or "type" or "tag"))
-                || query.Count > 1
-                || !TryReadEnum<LaboratoryDifficulty>(parameters["difficulty"], out var difficulty)
-                || !TryReadEnum<LaboratoryType>(parameters["type"], out var type))
-            {
-                return InvalidQuery();
-            }
-
-            var filters = new LabSearchFilters(difficulty, type,
-                parameters["tag"].Select(tag => tag ?? string.Empty).ToArray());
-            LabSearchResult result = await service.SearchAsync(
-                query.Count == 0 ? null : query[0], caller, http.RequestAborted, filters);
-            return result.Status switch
-            {
-                LabSearchStatus.Ok => Results.Ok(new LaboratorySearchResponse(
-                    result.Items.Select(ToSearchItem).ToList(), result.Truncated)),
-                LabSearchStatus.InvalidQuery => InvalidQuery(),
-                LabSearchStatus.Unauthenticated => Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Unauthenticated"),
-                LabSearchStatus.Forbidden => Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Access denied"),
-                LabSearchStatus.FiltersUnavailable => Results.Json(
-                    new ApiErrorResponse(LabErrorCodes.FiltersUnavailable, "Laboratory filters are currently unavailable."),
-                    statusCode: StatusCodes.Status503ServiceUnavailable),
-                _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "Unexpected error"),
-            };
-        }).RequireAccess(LabActions.Search).RequireLabAccess(LabActions.Search);
-
-        group.MapGet("/search/filters", async (HttpContext http, [FromServices] LaboratorySearchService service, [FromServices] IIdentityContext caller) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            LabSearchFilterOptions options = await service.GetFilterOptionsAsync(caller, http.RequestAborted);
-            return options.Status switch
-            {
-                LabSearchStatus.Ok => Results.Ok(new LaboratorySearchFiltersResponse(
-                    options.Difficulties, options.Types, options.Tags, options.MetadataAvailable)),
-                LabSearchStatus.Unauthenticated => Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Unauthenticated"),
-                LabSearchStatus.Forbidden => Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Access denied"),
-                _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "Unexpected error"),
-            };
-        }).RequireAccess(LabActions.Search).RequireLabAccess(LabActions.Search);
 
         // POST /api/laboratories  ->  201 Created + Location + telo sa serverskim Id-em
         group.MapPost("/", async (HttpContext http, [FromServices] LaboratoryService service, [FromServices] IIdentityContext caller) =>
@@ -139,9 +90,6 @@ public static class LaboratoriesEndpoints
     private static LaboratoryResponse ToResponse(Laboratory lab) =>
         new(lab.Id, lab.CourseId, lab.Title, lab.Status.ToString(), lab.CreatedBy, lab.CreatedAt);
 
-    private static LaboratorySearchItem ToSearchItem(LabSearchHit hit) =>
-        new(hit.Id, hit.Title, hit.Status, hit.CreatedAt);
-
     private static IResult ToFailure(LabResultStatus status, HttpContext http) => status switch
     {
         LabResultStatus.InvalidTitle => Results.BadRequest(new ApiErrorResponse(
@@ -161,7 +109,7 @@ public static class LaboratoriesEndpoints
     };
 
     // Isti 500 odgovor za neuspeh skladista i za neocekivanu gresku: samo ID zahteva za podrsku.
-    private static IResult UnexpectedError(HttpContext http) =>
+    internal static IResult UnexpectedError(HttpContext http) =>
         Results.Problem(
             statusCode: StatusCodes.Status500InternalServerError,
             title: "Unexpected error",
@@ -169,22 +117,6 @@ public static class LaboratoriesEndpoints
 
     private static IResult InvalidBody() =>
         Results.BadRequest(new ApiErrorResponse(LabErrorCodes.InvalidBody, "Request body is invalid."));
-
-    private static IResult InvalidQuery() =>
-        Results.BadRequest(new ApiErrorResponse(
-            LabErrorCodes.InvalidQuery,
-            $"Search text (q) must not exceed {LabTitleSearch.MaxQueryLength} characters or contain control characters; filter values must be valid."));
-
-    private static bool TryReadEnum<T>(StringValues values, out T? value) where T : struct, Enum
-    {
-        value = null;
-        if (values.Count == 0) return true;
-        if (values.Count != 1 || values[0] is not string text) return false;
-        text = text.Trim();
-        if (!Enum.GetNames<T>().Contains(text, StringComparer.OrdinalIgnoreCase)) return false;
-        value = Enum.Parse<T>(text, ignoreCase: true);
-        return true;
-    }
 
     // Telo se cita rucno (ne kroz automatsko vezivanje parametara) da bi:
     //  - provera prava (filter) bila pre parsiranja nepouzdanog unosa,

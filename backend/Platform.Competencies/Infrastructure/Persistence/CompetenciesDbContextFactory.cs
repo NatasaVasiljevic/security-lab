@@ -8,10 +8,10 @@ public sealed class CompetenciesDbContextFactory : IDesignTimeDbContextFactory<C
     public CompetenciesDbContext CreateDbContext(string[] args)
     {
         var connectionString = Environment.GetEnvironmentVariable("PRG04_MIGRATION_CONNECTION_STRING");
-        if (string.IsNullOrWhiteSpace(connectionString))
-            throw new InvalidOperationException("Set PRG04_MIGRATION_CONNECTION_STRING before running PRG-04 migrations.");
+        // EF can inspect the model and generate migration SQL without a database connection.
         return new(new DbContextOptionsBuilder<CompetenciesDbContext>()
-            .UseNpgsql(connectionString, postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", CompetenciesDbContext.SchemaName))
+            .UseNpgsql(string.IsNullOrWhiteSpace(connectionString) ? null : connectionString,
+                postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", CompetenciesDbContext.SchemaName))
             .Options);
     }
 }

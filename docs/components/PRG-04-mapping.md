@@ -28,14 +28,17 @@ Kompetencija u odgovoru sadrži `id`, `name` i `description` (tekst ili `null`).
 | `401 Unauthorized` | PRG handler ne razreši aktivnu sesiju ili aktivan nalog: `{ "error": "unauthenticated" }` |
 | `404 Not Found` | Nepostojeća laboratorija ili nedozvoljen pristup: `laboratory_not_found` |
 | `404 Not Found` | Kompetencija nije u katalogu, za `PUT` i `DELETE`: `competency_not_found` |
-| `503 Service Unavailable` | PRG skladište nije konfigurisano: `competency_storage_unavailable` |
-| `503 Service Unavailable` | Izuzetak pri operaciji: bezbedan Problem Details odgovor `Competency operation unavailable` |
+| `503 Service Unavailable` | `StorageUnavailable`: PRG skladište nije konfigurisano ili je prijavilo nedostupnost; `competency_storage_unavailable` |
+| `503 Service Unavailable` | `DependencyUnavailable` ili neočekivan neuspeh HTTP operacije: bezbedan Problem Details odgovor `Competency operation unavailable` |
+| `499` | `Canceled`: otkazan zahtev; kod prekinute veze klijent možda neće primiti odgovor |
 
-Poslovne greške PRG handlera koriste JSON `{ "error": "..." }`, a uhvaćeni izuzeci Problem Details. Odgovori nastali pre handlera imaju ugovor odgovarajućeg middleware-a ili rutiranja. `SessionCheckMiddleware` zato može vratiti `401` sa poljem `code`; za nevažeći token dodatno uklanja sesijski kolačić. U Development okruženju postojeći izuzetak middleware-a za `/api/laboratories` ostavlja PRG handleru obaveznu proveru sesije.
+Poslovne greške PRG handlera koriste JSON `{ "error": "..." }`, a neočekivani neuspeh operacije Problem Details. Servisi vraćaju `CompetencyOperationResult`, dok HTTP sloj prevodi njegov status u odgovor. `PersistenceOperation` na granici operacije pretvara kvar zavisnosti u rezultat; detalji izuzetka ne šalju se klijentu. Odgovori nastali pre handlera imaju ugovor odgovarajućeg middleware-a ili rutiranja. `SessionCheckMiddleware` zato može vratiti `401` sa poljem `code`; za nevažeći token dodatno uklanja sesijski kolačić. U Development okruženju postojeći izuzetak middleware-a za `/api/laboratories` ostavlja PRG handleru obaveznu proveru sesije.
 
 Parametri ruta imaju `:guid` ograničenje: sintaksno neispravan GUID ne ulazi u handler i daje `404` zbog nepodudaranja rute. Autorizacija se proverava pre dostupnosti PRG skladišta; nedozvoljen poziv ne može kroz `503` otkriti stanje veza. PRG handleri postavljaju `Cache-Control: no-store`.
 
 ## Autorizacija
+
+`Prg04SessionIdentity` vraća rezultat sa `IsAuthenticated` i serverskim `UserId`. Katalog obrađuje `CompetencyCatalogService`, a veze `CompetencyLinkService`. Proveru laboratorije preko `ILaboratoryLookup` i odgovarajućih prava obavlja `CompetencyLinkAccess`; članstvo i objavljenost za čitanje objedinjuje `LaboratoryReadAccess`.
 
 - Katalog je dostupan aktivnom prijavljenom korisniku.
 - Čitanje veza proverava postojeću laboratoriju, njen sačuvani kurs i postojeću LAB politiku otvaranja. Student dobija veze samo za nearhiviranu laboratoriju čiji objavljen sadržaj iz `ILabPublicContentReader` ima isti ID laboratorije i kursa. Nacrt, arhivirana laboratorija i nedostajući ili neusaglašeni javni sadržaj daju `404`. Nastavnik koji je autor može čitati i nacrt.
@@ -92,7 +95,7 @@ Ekran podržava pretragu kataloga, stanja učitavanja i praznih lista, bezbedne 
 
 ## Tok dodavanja veze
 
-Prikazan je tok PRG handlera, nakon prolaska prethodnih middleware provera.
+Prikazan je tok PRG handlera, nakon prolaska prethodnih middleware provera. Dijagrami su zadržani iz prethodne verzije. Tekstualni ugovor iznad dodatno opisuje neočekivan kvar zavisnosti (`503`) i otkazivanje (`499`); sekvenca ispod grupiše proveru pristupa u servis iako je ona izdvojena u `CompetencyLinkAccess`.
 
 ```mermaid
 flowchart TB
@@ -160,6 +163,8 @@ sequenceDiagram
 ## Postojeći testovi
 
 HTTP testovi proveravaju anonimne, opozvane, blokirane i nepotpune identitete; razvojna zaglavlja bez sesije; čitanje naspram izmene; tuđu laboratoriju i kurs; nepostojeću ACC politiku; promenu članstva; nevažeće ID-eve; nepoznatu kompetenciju i idempotentne izmene. GET testovi proveravaju naslov i `canManage` za nastavnika i studenta, čitanje uz `false` kada nema manage politike i ponovno odbijanje izmene nakon promene članstva.
+
+`FaultedStorage_Returns503WithoutExceptionDetails` namerno izaziva `NullReferenceException` pri razrešavanju zavisnosti za katalog, čitanje veza i dodavanje. Proverava `503`, generičku poruku i odsustvo detalja izuzetka. `Catalog_WhenCanceled_ReturnsCanceledBeforeResolvingStorage` proverava da unapred otkazan poziv vraća `Canceled` bez razrešavanja skladišta. Test zamena dodatno proverava da prazan ID laboratorije ima isti prioritet validacije kao u produkcionom ugovoru.
 
 Frontend testovi u `LaboratoryCompetencies.test.tsx` proveravaju serverski upravljan izbor/prikaz, čuvanje checkbox promena sa kanonskim GET osvežavanjem, prazne liste i oporavak od grešaka. `competencies.test.ts` proverava GET ugovor, upis/brisanje, sesijski adapter, bezbedne poruke, validaciju odgovora i prekid zahteva.
 
