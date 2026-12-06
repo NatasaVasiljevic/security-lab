@@ -20,6 +20,8 @@ export type MyAssignment = {
   availability: string
   // Display only; null when the course name is not available.
   courseName: string | null
+  // ASN-07: display only; null when the lab title is not available.
+  labTitle: string | null
 }
 
 type MyAssignmentsResponse = {
@@ -41,6 +43,7 @@ function isMyAssignment(value: unknown): value is MyAssignment {
     && a.missingAssignmentIds.every(id => typeof id === 'string')
     && typeof a.availability === 'string'
     && (a.courseName === null || typeof a.courseName === 'string')
+    && (a.labTitle === undefined || a.labTitle === null || typeof a.labTitle === 'string')
 }
 
 // Only the documented fields are kept, so anything extra the server might add is never rendered.
@@ -56,6 +59,7 @@ function toMyAssignment(a: MyAssignment): MyAssignment {
     missingAssignmentIds: [...a.missingAssignmentIds],
     availability: a.availability,
     courseName: a.courseName,
+    labTitle: a.labTitle ?? null,
   }
 }
 

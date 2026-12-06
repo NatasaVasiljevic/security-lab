@@ -36,3 +36,12 @@ public sealed class UnavailableAssignmentLockService : IAssignmentLockService
         ValueTask.FromResult(OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>.Unavailable(
             "IAssignmentPrerequisiteStore/IAttemptOutcomeReader"));
 }
+
+// Van Developmenta nazivi laboratorija nisu povezani: bez naziva, lista i dalje radi (labTitle je null).
+public sealed class UnavailableLabTitleReader : ILabTitleReader
+{
+    public ValueTask<IReadOnlyDictionary<string, string>> GetTitlesAsync(
+        IReadOnlyCollection<string> labRevisionIds,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
+}

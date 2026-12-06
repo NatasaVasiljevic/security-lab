@@ -22,6 +22,17 @@ public static class DevelopmentAssignmentData
             [CourseOther] = "OIB — prethodna generacija"
         };
 
+    // ASN-07: nazivi razvojnih laboratorija, po reviziji iz dodele.
+    public static IReadOnlyDictionary<string, string> LabTitles { get; } =
+        new Dictionary<string, string>
+        {
+            ["rev-sql-injection-1"] = "SQL injection: osnove",
+            ["rev-sql-injection-2"] = "SQL injection: napredno",
+            ["rev-xss-1"] = "XSS: osnove",
+            ["rev-xss-2"] = "XSS: napredno",
+            ["rev-csrf-1"] = "CSRF: osnove"
+        };
+
     public static readonly Guid OibAssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
     public static readonly Guid SecurityAssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000002");
     public static readonly Guid OtherCourseAssignmentId = Guid.Parse("a0000000-0000-0000-0000-000000000003");

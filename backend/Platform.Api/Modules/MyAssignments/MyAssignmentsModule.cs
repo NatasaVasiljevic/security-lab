@@ -42,6 +42,7 @@ public static class MyAssignmentsModule
 
             services.AddSingleton<IAttemptOutcomeReader, DevelopmentAttemptOutcomeReader>();
             services.AddSingleton<ICourseNameReader, DevelopmentCourseNameReader>();
+            services.AddSingleton<ILabTitleReader, DevelopmentLabTitleReader>();
             services.AddScoped<IAssignmentPrerequisiteGate, AssignmentPrerequisiteGate>();
         }
         else
@@ -51,6 +52,7 @@ public static class MyAssignmentsModule
 
             // Nazivi kurseva iz modula Tima 21; on sam proverava članstvo pozivaoca.
             services.AddScoped<ICourseNameReader, Team21CourseNameReader>();
+            services.AddSingleton<ILabTitleReader, UnavailableLabTitleReader>();
             services.AddScoped<IAssignmentPrerequisiteGate, UnavailablePrerequisiteGate>();
         }
 
