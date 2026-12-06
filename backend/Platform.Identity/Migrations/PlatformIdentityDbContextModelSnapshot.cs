@@ -70,7 +70,20 @@ namespace Platform.Identity.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_backup_codes_user_id_code_hash");
 
-                    b.ToTable("backup_codes", "identity");
+                    b.ToTable("backup_codes", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_backup_codes_created_at", "isfinite(created_at) AND created_at > TIMESTAMPTZ '0001-01-01 00:00:00+00' AND created_at <= TIMESTAMPTZ '9999-12-31 23:59:59.999999+00'");
+
+                            t.HasCheckConstraint("ck_backup_codes_exclusive_state", "NOT (is_used AND is_revoked)");
+
+                            t.HasCheckConstraint("ck_backup_codes_hash_format", "char_length(code_hash) = 64 AND code_hash !~ '[^0-9A-F]'");
+
+                            t.HasCheckConstraint("ck_backup_codes_revocation_state", "(NOT is_revoked AND revoked_at = '-infinity'::timestamptz) OR (is_revoked AND isfinite(revoked_at) AND revoked_at >= created_at AND revoked_at <= TIMESTAMPTZ '9999-12-31 23:59:59.999999+00')");
+
+                            t.HasCheckConstraint("ck_backup_codes_usage_state", "(NOT is_used AND used_at = '-infinity'::timestamptz) OR (is_used AND isfinite(used_at) AND used_at >= created_at AND used_at <= TIMESTAMPTZ '9999-12-31 23:59:59.999999+00')");
+
+                            t.HasCheckConstraint("ck_backup_codes_valid_ids", "id <> '00000000-0000-0000-0000-000000000000' AND user_id <> '00000000-0000-0000-0000-000000000000'");
+                        });
                 });
 
             modelBuilder.Entity("Platform.Identity.Entities.ExternalLogin", b =>
