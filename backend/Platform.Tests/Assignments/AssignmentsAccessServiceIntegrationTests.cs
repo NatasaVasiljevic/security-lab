@@ -14,6 +14,7 @@ using Platform.Api.Modules.AssignmentsAccess;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Domain.Models;
+using Platform.Assignments.Domain.Results;
 
 namespace Platform.Tests.Assignments;
 
@@ -150,10 +151,13 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         var result = await f.ExtendService.ExtendDeadlineAsync(
             Id(teacher), f.Assignment.Id, Id(student), newDue);
 
+        var success = result as Result<StudentDeadlineOverride, ExtendDeadlineError>.Success;
+        Assert.That(success, Is.Not.Null);
+
         var stored = await f.Store.GetAsync(f.Assignment.Id, Id(student));
         Assert.Multiple(() =>
         {
-            Assert.That(result.DueAtUtc, Is.EqualTo(newDue));
+            Assert.That(success!.Value.DueAtUtc, Is.EqualTo(newDue));
             Assert.That(stored, Is.Not.Null);
             Assert.That(stored!.DueAtUtc, Is.EqualTo(newDue));
             Assert.That(f.Store.SavedAudit, Has.Count.EqualTo(1));
@@ -161,21 +165,20 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         });
     }
 
-    [Test]
+       [Test]
     [Property("RequirementId", "ASN-06")]
-    public void ExtendDeadline_WhenStudentExtendsTheirOwnDeadline_IsDeniedAndBothAuditsRecordIt()
+    public async Task ExtendDeadline_WhenStudentExtendsTheirOwnDeadline_IsDeniedAndBothAuditsRecordIt()
     {
         var f = new Fixture();
         var student = f.AddAccount();
         f.AddMember(student, f.CourseId, CourseRole.Student);
 
-        var exception = Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
-            await f.ExtendService.ExtendDeadlineAsync(
-                Id(student), f.Assignment.Id, Id(student), f.Due.AddDays(3)));
+        var result = await f.ExtendService.ExtendDeadlineAsync(
+            Id(student), f.Assignment.Id, Id(student), f.Due.AddDays(3));
 
         Assert.Multiple(() =>
         {
-            Assert.That(exception!.Message, Is.EqualTo("Access denied."));
+            AssertFailure(result);
             Assert.That(f.Store.SaveCount, Is.EqualTo(0));
 
             // The assignments audit (the service records the refusal).
@@ -194,7 +197,7 @@ public sealed class AssignmentsAccessServiceIntegrationTests
 
     [Test]
     [Property("RequirementId", "ASN-06")]
-    public void ExtendDeadline_WhenTeacherOfAnotherCourse_IsDenied()
+    public async Task ExtendDeadline_WhenTeacherOfAnotherCourse_IsDenied()
     {
         var f = new Fixture();
         var teacher = f.AddAccount();
@@ -202,16 +205,16 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         f.AddMember(teacher, f.OtherCourseId, CourseRole.Teacher);
         f.AddMember(student, f.CourseId, CourseRole.Student);
 
-        Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
-            await f.ExtendService.ExtendDeadlineAsync(
-                Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3)));
+        var result = await f.ExtendService.ExtendDeadlineAsync(
+            Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3));
 
+        AssertFailure(result);
         Assert.That(f.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
     [Property("RequirementId", "ASN-06")]
-    public void ExtendDeadline_WhenAssistantHasTheActionByDelegation_IsStillDenied()
+    public async Task ExtendDeadline_WhenAssistantHasTheActionByDelegation_IsStillDenied()
     {
         var f = new Fixture();
         var assistant = f.AddAccount();
@@ -220,16 +223,16 @@ public sealed class AssignmentsAccessServiceIntegrationTests
             assistant, f.CourseId, CourseRole.Assistant, MembershipStatus.Active, AccessActions.AssignmentManage.Id);
         f.AddMember(student, f.CourseId, CourseRole.Student);
 
-        Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
-            await f.ExtendService.ExtendDeadlineAsync(
-                Id(assistant), f.Assignment.Id, Id(student), f.Due.AddDays(3)));
+        var result = await f.ExtendService.ExtendDeadlineAsync(
+            Id(assistant), f.Assignment.Id, Id(student), f.Due.AddDays(3));
 
+        AssertFailure(result);
         Assert.That(f.Store.SaveCount, Is.EqualTo(0));
     }
 
     [Test]
     [Property("RequirementId", "ACC-02")]
-    public void ExtendDeadline_WhenAuthorizedButTheStudentIsNotAnActiveMember_FailsWithoutSaving()
+    public async Task ExtendDeadline_WhenAuthorizedButTheStudentIsNotAnActiveMember_FailsWithoutSaving()
     {
         var f = new Fixture();
         var teacher = f.AddAccount();
@@ -237,12 +240,12 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         f.AddMember(teacher, f.CourseId, CourseRole.Teacher);
         f.AddMember(student, f.CourseId, CourseRole.Student, MembershipStatus.Left);
 
-        Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await f.ExtendService.ExtendDeadlineAsync(
-                Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3)));
+        var result = await f.ExtendService.ExtendDeadlineAsync(
+            Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3));
 
         Assert.Multiple(() =>
         {
+            AssertFailure(result);
             Assert.That(f.Store.SaveCount, Is.EqualTo(0));
             Assert.That(f.ExtensionAudit.Entries, Has.Count.EqualTo(1));
             Assert.That(f.ExtensionAudit.Entries[0].Outcome, Is.EqualTo(DeadlineExtensionAuditOutcome.Failure));
@@ -252,7 +255,7 @@ public sealed class AssignmentsAccessServiceIntegrationTests
 
     [Test]
     [Property("RequirementId", "ACC-05")]
-    public void ExtendDeadline_WhenTheAccessEngineTimesOutInternally_IsDeniedInsteadOfFailingOpen()
+    public async Task ExtendDeadline_WhenTheAccessEngineTimesOutInternally_IsDeniedInsteadOfFailingOpen()
     {
         var f = new Fixture();
         var teacher = f.AddAccount();
@@ -269,14 +272,18 @@ public sealed class AssignmentsAccessServiceIntegrationTests
             f.ExtensionAudit,
             TimeProvider.System);
 
-        Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
-            await service.ExtendDeadlineAsync(Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3)));
+        var result = await service.ExtendDeadlineAsync(
+            Id(teacher), f.Assignment.Id, Id(student), f.Due.AddDays(3));
+
+        AssertFailure(result);
         Assert.That(f.Store.SaveCount, Is.EqualTo(0));
     }
 
     // ---- helpers ----
 
     private static string Id(Guid account) => account.ToString("D");
+        private static void AssertFailure(Result<StudentDeadlineOverride, ExtendDeadlineError> result) =>
+        Assert.That(result, Is.InstanceOf<Result<StudentDeadlineOverride, ExtendDeadlineError>.Failure>());
 
     private sealed class Fixture
     {
@@ -471,7 +478,7 @@ public sealed class AssignmentsAccessServiceIntegrationTests
             CancellationToken cancellationToken = default)
             => ValueTask.FromResult(overrides.GetValueOrDefault((assignmentId, studentId)));
 
-        public ValueTask SaveAsync(
+        public ValueTask<DeadlineSaveOutcome> SaveAsync(
             StudentDeadlineOverride deadlineOverride,
             DeadlineExtensionAuditEntry auditEntry,
             CancellationToken cancellationToken = default)
@@ -479,7 +486,7 @@ public sealed class AssignmentsAccessServiceIntegrationTests
             overrides[(deadlineOverride.AssignmentId, deadlineOverride.StudentId)] = deadlineOverride;
             SavedAudit.Add(auditEntry);
             SaveCount++;
-            return ValueTask.CompletedTask;
+            return ValueTask.FromResult(DeadlineSaveOutcome.Saved);
         }
     }
 }
