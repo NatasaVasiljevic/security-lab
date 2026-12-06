@@ -134,6 +134,7 @@ public static class IdentityModule
         services.TryAddScoped<IBackupCodeConsumption>(provider => provider.GetRequiredService<EfBackupCodeStore>());
         services.TryAddScoped<IBackupCodeGenerationService, BackupCodeGenerationService>();
         services.TryAddScoped<IBackupCodeRedemptionService, BackupCodeRedemptionService>();
+        services.TryAddScoped<IBackupCodeMfaVerificationService, BackupCodeMfaVerificationService>();
         services.AddScoped<IExternalIdentityLinker, ExternalIdentityLinker>();
         // IDN-08: the first link of a non-Student account needs an identity approved in advance;
         // an invalid or ambiguous approved link stops the start.
