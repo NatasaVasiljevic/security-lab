@@ -9,6 +9,7 @@ using Platform.Access.Infrastructure.Membership;
 using Platform.Access.Infrastructure.Policies;
 using Platform.Access.Infrastructure.Resources;
 using Platform.Api.Modules.AssignmentsAccess;
+using Platform.Assignments.Contracts;
 
 namespace Platform.Tests.Assignments;
 
@@ -252,13 +253,13 @@ public sealed class AssignmentsAccessAdapterTests
 
     [Test]
     [Property("RequirementId", "ACC-05")]
-    public async Task CanStart_WhenAssignmentIsUnknown_IsDenied()
+    public async Task CanStart_WhenTheCourseIsNotTheStudentsCourse_IsDenied()
     {
         var f = new Fixture();
         var student = f.AddAccount();
         f.AddMember(student, f.CourseId, CourseRole.Student);
 
-        var allowed = await f.StartAttempt.CanStartAsync(Id(student), Guid.NewGuid(), f.CourseId.ToString());
+        var allowed = await f.StartAttempt.CanStartAsync(Id(student), f.AssignmentId, f.OtherCourseId.ToString());
 
         Assert.That(allowed, Is.False);
     }
@@ -273,7 +274,8 @@ public sealed class AssignmentsAccessAdapterTests
         var account = f.AddAccount();
         var broken = new ThrowingEngine(new InvalidOperationException("engine down"));
         var extension = new AccessDeadlineExtensionAuthorization(broken, f.Accounts);
-        var start = new AccessStartAttemptAuthorization(broken, f.Accounts);
+        var start = new AccessStartAttemptAuthorization(
+            f.Accounts, new ThrowingEnrollment(new InvalidOperationException("membership down")));
 
         var canExtend = await extension.CanExtendAsync(Id(account), f.AssignmentId, f.CourseId.ToString());
         var canStart = await start.CanStartAsync(Id(account), f.AssignmentId, f.CourseId.ToString());
@@ -296,7 +298,8 @@ public sealed class AssignmentsAccessAdapterTests
         cancelled.Cancel();
         var cancelling = new ThrowingEngine(new OperationCanceledException(cancelled.Token));
         var extension = new AccessDeadlineExtensionAuthorization(cancelling, f.Accounts);
-        var start = new AccessStartAttemptAuthorization(cancelling, f.Accounts);
+        var start = new AccessStartAttemptAuthorization(
+            f.Accounts, new ThrowingEnrollment(new OperationCanceledException(cancelled.Token)));
 
         Assert.ThrowsAsync<OperationCanceledException>(async () =>
             await extension.CanExtendAsync(Id(account), f.AssignmentId, f.CourseId.ToString(), cancelled.Token));
@@ -315,7 +318,8 @@ public sealed class AssignmentsAccessAdapterTests
         var account = f.AddAccount();
         var timedOut = new ThrowingEngine(DependencyTimeout(exceptionType));
         var extension = new AccessDeadlineExtensionAuthorization(timedOut, f.Accounts);
-        var start = new AccessStartAttemptAuthorization(timedOut, f.Accounts);
+        var start = new AccessStartAttemptAuthorization(
+            f.Accounts, new ThrowingEnrollment(DependencyTimeout(exceptionType)));
 
         // The caller's token is not cancelled here.
         var canExtend = await extension.CanExtendAsync(Id(account), f.AssignmentId, f.CourseId.ToString());
@@ -547,7 +551,7 @@ public sealed class AssignmentsAccessAdapterTests
                 new AccessDecisionOptions());
 
             Extension = new AccessDeadlineExtensionAuthorization(engine, Accounts);
-            StartAttempt = new AccessStartAttemptAuthorization(engine, Accounts);
+            StartAttempt = new AccessStartAttemptAuthorization(Accounts, new MembershipCourseEnrollmentCheck(Memberships));
             Enrollment = new MembershipCourseEnrollmentCheck(Memberships);
         }
 
@@ -600,6 +604,14 @@ public sealed class AssignmentsAccessAdapterTests
     {
         public ValueTask<AccessDecision> DecideAsync(
             AccessRequest request,
+            CancellationToken cancellationToken = default) => throw exception;
+    }
+
+    private sealed class ThrowingEnrollment(Exception exception) : ICourseEnrollmentCheck
+    {
+        public ValueTask<bool> IsActiveStudentAsync(
+            string studentId,
+            string courseId,
             CancellationToken cancellationToken = default) => throw exception;
     }
 

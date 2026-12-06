@@ -121,12 +121,12 @@ public sealed class AssignmentsAccessServiceIntegrationTests
         var f = new Fixture();
         var student = f.AddAccount();
         f.AddMember(student, f.CourseId, CourseRole.Student);
-         var service = new StartAttemptService(
+            var service = new StartAttemptService(
             f.Repository,
             f.Attempts,
             new AccessStartAttemptAuthorization(
-                new ThrowingEngine(new OperationCanceledException("engine timeout")),
-                f.Accounts),
+                f.Accounts,
+                new ThrowingEnrollment(new OperationCanceledException("membership timeout"))),
             new InMemoryGroupMembership());
 
         // The caller's token is not cancelled, so this is a dependency timeout, not a cancellation.
@@ -326,7 +326,7 @@ public sealed class AssignmentsAccessServiceIntegrationTests
                 StartService = new StartAttemptService(
                 Repository,
                 Attempts,
-                new AccessStartAttemptAuthorization(engine, Accounts),
+                new AccessStartAttemptAuthorization(Accounts, new MembershipCourseEnrollmentCheck(Memberships)),
                 new InMemoryGroupMembership());
 
             ExtendService = new ExtendDeadlineService(
@@ -403,6 +403,14 @@ public sealed class AssignmentsAccessServiceIntegrationTests
     {
         public ValueTask<AccessDecision> DecideAsync(
             AccessRequest request,
+            CancellationToken cancellationToken = default) => throw exception;
+    }
+
+        private sealed class ThrowingEnrollment(Exception exception) : ICourseEnrollmentCheck
+    {
+        public ValueTask<bool> IsActiveStudentAsync(
+            string studentId,
+            string courseId,
             CancellationToken cancellationToken = default) => throw exception;
     }
 
