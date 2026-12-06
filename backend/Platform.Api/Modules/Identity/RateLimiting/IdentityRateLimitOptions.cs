@@ -13,6 +13,8 @@ public sealed class IdentityRateLimitOptions
     public WindowLimit PasswordReset { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit PasswordChange { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit PasswordChangePerAccount { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit BackupCodeGenerate { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit BackupCodeGeneratePerAccount { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit AccountStatusChange { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 
     /// <summary>
@@ -52,6 +54,8 @@ public sealed class IdentityRateLimitOptionsValidator : IValidateOptions<Identit
         CheckLimit(errors, nameof(options.AccountStatusChange), options.AccountStatusChange);
         CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
         CheckLimit(errors, nameof(options.MfaVerify), options.MfaVerify);
+        CheckLimit(errors, nameof(options.BackupCodeGenerate), options.BackupCodeGenerate);
+        CheckLimit(errors, nameof(options.BackupCodeGeneratePerAccount), options.BackupCodeGeneratePerAccount);
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
