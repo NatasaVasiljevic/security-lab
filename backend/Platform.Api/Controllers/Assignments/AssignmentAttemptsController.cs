@@ -1,8 +1,9 @@
-// ASN-04 TIM 15 (member 5: audit and API)
+// ASN-04 TIM 15 (member 5: audit and API); ASN-07 prerequisite check wired in by Team 16 with Team 15's consent
 using Microsoft.AspNetCore.Mvc;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments.Commands;
+using Platform.AssignmentOverview.Prerequisites;
 using Platform.Assignments.Application;
 using Platform.Assignments.Contracts;
 using Platform.Assignments.Infrastructure;
@@ -14,8 +15,14 @@ namespace Platform.Api.Controllers.Assignments;
 /// ASN-04: a student starts an attempt; an attempt above <c>MaxAttempts</c> is refused without changing any result.
 /// <para>
 /// Order for every request: CSRF (cookie session) -> central Access middleware, action
-/// <c>assignment.attempt.start</c> (401 without a valid session) -> Idempotency-Key (400) -> StartAttemptService
-/// (assignment, IStartAttemptAuthorization, group, availability, IAttemptStore with the limit) -> audit.
+/// <c>assignment.attempt.start</c> (401 without a valid session) -> Idempotency-Key (400) ->
+/// GuardedStartAttemptService (ASN-07: assignment, IStartAttemptAuthorization, visibility, prerequisites) ->
+/// StartAttemptService (assignment, IStartAttemptAuthorization, group, availability, IAttemptStore with the limit)
+/// -> audit.
+/// </para>
+/// <para>
+/// ASN-07: a start with unmet prerequisites is refused on the server with 409 <c>prerequisite_not_met</c> and no
+/// attempt is created. The body never lists the prerequisites; the student sees them in the ASN-02 list.
 /// </para>
 /// The student is always the session subject. Nothing in the body, query or headers can name another student;
 /// the body is not read at all. An unknown assignment and a forbidden one give the same 403 answer, so a guessed ID
@@ -25,7 +32,7 @@ namespace Platform.Api.Controllers.Assignments;
 public sealed class AssignmentAttemptsController(
     IAccessSubjectProvider subjects,
     AssignmentRequestActor actor,
-    StartAttemptService startAttempt,
+    GuardedStartAttemptService startAttempt,
     IAssignmentRepository assignments,
     IAssignmentAuditWriter audit) : ControllerBase
 {
@@ -55,10 +62,28 @@ public sealed class AssignmentAttemptsController(
 
         try
         {
-            var attemptId = await startAttempt.StartAttemptAsync(id, studentId, requestId, cancellationToken);
+            var result = await startAttempt.StartAttemptAsync(id, studentId, requestId, cancellationToken);
 
-            await AuditAsync(id, studentId, AuditOutcome.Success, null, attemptId);
-            return StatusCode(StatusCodes.Status201Created, new StartAttemptResponse(attemptId, id));
+            if (result.AttemptId is { } attemptId)
+            {
+                await AuditAsync(id, studentId, AuditOutcome.Success, null, attemptId);
+                return StatusCode(StatusCodes.Status201Created, new StartAttemptResponse(attemptId, id));
+            }
+
+            if (result.ReasonCode == PrerequisiteReasonCodes.NotMet)
+            {
+                await AuditAsync(id, studentId, AuditOutcome.Denied, AssignmentAuditReasonCodes.PrerequisiteNotMet);
+                return Error(StatusCodes.Status409Conflict, AssignmentCommandErrorCodes.PrerequisiteNotMet);
+            }
+
+            if (result.ReasonCode == PrerequisiteReasonCodes.Unavailable)
+            {
+                await AuditAsync(id, studentId, AuditOutcome.Failure, AssignmentAuditReasonCodes.StorageUnavailable);
+                return Error(StatusCodes.Status503ServiceUnavailable, AssignmentCommandErrorCodes.ServiceUnavailable);
+            }
+
+            // Unknown, hidden or forbidden assignment, or any other refusal: the same 403 (fail closed, SEC-01).
+            return await DeniedAsync(id, studentId);
         }
         catch (KeyNotFoundException)
         {

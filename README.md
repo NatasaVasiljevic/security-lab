@@ -229,6 +229,51 @@ The script creates an isolated PostgreSQL container and prepares test data. It d
 
 The database fixtures alone do not create Identity accounts, course memberships, or LAB-04/REV publications. These prerequisites, along with the pending integration with Team 15, are described in the central documentation.
 
+## My assignments and prerequisites – running and demo (ASN-02 / ASN-07, Team 16)
+
+The student page "Moji zadaci" (`/my-assignments`) lists the active assignments of the student's courses (ASN-02). A teacher can require that an assignment is unlocked only after another one is done (ASN-07). The server enforces this in the list and when an attempt starts. Technical overview, architecture and DFD: [docs/components/ASN-02-ASN-07-KT1-KT2.md](docs/components/ASN-02-ASN-07-KT1-KT2.md).
+
+### Setup
+
+1. Follow steps 1–4 of the LAB setup above (`.env`, PostgreSQL, Audit role). Login needs them.
+2. Start the API in Development and the frontend as in "Getting started". On start the API loads the development assignments, enrolls `student@example.com` in both development courses and makes `teacher@example.com` their teacher. Nothing else has to be seeded.
+
+Optional settings (environment variables, Development only):
+
+| Setting | Effect |
+| --- | --- |
+| `AssignmentPrerequisites__UseDatabase=true` | Prerequisites are stored in PostgreSQL (`assignment_prerequisites` schema). The API applies the migration and seeds the development prerequisites on start. Default: in memory. |
+| `MyAssignments__UseCourseMembership=true` | The student's courses come from the Team 21 course module and the central memberships instead of the development data. The course module needs its own database (`ConnectionStrings__Team21`). |
+
+In Bash, for example: `AssignmentPrerequisites__UseDatabase=true dotnet run --project backend/Platform.Api --launch-profile Platform.Api`.
+
+### Demo steps
+
+1. Log in as **student@example.com** and open "Moji zadaci". Expected: four assignments from "Osnove informacione bezbednosti" and "Bezbednost veb aplikacija", none from the third course. "SQL injection: napredno" is "Zaključano" with "Prvo uradite: SQL injection: osnove".
+2. "Započni pokušaj" on an available assignment starts an attempt. The locked assignment has no button, and a direct `POST /api/assignments/{id}/attempts` for it returns `409 prerequisite_not_met` without creating an attempt.
+3. Teacher API: `GET/POST/DELETE /api/courses/{courseId}/assignment-prerequisites` (session cookie and CSRF token of **teacher@example.com**, who must use MFA). A new link locks the assignment in the student's list at once; the same request as a student returns `403`. See [docs/components/ASN-07-teacher-prerequisites-api.md](docs/components/ASN-07-teacher-prerequisites-api.md).
+4. The whole flow (teacher sets a prerequisite → student is locked → student passes the required assignment → unlocked) runs automatically in `PrerequisiteFullFlowTests` (T-28, PR #584). The test replaces the session manager, account status reader, CSRF (antiforgery) and the attempt outcome reader (`InMemoryAttemptOutcomeReader`) with test doubles, and prerequisites and attempts use the in-memory Development stores, because ATT/EVAL and Team 15 storage do not exist yet.
+
+Outside Development the list, the start and the teacher API (after the access check) answer `503` without data, because assignments, attempts and their outcomes do not have real storage yet.
+
+### Tests
+
+```
+dotnet test backend/Platform.MyAssignments.Tests
+dotnet test backend/Platform.AssignmentOverview.Tests
+dotnet test backend/Platform.AssignmentPrerequisites.Tests
+dotnet test backend/Platform.Tests --filter "FullyQualifiedName~Assignments"
+```
+
+Tests with a real PostgreSQL (real login and logout, prerequisite store, migration on an empty database) start their own database through Testcontainers and need Docker. Frontend tests: `npm test` in `frontend/` (`myAssignments.test.tsx`).
+
+### Known limitations
+
+- Assignments, attempts and attempt outcomes are development data in memory: they are lost when the API restarts.
+- The attempt and evaluation modules (ATT/EVAL) do not exist, so in Development the outcome of the required assignment is fixed development data.
+- Lab titles exist only for the development lab revisions.
+- Open security finding R-2 ([final ASN-07 audit](docs/components/ASN-07-final-security-audit.md)): when a dependency of the attempt start throws `InvalidOperationException`, the start answers `409 assignment_unavailable` instead of `503`. No attempt is created. On the ASN-02 / ASN-07 routes any other unhandled exception (database down, timeout) answers `503 service_unavailable` with only the correlation ID, in every environment (R-1 and R-3 fixed).
+
 ## Running the checks
 
 These are the same checks that run in CI (`.github/workflows/ci.yml`). Run them before opening a pull request.
@@ -244,6 +289,18 @@ npm run build
 CI builds and tests the whole backend through the solution file `backend/SecurityLab.slnx`. The first run downloads the NUnit packages, so it needs an internet connection. All tests should pass. To run only the authoring tests, use `dotnet test backend/Platform.Authoring.Tests/Platform.Authoring.Tests.csproj --configuration Release`.
 
 If you add a backend module or a test project, add it to the solution so that CI picks it up: `dotnet sln backend/SecurityLab.slnx add backend/<Project>/<Project>.csproj`.
+
+## Seed: assignment prerequisites (ASN-02 / ASN-07, Team 16)
+
+One command fills the database with the development prerequisites of the "Moji zadaci" page (assignment X can be started only after assignment Y is passed):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/team16/seed.ps1
+```
+
+The script needs `.env` and Docker as in step 4 of "Getting started"; it starts the `db` service itself if it is not running. It does not write SQL by hand: it builds the API, starts it once in Development with `AssignmentPrerequisites__UseDatabase=true`, and the API applies the `assignment_prerequisites` migration and seeds the development prerequisites. The script then stops the API and prints the rows from `assignment_prerequisites.prerequisites`. Expected: `Team 16 seed PASS` and two prerequisites. Running it again adds nothing. `-CheckOnly` checks `.env`, Docker, the database and the port without changing anything; `-NoBuild` skips the build. On macOS or Linux run it with PowerShell 7: `pwsh -File scripts/team16/seed.ps1`.
+
+To use these prerequisites in the running API, start it with `AssignmentPrerequisites__UseDatabase=true` (for example `$env:AssignmentPrerequisites__UseDatabase='true'` in PowerShell before `dotnet run`). Without it the API keeps the same development prerequisites in memory. Assignments, enrollments and attempt outcomes have no tables yet; the API loads them from development data on every start.
 
 ## ACC-08 Development demo
 
@@ -348,6 +405,8 @@ The script runs the LAB-03 tests and the live flow against `http://localhost:508
 - `backend/Platform.Identity.Tests/` — NUnit tests for the identity module and the identity part of the API.
 - `backend/Platform.Access/` — access control module (ACC-05, ACC-08).
 - `backend/Platform.Assignments/` — assignments module: assignment model, attempt limit and individual deadline extension (ASN-04, ASN-06). Its tests are in `backend/Platform.Tests/Assignments/`.
+- `backend/Platform.AssignmentPrerequisites/` and `backend/Platform.AssignmentPrerequisites.Tests/` — assignment prerequisites module and its tests (ASN-07).
+- `backend/Platform.AssignmentOverview/` and `backend/Platform.AssignmentOverview.Tests/` — the student's assignment list, lock status and the prerequisite check at attempt start (ASN-02, ASN-07). HTTP tests of these routes and of the teacher prerequisite API are in `backend/Platform.MyAssignments.Tests/`.
 - `backend/Platform.Audit/` and `backend/Platform.Audit.Tests/` — audit module skeleton and its tests (AUD-01).
 - `backend/Platform.Authoring/` — authoring module: laboratory drafts and templates (AUT-01, AUT-06).
 - `backend/Platform.Authoring.Tests/` — NUnit tests for the authoring module.

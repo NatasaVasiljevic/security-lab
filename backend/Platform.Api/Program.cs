@@ -27,6 +27,9 @@ using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
 using Platform.Access.Middleware;
+using Platform.Api.Modules.MyAssignments;
+using Platform.Api.Modules.AssignmentPrerequisites;
+
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -166,7 +169,7 @@ builder.Services.AddRevisionReviews();
 builder.Services.AddAssignments(builder.Environment);
 // ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
 // fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
-builder.Services.AddAssignmentCommands();
+builder.Services.AddAssignmentCommands(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -256,6 +259,12 @@ else
 }
 
 builder.Services.AddScoped<LabCaller>();
+
+// ASN-02: lista dodela studenta
+builder.Services.AddMyAssignments(builder.Environment, builder.Configuration);
+
+// ASN-07: nastavnik kursa postavlja preduslove (posle AddMyAssignments, pre AddAccessControl).
+builder.Services.AddAssignmentPrerequisiteManagement(builder.Environment);
 
 // Laboratories modul
 builder.Services.AddLaboratories(builder.Environment, builder.Configuration);
@@ -390,6 +399,9 @@ if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team2
     return 1;
 }
 
+// ASN-07 (R-1, R-3): na rutama ASN-02/ASN-07 neuhvaćen izuzetak (baza, timeout) daje 503 bez detalja, i u Developmentu.
+app.UseUnhandledExceptionResponse();
+
 app.UseRouting();
 
 // AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; odmah posle UseRouting(), pre CSRF, sesije, Access-a i rate limita
@@ -438,6 +450,11 @@ app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
+// ASN-02: lista dodela prijavljenog studenta
+app.MapMyAssignmentsEndpoints();
+// ASN-07: preduslovi dodela kursa, samo za nastavnika tog kursa
+app.MapAssignmentPrerequisiteEndpoints();
+
 // AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
 app.MapCourseAuditEvents();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
@@ -455,6 +472,13 @@ if (app.Environment.IsDevelopment())
     membership.Set(demoCourse, Guid.Parse("11111111-1111-1111-1111-111111111111"), LabVisibilityCourseRole.Teacher);
     membership.Set(demoCourse, Guid.Parse("44444444-4444-4444-4444-444444444444"), LabVisibilityCourseRole.Teacher);
     membership.Set(demoCourse, Guid.Parse("22222222-2222-2222-2222-222222222222"), LabVisibilityCourseRole.Student);
+
+    // ASN-02: razvojni upisi liste "Moji zadaci" i u centralnom citacu clanstava (provera upisa tima 13).
+    app.Services.SeedMyAssignmentsDevelopmentMemberships();
+    app.Services.SeedPrerequisiteManagementDevelopmentTeacher();
+
+    // ASN-07: migracija i razvojni preduslovi u PostgreSQL-u, samo uz AssignmentPrerequisites__UseDatabase=true.
+    await app.PrepareMyAssignmentsDevelopmentDatabaseAsync(app.Lifetime.ApplicationStopping);
 
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.
     await app.Services.SeedLabVisibilityDemoAsync();

@@ -8,6 +8,10 @@
   <Project Path="Platform.Access.Tests/Platform.Access.Tests.csproj" />
   <Project Path="Platform.Api/Platform.Api.csproj" />
   <Project Path="Platform.Audit/Platform.Audit.csproj" />
+  <Project Path="Platform.AssignmentOverview.Tests/Platform.AssignmentOverview.Tests.csproj" />
+  <Project Path="Platform.AssignmentOverview/Platform.AssignmentOverview.csproj" />
+  <Project Path="Platform.AssignmentPrerequisites.Tests/Platform.AssignmentPrerequisites.Tests.csproj" />
+  <Project Path="Platform.AssignmentPrerequisites/Platform.AssignmentPrerequisites.csproj" />
   <Project Path="Platform.Assignments/Platform.Assignments.csproj" />
   <Project Path="Platform.Audit.Tests/Platform.Audit.Tests.csproj" />
   <Project Path="Platform.LabMetadata.Tests/Platform.LabMetadata.Tests.csproj" Id="8ff98d14-96bd-4c62-b1ce-8e45e60fb816" />
@@ -20,6 +24,7 @@
   <Project Path="Platform.Coursework.Tests/Platform.Coursework.Tests.csproj" />
   <Project Path="Platform.Coursework.AdminTool/Platform.Coursework.AdminTool.csproj" />
   <Project Path="Platform.Coursework.Demo/Platform.Coursework.Demo.csproj" />
+  <Project Path="Platform.MyAssignments.Tests/Platform.MyAssignments.Tests.csproj" />
   <Project Path="Platform.LabLocalization.Tests/Platform.LabLocalization.Tests.csproj" />
   <Project Path="Platform.LabLocalization/Platform.LabLocalization.csproj" />
   <Project Path="Platform.LaboratoryPersistence.Tests/Platform.LaboratoryPersistence.Tests.csproj" />

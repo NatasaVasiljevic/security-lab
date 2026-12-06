@@ -11,6 +11,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ProtectedApp from './components/ProtectedApp'
 import LoginPage from './login/page'
 import CoursesPage from './pages/CoursesPage'
+import MyAssignmentsPage from './pages/MyAssignmentsPage'
 import Acc06 from './components/acc06/Acc06'
 import RevisionDetailPage from './pages/RevisionDetailPage'
 import RevisionListPage from './pages/RevisionListPage'
@@ -299,6 +300,8 @@ export default function App() {
             Ruta postoji samo u razvojnom režimu, ne i u produkcionom buildu.
           */}
           {import.meta.env.DEV && <Route path="drafts" element={<DraftsPage />} />}
+          {/* ASN-02 (team 16) */}
+          <Route path="my-assignments" element={<MyAssignmentsPage />} />
         </Route>
       </Route>
     </Routes>
