@@ -76,6 +76,8 @@ powershell -ExecutionPolicy Bypass -File scripts/labvisibility-reset.ps1
 
 It needs `.env` from step 4 and Docker Desktop. The connection string is built from `.env` only for that run and is never written to disk. Expected result: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`. Details and the PostgreSQL tests: [docs/components/AUT-04-AUT-07/persistence.md](docs/components/AUT-04-AUT-07/persistence.md).
 
+The API itself uses PostgreSQL for LabVisibility only when `.env` has `ConnectionStrings__LabVisibility` (it is in `.env.example`; add it if your `.env` is older). Then the first start in Development applies the migration and seeds the demo labs, so the reset is needed only to return to a known state. Without the line the module keeps its data in memory. The full demo (accounts, steps, who explains what) is in [docs/components/AUT-04-AUT-07/demo.md](docs/components/AUT-04-AUT-07/demo.md).
+
 ### 6. Seed and demo for ACC-02/ACC-07 (Team 10)
 
 ```
@@ -84,6 +86,17 @@ powershell -ExecutionPolicy Bypass -File scripts/team10/demo.ps1
 ```
 
 The seed does not start the backend: it runs `scripts/team10/seed.sql` in the database and adds the demo courses, the teacher and the assistant. The demo signs in and checks enrollment, delegation, revocation and expiry. Before the first run, do the preparation steps in [docs/components/ACC-02-ACC-07-pokretanje.md](docs/components/ACC-02-ACC-07-pokretanje.md).
+
+### 7. Seed and demo for ACC-01/ACC-06 (Team 21)
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/team21/seed-demo.ps1 -StartApi
+```
+
+Verified only on Windows 11 with Windows PowerShell 5.1. Linux, macOS and PowerShell 7 (`pwsh -NoProfile -File …`) have not been verified.
+
+The seed creates its own isolated PostgreSQL container (`team21-demo-db`), applies the migrations with a deployment role and grants restricted runtime roles. It then fills the demo data through the existing Development seeders and the real API (accounts, OIB-2026 and archived OIB-2025, memberships, groups A and B, material references). The frontend is started as in step 3. Requirements, accounts, MFA and troubleshooting: [docs/team-21/README.md](docs/team-21/README.md#demo-database-startup-and-seed-start-here).
 
 ## LAB module – running and demo (LAB-01 / LAB-07)
 
@@ -131,7 +144,81 @@ Real session: `LaboratoriesSessionHttpTests`, `SessionIdentityAndAccessTests`. D
 
 - In Development laboratories are kept in memory: they are lost when the API restarts, and the demo laboratory is created again.
 - The "Nova laboratorija" form loads courses from ACC-01 (Team 21), which needs its own database (`ConnectionStrings__Team21`).
-- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations).
+- A published revision and its translation (LAB-07) need the REV database (`ConnectionStrings__Laboratories` and the REV migrations). See the REV-05 section below.
+
+## REV-05 database and demo (REV-01 / REV-02 / REV-05)
+
+Revision review (submit, return, approve and the decision history) needs the REV database. Nothing has to be typed by hand:
+
+1. Do the LAB setup above (`.env`, `docker compose up -d db`, `scripts/audit/bootstrap-runtime.ps1`). Without the Audit runtime role login answers `503`, and an approval cannot be confirmed because its Audit record is written in the same transaction.
+2. Check that `.env` has `ConnectionStrings__Laboratories` (it is in `.env.example`; add it if your `.env` is older).
+3. Start the API with the default `Platform.Api` profile (`Development`, `LabDemo__Enabled=true`). On each start it applies the `LaboratoriesDbContext` and `RevisionSecurityDbContext` migrations and adds whatever demo data is missing. The log shows `REV-05 migrations are up to date.` and `REV-05 demo revisions are ready`.
+
+The demo seed only adds rows that do not exist, so a restart creates no duplicates and keeps your changes (an approved or returned revision stays as it is). To start over, run `docker compose down -v` (this deletes all local data, not only the REV demo) and `docker compose up -d db`, then the steps above.
+
+| Account | Password | Course grants on `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` |
+| --- | --- | --- |
+| teacher@example.com | value of `Seed__DevelopmentPassword` in `.env` | all seven `revision.*` actions |
+| teacher2@example.com | value of `Seed__DevelopmentPassword` in `.env` | all seven `revision.*` actions |
+
+Both are teachers, so the first login asks them to set up MFA (US-19). The demo course requires an independent approver.
+
+| Revision | Author | State | What to show |
+| --- | --- | --- | --- |
+| `e2000000-0000-4000-8000-000000000001` | teacher2 | In review | teacher@ finds it under "Na čekanju" and returns it with a reason or approves it |
+| `e2000000-0000-4000-8000-000000000002` | teacher@ | In review | teacher@ gets no approve button: the course requires another approver. A direct approve request is refused with `403 forbidden` and the revision stays in review |
+| `e2000000-0000-4000-8000-000000000003` | teacher@ | Draft | "Moje revizije" with "Predaj na pregled" |
+| `e2000000-0000-4000-8000-000000000004` | teacher@ | Published | history: submitted, returned with a reason, submitted again, approved by teacher2 as revision 1 |
+
+Open <http://localhost:5173/access-demo> after login. The seeded history has no Audit records; every decision made in the demo is audited. Tests: `RevisionReviewDemoSeedTests`.
+
+If the API runs outside Development, or with `Revisions:Development:MigrateOnStartup=false`, apply the migrations yourself:
+
+```powershell
+dotnet tool restore
+$cs = 'Host=127.0.0.1;Port=5432;Database=securitylab;Username=securitylab_bootstrap;Password=<POSTGRES_PASSWORD from .env>'
+$env:ConnectionStrings__Laboratories = $cs
+dotnet ef database update --project backend/Platform.Laboratories.Infrastructure --context LaboratoriesDbContext
+$env:REVISION_SECURITY_MIGRATION_CONNECTION_STRING = $cs
+dotnet ef database update --project backend/Platform.Api --context RevisionSecurityDbContext
+```
+
+## Audit module – demo data (AUD-01 / AUD-06)
+
+Do steps 1–4 of the LAB setup above first, so the Audit table and database role exist. Then load ten demo events and print a summary:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/audit/demo-audit.ps1
+```
+
+Running it again adds nothing. How to show the events as a teacher through the course audit endpoint, and what each account should get: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), section "Audit demo data".
+
+To check the whole flow automatically, stop a running API (the build needs its files) and run:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/audit/demo-audit-live.ps1
+```
+
+It runs the Audit tests, then starts its own API on port 5097 against a temporary database, signs in as the student and the teacher (with MFA), calls the course audit endpoint and checks the audit record of each request. It should end with `Checks: 29, passed: 29, failed: 0` and `S-19 audit demo PASS`. The temporary database is dropped at the end.
+
+## Team 20 — LAB-02/LAB-06 Documentation and Demo
+
+The complete documentation for Team 20's LAB-02 and LAB-06 implementation is available in the following document:
+
+- [Complete Team 20 Documentation — LAB-02 and LAB-06](docs/components/TEAM20-LAB02-LAB06-DOCUMENTATION.md)
+
+The documentation covers the implementation, architecture and DFD diagrams, API endpoints, security mechanisms, tests, team members' contributions, and known limitations.
+
+To prepare the demo environment, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/seed-team20-demo.ps1 -VerifyRepeat -CleanUp
+```
+The `-VerifyRepeat` option checks that running the seed twice does not create duplicate records. The `-CleanUp` option removes the temporary PostgreSQL container after a successful run. Without `-CleanUp`, the container remains available for inspection, and the script prints the command needed to remove it.
+
+The script creates an isolated PostgreSQL container and prepares test data. It does not seed the development database or register fake laboratory completion records.
+
+The database fixtures alone do not create Identity accounts, course memberships, or LAB-04/REV publications. These prerequisites, along with the pending integration with Team 15, are described in the central documentation.
 
 ## My assignments and prerequisites – running and demo (ASN-02 / ASN-07, Team 16)
 

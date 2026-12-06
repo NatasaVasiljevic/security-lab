@@ -1,11 +1,9 @@
-using System.Net;
 using Microsoft.Extensions.Options;
 
 namespace Platform.Api.Modules.Identity.RateLimiting;
 
 /// <summary>
-/// Pragovi i poverljivi proxy-ji. Čitaju se iz konfiguracije/okruženja (ADM-04), npr.
-/// <c>RateLimiting__Login__PermitLimit=10</c> ili <c>RateLimiting__KnownProxies__0=10.0.0.5</c>.
+/// Pragovi limita. Čitaju se iz konfiguracije/okruženja (ADM-04), npr. <c>RateLimiting__Login__PermitLimit=10</c>.
 /// </summary>
 public sealed class IdentityRateLimitOptions
 {
@@ -13,6 +11,8 @@ public sealed class IdentityRateLimitOptions
 
     public WindowLimit Login { get; set; } = new() { PermitLimit = 30, WindowSeconds = 60 };
     public WindowLimit PasswordReset { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit PasswordChange { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
+    public WindowLimit PasswordChangePerAccount { get; set; } = new() { PermitLimit = 10, WindowSeconds = 900 };
     public WindowLimit AccountStatusChange { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 
     /// <summary>
@@ -28,12 +28,6 @@ public sealed class IdentityRateLimitOptions
     /// against a 6-digit code it is still a negligible number of guesses.
     /// </summary>
     public WindowLimit MfaVerify { get; set; } = new() { PermitLimit = 20, WindowSeconds = 300 };
-
-    /// <summary>Tačne IP adrese reverse proxy-ja čiji se X-Forwarded-For prihvata.</summary>
-    public string[] KnownProxies { get; set; } = [];
-
-    /// <summary>Mreže reverse proxy-ja u CIDR obliku, npr. "10.0.0.0/8".</summary>
-    public string[] KnownNetworks { get; set; } = [];
 }
 
 public sealed class WindowLimit
@@ -53,17 +47,11 @@ public sealed class IdentityRateLimitOptionsValidator : IValidateOptions<Identit
         var errors = new List<string>();
         CheckLimit(errors, nameof(options.Login), options.Login);
         CheckLimit(errors, nameof(options.PasswordReset), options.PasswordReset);
+        CheckLimit(errors, nameof(options.PasswordChange), options.PasswordChange);
+        CheckLimit(errors, nameof(options.PasswordChangePerAccount), options.PasswordChangePerAccount);
         CheckLimit(errors, nameof(options.AccountStatusChange), options.AccountStatusChange);
-                CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
+        CheckLimit(errors, nameof(options.AccountCreate), options.AccountCreate);
         CheckLimit(errors, nameof(options.MfaVerify), options.MfaVerify);
-
-        foreach (var proxy in options.KnownProxies)
-            if (!IPAddress.TryParse(proxy, out _))
-                errors.Add($"RateLimiting:KnownProxies sadrzi neispravnu IP adresu '{proxy}'.");
-
-        foreach (var network in options.KnownNetworks)
-            if (!System.Net.IPNetwork.TryParse(network, out _))
-                errors.Add($"RateLimiting:KnownNetworks sadrzi neispravnu mrezu '{network}' (ocekuje se CIDR, npr. 10.0.0.0/8).");
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }

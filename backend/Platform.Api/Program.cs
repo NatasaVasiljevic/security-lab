@@ -140,6 +140,7 @@ if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
     builder.Services.AddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
+builder.Services.AddScoped<Platform.Authoring.Application.ILaboratoryDirectory, Platform.Api.Modules.Authoring.LaboratoryDirectoryAdapter>();
 // AUT-01/AUT-06: drafts in PostgreSQL (schema authoring_drafts) when the connection string is set; in-memory otherwise.
 var authoringConnectionString = builder.Configuration.GetConnectionString("Authoring");
 if (!string.IsNullOrWhiteSpace(authoringConnectionString))
@@ -396,7 +397,7 @@ if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team2
 
 app.UseRouting();
 
-// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; mora biti prvi middleware
+// AUD-01/AUD-04 (S-10): correlation ID za svaki zahtev; odmah posle UseRouting(), pre CSRF, sesije, Access-a i rate limita
 app.UseCorrelationContext();
 
 app.UseEvaluatorKeyNoStore();
@@ -480,6 +481,9 @@ if (app.Environment.IsDevelopment())
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
     var seedIdentity = builder.Configuration.GetValue("Identity:Development:SeedOnStartup", true);
     var startupCancellation = app.Lifetime.ApplicationStopping;
+    // REV-05: with LabDemo:Enabled and ConnectionStrings:Laboratories, apply the REV migrations before the policy seed.
+    if (builder.Configuration.GetValue("Revisions:Development:MigrateOnStartup", true))
+        await app.Services.ApplyRevisionMigrationsAsync(startupCancellation);
     await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
@@ -503,6 +507,8 @@ if (app.Environment.IsDevelopment())
     {
         await app.SeedDevelopmentAccountsAsync(startupCancellation);
     }
+    // REV-05 demo: teacher2, course grants and four revisions; after the account and policy seeds.
+    await app.Services.SeedRevisionReviewDemoAsync(startupCancellation);
     // AUT-01/AUT-06: create the authoring_drafts schema only when asked (Authoring:MigrateOnStartup=true).
     // Not automatic: ConnectionStrings:Authoring is shared with Platform.LaboratoryPersistence, whose tests call
     // EnsureCreated, and EnsureCreated does nothing once any other table exists in the database.

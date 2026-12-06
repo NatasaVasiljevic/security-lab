@@ -4,9 +4,11 @@ Team 8 owns concrete-resource authorization and scoped multi-course administrati
 This document describes the current delivered source, including increments 3 and 4.
 It does **not** certify complete KT2 or neighboring-team acceptance.
 
-## Current status — 2026-11-28
+## Current status — 2026-12-05
 
 PR [#199](https://github.com/owlCoder/security-lab/pull/199) added ADM-08 persistence and transactional audit. PR [#205](https://github.com/owlCoder/security-lab/pull/205) added the KT2 integrations and live ADM-08 HTTPS demonstration. PR [#253](https://github.com/owlCoder/security-lab/pull/253) added the live ACC-04 HTTPS demonstration. All three PRs are merged into `main`.
+
+PR [#448](https://github.com/owlCoder/security-lab/pull/448) added the Team 8 Result Pattern follow-up. PR [#306](https://github.com/owlCoder/security-lab/pull/306) integrated ACC-08. The separate withdrawal follow-up in [#561](https://github.com/owlCoder/security-lab/pull/561) requires the owner of an attempt under teacher review to remain an active student in that course.
 
 The ACC-04 demo uses the real HTTPS API, Identity login, session cookies and access policies. ATT and course membership are simulated in the demo. The ADM-08 demo uses PostgreSQL and verifies persistence across an API restart and the denial of access after revocation with the same session.
 
@@ -14,9 +16,9 @@ The ACC-04 demo uses the real HTTPS API, Identity login, session cookies and acc
 |---|---|---|
 | 1. Assigned functionality | ACC-04 ownership checks, PostgreSQL course membership and versioned draft updates; ADM-08 scoped delegation, settings and revocation | Integration with the real ATT provider |
 | 2. Module integration | Identity sessions, shared Access policies, ACC-01 catalog and supported central Audit delivery | Provider contract confirmation and remaining Audit event mappings |
-| 3. Tests and security | Live HTTPS demonstrations and a PostgreSQL membership withdrawal test for ACC-04; see `KT2-VALIDATION.md` | Verification against the real ATT provider |
+| 3. Tests and security | Live HTTPS demonstrations plus separate PostgreSQL membership tests for student access and teacher review after withdrawal | Verification against the real ATT provider |
 | 4. Startup and documentation | Demo scripts, operator commands, architecture diagrams and data flows | Startup configuration for the real ATT provider |
-| 5. Individual contribution | Published work is linked through PRs #199, #205 and #253 | Record actual Tapiz links and explain contributions during the defense |
+| 5. Individual contribution | Published work and the withdrawal follow-up are linked under Evidence of work | Record actual Tapiz links and explain contributions during the defense |
 
 The specification source is `docs/spec/PROJECT_SPECIFICATION_OIB.pdf`, sections 2,
 2.1, 3.1, 4.2 and 4.12; SHA-256
@@ -113,9 +115,11 @@ scope are recorded in `KT2-VALIDATION.md`; new remote CI must be checked separat
 
 ## Evidence of work
 
-- **Changed files / commit / pull request:** [Team 8 Result Pattern and CI evidence in PR #448](https://github.com/owlCoder/security-lab/pull/448). The main flows are under `backend/Platform.Api/Modules/Access/` and `backend/Platform.Api/Modules/Administration/`, with regression coverage in `backend/Platform.Coursework.Tests/`.
+- **Changed files / commit / pull request:** [Team 8 Result Pattern (#448)](https://github.com/owlCoder/security-lab/pull/448) and [teacher review after student withdrawal (#561)](https://github.com/owlCoder/security-lab/pull/561). The main flows are under `backend/Platform.Api/Modules/Access/` and `backend/Platform.Api/Modules/Administration/`, with regression coverage in `backend/Platform.Coursework.Tests/`.
 - **Run instructions:** Follow the [ADM-08 HTTPS demo](#reproduce-the-real-adm-08-live-flow), the [ACC-04 HTTPS demo](#reproduce-acc-04-with-the-local-att-stub) and the [PostgreSQL regression checks](#repeat-the-nunit-regressionintegration-checks) above.
-- **Tests and results:** The dependency and audit relay follow-up passed 117/117 Coursework tests with isolated PostgreSQL, and the Release operator build succeeded. See [KT2-VALIDATION.md](KT2-VALIDATION.md#team-8-result-pattern-follow-up--2026-12-03) for scope and evidence. The ACC-04 HTTP test uses real ACC-02 membership and an ATT double; the live demo still uses fixtures for both. The ADM-08 live demo uses PostgreSQL and real Identity sessions.
+- **Baseline validation:** On 2026-12-05, local checks at [main commit `78dc12f`](https://github.com/owlCoder/security-lab/commit/78dc12f3fd130bfd44e1790acf068e2b21beb6ea) passed 133/133 Coursework tests with isolated PostgreSQL, 21/21 ACC-04 HTTPS checks (12 HTTP) and 59/59 ADM-08 HTTPS checks (36 HTTP). The live ACC-04 demo uses ATT and membership fixtures; the ADM-08 demo uses PostgreSQL and real Identity sessions.
+- **Withdrawal follow-up:** Local validation of the code in [`fe7e71c`](https://github.com/owlCoder/security-lab/commit/fe7e71c497d7c2cac0e032c2d9db387a1524805e) passed 24/24 focused ACC-04 checks and 10/10 KT1 authorization checks. The new regression test uses real ACC-02 PostgreSQL membership and an ATT double.
+- **CI:** [The #448 run](https://github.com/owlCoder/security-lab/actions/runs/47423867145) passed both backend and frontend, including both HTTPS demos. [KT2-VALIDATION.md](KT2-VALIDATION.md) records the earlier validation increments.
 
 ## Result Pattern for ACC-04 and ADM-08
 
@@ -132,17 +136,19 @@ reports a conflict with an existing root as a result, and the operator reports
 a nonzero exit code. Invalid Coursework startup configuration also exits
 without exposing the module routes.
 
-The ADM-08 policy logs an explicit session-open or query failure with the
-request correlation ID. If the central Access policy deadline expires first,
-the policy stops work and returns a denial. The Access deadline is recorded as
-`PolicyError` by the central decision path; ADM-08 does not emit an extra database
-warning for a canceled operation.
+The ADM-08 policy logs a diagnostic warning with the request correlation ID and
+store phase: `Open` for session-open failure, `Query` for query failure, or
+`Cancelled` when work in the store phase is canceled. It emits at most one store
+warning per evaluation. When the central Access policy deadline expires, the
+decision is denied with `PolicyError`. The warning is separate from durable audit.
 
 The live runners stop on the first failed check and save a redacted result and stage.
 FluentResults' `Result.Try` translates faults from library calls at the boundary;
 it does not prevent PostgreSQL or HTTP libraries from raising a fault at runtime.
 Provider cancellation returns a failed or unavailable result and stops processing.
-The KT1 interface uses neverthrow, and PowerShell reports failure with a nonzero exit code.
+The KT1 interface uses a local TypeScript `RequestResult` union to distinguish a
+received HTTP response from an unavailable or unreadable response. PowerShell
+reports failure with a nonzero exit code.
 
 Kestrel owns transport rejections while reading a request body: malformed requests
 and a lower server body limit keep their native status, including `413`. The
@@ -250,8 +256,18 @@ The source includes a real-session consumer API and adapters:
 | Route | Shared Access requirement | Additional application checks |
 |---|---|---|
 | GET `/api/resource-attempts/{id}` | existing `attempt.read` | Current owner/account/membership and exact snapshot |
-| GET `/{id}/review` | existing `attempt.read.course` | Active same-course teacher, `AwaitingManualReview`, and exact ACC-08-approved snapshot including version |
+| GET `/{id}/review` | existing `attempt.read.course` | Active teacher and active student owner in the same course; `AwaitingManualReview`; exact ACC-08-approved snapshot including version |
 | PUT `/{id}/answer` | `attempt.draft.update` concrete policy | Student owner, InProgress, valid answer, exact snapshot/CAS and provider audit receipt |
+
+The teacher is the actor on the review route, so the teacher's Identity account and
+session are validated. The owner's Identity account status is deliberately not checked
+separately: `BLOCKED` or `ARCHIVED` does not by itself deny review if the owner still
+has active student membership in that course and the other review checks pass.
+
+If the owner is no longer an active student in that course, teacher review returns
+the generic HTTP 404. The denied request does not grade the attempt or change its
+`AwaitingManualReview` state. This route can return the answer again once active
+student membership is restored and the other review checks pass.
 
 The shared read policies are preserved. The ATT attribute resolver supplies the
 trusted course, owner, state and version. The course review service requires the
@@ -298,6 +314,16 @@ starts the API in Production mode and uses PostgreSQL for Identity and ACC-02
 membership. The owner can read and update a draft while enrolled. After withdrawal,
 the original session remains valid, but both draft operations return HTTP 404 and
 the rejected update never reaches the ATT double.
+
+The `Acc04TeacherCannotReviewAfterStudentLeavesCourse` test covers the teacher's
+existing session separately. Once the owner leaves the course, review returns
+HTTP 404 without fetching the answer. A new enrollment allows the teacher to read
+the same answer and version; the review flow never writes to the attempt.
+
+The `Acc04CourseReviewWithholdsAnswerWhenOwnerLeavesDuringRead` test covers the
+second membership check. Its membership double reports the owner as withdrawn
+after the ATT double prepares the answer. The API withholds the answer, returns
+the same generic HTTP 404 and records an `AUTHORIZATION_CHANGED` denial.
 
 The ATT implementation for reading and saving drafts is still pending. The live
 ACC-04 demo continues to use the ATT and membership doubles. The real ADM live

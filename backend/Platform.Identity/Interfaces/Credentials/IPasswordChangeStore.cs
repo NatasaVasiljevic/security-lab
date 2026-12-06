@@ -3,21 +3,23 @@ using Platform.Identity.Models.Credentials;
 namespace Platform.Identity.Interfaces.Credentials;
 
 /// <summary>
-/// Persists a password change against the account store
-/// used by the authentication system.
+/// Persists an authenticated password change after
+/// revalidating the initiating session.
 /// </summary>
 public interface IPasswordChangeStore
 {
     /// <summary>
-    /// Verifies the current password while holding the account lock
-    /// and atomically updates the password hash, invalidates unused
-    /// password reset tokens and revokes existing sessions.
+    /// Revalidates the initiating session and verifies
+    /// the current password while holding database locks.
     ///
-    /// The account must exist and remain active.
+    /// Atomically updates the password hash, invalidates
+    /// unused reset tokens and revokes existing sessions.
+    ///
     /// Success is returned only after the transaction commits.
     /// </summary>
-    Task<PasswordChangeOutcome> TryChangeAsync(
+    Task<PasswordChangeOutcome> TryChangeForSessionAsync(
         Guid authenticatedUserId,
+        Guid sessionHandle,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default);

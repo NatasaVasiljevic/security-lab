@@ -36,22 +36,13 @@ app.MapPost("/api/auth/password-reset", ...).RequireRateLimiting(RateLimitPolici
 | `RateLimiting__AccountCreate__WindowSeconds` | 60 |
 | `RateLimiting__MfaVerify__PermitLimit` | 20 |
 | `RateLimiting__MfaVerify__WindowSeconds` | 300 |
-| `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
-| `RateLimiting__KnownNetworks__0`, ... (CIDR) | prazno |
 
-Neispravna vrednost (npr. `PermitLimit=0`, loša IP adresa) zaustavlja pokretanje aplikacije.
+Neispravna vrednost (npr. `PermitLimit=0`) zaustavlja pokretanje aplikacije.
 
-## Iza reverse proxy-ja
+## Ključ brojača
 
-`X-Forwarded-For` se prihvata samo kada zahtev stiže sa adrese iz `KnownProxies`/`KnownNetworks`,
-i to samo poslednja adresa (ona koju je dopisao naš proxy). Ako proxy nije podešen, limit se računa
-po adresi proxy-ja, pa svi korisnici dele isti brojač. Zato ga obavezno podesiti u produkciji, npr.:
-
-```
-RateLimiting__KnownProxies__0=10.0.0.5
-```
-
-IPv6 adrese se grupišu po /64 bloku.
+Ključ je IP adresa konekcije; IPv6 adrese se grupišu po /64 bloku. Headeri kao `X-Forwarded-For`
+se ne čitaju, pa ih klijent ne može iskoristiti za nove pokušaje.
 
 ## MFA kod (#270)
 
@@ -129,6 +120,9 @@ važi za login i MFA politiku; reset lozinke i promena statusa naloga ne emituju
 - **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
   `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
   ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
+- **Nema podrške za reverse proxy.** Projekat ga nema, pa limiter ne čita `X-Forwarded-For`. Ako se
+  API jednog dana postavi iza proxy-ja, svi zahtevi bi došli sa adrese proxy-ja i delili jedan brojač;
+  tada treba dodati obradu tog headera samo za adrese tog proxy-ja.
 - **CSRF provera (US-15) je pre limitera.** Prijava bez ispravnog `X-CSRF-TOKEN` dobija
   `403 csrf_invalid`, ne racuna se u limit i ne pravi `auth.login.throttled`, cak i kada je
   klijent vec ogranicen (tada `403`, ne `429`). Isto vazi za promenu statusa naloga. Vidi
@@ -165,3 +159,46 @@ jedan `auth.mfa.throttled` bez koda i tokena i očuvanje `429` pri odbijenom, ne
 sesije i privremeni PostgreSQL. Testovi `ManyFailuresForOneAccount_FromDifferentClients_BlockEvenTheCorrectPassword`
 i `AccountBlock_AppliesToUnknownEmail_Identically` tamo proveravaju blokadu sa razlicitih IP adresa,
 neizdavanje sesije i jednak javni odgovor za nepostojeci nalog. Nemaju `[Ignore]`.
+
+## IDN-04: Promena lozinke
+
+Endpoint `POST /api/auth/password-change` koristi dva nezavisna
+ogranicenja broja zahteva:
+
+- Po IP adresi klijenta.
+- Po autentifikovanom korisnickom nalogu.
+
+| Konfiguracioni kljuc | Podrazumevano |
+|---|---|
+| `RateLimiting__PasswordChange__PermitLimit` | 10 |
+| `RateLimiting__PasswordChange__WindowSeconds` | 900 |
+| `RateLimiting__PasswordChangePerAccount__PermitLimit` | 10 |
+| `RateLimiting__PasswordChangePerAccount__WindowSeconds` | 900 |
+
+Ogranicenje po nalogu koristi serverski utvrdjen identitet
+korisnika, nezavisno od IP adrese i konkretne sesije.
+
+Prekoracenje vraca HTTP 429, genericki kod `rate_limited`,
+`Retry-After`, serversku korelaciju i `Cache-Control: no-store`.
+
+Odbijen zahtev ne poziva servis za promenu lozinke.
+Brojaci su odvojeni od IDN-05 login lockout mehanizma.
+
+Promena lozinke zahteva aktivnu sesiju koja se ponovo
+proverava unutar transakcije pod PostgreSQL zakljucavanjem.
+Uspesna operacija atomski menja hash lozinke, invalidira
+neiskoriscene reset tokene i opoziva postojece sesije.
+
+Oba limitera koriste memoriju jedne instance aplikacije.
+Restart resetuje brojace. Distribuirano izvrsavanje zahteva
+deljenu infrastrukturu za rate limiting.
+
+Ogranicenje po nalogu trenutno ne emituje poseban trajni
+audit dogadjaj.
+
+Testovi:
+- `PasswordChangeAccountRateLimiterTests`
+- `PasswordControllerTests`
+- `PasswordChangeApiIntegrationTests`
+- `PasswordChangeSessionSecurityTests`
+- `PasswordChangeConcurrencyTests`

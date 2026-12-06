@@ -1,97 +1,75 @@
-# DFD: autorizacija i audit za REV-05 / IDN-05
+# DFD - Lukin dio REV-05 / IDN-05
 
-**Autor:** Luka, Tim 4 — autorizacija i audit.
+Autor: Luka Kukić. Obim: eksplicitna prava pristupa i koriscenje Audit ugovora.
+Vizuelna verzija: 3.12.2026.
+PNG je prikaz dijagrama u dokumentu, a SVG je isti prikaz za uvecavanje i uredjivanje.
 
-**Zahtjevi:** REV-05 (provjera prava i odvajanje duznosti), ACC-05
-(podrazumijevano odbijanje), AUD-01, AUD-02, AUD-03 i AUD-04. Za IDN-05 ovaj
-dio povezuje audit odgovora 429 i prijave zakljucanog naloga, uz politiku
-`account.unlock`. Lockout algoritam i IP limiter su zavisnosti drugih clanova tima.
+Ovo je pojednostavljeni DFD za demonstraciju individualnog doprinosa. Poslovni
+REV tok, provjera lozinke, lockout algoritam i limiter prikazani su kao zavisnosti
+drugih clanova tima. Ovo je jedini vazeci DFD Lukinog dijela u ovoj komponenti.
+Detaljna pravila i negativni tokovi objasnjeni su ispod dijagrama, a pregled
+komponente je u [README-u](README.md). Kriterijumi za komponentni DFD opisani su
+u [platformskom pregledu](../../DATA_FLOW.md).
 
-Dokument prati `main` osnovu `e2c97fe`, pregledanu 23.11.2026.
-Prikazani poslovni i Identity procesi su zavisnosti komponente: njihovo ukljucivanje
-u dijagram ne znaci da pripadaju Lukinom zadatku. Specifikacija i kriterijumi za
-komponentni DFD povezani su preko [platformskog pregleda](../../DATA_FLOW.md).
+## Sesije, REV operacije i Audit prijave
 
-## Kako citati dijagram
+Spoljni akteri su izvan isprekidane serverske granice. Krugovi predstavljaju
+procese, cilindri logicka skladista, a strelice imenovane tokove podataka.
+Jedno logicko skladiste ne znaci obavezno jednu fizicku bazu.
 
-`E` oznacava spoljnog aktera, `P` obradu podataka, a `D` skladiste. Svaka strelica
-opisuje podatke koji se prenose. Okviri oznacavaju granice povjerenja: klijent ne
-odredjuje potvrdeni identitet, vlasnika revizije, prava ili audit ishod. PostgreSQL
-pristup ide preko serverskih adaptera i odvojenih prava za runtime i administraciju.
+REV i login su odvojeni vodoravni prikazi iste serverske granice. P4 i D4 su
+ponovljeni simboli istog Audit procesa i skladista, radi izbjegavanja ukrstanja.
+Predlozeni outbox za nastanak blokade nije prikazan kao zavrsen.
 
-## REV-05: provjera zahtjeva i audit
+![DFD - REV, login i Audit sa jasno oznacenim vezama](diagrams/luka-dfd-overview.png)
 
-```mermaid
-flowchart TB
-  E1["E1 Autor / pregledavac: nepouzdan browser"]
-  E2["E2 Ovlasteni administrator dozvola"]
+[Vektorska verzija za uvecavanje](diagrams/luka-dfd-overview.svg).
 
-  subgraph SERVER["TB1: serverska granica — HTTP podaci nisu dokaz prava"]
-    P1(("P1 Korelacija, sesija i revision.entry"))
-    P2(("P2 IAccessDecision i REV-05 politike"))
-    P3(("P3 Revision API / ReviewService: poslovni tok"))
-    P4(("P4 CentralAccessAuditWriter i ITrustedAuditWriter"))
-    P5(("P5 ITransactionalAuditWriter"))
-    P6(("P6 Tehnicki alarm bez tajni"))
-  end
+### Pravila koja dijagram podrazumijeva
 
-  subgraph DATA["TB2: PostgreSQL — samo serverski adapteri i dozvoljene DB operacije"]
-    D1[("D1 Identity: identity.sessions i identity.accounts")]
-    D2[("D2 revision_security.CoursePermissions")]
-    D3[("D3 laboratories: LabRevisions i CoursePublishPolicies")]
-    D4[("D4 laboratories: ReviewOperations i RevisionDecisions")]
-    D5[("D5 audit.audit_events: append-only")]
-    D7[("D7 LAB skladiste: laboratorija, autor i stvarni kurs")]
-  end
+- Pravo za konkretnu REV operaciju provjerava se prema kursu i resursu. Uloga
+  administratora ili saradnika sama ne daje pravo odobravanja. Nezavisnost autora
+  i pregledavca zavisi od politike kursa, uz obavezna eksplicitna prava.
+- Sesija, pripadnost revizije kursu i politika ucitavaju se iz pouzdanih serverskih
+  izvora. Klijent ih ne moze potvrditi samim sadrzajem zahtjeva.
+- `revision.submitted`, `revision.approved` i `revision.returned` nose ID verzije
+  revizije i podatke operacije. Poslovna promjena i Audit dogadjaj koriste istu
+  transakciju; bez `Recorded` nema commit-a. Ponovljen isti zahtjev ne pravi
+  novu objavu niti drugi poslovni Audit dogadjaj.
+- Odbijen pristup prolazi kroz produkcioni `CentralAccessAuditWriter`. Odluka
+  ostaje Deny i kada upis audita ne uspije; tada se prijavljuje tehnicki alarm.
+- IP limiter odbija zahtjev prije provjere lozinke. `auth.login.throttled/Denied`
+  ima Anonymous aktera i serversku korelaciju, bez naloga i detalja zahtjeva.
+  Neuspjeh audita ne mijenja vec nastali odgovor 429.
+- Prijava zakljucanog naloga daje `auth.login/Failure` sa razlogom
+  `account_locked`: akter je Anonymous, a potvrdeni nalog je cilj. To nije poseban,
+  garantovan Audit zapis trenutka nastanka blokade.
 
-  E1 -->|"HTTP ruta, session cookie, ID revizije / kursa, tijelo zahtjeva"| P1
-  P1 -->|"Token za validaciju; ID korisnika za citanje statusa"| D1
-  D1 -->|"Validirana sesija, istek / opoziv, trenutni status naloga"| P1
-  P1 -->|"Potvrdjen subjekt, action=revision.entry, serverska korelacija"| P2
-  P2 -->|"Entry Allow: zahtjev i potvrdjeni kontekst"| P3
-  P3 -->|"Akcija, konkretan resurs, subjekt i korelacija"| P2
-  P3 -->|"Kreiranje: ID laboratorije kroz javni repository ugovor"| D7
-  D7 -->|"CreatedBy i CourseId; nepoznat ili drugi kurs se odbija"| P3
-  P2 -->|"ID revizije: zahtjev za autora, kurs i politiku"| D3
-  D3 -->|"AuthorId, CourseId, RequiresIndependentApproval"| P2
-  P2 -->|"UserId, CourseId, Action, trenutno vrijeme"| D2
-  D2 -->|"Eksplicitno pravo, IsActive i ExpiresAt"| P2
-  P2 -->|"Allow / Deny za trazenu operaciju i citanje"| P3
-  P2 -->|"Deny, validni action / policy podaci, razlog i korelacija"| P4
-  P4 -->|"Validiran access.denied; potvrdjeni ili Anonymous akter"| D5
-  P4 -->|"Upis nije potvrdjen: status i korelacija"| P6
-  P3 -->|"U transakciji: stanje, verzija, hash i politika kursa"| D3
-  D3 -->|"Zakljucana revizija i aktuelna politika"| P3
-  P3 -->|"U istoj transakciji: odluka i idempotentna potvrda operacije"| D4
-  D4 -->|"Prethodno sacuvana potvrda pri ponovljenom zahtjevu"| P3
-  P3 -->|"Audit draft, potvrdjeni akter, korelacija i ista DB transakcija"| P5
-  P5 -->|"Validiran revision.submitted / returned / approved"| D5
-  P5 -->|"Recorded / Rejected / Unavailable"| P3
-  P3 -->|"Autorizovan odgovor ili greska bez tudjih podataka"| E1
-  P1 -->|"401 kada entry nije dozvoljen"| E1
-  E2 -->|"TB3: administrativni SQL, dodjela / opoziv eksplicitnog prava"| D2
-```
+## Detalji REV provjera i negativnih tokova
 
-P1 obuhvata `CorrelationMiddleware`, `RevisionSessionSubjectProvider`, javne
+Opis ispod razradjuje procese i logicka skladista iz novog prikaza; ne uvodi
+dodatni dijagram niti drugu verziju oznaka.
+
+Ulazna provjera obuhvata `CorrelationMiddleware`, `RevisionSessionSubjectProvider`, javne
 Identity ugovore i ulaznu provjeru Access middleware-a. Nakon `revision.entry`
 provjere `SessionCheckMiddleware` ponovo validira sesiju prije endpointa.
 `revision.entry` zahtijeva aktivan identitet; ne daje prava nad revizijom.
-Njegovo odbijanje takodje prolazi kroz P4, prije poslovnog handlera.
+Njegovo odbijanje takodje prolazi kroz centralni Audit tok odbijanja, prije poslovnog handlera.
 
-P2 obuhvata `RevisionActionPolicy`, `RevisionApprovalPolicy`, `RevisionPermissions`
+Provjera prava obuhvata `RevisionActionPolicy`, `RevisionApprovalPolicy`, `RevisionPermissions`
 i serverske citace resursa i dozvola. Katalog i registar politika su serverska
 konfiguracija u memoriji, a ne korisnicki ulaz. Nepoznata akcija ili akcija bez
-politike daje Deny. D2 je autoritativni izvor u produkcionoj registraciji:
+politike daje Deny. Skladiste eksplicitnih prava je autoritativni izvor u produkcionoj registraciji:
 opozvano ili isteklo pravo ne aktivira rezervno odobravanje preko uloge.
 
-P3 je zavisnost iz poslovnog REV-05 modula. Pojednostavljen prikaz izostavlja
+REV poslovni tok je zavisnost iz poslovnog REV-05 modula. Pojednostavljen prikaz izostavlja
 unutrasnjost validacije i izvor publikacionog snapshot-a (`IPublicationSource`).
-Transakcijski upis u P3/P5 prikazuje `submit`, `approve` i `return`; kreiranje
+Transakcijska veza REV procesa i Audit procesa prikazuje `submit`, `approve` i `return`; kreiranje
 drafta i citanje koriste svoje provjere, ali ne proizvode te poslovne dogadjaje.
-Njihove provjere ostaju obavezne: Allow iz P2 nije dokaz da su stanje, hash,
-verzija ili sadrzaj pogodni za objavu. D3, D4 i D5 moraju biti u istoj fizickoj
-PostgreSQL bazi za prikazani transakcijski tok. D1 moze koristiti zasebnu Identity
-konekciju. D2 se u trenutnoj registraciji povezuje preko Laboratories konekcije.
+Njihove provjere ostaju obavezne: odluka Allow nije dokaz da su stanje, hash,
+verzija ili sadrzaj pogodni za objavu. Revizije, poslovne odluke i Audit zapisi moraju biti u istoj fizickoj
+PostgreSQL bazi za prikazani transakcijski tok. Identity skladiste moze koristiti zasebnu Identity
+konekciju. Skladiste eksplicitnih prava se u trenutnoj registraciji povezuje preko Laboratories konekcije.
 
 ### Pravila i podaci po akciji
 
@@ -113,11 +91,11 @@ odobriti svoju reviziju; i dalje vaze sve poslovne provjere.
 
 | Slucaj | Tok i rezultat |
 |---|---|
-| Nema sesije, sesija je opozvana / istekla, nalog nije aktivan | P1/P2 odbijaju entry prije handlera; P4 pokusava trajni upis `access.denied`. Za nepotvrdjen identitet akter je Anonymous bez korisnickog ID-ja. |
-| Nema prava, drugi kurs ili zabranjeno samoodobravanje | P2 vraca Deny; nema poslovne mutacije. P4 upisuje poznatu odbijenu akciju. HTTP status zavisi od rute: mutacije vracaju 403, pojedinacno citanje skriva resurs sa 404. |
-| Politika odbije / provjera politike baci gresku | Audit razlikuje `policy_denied` i `policy_error`. Centralni mapper izostavlja nevalidne action/policy vrijednosti. Nepoznate akcije ostaju odbijene i centralni tok obradjuje odbijanje. |
-| Audit odbijenog pristupa nije dostupan | Pristup ostaje odbijen; P6 podize tehnicki alarm. Engine i middleware ogranicavaju pokusaj zasebnim AuditTimeout rokom, bez vezivanja za prekid klijenta. To nije garantovana isporuka pri kvaru. |
-| Audit uspjesne mutacije nije potvrdjen | P3 ne izvrsava commit: stanje, odluka i potvrda operacije se ponistavaju; odgovor je `503 audit_unavailable`. |
+| Nema sesije, sesija je opozvana / istekla, nalog nije aktivan | Ulazna provjera odbija entry prije handlera; centralni Audit tok odbijanja pokusava trajni upis `access.denied`. Za nepotvrdjen identitet akter je Anonymous bez korisnickog ID-ja. |
+| Nema prava, drugi kurs ili zabranjeno samoodobravanje | Provjera prava vraca Deny; nema poslovne mutacije. Centralni Audit tok odbijanja upisuje poznatu odbijenu akciju. HTTP status zavisi od rute: mutacije vracaju 403, pojedinacno citanje skriva resurs sa 404. |
+| Politika odbije / provjera politike ne uspije | Audit razlikuje `policy_denied` i `policy_error`. Centralni mapper izostavlja nevalidne action/policy vrijednosti. Nepoznate akcije ostaju odbijene i centralni tok obradjuje odbijanje. |
+| Audit odbijenog pristupa nije dostupan | Pristup ostaje odbijen i prijavljuje se tehnicki alarm. Engine i middleware ogranicavaju pokusaj zasebnim AuditTimeout rokom, bez vezivanja za prekid klijenta. To nije garantovana isporuka pri kvaru. |
+| Audit uspjesne mutacije nije potvrdjen | REV poslovni tok ne izvrsava commit: stanje, odluka i potvrda operacije se ponistavaju; odgovor je `503 audit_unavailable`. |
 | Ponovljen isti idempotentni zahtjev | Dozvole se ponovo provjeravaju; vraca se sacuvana potvrda bez druge objave i drugog poslovnog audit dogadjaja. |
 
 Audit sadrzi serversko UTC vrijeme, aktera, tip dogadjaja, ishod i serversku
@@ -128,63 +106,52 @@ i verziju politike kada su dostupni i validni.
 
 Cookie, token, lozinka, puni snapshot, studentski / referentni odgovor i slobodni
 komentar ne ulaze u ove audit detalje. Komentar i snapshot mogu biti poslovni
-podaci u D4; ta razlika ne daje dozvolu za njihovo kopiranje u D5 ili tehnicke
+podaci u poslovnom skladistu; ta razlika ne daje dozvolu za njihovo kopiranje u Audit skladiste ili tehnicke
 logove. Akter i korelacija uzimaju se iz serverski potvrdjenog konteksta, a ne iz
-proizvoljnih HTTP zaglavlja. Runtime nad D5 nema UPDATE, DELETE, TRUNCATE ili DDL
+proizvoljnih HTTP zaglavlja. Runtime nad Audit skladistem nema UPDATE, DELETE, TRUNCATE ili DDL
 prava; migracije i administrativno odrzavanje su odvojeni od web zahtjeva.
 
-## IDN-05: granica politike za otkljucavanje
+## Dopuna: administratorsko otkljucavanje
 
-```mermaid
-flowchart LR
-  E3["E3 Identity UnlockAccount: provjera dozvole"]
-  subgraph POLICY["Serverska autorizacija — implementirani dio ovog zadatka"]
-    P7(("P7 IAccessDecision: account.unlock"))
-    P8(("P8 RevisionActionPolicy / RevisionPermissions"))
-    D6[("D6 Serverski IAdminDirectory")]
-  end
-  E3 -->|"Potvrdjeni aktivni subjekt, action, resource=null, korelacija"| P7
-  P7 -->|"Zahtjev za provjeru sistemskog prava"| P8
-  P8 -->|"ID potvrdjenog korisnika"| D6
-  D6 -->|"Da li je korisnik administrator"| P8
-  P8 -->|"Rezultat politike"| P7
-  P7 -->|"Allow / Deny, ne promjena lockout stanja"| E3
-```
+Ovo je dopunski prikaz zasebne operacije, a ne druga verzija glavnog dijagrama.
+Prikazana operacija uklanja blokadu lozinke; ne predstavlja zavrsenu integraciju
+otkljucavanja MFA blokade.
 
-`account.unlock` je sistemska akcija, bez revizije ili kursa kao resursa.
-Implementirani su registracija i politika koja koristi `IAdminDirectory`.
-Odbijanje ove poznate akcije je obuhvaceno centralnim Access audit tokom iz P4
-kada potrosac pozove zajednicki Access tok. Dijagram iznad prikazuje samo granicu
-politike. Ruta POST /api/admin/accounts/{id}/unlock sada postoji i deklarise
-RequireAccess(account.unlock). Poslije Access odluke UnlockAccount dodatno
-provjerava administratora i zabranu samootkljucavanja, zakljucava ciljni red i
-uklanja blokadu lozinke. account.unlocked sa lockoutKind=password zapisuje se kroz
-ITransactionalAuditWriter u istoj transakciji; bez Recorded nema commit-a.
-Ne-administrator se kroz HTTP odbija prije handlera i dobija centralni
-access.denied. MFA blokada i HTTP MFA limiter ostaju otvoreni u #270.
+![DFD - administratorsko otkljucavanje i transakcioni Audit](diagrams/luka-dfd-unlock.png)
 
-## IDN-05: audit postojece prijave i IP ogranicenja
+[Vektorska verzija za uvecavanje](diagrams/luka-dfd-unlock.svg).
 
-```mermaid
-flowchart LR
-  C["Klijent: email i lozinka"] --> R(("IP limiter"))
-  R -->|"Dozvoljen zahtjev"| L(("Login i credential provjera"))
-  L <-->|"Brojac i LockoutEnd"| I[("Identity baza")]
-  R -->|"429; Anonymous i serverska korelacija"| A(("IdentityAuditProducer"))
-  L -->|"401 account_locked; nalog kao cilj"| A
-  A -->|"Javni ITrustedAuditWriter ugovor"| D[("Audit baza")]
-  R -->|"429 + Retry-After"| C
-  L -->|"Genericki 401; bez sesije"| C
-```
+`account.unlock` je sistemska akcija. Servis dodatno provjerava administratora
+i zabranjuje samootkljucavanje. Uspjesan `account.unlocked` ima potvrdenog aktera,
+ciljni nalog i `lockoutKind=password`. Promjena stanja i Audit upis potvrde se
+zajedno; neuspjeh pripreme dogadjaja ili upisa ne smije dovesti do commit-a.
 
-IP odbijanje zapisuje auth.login.throttled/Denied bez resursa naloga ili detalja
-zahtjeva. Pokusaj upisa ima sopstveni scope i rok nezavisan od prekida klijenta.
-Prijava zakljucanog naloga zapisuje auth.login/Failure sa razlogom account_locked;
-akter je Anonymous. Promjena lockout stanja i ovaj audit nisu atomska transakcija.
-Trenutni ugovor ne razlikuje nastanak blokade od ponovljenog pokusaja. Zavisnosti
-za otkljucavanje i pouzdan zapis prelaza su u [KT2-STATUS](KT2-STATUS.md).
+## Granice prikaza i osjetljivi podaci
 
-## Veza sa kodom i dokazima
+- Proces Audit je skracen prikaz pripreme, validacije i javnih ugovora
+  `ITrustedAuditWriter` / `ITransactionalAuditWriter`, a ne novi servis u kodu.
+- Pripremljen dogadjaj nije dokaz trajnog upisa. Poslovni tok provjerava rezultat
+  upisa prije commit-a; kod 429 pokusaj upisa je ogranicen rokom i best effort.
+- Lozinke, cookie-ji, tokeni, TOTP tajne i slobodni tekst zahtjeva ne prenose se
+  u ove Audit detalje. Puna IP adresa se ne dodaje u dogadjaj za IP throttling;
+  postojeci `auth.login` ima zaseban dozvoljeni detalj izvornog IP-a.
+- Administriranje grantova, detalji MFA toka, UI i unutrasnjost limiter/lockout
+  algoritma nisu razradjeni. Njihov izostanak ne znaci da pripadaju Lukinom dijelu.
+
+## Veza sa implementacijom
+
+| Odgovornost | Izvor |
+| --- | --- |
+| REV prava i odvajanje duznosti | [RevisionPermissions](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionPermissions.cs), [RevisionApprovalPolicy](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionApprovalPolicy.cs) |
+| Poslovni tok i transakcija | [ReviewService](../../../backend/Platform.Api/Modules/RevisionReviews/ReviewService.cs) |
+| REV Audit dogadjaji | [RevisionAuditEventFactory](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionAuditEventFactory.cs) |
+| Centralni Audit odbijanja | [CentralAccessAuditWriter](../../../backend/Platform.Api/Security/AccessAudit/CentralAccessAuditWriter.cs) |
+| Identity Audit i administratorsko otkljucavanje | [IdentityAuditProducer](../../../backend/Platform.Identity/Services/Audit/IdentityAuditProducer.cs), [UnlockAccount](../../../backend/Platform.Identity/Services/Accounts/UnlockAccount.cs) |
+
+Za aktuelne zavisnosti i granice dokaza pogledati [KT2-STATUS](KT2-STATUS.md),
+a za arhitekturne odluke i transakcione granice [ADR-001](ADR-001.md).
+
+## Dodatne veze sa kodom i dokazima
 
 - [Ulazni identitet i status naloga](../../../backend/Platform.Api/Security/RevisionAuthorization/RevisionRequestIdentity.cs)
   i [rute / entry provjera](../../../backend/Platform.Api/Modules/RevisionReviews/ReviewEndpoints.cs).

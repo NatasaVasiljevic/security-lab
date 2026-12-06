@@ -28,8 +28,7 @@ Ostala dva su posebno dokumentovana:
     `Cache-Control: no-store` i generičkim telom `{ "code": "rate_limited", ... }`, isto za
     postojeći i nepostojeći nalog.
   - Ključ brojača je IP adresa konekcije; IPv6 adrese se grupišu po /64. `X-Forwarded-For` koji
-    pošalje klijent se ignoriše. Header se prihvata samo od adresa navedenih u `KnownProxies` /
-    `KnownNetworks`, a te liste su podrazumevano prazne.
+    pošalje klijent se ne čita.
   - Odbijena prijava ili MFA kod ostavlja trajni audit zapis (`auth.login.throttled`,
     `auth.mfa.throttled`) kroz Audit ugovor (AUD-01).
   - Pragovi se zadaju kroz konfiguraciju/okruženje (ADM-04) i proveravaju pri startu.
@@ -52,7 +51,7 @@ Ostala dva su posebno dokumentovana:
     i napad sa mnogo adresa na jedan nalog (blokada naloga).
 - **Implementation status:**
   - Implementirano i testirano: sve četiri politike, particionisanje po IP-u, 429 odgovor,
-    ForwardedHeaders, konfiguracija i validacija, audit odbijanja, uključivanje u `Program.cs`.
+    konfiguracija i validacija, audit odbijanja, uključivanje u `Program.cs`.
   - Login (`AuthController.Login`), MFA rute (`AuthController`) i promena statusa naloga imaju atribut.
   - Reset lozinke (IDN-04): endpoint još nije na `main`-u ([PR #144](https://github.com/owlCoder/security-lab/pull/144));
     vlasnik dodaje `[EnableRateLimiting(RateLimitPolicies.PasswordReset)]`.
@@ -97,9 +96,8 @@ Kako čitati prikaz:
 
 Bitne odluke na granicama poverenja:
 
-- Sve što dolazi preko granice 1 je nepoverljivo, uključujući `X-Forwarded-For`. Pošto su
-  `KnownProxies` i `KnownNetworks` prazni, obrada tog headera je isključena i ključ brojača je
-  uvek IP adresa konekcije (prazna lista u ASP.NET-u bi inače značila „veruj svima“).
+- Sve što dolazi preko granice 1 je nepoverljivo, uključujući headere kao `X-Forwarded-For`. Zato je
+  ključ brojača uvek IP adresa konekcije, a headeri iz zahteva se za to ne čitaju.
 - Telo zahteva (email, lozinka, TOTP kod) se ne čita i ne upisuje ni u D3 ni u D4.
 - Prelaz u D4 (granica 3) nosi samo tip događaja, ishod i serverski correlation ID, ne IP adresu,
   nalog ni sesijski cookie. Akter je uvek `Anonymous`, čak i kada zahtev nosi cookie.
@@ -132,10 +130,10 @@ Bitne odluke na granicama poverenja:
 | Zaobilaženje MFA limita promenom rute | Jedan brojač za tri rute | `AllCodeRoutes_ShareOneCounterPerClient` |
 | Napadač sazna da je pogodio lozinku/kod posle blokade | Ni tačna vrednost ne prolazi posle limita | `CorrectPassword_FromAThrottledClient_IsRejected_AndIssuesNoSession`, `ThrottledAttempt_NeverReachesTheCodeCheck` |
 | Enumeracija naloga kroz odgovor limitera | Generičko, stabilno telo | `RejectionBodyIsGenericAndStable`, `Throttle429_IsIdenticalForExistingAndNonExistingEmail` |
-| Zaobilaženje limita lažnim `X-Forwarded-For` | Obrada headera isključena; ključ je IP konekcije | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, `ForwardedForFromUnlistedProxyIsIgnored`, `RotatingForwardedForHeader_DoesNotBypassTheLimit` (login i MFA) |
+| Zaobilaženje limita lažnim `X-Forwarded-For` | Header se ne čita; ključ je IP konekcije | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, `RotatingForwardedForHeader_DoesNotBypassTheLimit` (login i MFA) |
 | Rotacija IPv6 adresa unutar bloka | Grupisanje po /64 | `Ipv6AddressesInSameSlash64ShareLimit` |
 | Blokada drugih korisnika (pogrešna particija) | Odvojeni brojači po IP-u i politici | `DifferentClientsHaveSeparateLimits`, `Throttling_IsPerClient_*`, `LoginAndPasswordResetHaveSeparateCounters`, `LoginAndMfaHaveSeparateCounters`, `LoginAttempts_DoNotUseUpTheMfaLimit` |
-| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationStopsStartup` (i za MFA), `ApiRefusesToStartWithInvalidLimit` |
+| Tihi kvar zbog loše konfiguracije | Validacija pri startu | `InvalidConfigurationFailsValidation` (i za MFA), `ValidationRunsAtStartup`, `ApiValidatesRateLimitOptionsAtStartup` |
 | Email, lozinka ili TOTP kod u logu ili auditu (AUD-03) | Log i audit bez tela zahteva | `RejectionIsLoggedWithCorrelationIdButWithoutCredentials`, `ThrottledAttempt_IsLoggedWithCorrelationId_ButWithoutCredentials`, `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | MFA odbijanje zabeleženo kao odbijena prijava | Politika bira svoj audit događaj | `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets` |
 | Nedostupan ili spor Audit propusti zahtev ili zadrži odgovor | Audit ne menja `429`; rok 1 s | `ThrottledAuditFailure_Keeps429AndDoesNotCheckPassword`, `ThrottledAuditFailure_Keeps429AndDoesNotCheckTheCode`, `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response` (login i MFA) |
@@ -149,10 +147,10 @@ Bitne odluke na granicama poverenja:
 | IDN-05 / #270 | MFA limit 3 / 300 s; MfaPending sesija. | 4 pogrešna koda na `POST /api/auth/mfa/verify` (isto za `enroll/confirm` i `enroll/required/confirm`). | Prva tri `401 invalid_mfa`. Četvrti `429` sa `Retry-After` 1–300 s; `MfaService` nije pozvan. | `WrongCodes_AboveTheLimit_AreAnswered429_WithRetryAfter`, prošao |
 | IDN-05 / #270 | MFA limit 3. | Po jedan pogrešan kod na svaku od tri MFA rute, pa četvrti na `mfa/verify`. | Četvrti zahtev `429`: rute dele brojač. | `AllCodeRoutes_ShareOneCounterPerClient`, prošao |
 | IDN-05 / AUD-01 | MFA limit potrošen; zahtev nosi `X-Correlation-ID: client-correlation`. | Novi pogrešan kod. | Tačno jedan `auth.mfa.throttled`, `Denied`, `Anonymous`, serverski correlation ID iz odgovora; nema `auth.login.throttled`, koda ni tokena u auditu i logu. | `ThrottledAttempt_WritesOneAnonymousMfaAudit_WithServerCorrelationAndNoSecrets`, prošao |
-| IDN-05 | Podrazumevana konfiguracija (`KnownProxies` prazno); limit 2. | 3 zahteva, svaki sa drugom lažnom adresom u `X-Forwarded-For`. | Header se ignoriše; treći dobija `429`. | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, prošao |
+| IDN-05 | Limit 2. | 3 zahteva, svaki sa drugom lažnom adresom u `X-Forwarded-For`. | Header se ignoriše; treći dobija `429`. | `SpoofedForwardedForFromUntrustedSourceIsIgnored`, prošao |
 | IDN-05 | Limit potrošen za postojeći i za nepostojeći email. | Po jedna prijava za svaki. | Oba odgovora `429` sa identičnim telom. | `Throttle429_IsIdenticalForExistingAndNonExistingEmail`, prošao |
 | IDN-05 | Audit writer ne odgovara (ignoriše otkazivanje). | Zahtev preko limita. | `429` stiže za manje od 5 s; u logu `Throttled mfa audit timed out`. | `AuditWriterIgnoringCancellation_DoesNotHoldThe429Response`, prošao |
-| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Pokretanje aplikacije. | Aplikacija se ne pokreće (`OptionsValidationException`). | `InvalidConfigurationStopsStartup`, prošao |
+| IDN-05 | `RateLimiting:MfaVerify:PermitLimit = 0`. | Validacija opcija pri pokretanju aplikacije. | Validator vraća grešku, pa se aplikacija ne pokreće. | `InvalidConfigurationFailsValidation`, `ValidationRunsAtStartup` |
 
 **Poznata ograničenja:**
 
@@ -171,6 +169,9 @@ Bitne odluke na granicama poverenja:
 - **Limit se podešava bez izmene koda:** `RateLimiting__MfaVerify__PermitLimit` i
   `RateLimiting__MfaVerify__WindowSeconds` (isto za `Login`). Viši limit smanjuje problem sa NAT-om,
   ali ne i trošenje bez sesije; MFA zaključavanje naloga ostaje zaštita jednog naloga od pogađanja koda.
+- Nema podrške za reverse proxy, jer ga projekat nema. Ako se API postavi iza proxy-ja, svi zahtevi bi
+  došli sa adrese proxy-ja i delili jedan brojač; tada treba dodati obradu `X-Forwarded-For` samo za
+  adrese tog proxy-ja.
 - Distribuirani napad sa mnogo IP adresa se ne zaustavlja po IP-u. Za jedan nalog ga zaustavlja
   blokada naloga (lozinka) i MFA zaključavanje naloga (kod).
 - `UseIdentityRateLimiting` u `Program.cs` dolazi posle CSRF i Access middleware-a, a `UseRouting`
@@ -183,7 +184,8 @@ Bitne odluke na granicama poverenja:
 
 - **Changed files / commit / pull request:**
   - [PR #28](https://github.com/owlCoder/security-lab/pull/28) (KT1, mergovan 3. 11. 2026): IP limiter za
-    prijavu i reset lozinke, ForwardedHeaders, konfiguracija, `Platform.RateLimiting.Tests`.
+    prijavu i reset lozinke, ForwardedHeaders (kasnije uklonjeno, vidi ispod), konfiguracija,
+    `Platform.RateLimiting.Tests`.
   - [PR #349](https://github.com/owlCoder/security-lab/pull/349) (KT2, #270), commit `df2ebd6`: politika
     `MfaVerify` na tri MFA rute, katalog politika, `auth.mfa.throttled` na odbijanju,
     `MfaEndpointRateLimitingTests`. Van IDN-05 fajlova: atribut na MFA akcijama u `AuthController` i
@@ -229,8 +231,6 @@ Bitne odluke na granicama poverenja:
   | `RateLimiting__MfaVerify__PermitLimit` / `__WindowSeconds` | 20 / 300 |
   | `RateLimiting__PasswordReset__PermitLimit` / `__WindowSeconds` | 10 / 900 |
   | `RateLimiting__AccountStatusChange__PermitLimit` / `__WindowSeconds` | 20 / 60 |
-  | `RateLimiting__KnownProxies__0`, `__1`, ... | prazno |
-  | `RateLimiting__KnownNetworks__0`, ... (CIDR) | prazno |
 
 - **Tests and results** (30. 11. 2026, commit `df2ebd6`):
   - Lokalno, `dotnet test backend/Platform.RateLimiting.Tests`: **59/59 prolazi**
@@ -244,7 +244,8 @@ Bitne odluke na granicama poverenja:
     `ApiStartsWithDefaultsAndHealthIsNotLimited`). Negativni testovi su u tabeli pretnji iznad.
   - Prvo pokretanje KT1 testova otkrilo je propust (prazna lista `KnownProxies` u ASP.NET-u znači „veruj
     svima“, pa je lažni `X-Forwarded-For` menjao ključ brojača); ispravljeno isključivanjem obrade headera
-    dok su liste prazne.
+    dok su liste prazne. Pošto projekat nema reverse proxy, podrška za `X-Forwarded-For` i `KnownProxies`
+    je kasnije potpuno uklonjena; ključ brojača je uvek IP adresa konekcije.
 - **Next steps:**
   - IDN-04: atribut `PasswordReset` na endpointu za reset lozinke kada bude na `main`-u.
   - Limiter ranije u pipeline-u, bez drugog `UseRouting`, uz dogovor oko `Program.cs`.
@@ -272,26 +273,32 @@ prije commit-a. Detalji su u [Result Pattern dopuni](../REV-05-authorization/RES
 Detalj `lockoutKind` je dodatni, opcion u katalogu radi kompatibilnosti postojećih
 producenata i istorijskih zapisa; novi tok otključavanja treba uvijek da ga šalje.
 
-Postojeći password-only `UnlockAccount` sada koristi ovu factory metodu i
-upisuje `lockoutKind=password` u istoj transakciji. Duplirani timestamp helper
-je uklonjen. HTTP limiter i uklanjanje MFA blokade još nisu povezani. Preostala integracija u #270:
+`UnlockAccount` koristi ovu factory metodu i upisuje `lockoutKind` (`password`,
+`mfa` ili `both`) u istoj transakciji. Duplirani timestamp helper je uklonjen.
+HTTP limiter i uklanjanje MFA blokade su u međuvremenu povezani (stavke ispod).
+Stanje integracije u #270:
 
-- Otključavanje: store vraća uklonjene rokove za lozinku i MFA; servis poziva
-  factory, piše kroz `ITransactionalAuditWriter` u istoj transakciji i commit radi
-  samo za `IsRecorded`. Testirati MFA-only, password-only, obje blokade i rollback
-  pri grešci audita; zatim uspješnu prijavu novim važećim TOTP kodom.
+- Otključavanje: **urađeno na grani `feature/IDN-05-unlock-mfa-lockout`**
+  (`ClearMfaLockoutAsync` u `EfAccountStatusStore`, `UnlockAccount` šalje oba
+  uklonjena roka u factory; testirani MFA-only, password-only, obje blokade,
+  istekla MFA blokada, rollback pri grešci audita i grešci baze, te uspješna
+  prijava novim važećim TOTP kodom, u `UnlockAccountTests` i
+  `AccountUnlockIntegrationTests`); opis je u
+  [IDN-05-admin-unlock.md](IDN-05-admin-unlock.md).
 - HTTP limiter: **urađeno u [PR #349](https://github.com/owlCoder/security-lab/pull/349)**
   (politika `MfaVerify`, `auth.mfa.throttled` na odbijanju, testovi u
   `MfaEndpointRateLimitingTests`); opis je u odeljcima iznad.
 - Tim 12: pregled novog događaja i dozvoljenih vrijednosti `lockoutKind` prije
   spajanja. Nisu potrebne promjene Audit baze niti internih store/domain tipova.
 
-Ugovorni testovi su `MfaLockoutAuditContractTests`; oni ne dokazuju budući HTTP
-429 ili uklanjanje MFA blokade. `UnlockAccountTests` i HTTP/PostgreSQL test u
-`AccountUnlockIntegrationTests` provjeravaju da postojeći password-only tok
-stvarno upisuje `lockoutKind=password` zajedno sa uklonjenim rokom. Katalog ostaje
-kompatibilan sa starim zapisima bez novog detalja; novi uspješni tokovi treba da
-koriste factory kako bi slali i `lockoutKind` i `lockoutEnd`.
+Ugovorni testovi su `MfaLockoutAuditContractTests`; oni ne dokazuju HTTP 429 niti
+uklanjanje MFA blokade, to pokrivaju `MfaEndpointRateLimitingTests` i testovi
+ispod. `UnlockAccountTests` i HTTP/PostgreSQL testovi u
+`AccountUnlockIntegrationTests` provjeravaju da tok otključavanja stvarno upisuje
+`lockoutKind` (`password`, `mfa` ili `both`) zajedno sa najkasnijim uklonjenim
+rokom. Katalog ostaje kompatibilan sa starim zapisima bez novog detalja; novi
+uspješni tokovi treba da koriste factory kako bi slali i `lockoutKind` i
+`lockoutEnd`.
 
 Za Tim 12 ostaje eksplicitna odluka da li je za `both` dovoljan najkasniji
 `lockoutEnd`, ili je potreban i poseban MFA rok. Trenutni prijedlog šalje samo

@@ -2,11 +2,13 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Options;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
 using Platform.Identity.Interfaces.Credentials;
 using Platform.Identity.Models.Credentials;
 using Platform.Identity.Models.PasswordReset;
+using Platform.Identity.Options.Sessions;
 using Platform.Identity.Services.Credentials;
 
 namespace Platform.Identity.Persistence.Credentials;
@@ -23,21 +25,24 @@ public sealed class EfPasswordChangeStore(
     PlatformIdentityDbContext db,
     IPasswordHasher passwordHasher,
     IPasswordPolicy passwordPolicy,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IOptions<SessionOptions> sessionOptions)
     : IPasswordChangeStore
 {
     private const int MaxPasswordHashLength = 100;
     private const long TicksPerMicrosecond = 10;
 
-    public async Task<PasswordChangeOutcome> TryChangeAsync(
+    public async Task<PasswordChangeOutcome> TryChangeForSessionAsync(
         Guid authenticatedUserId,
+        Guid sessionHandle,
         string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (authenticatedUserId == Guid.Empty)
+        if (authenticatedUserId == Guid.Empty ||
+            sessionHandle == Guid.Empty)
         {
             return PasswordChangeOutcome.NotAuthenticated;
         }
@@ -74,16 +79,31 @@ public sealed class EfPasswordChangeStore(
 
         if (matchingAccounts.Count != 1)
         {
-            return PasswordChangeOutcome.Failed;
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         UserAccount account =
             matchingAccounts[0];
 
-        if (account.Status != AccountStatus.Active ||
-            HasConflictingTrackedChanges(authenticatedUserId))
+        if (account.Status != AccountStatus.Active)
+        {
+            return PasswordChangeOutcome.NotAuthenticated;
+        }
+
+        if (HasConflictingTrackedChanges(authenticatedUserId))
         {
             return PasswordChangeOutcome.Failed;
+        }
+
+        List<Session> initiatingSessions =
+            await LockSessionAsync(
+                authenticatedUserId,
+                sessionHandle,
+                cancellationToken);
+
+        if (initiatingSessions.Count != 1)
+        {
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         DateTimeOffset beforeVerification =
@@ -92,6 +112,13 @@ public sealed class EfPasswordChangeStore(
         if (!IsValidTimestamp(beforeVerification))
         {
             return PasswordChangeOutcome.Failed;
+        }
+
+        if (!IsAuthorizedSession(
+                initiatingSessions[0],
+                beforeVerification))
+        {
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -135,6 +162,13 @@ public sealed class EfPasswordChangeStore(
         if (!IsValidTimestamp(now))
         {
             return PasswordChangeOutcome.Failed;
+        }
+
+        if (!IsAuthorizedSession(
+                initiatingSessions[0],
+                afterHashing))
+        {
+            return PasswordChangeOutcome.NotAuthenticated;
         }
 
         bool updated =
@@ -206,6 +240,40 @@ public sealed class EfPasswordChangeStore(
                  """)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
+    }
+
+    private Task<List<Session>> LockSessionAsync(
+        Guid userId,
+        Guid sessionHandle,
+        CancellationToken cancellationToken)
+    {
+        return db.Sessions
+            .FromSqlInterpolated(
+                $"""
+                 SELECT *
+                 FROM identity.sessions
+                 WHERE user_id = {userId}
+                   AND session_handle = {sessionHandle}
+                 FOR UPDATE
+                 """)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+    }
+
+    private bool IsAuthorizedSession(
+        Session session,
+        DateTimeOffset now)
+    {
+        SessionOptions options =
+            sessionOptions.Value;
+
+        return session.AuthLevel == AuthLevel.Active &&
+               session.CreatedAt <= now &&
+               session.LastActivityAt <= now &&
+               session.IsActiveAt(
+                   now,
+                   options.ActivityTimeout,
+                   options.MfaPendingTimeout);
     }
 
     private async Task<bool> UpdatePasswordAsync(

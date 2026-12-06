@@ -4,7 +4,6 @@ using Platform.Membership.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.Api.Security.RevisionAuthorization;
 using Platform.Access.Domain.Constants;
-
 using Platform.Prerequisites.Application;
 using Platform.Identity.Services.Access;
 
@@ -19,6 +18,10 @@ public static class IdentityAccessActions
     public const string Login = "identity.login";
     public const string Logout = "identity.logout";
     public const string SessionRead = "identity.session.read";
+
+    public const string PasswordResetRequest = "identity.password.reset.request";
+    public const string PasswordResetComplete = "identity.password.reset.complete";
+    public const string PasswordChange = "identity.password.change";
 
     /// <summary>US-15: anyone, signed in or not, gets a CSRF token (<c>GET /api/auth/csrf</c>); login needs one too.</summary>
     public const string CsrfToken = "identity.csrf.token";
@@ -70,6 +73,7 @@ public static class IdentityAccessActions
             SessionRevoke,
             MfaEnroll,
             MfaEnrollConfirm,
+            PasswordChange,
         };
 
     /// <summary>Actions whose subject is the caller identified by the server-side session cookie.</summary>
@@ -89,6 +93,7 @@ public static class IdentityAccessActions
             SessionRevoke,
             MfaEnroll,
             MfaEnrollConfirm,
+            PasswordChange,
             // #185: /student-view i /preview (tim 6) dobijaju subjekat iz prave sesije, ne iz razvojnog zaglavlja.
             LabVisibilityActions.Entry,
             // LAB-07: sadržaj i prevodi laboratorije.
@@ -117,5 +122,6 @@ public static class IdentityAccessActions
             DelegationActions.Read,
             // AUD-06 (S-14): S-15 i SEC-04 limit čitaju pozivaoca iz iste sesije koju je Access potvrdio.
             Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
+            PasswordChange,
         };
 }

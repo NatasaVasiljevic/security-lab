@@ -6,7 +6,7 @@ Trust boundaries: (1) untrusted browser ↔ server API; (2) application ↔ shar
 |---|---|---|---|---|
 | ACC-04 student answer | Replace URL ID to read another owner | Current ownership + course membership + shared explicit decision; content fetched after authorization | `ConcreteReadChecksOwnershipMembershipAndTeachingRole`, `ForgedActorHeadersDoNotElevateStudent` | NUnit TRX; HTTP IDOR demo |
 | ACC-04 answer existence | Compare foreign and missing results, including outage | Identical public 404 JSON; metadata-only internal reason | `ForeignAndMissingAreIdenticalEvenWithMembershipOutage` | NUnit HTTP tests |
-| ACC-04 unsubmitted answer | Teacher/assistant/admin uses broad role | Teacher only same-course submitted/completed reads; no admin bypass | `UnsubmittedAnswerStaysPrivateFromTeacher`, read matrix tests | NUnit + demo |
+| ACC-04 student answer | Teacher, assistant or administrator relies on a broad role to access an answer | Teacher review is limited to `AwaitingManualReview` attempts in the teacher's active course membership. The owner must also be an active student in that course. Assistant and administrative grants do not bypass these checks. | `UnsubmittedAnswerStaysPrivateFromTeacher`, `Acc04CourseTeacherCanReviewOnlyAnAttemptAwaitingManualReview`, `DelegatedAssistantCannotReviewAndTeacherLosesAccessOnNextRequest` | NUnit |
 | ACC-04 draft/history | Concurrent overwrite or edit historical state | Input validation + owner student + InProgress + atomic snapshot/version CAS | `ConcurrentDraftWritesWithSameVersionHaveExactlyOneWinner`, `SubmittedAndCompletedAttemptsAreImmutable` | NUnit + demo |
 | ACC-04 decision | Stale/inactive identity or failed dependency becomes Allow | Current account and membership checks; fail closed | `DependencyOutageDeniesOwnerReadAndWriteWithoutMutation` | NUnit |
 | ADM-08 course isolation | Course A administrator changes B | Explicit grant bound to course; no global role shortcut | `RootIsCourseScopedAndCannotRevokeOtherCourseOrRootGrant` | NUnit + demo |
@@ -40,8 +40,8 @@ transactions. `adm08-kt2-dfd.mmd/.svg` shows these boundaries and rejection path
 
 Central middleware denials retain the central Access audit path; the module does
 not add a second producer denial for a handler that was never entered. Successful
-administrative changes require their own durable producer event. Delivery of
-those outbox records to central Audit is still pending. Identity revocation and
+administrative changes require their own durable producer event. The increment 3
+relay delivers supported outbox events to central Audit. Identity revocation and
 the final administration commit are not a distributed transaction; see the
 explicit consistency limit in `KT2.md`.
 
@@ -55,14 +55,17 @@ explicit consistency limit in `KT2.md`.
 | Root audit | Bootstrap succeeds without producer record | Own metadata/root/operator event in one transaction | BootstrapAuditFailureRollsBackBothRootAndSettings |
 | Audit delivery | Central outage/crash causes loss or duplicate events | Immutable outbox, stable IDs, acknowledged-only receipts; retry and no forged type mapping | RealCentralAuditAcknowledgesDelegationAndRevocationAndDeduplicatesCrashRetry; AuditOutageLeavesDeliveryUnacknowledgedAndRetrySucceeds; UnmappedSettingsEventsAreRetainedWithoutInventingCentralTypes |
 | Attempt answers | IDOR, role/header injection, missing membership provider | Real session, server metadata, shared membership reader, central read policies plus concrete application checks | Acc04ForeignAndMissingStayIdenticalIncludingAttOutage; Acc04MissingMembershipProviderFailsClosedInsteadOfUsingDemoMembership; Acc04ValidSyntheticCookieDoesNotAuthenticateTheRealSessionApi |
+| Attempt owner membership | A teacher reuses an existing session to read an attempt after its owner leaves the course | Check the owner's active student membership before fetching the ATT answer and again before returning it. After withdrawal, a new review returns HTTP 404 without calling ATT's content read. Re-enrollment restores review of the same answer and version. | `Acc04TeacherCannotReviewAfterStudentLeavesCourse`: real PostgreSQL membership and an ATT contract double |
 | Draft history | Stale/racing writes; owner changed after authorization | Revalidate current authorized scope, bind entire ATT snapshot; require atomic provider CAS/audit receipt | Acc04ConcurrentSameVersionWritesHaveOneWinner; Acc04OwnerChangedAfterCentralDecisionNeverReceivesTheAnswer; Acc04SubmittedAndCompletedAnswersRemainImmutable |
 | Service credential and availability | Provider redirect, metadata with answer, oversized/stalled response | Fixed HTTPS origin, separate server credential, no redirects/cookies, strict DTO/size and full-response timeout | AttemptProviderAdapterTests |
-| Session freshness | Existing session revoked while request is in progress | Fresh real session check before provider mutation; before returning a read | Acc04RevokedSessionDuringDecisionDoesNotDispatchAProviderWrite |
+| Session freshness | Existing session revoked while request is in progress | Fresh real session check before provider mutation; before returning a read | `Acc04FinalSessionFailureDoesNotDispatchAProviderWrite` |
+| ADM-08 diagnostics | A store failure or deadline expiry is mistaken for an ordinary policy denial | Correlation ID and a store phase (`Open`, `Query`, or `Cancelled`) in the warning, at most once per evaluation. The warning is diagnostic; it does not replace durable audit. | `CentralPolicyDeadlineDuringLockedGrantLookupDeniesAndLogsExactlyOnce` |
 
 Trust boundaries are browser→session/API, consumer→ATT/membership/course providers,
-operator→schema-owner bootstrap, and durable outbox→central Audit. ATT/membership
-positive tests are contract doubles until their real modules are available; their
-CAS/audit guarantees are a provider obligation. No distributed transaction is claimed
+operator→schema-owner bootstrap, and durable outbox→central Audit. The ACC-04
+withdrawal tests use real ACC-02 PostgreSQL membership and an ATT double. The live
+ACC-04 demo uses fixtures for both membership and ATT. CAS and durable mutation audit
+remain obligations of the actual ATT provider. No distributed transaction is claimed
 across Identity, catalog, remote ATT, membership and administrative storage. Other
 teams' shared policies and data are preserved.
 

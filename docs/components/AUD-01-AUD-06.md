@@ -53,7 +53,7 @@ Detailed documents: [contract](audit/CONTRACTS.md), [decisions and KT1 scope](au
 | Access policy for `audit.events.read` | Audit → Access | **implemented**: registered through `AddAccessPolicy` | Access decision |
 | `IAccessAuditWriter` | Access → host → Audit | **implemented** by Team 3 (PR #197): the host registers `CentralAccessAuditWriter`, which writes Deny decisions as `access.denied`. A subject ID that is not a GUID gets no record, only an alarm (D15). It replaces the planned S-13 forwarder. `RevisionAuditForwarder` is still in the code, but the host does not register it | Access engine and middleware |
 | `ICourseAuditQueryService` | Audit internal | **implemented**: S-07 stays internal; only the protected `ICourseAuditViewQueryService` (S-15, PR #450) is published, and the route calls it ([S-14](audit/S14-COURSE-AUDIT-ENDPOINT.md)) | course audit route |
-| `IAccountLoginEventReader` | SessionSecurity → Audit | **partial**: reads the `auth.login` events of one account (IDN-22, PR #317) and has a partial index (PR #374); registered, no caller yet. There is no upper page limit, and database errors are not turned into a result; both belong to Team 09 (#326). The caller must take the account from the validated session and mask the address | planned IDN-22 login history |
+| `IAccountLoginEventReader` | SessionSecurity → Audit | **implemented** after `698f6440`: reads the `auth.login` events of one account (IDN-22, PR #317) with a partial index (PR #374) and at most 100 events per read (#326, PR #479). The caller is the IDN-22 login history of the session account (PR #351). The reader does not turn database errors into a result; the caller answers 503 (PR #515) | planned IDN-22 login history |
 
 Dependency rules: `Platform.Audit` references `Platform.Access` only for its policy hook. Access does
 not reference Audit. Producers use `Platform.Audit.Contracts`. Outside `Contracts`, these members are
@@ -83,8 +83,8 @@ The catalog accepts these 8 of its 25 event types, but nothing in the running sy
 `course.delegation.granted` and `course.delegation.revoked` are written only when an operator runs
 the administration relay (`relay-once`), so those records can be later than the change.
 
-After `698f6440`, PR #349 connects `auth.mfa.throttled` to the MFA rate limiter, so 7 types remain
-without a producer on `main` at `f5a3c4a4`.
+After `698f6440`, PR #349 connects `auth.mfa.throttled` to the MFA rate limiter and PR #424 writes
+`session.rotated` at password login, so 6 types remain without a producer on `main` at `f5a3c4a4`.
 
 ### LAB-03 and the audit actor
 
@@ -106,7 +106,7 @@ of this document describe `698f6440` and do not cover these changes.
 | #354, #361, #427 (#336) | Results instead of exceptions in composition, writer and validator, and correlation | See the Result pattern table below |
 | #372 (IDN-01) | New type `account.created`. The account and its record share one transaction (`ITransactionalAuditWriter`); a refusal is a separate `Failure` record without the e-mail | Resolves D9 in code. `CONTRACTS.md` says Team 12 confirmation is still pending |
 | #402 (IDN-06) | `auth.session.revoked` also accepts a `Service` actor, with cause `mfa_policy` | `CONTRACTS.md` updated in the same pull request |
-| #424 (IDN-11) | Registers a hook that rotates the session after a change of rights | No caller of that hook was found, so `session.rotated` is still not written |
+| #424 (IDN-11) | A password login that replaces a valid session revokes it and writes `session.rotated` with trigger `login`. If the record is not stored, the new session is revoked too and the login answers 503 `login_unavailable`. The pull request also registers a hook that rotates the session after a change of rights | The login path writes `session.rotated`; the hook for a change of rights has no caller yet |
 | #440 (LAB-01) | New types `laboratory.created` and `laboratory.renamed`, written through `IAuditWriter` | Added to `CONTRACTS.md` by PR #467 (merged 2026-12-04) and confirmed by Team 12 in the [PR #467 review](https://github.com/owlCoder/security-lab/pull/467#pullrequestreview-6196518476). Outside Development the Laboratories module recognizes no caller, as for LAB-03 |
 
 ### Implementation status
@@ -116,10 +116,10 @@ of this document describe `698f6440` and do not cover these changes.
 | Module skeleton, solution, CI that fails on zero executed tests | S-01 | implemented (PR #35) |
 | Contract, event catalog, draft validation | S-02 | implemented (PR #42); other teams have extended the catalog |
 | Immutable domain record `AuditEvent` | S-03 | implemented (PR #51); `Create` returns a result since PR #341 |
-| Threat model, security matrix, DFD | S-04, S-18 | implemented (PR #76), updated to commit `6f489a68` (PR #247); see [Data flow diagram](#data-flow-diagram) for later changes |
+| Threat model, security matrix, DFD | S-04, S-18 | implemented (PR #76), updated to commit `6f489a68` (PR #247); the KT2 data flow diagram describes `e56aafce`, see [Data flow diagram](#data-flow-diagram) |
 | PostgreSQL storage, migration, restricted runtime role | S-05 | implemented (PR #73); explicit storage results since PR #347 |
 | Writer on the contract with trusted context | S-06 | implemented (PR #72) |
-| Course query, filter normalization, page reader | S-07 | partial (PR #98): tested, not registered or exposed |
+| Course query, filter normalization, page reader | S-07 | implemented (PR #98; results instead of exceptions since PR #492): stays internal, and the course route reaches it only through the protected S-15 query (PR #450) |
 | Course read policy | S-08 | implemented (PR #57) |
 | PostgreSQL integration tests in CI | S-09 | implemented (PR #82); nine required classes since PR #374 |
 | Login history index | #326 | implemented (PR #374) |
@@ -132,7 +132,7 @@ of this document describe `698f6440` and do not cover these changes.
 | Append-only history, rollback evidence | S-16 | implemented (PR #203) |
 | Backup and restore check | T13 | implemented for the Identity and Audit schemas in a test database (PR #269); this is not a full platform restore |
 | Regression tests and CI evidence for T01–T13 | S-17 | implemented after `698f6440`: PR #221 (merged 2026-12-04), see `S17-TESTING.md` |
-| Seed, demo script and README commands | S-19 | planned |
+| Seed, demo script and README commands | S-19 | implemented after `698f6440` (PR #538): `scripts/audit/seed-dev-events.sql`, `demo-audit.ps1` and `demo-audit-live.ps1`, commands in `README.md` and `docs/DEVELOPMENT.md` |
 | Component document and individual evidence | S-20 | implemented (PR #177, updated for KT2 in this PR) |
 | Release check from a clean clone | S-21 | done for commit `01e6df69` ([RELEASE-CHECK.md](audit/RELEASE-CHECK.md), PR #497); member 1 repeats it on the final `main` |
 | Results instead of exceptions (#323, #336) | — | implemented after `698f6440`, see below |
@@ -218,53 +218,14 @@ Dashed lines are paths that production does not use yet; the LAB-03 path works o
 
 ## Data flow diagram
 
-```mermaid
-flowchart LR
-  subgraph TB1["TB1: untrusted client"]
-    CLIENT["Browser / HTTP client"]
-  end
+![AUD-01 and AUD-06 data flow and trust boundaries](audit/diagrams/audit-kt2-dfd.svg)
 
-  subgraph TB2["TB2: trusted API process (logical module boundaries)"]
-    HOST["Platform.Api\ncorrelation ID, session, Access decision"]
-    PRODUCER["Producer modules"]
-    TXPRODUCER["Producers that change rights\nstatus, unlock, MFA, review, enrollment"]
-    WRITE["Audit write\nvalidate draft, build AuditEvent"]
-    AUTHZ["Access decision\naudit.events.read on Course/K"]
-    QUERY["Course audit query\nnot registered, not exposed"]
-  end
-
-  subgraph TB3["TB3: PostgreSQL"]
-    EVENTS[("audit.audit_events\nappend-only trigger")]
-    BUSINESS[("producer tables,\nsame transaction")]
-    OUTBOX[("coursework_admin.outbox")]
-  end
-
-  subgraph TB4["TB4: operator tools"]
-    RELAY["AdministrationAuditRelay\nvalidates with its own AddAudit"]
-    MIG["Audit migrations and\nruntime role bootstrap"]
-  end
-
-  CLIENT -->|"request (no actor, time or\ncorrelation accepted for audit)"| HOST
-  HOST -->|"authenticated subject,\nserver correlation ID"| PRODUCER
-  HOST -->|"authenticated subject,\nserver correlation ID"| TXPRODUCER
-  HOST -->|"Deny decision"| WRITE
-  PRODUCER -->|"AuditEventDraft + trusted context"| WRITE
-  TXPRODUCER -->|"business change"| BUSINESS
-  TXPRODUCER -->|"AuditEventDraft + trusted context\n+ open transaction"| WRITE
-  WRITE -->|"Recorded / Rejected (code) / Unavailable"| PRODUCER
-  WRITE -->|"Recorded / Rejected (code) / Unavailable;\ncommit only after Recorded"| TXPRODUCER
-  WRITE -->|"INSERT; SELECT on an EventId conflict"| EVENTS
-  OUTBOX -->|"pending events"| RELAY
-  RELAY -->|"INSERT through the same writer"| EVENTS
-  RELAY -->|"acknowledge only after Recorded"| OUTBOX
-  MIG -->|"DDL and grants"| EVENTS
-  CLIENT -->|"course audit request (S-14)"| HOST
-  HOST -.->|"planned"| AUTHZ
-  AUTHZ -.->|"Allow only"| QUERY
-  QUERY -.->|"SELECT ... WHERE course_id = K"| EVENTS
-  QUERY -.->|"allowlisted DTO, no details"| HOST
-  HOST -.->|"planned response"| CLIENT
-```
+This KT2 diagram ([SVG](audit/diagrams/audit-kt2-dfd.svg)) describes `main` at `e56aafce`
+(2026-12-05), later than the rest of this document. It has three parts: the write path (AUD-01), the
+read paths over audit records (AUD-06 and the IDN-22 login history) and the operator tools. Rounded
+boxes are processes and external entities, cylinders are data stores and dashed frames are trust
+boundaries, numbered as in the [threat model](audit/THREAT_MODEL.md). Orange marks who receives
+audit data.
 
 Trust boundaries:
 
@@ -294,20 +255,26 @@ Trust boundaries:
   migrations with the Identity connection and, when the Membership seed runs, with the Membership
   connection.
 
-The detailed S-04 and S-18 diagram is in [audit-dfd.mmd](audit/diagrams/audit-dfd.mmd)
-([rendered](audit/diagrams/audit-dfd.svg)). The diagram, the threat model and the security matrix
-describe commit `6f489a68` (2026-11-30). Differences on the commit used here:
+The detailed S-04 and S-18 diagram ([source](audit/diagrams/audit-dfd.mmd),
+[rendered](audit/diagrams/audit-dfd.svg)), the threat model and the security matrix describe commit
+`6f489a68` (2026-11-30); member 1 updates them (see [Next steps](#next-steps)). The KT2 diagram above
+already shows these later changes:
 
-- `IAuditWriter` now has a Development-only caller, LAB-03 (PR #375). It still has no production
-  caller.
+- AUD-06 is reachable over HTTP: `GET /api/courses/{courseId}/audit-events` (route adapter PR #441,
+  S-15 PR #450, SEC-04 limit and route tests PR #182). The route calls the protected S-15 query. It
+  runs the S-07 query only after Access allows `audit.events.read` on that course, and returns the
+  page only after `audit.events.viewed` is recorded.
+- The login history reader has a caller: the IDN-22 login history of the session account (PR #351).
+  A database error gives 503 (PR #515).
+- `session.rotated` is written when a password login replaces a valid session (PR #424) and when MFA
+  is enabled, in the same transaction as the enablement (PR #498).
+- `IAuditWriter` also has production callers: ACC-06 denials (Team 21) and the Assignments module.
+  LAB-03 (PR #375) still writes only in Development.
 - `AuditEvent.Create` (PR #341) and the PostgreSQL store and row mapping (PR #347) return results for
   expected errors. The store passes cancellation on to the caller.
 - The backup and restore test exists (PR #269).
 - The login history reader has a partial index, and four more PostgreSQL classes are required in CI
   (PR #374). The threat model already has a separate section for this (#326).
-
-In both versions, the `session.rotated` adapter is registered, but nothing in the running system calls
-session rotation. The detailed diagram still shows this path as active.
 
 ## Security requirements
 
@@ -361,9 +328,9 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 | Item | State | Evidence or what is missing |
 |-|-|-|
 | Component implemented within the agreed scope | partial | The AUD-01 write path is connected for the producers listed above. AUD-06: the course route is on `main` (S-14, S-15); ACC-03 has no owner, so real teachers come only from Development seeds |
-| Functional flow and integrations demonstrated | partial | Producers are connected and tested; the demo script (S-19) and the AUD-06 flow are missing |
+| Functional flow and integrations demonstrated | done after `698f6440` | Producers are connected and tested. `scripts/audit/demo-audit-live.ps1` (S-19, PR #538) runs the AUD-06 flow against a temporary database: 401 without a session, 403 for the student and for another course, 401 while MFA is pending, 200 for the teacher with the filters, and one audit record per request with its correlation ID |
 | Positive and negative tests | partial | Tests and CI results are listed below; after `698f6440`, PR #182 added the AUD-06 route tests and PR #221 the S-17 regression evidence; their results are not in the table below |
-| Architecture diagrams, DFD and run instructions | done for `698f6440` | This document; the detailed S-18 DFD has the differences listed above |
+| Architecture diagrams, DFD and run instructions | partial | The [KT2 data flow diagram](#data-flow-diagram) describes `e56aafce`. The component architecture diagram describes `698f6440`, and the detailed S-18 DFD `6f489a68`. Seed, demo script and README commands (S-19) are on `main` (PR #538) |
 | Explanation of code, design, tests and individual contribution | prepared | The table below; each member explains their own part |
 | No passwords, tokens, private keys or real student answers in logs or Git history | done for `01e6df69` | The contract, tests and test data rules cover Audit. The release check (S-21, [RELEASE-CHECK.md](audit/RELEASE-CHECK.md)) found no private keys, tokens, committed `.env` files or e-mail addresses of public providers in the file contents of the Git history, and neither the development password nor password hashes in the start-up logs. It is a pattern search, not a dedicated secret scanner, and it did not scan commit author metadata |
 
@@ -371,7 +338,8 @@ Items come from [CHECKPOINT_2.md](../CHECKPOINT_2.md).
 
 Facts from Git history and GitHub pull requests, checked on 2026-12-01. Pull requests without a
 status are merged and on `main` at `698f6440`; open and closed ones are marked. The main files and
-tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-12-04.
+tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-12-04, row 10 on 2026-12-05. How each
+member used AI tools (rule 10.1) is in [AI-USAGE.md](audit/AI-USAGE.md).
 
 | # | Student | GitHub | Story | Pull request | Main files | Tests | What it demonstrates |
 |-|-|-|-|-|-|-|-|
@@ -384,7 +352,7 @@ tests describe only merged work. Rows 1, 4, 5, 6, 8 and 9 were updated on 2026-1
 | 7 | Vanja Jovanov | `VanjaSigma` | S-04 | #76 | First versions of `THREAT_MODEL.md`, `SECURITY_MATRIX.md`, `diagrams/audit-dfd.mmd` | — (documentation) | Threat → control → test → owner |
 | 8 | Nikola Jevtić | `jevt1c` | S-02, S-03, S-20, #336 | #42, #51, #177, #341; #383 and #504 merged after `698f6440` | `Contracts/*` from S-02 (writer interfaces, draft, catalog, schemas), `AuditDraftValidator`, `AuditDetailFormats`, `Domain/AuditEvent.cs`, `Domain/AuditEventResult.cs`, `CONTRACTS.md`, `DECISIONS.md`, this document | `AuditDraftValidatorTests`, `AuditEventCatalogTests`, `AuditEventTests` | T03: unknown type, disallowed outcome or detail schema rejected; immutable record; a refused record is a code, not an exception |
 | 9 | Aleksa Mandarić | `VelikiVojvoda` | S-11, S-13, S-14 | #191; #433 and #182 merged after `698f6440`; #151 closed without merging | `AuditTestAccess` and Audit tests aligned with the ACC-05 rules, first version of the D2 section in `DECISIONS.md` | Updated `AuditProductionIsolationTests`, `CourseAuditAccessDecisionTests`, `CompositionScopeTests`, `CorrelationContextTests` | Audit tests follow the strict Access rules. The plan assigns S-11 to member 9, whose merged S-11 work is #191; member 4 wrote the proposals. S-13 is covered by PR #197 (Team 3). S-14 moved from member 4 to member 9 with the agreement of member 4 ([review of PR #182](https://github.com/owlCoder/security-lab/pull/182#pullrequestreview-6193907399)). The route adapter came with #441; #182 added the SEC-04 limit, session reuse and the route tests |
-| 10 | Kristijan Oros | `Kikiriki007` | S-10, #336 | #88; #427 merged after `698f6440` | `Correlation/*`, `ICorrelationContext`, `UseCorrelationContext`, `CORRELATION.md` | `CorrelationContextTests` | Server-generated correlation ID, assigned once per request |
+| 10 | Kristijan Oros | `Kikiriki007` | S-10, S-19, #336 | #88; #427 and #538 merged after `698f6440` | `Correlation/*`, `ICorrelationContext`, `UseCorrelationContext`, `CORRELATION.md`; S-19 `seed-dev-events.sql`, `demo-audit.ps1`, `demo-audit-live.ps1`, the audit demo section of `DEVELOPMENT.md` | `CorrelationContextTests` | Server-generated correlation ID, assigned once per request; a repeatable AUD-06 demo with seed events and a live check of the course route |
 
 Main contributions from other teams to the module or its integration:
 
@@ -472,8 +440,6 @@ S-14 (PR #182), S-15 (PR #450), S-17 (PR #221) and the course query part of #336
 
 | Item | Owner | Depends on |
 |-|-|-|
-| Login history reader (#326): upper page limit and an `Unavailable` result for database errors | Team 09 | — |
-| Seed, demo script and README commands (S-19) | 10 | S-14 |
 | Repeat the release check on the final `main` and add the result to `RELEASE-CHECK.md` (S-21) | 1 | all above |
 | Confirm D6 and agree a volume limit for denials (D2 is accepted) | 9 with Team 3 | measured volume |
 | Confirm or correct the `account.created` contract from PR #372 (PR #440 is confirmed in PR #467) | 8 (catalog owner, S-02), with the IDN-01 owner | — |
@@ -493,3 +459,6 @@ S-14 (PR #182), S-15 (PR #450), S-17 (PR #221) and the course query part of #336
 | 2026-12-01 | Review of PR #383 (member 4): separate password and OIDC responses when the login record is not stored, D6, D13 and D15 added to member 4, S-11 work of members 4 and 9 described separately |
 | 2026-12-03 | Result pattern (#336): PR #354, #361 and #427 merged after `698f6440`; only the course query part remains. D2 accepted (member 1, comment on PR #383). New section with Audit changes on `main` after `698f6440` (#349, #372, #402, #424, #440) |
 | 2026-12-04 | S-21 stayed with member 1 and is done ([RELEASE-CHECK.md](audit/RELEASE-CHECK.md), PR #497); S-15 (PR #450) added to member 5; PR #182, PR #221 and PR #492 merged, so their next steps are removed; PR #467 added the `laboratory.*` types to `CONTRACTS.md` with Team 12 confirmation; S-14 moved from member 4 to member 9 (review of PR #182); #492 and #493 added to member 4 |
+| 2026-12-05 | KT2 data flow diagram for `main` at `e56aafce` (`audit-kt2-dfd.svg`, member 4) replaces the inline diagram: rounded processes, data stores and dashed trust boundaries, with the AUD-06 route, the IDN-22 login history and `session.rotated`. S-07 is implemented behind S-15. PR #424 writes `session.rotated` at password login, so 6 types remained without a producer on `f5a3c4a4`, not 7 |
+| 2026-12-05 | Link to [AI-USAGE.md](audit/AI-USAGE.md), the use of AI tools per member (rule 10.1) |
+| 2026-12-05 | S-19 merged (PR #538): status, KT2 checklist and row 10 updated, next step removed. Login history reader: 100-event limit (PR #479), caller (PR #351) and 503 on a database error (PR #515), so the Team 09 next step is removed |

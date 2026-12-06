@@ -10,7 +10,7 @@ public sealed class PasswordChangeServiceTests
     : PasswordChangeServiceTestBase
 {
     [Test]
-    public async Task ChangePasswordAsync_ValidRequest_ShouldReturnSuccess()
+    public async Task ChangePasswordForSessionAsync_ValidRequest_ShouldReturnSuccess()
     {
         // Arrange
         SetupValidPassword();
@@ -23,8 +23,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -49,7 +50,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_EmptyAccountId_ShouldRejectWithoutCallingDependencies()
+    public async Task ChangePasswordForSessionAsync_EmptyAccountId_ShouldRejectWithoutCallingDependencies()
     {
         // Arrange
         PasswordChangeService service =
@@ -57,8 +58,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 Guid.Empty,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -84,7 +86,7 @@ public sealed class PasswordChangeServiceTests
 
     [TestCase("")]
     [TestCase("oversized")]
-    public async Task ChangePasswordAsync_InvalidCurrentPasswordFormat_ShouldRejectWithoutCallingStore(
+    public async Task ChangePasswordForSessionAsync_InvalidCurrentPasswordFormat_ShouldRejectWithoutCallingStore(
         string passwordValue)
     {
         // Arrange
@@ -100,8 +102,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 password,
                 NewPassword);
 
@@ -128,7 +131,7 @@ public sealed class PasswordChangeServiceTests
     [TestCase(1)]
     [TestCase(127)]
     [TestCase(128)]
-    public async Task ChangePasswordAsync_CurrentPasswordWithinLengthLimit_ShouldDelegateVerification(
+    public async Task ChangePasswordForSessionAsync_CurrentPasswordWithinLengthLimit_ShouldDelegateVerification(
         int length)
     {
         // Arrange
@@ -138,8 +141,9 @@ public sealed class PasswordChangeServiceTests
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 currentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -151,8 +155,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 currentPassword,
                 NewPassword);
 
@@ -165,8 +170,9 @@ public sealed class PasswordChangeServiceTests
         VerifyValidPassword();
 
         Store.Verify(
-            value => value.TryChangeAsync(
+            value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 currentPassword,
                 NewPassword,
                 CancellationToken.None),
@@ -182,7 +188,7 @@ public sealed class PasswordChangeServiceTests
     [TestCase("123456789012")]
     [TestCase("passwordpassword")]
     [TestCase("oversized")]
-    public async Task ChangePasswordAsync_InvalidNewPassword_ShouldRejectWithoutCallingStore(
+    public async Task ChangePasswordForSessionAsync_InvalidNewPassword_ShouldRejectWithoutCallingStore(
         string passwordValue)
     {
         // Arrange
@@ -213,8 +219,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 password);
 
@@ -246,7 +253,7 @@ public sealed class PasswordChangeServiceTests
     [TestCase(PasswordChangeOutcome.NotAuthenticated)]
     [TestCase(PasswordChangeOutcome.InvalidCurrentPassword)]
     [TestCase(PasswordChangeOutcome.InvalidNewPassword)]
-    public async Task ChangePasswordAsync_StoreRejectsRequest_ShouldPreserveOutcome(
+    public async Task ChangePasswordForSessionAsync_StoreRejectsRequest_ShouldPreserveOutcome(
         PasswordChangeOutcome outcome)
     {
         // Arrange
@@ -259,8 +266,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -287,7 +295,7 @@ public sealed class PasswordChangeServiceTests
     [TestCase(5)]
     [TestCase(int.MaxValue)]
     [TestCase(int.MinValue)]
-    public async Task ChangePasswordAsync_UnknownStoreOutcome_ShouldFailClosed(
+    public async Task ChangePasswordForSessionAsync_UnknownStoreOutcome_ShouldFailClosed(
         int value)
     {
         // Arrange
@@ -301,8 +309,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -327,7 +336,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_DefaultStoreOutcome_ShouldFailClosed()
+    public async Task ChangePasswordForSessionAsync_DefaultStoreOutcome_ShouldFailClosed()
     {
         // Arrange
         SetupValidPassword();
@@ -339,8 +348,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -362,14 +372,15 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_StoreFailure_ShouldReturnGenericFailure()
+    public async Task ChangePasswordForSessionAsync_StoreFailure_ShouldReturnGenericFailure()
     {
         // Arrange
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -382,8 +393,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -408,7 +420,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_PolicyFailure_ShouldReturnGenericFailureWithoutCallingStore()
+    public async Task ChangePasswordForSessionAsync_PolicyFailure_ShouldReturnGenericFailureWithoutCallingStore()
     {
         // Arrange
         Policy
@@ -423,8 +435,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -450,7 +463,7 @@ public sealed class PasswordChangeServiceTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public async Task ChangePasswordAsync_PreCancelledRequest_ShouldCancelWithoutCallingDependencies(
+    public async Task ChangePasswordForSessionAsync_PreCancelledRequest_ShouldCancelWithoutCallingDependencies(
         bool validAccountId)
     {
         // Arrange
@@ -472,8 +485,9 @@ public sealed class PasswordChangeServiceTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await service.ChangePasswordAsync(
+                await service.ChangePasswordForSessionAsync(
                     accountId,
+                    SessionHandle,
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);
@@ -487,7 +501,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_CancellationTokenProvided_ShouldForwardTokenToStore()
+    public async Task ChangePasswordForSessionAsync_CancellationTokenProvided_ShouldForwardTokenToStore()
     {
         // Arrange
         using CancellationTokenSource cancellation =
@@ -504,8 +518,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellation.Token);
@@ -525,7 +540,7 @@ public sealed class PasswordChangeServiceTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public async Task ChangePasswordAsync_CancelledDuringPolicyCheck_ShouldNotCallStore(
+    public async Task ChangePasswordForSessionAsync_CancelledDuringPolicyCheck_ShouldNotCallStore(
         bool validPassword)
     {
         // Arrange
@@ -555,8 +570,9 @@ public sealed class PasswordChangeServiceTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await service.ChangePasswordAsync(
+                await service.ChangePasswordForSessionAsync(
                     AccountId,
+                    SessionHandle,
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);
@@ -570,7 +586,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_CancelledDuringStoreOperation_ShouldPropagateCancellation()
+    public async Task ChangePasswordForSessionAsync_CancelledDuringStoreOperation_ShouldPropagateCancellation()
     {
         // Arrange
         using CancellationTokenSource cancellation =
@@ -579,8 +595,9 @@ public sealed class PasswordChangeServiceTests
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellation.Token))
@@ -600,8 +617,9 @@ public sealed class PasswordChangeServiceTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await service.ChangePasswordAsync(
+                await service.ChangePasswordForSessionAsync(
                     AccountId,
+                    SessionHandle,
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);
@@ -616,7 +634,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_StoreFailsAfterCancellation_ShouldPropagateCancellation()
+    public async Task ChangePasswordForSessionAsync_StoreFailsAfterCancellation_ShouldPropagateCancellation()
     {
         // Arrange
         using CancellationTokenSource cancellation =
@@ -625,8 +643,9 @@ public sealed class PasswordChangeServiceTests
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellation.Token))
@@ -647,8 +666,9 @@ public sealed class PasswordChangeServiceTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await service.ChangePasswordAsync(
+                await service.ChangePasswordForSessionAsync(
                     AccountId,
+                    SessionHandle,
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);
@@ -663,7 +683,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_StoreCommitsBeforeCancellation_ShouldPreserveSuccess()
+    public async Task ChangePasswordForSessionAsync_StoreCommitsBeforeCancellation_ShouldPreserveSuccess()
     {
         // Arrange
         using CancellationTokenSource cancellation =
@@ -672,8 +692,9 @@ public sealed class PasswordChangeServiceTests
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellation.Token))
@@ -690,8 +711,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 cancellation.Token);
@@ -722,14 +744,15 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_DependencyExceptionContainsPasswords_ShouldNotExposeSecrets()
+    public async Task ChangePasswordForSessionAsync_DependencyExceptionContainsPasswords_ShouldNotExposeSecrets()
     {
         // Arrange
         SetupValidPassword();
 
         Store
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -742,8 +765,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 
@@ -806,7 +830,7 @@ public sealed class PasswordChangeServiceTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_ValidRequest_ShouldValidatePolicyBeforeCallingStore()
+    public async Task ChangePasswordForSessionAsync_ValidRequest_ShouldValidatePolicyBeforeCallingStore()
     {
         // Arrange
         MockSequence sequence =
@@ -820,8 +844,9 @@ public sealed class PasswordChangeServiceTests
 
         Store
             .InSequence(sequence)
-            .Setup(value => value.TryChangeAsync(
+            .Setup(value => value.TryChangeForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword,
                 CancellationToken.None))
@@ -833,8 +858,9 @@ public sealed class PasswordChangeServiceTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 AccountId,
+                SessionHandle,
                 CurrentPassword,
                 NewPassword);
 

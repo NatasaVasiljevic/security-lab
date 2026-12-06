@@ -58,9 +58,11 @@ public sealed class UnavailableDeadlineExtensionStore : IDeadlineExtensionStore
         CancellationToken cancellationToken = default) =>
         throw new AssignmentPortUnavailableException(nameof(IDeadlineExtensionStore));
 
-    public ValueTask SaveAsync(
+    // Expected failure as a value (Result pattern): nothing is stored. GetAsync still throws,
+    // because a port that is not connected is an infrastructure fault, not a business outcome.
+    public ValueTask<DeadlineSaveOutcome> SaveAsync(
         StudentDeadlineOverride deadlineOverride,
         DeadlineExtensionAuditEntry auditEntry,
         CancellationToken cancellationToken = default) =>
-        throw new AssignmentPortUnavailableException(nameof(IDeadlineExtensionStore));
+        ValueTask.FromResult(DeadlineSaveOutcome.Failed);
 }
