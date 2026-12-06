@@ -23,4 +23,5 @@ public static class RateLimitPolicies
     /// <c>/mfa/enroll/confirm</c> and <c>/mfa/enroll/required/confirm</c>. One counter per client for all three.
     /// </summary>
     public const string MfaVerify = "identity-mfa-verify";
+    public const string BackupCodeGenerate = "identity-backup-code-generate";
 }

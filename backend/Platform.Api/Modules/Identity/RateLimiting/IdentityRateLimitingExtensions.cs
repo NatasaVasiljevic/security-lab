@@ -24,6 +24,7 @@ public static class IdentityRateLimitingExtensions
         services.AddSingleton<IValidateOptions<IdentityRateLimitOptions>, IdentityRateLimitOptionsValidator>();
 
         services.AddSingleton<PasswordChangeAccountRateLimiter>();
+        services.AddSingleton<BackupCodeGenerationAccountRateLimiter>();
 
         services.AddRateLimiter(limiter =>
         {

@@ -36,6 +36,15 @@ public sealed class CsrfProtectionMiddleware(RequestDelegate next, ILogger<CsrfP
 
     public async Task InvokeAsync(HttpContext context, IAntiforgery antiforgery)
     {
+        string? action = context.GetEndpoint()?
+            .Metadata.GetMetadata<IAccessRequirementMetadata>()?
+            .Action;
+
+        if (action is IdentityAccessActions.BackupCodeGenerate or
+            IdentityAccessActions.BackupCodeVerify)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+        }
         var requirement = RequirementFor(context);
         if (requirement == Requirement.None)
         {
