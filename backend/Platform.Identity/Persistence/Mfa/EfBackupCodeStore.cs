@@ -609,7 +609,7 @@ public sealed class EfBackupCodeStore(
     private static bool IsValidTimestamp(
         DateTimeOffset timestamp)
     {
-        return timestamp != default &&
+        return timestamp.UtcTicks >= TicksPerMicrosecond &&
                timestamp != DateTimeOffset.MaxValue;
     }
 

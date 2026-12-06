@@ -1243,4 +1243,218 @@ public sealed class EfBackupCodeStoreTests
         Assert.That(record.IsRevoked, Is.False);
         Assert.That(record.UsedAt, Is.EqualTo(ConsumedAt));
     }
+
+    [TestCase(0L)]
+    [TestCase(1L)]
+    [TestCase(9L)]
+    [TestCase(3155378975999999999L)]
+    public async Task TrySaveAsync_InfiniteOrSubMicrosecondTimestamp_ShouldRejectCode(
+        long ticks)
+    {
+        UserAccount account = await CreateAccountAsync();
+        IBackupCodeStore store = GetService<IBackupCodeStore>();
+        DateTimeOffset invalidTimestamp = new(ticks, TimeSpan.Zero);
+
+        bool saved = await store.TrySaveAsync(
+            account.Id, FirstHash, invalidTimestamp);
+
+        Assert.That(saved, Is.False);
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        BackupCodeLookupResult record =
+            await reader.FindAsync(account.Id, FirstHash);
+        Assert.That(record, Is.EqualTo(BackupCodeLookupResult.NotFound()));
+    }
+
+    [TestCase(0L)]
+    [TestCase(1L)]
+    [TestCase(9L)]
+    [TestCase(3155378975999999999L)]
+    public async Task TryConsumeAsync_InvalidTimestamp_ShouldPreserveCode(
+        long ticks)
+    {
+        UserAccount account = await CreateAccountAsync();
+        await SaveCodeAsync(account.Id, FirstHash);
+
+        IBackupCodeConsumption consumer =
+            GetService<IBackupCodeConsumption>();
+
+        bool consumed = await consumer.TryConsumeAsync(
+            account.Id, FirstHash, new DateTimeOffset(ticks, TimeSpan.Zero));
+
+        Assert.That(consumed, Is.False);
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        BackupCodeLookupResult record =
+            await reader.FindAsync(account.Id, FirstHash);
+
+        Assert.That(record, Is.EqualTo(new BackupCodeLookupResult(
+            true, false, CreatedAt, default, false, default)));
+    }
+
+    [TestCase(1L)]
+    [TestCase(9L)]
+    [TestCase(3155378975999999999L)]
+    public async Task TryReplaceUnusedAsync_InvalidTimestamp_ShouldNotInsertCollection(
+        long ticks)
+    {
+        UserAccount account = await CreateAccountAsync();
+        DateTimeOffset invalidTimestamp = new(ticks, TimeSpan.Zero);
+
+        Assert.That(BackupCodeRecord.TryCreate(
+            account.Id, FirstHash, invalidTimestamp,
+            out BackupCodeRecord record), Is.True);
+
+        IBackupCodeStore store = GetService<IBackupCodeStore>();
+
+        bool replaced = await store.TryReplaceUnusedAsync(
+            account.Id, [record], invalidTimestamp);
+
+        Assert.That(replaced, Is.False);
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        BackupCodeLookupResult persisted =
+            await reader.FindAsync(account.Id, FirstHash);
+        Assert.That(persisted, Is.EqualTo(BackupCodeLookupResult.NotFound()));
+    }
+
+    [TestCase(20, true)]
+    [TestCase(21, false)]
+    public async Task TryReplaceUnusedAsync_BatchLimit_ShouldPreserveAtomicity(
+        int count, bool expected)
+    {
+        UserAccount account = await CreateAccountAsync();
+        await SaveCodeAsync(account.Id, FirstHash);
+
+        BackupCodeRecord[] records = Enumerable.Range(1, count)
+            .Select(index => CreateRecord(
+                account.Id,
+                index.ToString("X64", System.Globalization.CultureInfo.InvariantCulture)))
+            .ToArray();
+
+        IBackupCodeStore store = GetService<IBackupCodeStore>();
+
+        bool replaced = await store.TryReplaceUnusedAsync(
+            account.Id, records, CreatedAt);
+
+        Assert.That(replaced, Is.EqualTo(expected));
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        BackupCodeLookupResult oldRecord =
+            await reader.FindAsync(account.Id, FirstHash);
+
+        Assert.That(oldRecord, Is.EqualTo(new BackupCodeLookupResult(
+            true, false, CreatedAt, default, expected,
+            expected ? CreatedAt : default)));
+
+        foreach (BackupCodeRecord record in records)
+        {
+            BackupCodeLookupResult persisted =
+                await reader.FindAsync(account.Id, record.CodeHash);
+
+            BackupCodeLookupResult expectedRecord = expected
+                ? new BackupCodeLookupResult(
+                    true, false, CreatedAt, default, false, default)
+                : BackupCodeLookupResult.NotFound();
+
+            Assert.That(persisted, Is.EqualTo(expectedRecord));
+        }
+    }
+
+    [Test]
+    public async Task TrySaveAndReplaceAsync_ExistingTransaction_ShouldRejectWrites()
+    {
+        UserAccount account = await CreateAccountAsync();
+        await SaveCodeAsync(account.Id, FirstHash);
+
+        await using AsyncServiceScope scope =
+            Factory.Services.CreateAsyncScope();
+
+        PlatformIdentityDbContext db = scope.ServiceProvider
+            .GetRequiredService<PlatformIdentityDbContext>();
+        IBackupCodeStore store = scope.ServiceProvider
+            .GetRequiredService<IBackupCodeStore>();
+
+        await using (IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync())
+        {
+            Assert.That(await store.TrySaveAsync(
+                account.Id, SecondHash, CreatedAt), Is.False);
+
+            Assert.That(await store.TryReplaceUnusedAsync(
+                account.Id, [CreateRecord(account.Id, ThirdHash)],
+                CreatedAt), Is.False);
+
+            await transaction.CommitAsync();
+        }
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        Assert.That(await reader.FindAsync(account.Id, FirstHash),
+            Is.EqualTo(new BackupCodeLookupResult(
+                true, false, CreatedAt, default, false, default)));
+        Assert.That(await reader.FindAsync(account.Id, SecondHash),
+            Is.EqualTo(BackupCodeLookupResult.NotFound()));
+        Assert.That(await reader.FindAsync(account.Id, ThirdHash),
+            Is.EqualTo(BackupCodeLookupResult.NotFound()));
+    }
+
+    [Test]
+    public async Task TrySaveAndConsumeAsync_SubMicrosecondOffsetTime_ShouldNormalizeToUtc()
+    {
+        UserAccount account = await CreateAccountAsync();
+        IBackupCodeStore store = GetService<IBackupCodeStore>();
+
+        DateTimeOffset created =
+            CreatedAt.AddTicks(19).ToOffset(TimeSpan.FromHours(2));
+        DateTimeOffset consumed =
+            CreatedAt.AddTicks(29).ToOffset(TimeSpan.FromHours(-5));
+
+        Assert.That(await store.TrySaveAsync(
+            account.Id, FirstHash, created), Is.True);
+
+        IBackupCodeConsumption consumer =
+            GetService<IBackupCodeConsumption>();
+
+        Assert.That(await consumer.TryConsumeAsync(
+            account.Id, FirstHash, consumed), Is.True);
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+        BackupCodeLookupResult persisted =
+            await reader.FindAsync(account.Id, FirstHash);
+
+        Assert.That(persisted, Is.EqualTo(new BackupCodeLookupResult(
+            true, true, CreatedAt.AddTicks(10),
+            CreatedAt.AddTicks(20), false, default)));
+        Assert.That(persisted.CreatedAt.Offset, Is.EqualTo(TimeSpan.Zero));
+        Assert.That(persisted.UsedAt.Offset, Is.EqualTo(TimeSpan.Zero));
+    }
+
+    [Test]
+    public async Task TryReplaceUnusedAsync_AlreadyUsedInput_ShouldPreserveExistingCollection()
+    {
+        UserAccount account = await CreateAccountAsync();
+        await SaveCodeAsync(account.Id, FirstHash);
+
+        BackupCodeRecord unused = CreateRecord(account.Id, SecondHash);
+        BackupCodeRecord used = CreateRecord(account.Id, ThirdHash);
+
+        Assert.That(used.TryMarkAsUsed(ConsumedAt), Is.True);
+
+        IBackupCodeStore store = GetService<IBackupCodeStore>();
+
+        bool replaced = await store.TryReplaceUnusedAsync(
+            account.Id, [unused, used], CreatedAt);
+
+        Assert.That(replaced, Is.False);
+
+        IBackupCodeStore reader = GetService<IBackupCodeStore>();
+
+        Assert.That(await reader.FindAsync(account.Id, FirstHash),
+            Is.EqualTo(new BackupCodeLookupResult(
+                true, false, CreatedAt, default, false, default)));
+        Assert.That(await reader.FindAsync(account.Id, SecondHash),
+            Is.EqualTo(BackupCodeLookupResult.NotFound()));
+        Assert.That(await reader.FindAsync(account.Id, ThirdHash),
+            Is.EqualTo(BackupCodeLookupResult.NotFound()));
+    }
 }
