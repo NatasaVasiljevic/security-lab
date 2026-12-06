@@ -60,6 +60,13 @@ internal static class LabVisibilityHttpMapper
                 new BadRequestObjectResult(
                     new { code = SafeErrorCode(result.ErrorCode) }),
 
+            // ADR-004: baza nije dostupna; fiksan kod, bez poruke izuzetka i bez ključa.
+            SaveEvaluatorKeyOutcome.Unavailable =>
+                new ObjectResult(new { code = "storage_unavailable" })
+                {
+                    StatusCode = StatusCodes.Status503ServiceUnavailable
+                },
+
             _ => new NotFoundObjectResult(
                 new { code = "lab_not_available" })
         };

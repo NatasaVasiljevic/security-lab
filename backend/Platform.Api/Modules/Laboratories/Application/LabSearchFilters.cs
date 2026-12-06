@@ -2,40 +2,47 @@ using Platform.LabMetadata;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
-public sealed record LabSearchFilters(
-    LaboratoryDifficulty? Difficulty = null,
-    LaboratoryType? Type = null,
-    IReadOnlyList<string>? Tags = null)
+public sealed class LabSearchFilters
 {
-    public bool HasValues => Difficulty is not null || Type is not null || Tags is { Count: > 0 };
+    private readonly IReadOnlyList<LabSearchFilterSelection> _selections;
 
-    public bool TryNormalize(out LabSearchFilters normalized)
+    private LabSearchFilters(IReadOnlyList<LabSearchFilterSelection> selections, bool parametersBound = true)
     {
-        normalized = this;
-        if ((Difficulty is not null && !Enum.IsDefined(Difficulty.Value))
-            || (Type is not null && !Enum.IsDefined(Type.Value))
-            || (Tags?.Any(tag => string.IsNullOrWhiteSpace(tag)
-                || tag.Any(char.IsControl)) ?? false))
-        {
-            return false;
-        }
-
-        normalized = this with
-        {
-            Tags = Tags?.Select(tag => tag.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [],
-        };
-        return true;
+        _selections = selections;
+        ParametersBound = parametersBound;
     }
 
-    public bool Matches(LaboratoryMetadata metadata) =>
-        (Difficulty is null || metadata.Difficulty == Difficulty)
-        && (Type is null || metadata.Type == Type)
-        && (Tags?.All(tag => metadata.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) ?? true);
-}
+    public static LabSearchFilters Empty { get; } = new([]);
+    internal bool ParametersBound { get; }
+    internal bool HasValues => _selections.Count > 0;
+    internal bool IsValid => ParametersBound && _selections.All(selection => selection.Matches is not null);
 
-public sealed record LabSearchFilterOptions(
-    LabSearchStatus Status,
-    IReadOnlyList<string> Difficulties,
-    IReadOnlyList<string> Types,
-    IReadOnlyList<string> Tags,
-    bool MetadataAvailable);
+    public static LabSearchFilters Bind(IEnumerable<(string Name, IReadOnlyList<string?> Values)>? parameters)
+    {
+        if (parameters is null)
+            return new([], parametersBound: false);
+
+        var selections = new List<LabSearchFilterSelection>();
+        foreach (var (name, values) in parameters)
+        {
+            if (name is null || values is null)
+                return new([], parametersBound: false);
+
+            var definition = LabSearchFilterCatalog.Find(name);
+            if (definition is null)
+                return new([], parametersBound: false);
+            if (values.Count == 0)
+                continue;
+
+            var selection = definition.Bind(values);
+            if (selection is null)
+                return new([], parametersBound: false);
+
+            selections.Add(selection);
+        }
+        return new(selections);
+    }
+
+    internal bool Matches(LaboratoryMetadata metadata) =>
+        _selections.All(selection => selection.Matches?.Invoke(metadata) == true);
+}

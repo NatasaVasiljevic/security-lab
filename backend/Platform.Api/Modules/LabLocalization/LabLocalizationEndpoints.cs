@@ -143,6 +143,8 @@ public static class LabLocalizationEndpoints
             code, "A translation in this language already exists for this revision.")),
         LocalizationErrorCodes.RevisionNotDraft => Results.Conflict(new ApiErrorResponse(
             code, "Translations can be added only while the revision is a draft.")),
+        LocalizationErrorCodes.StorageUnavailable => Results.Json(new ApiErrorResponse(
+            code, "Translation storage is not configured."), statusCode: StatusCodes.Status503ServiceUnavailable),
         _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "Unexpected error"),
     };
 

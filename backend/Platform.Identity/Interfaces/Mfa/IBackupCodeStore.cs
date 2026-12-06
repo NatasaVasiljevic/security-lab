@@ -1,5 +1,8 @@
 using Platform.Identity.Models;
 using Platform.Identity.Models.Mfa;
+using Platform.Identity.Entities;
+using Platform.Identity.Models.Credentials;
+using Platform.Identity.Models.Sessions;
 
 namespace Platform.Identity.Interfaces.Mfa;
 
@@ -29,4 +32,14 @@ public interface IBackupCodeStore
     IReadOnlyList<BackupCodeRecord> records,
     DateTimeOffset revokedAt,
     CancellationToken cancellationToken = default);
+
+    Task<(bool Stored, RotatedSession? Session)>
+    TryReplaceForVerifiedSessionAsync(
+        string rawToken,
+        Session session,
+        VerifiedCredentialStamp stamp,
+        IReadOnlyList<BackupCodeRecord> records,
+        DateTimeOffset revokedAt,
+        string correlationId,
+        CancellationToken cancellationToken = default);
 }

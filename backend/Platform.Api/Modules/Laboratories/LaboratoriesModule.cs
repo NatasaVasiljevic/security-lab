@@ -28,7 +28,16 @@ public static class LaboratoriesModule
         // LAB-03 (KT2): odbijanja u centralni audit; IAuditWriter registruje AddAudit u Program.cs.
         services.AddScoped<ILabAccessAudit, AuditLabAccessAudit>();
         services.AddScoped<ILaboratoryMutationAudit, AuditLaboratoryMutationAudit>();
-        services.AddScoped<LaboratorySearchService>();
+        services.TryAddScoped<ILaboratoryListing>(provider => provider.GetRequiredService<ILaboratoryRepository>());
+        services.AddScoped<LaboratoryReadAccess>();
+        services.AddScoped<LaboratorySearchAccess>();
+        services.AddScoped(provider => new LaboratorySearchService(
+            provider.GetRequiredService<LaboratorySearchAccess>(),
+            provider.GetRequiredService<ILogger<LaboratorySearchService>>(),
+            ResolveSearchMetadata(provider)));
+        services.AddScoped(provider => new LaboratorySearchOptionsService(
+            provider.GetRequiredService<LaboratorySearchAccess>(),
+            ResolveSearchMetadata(provider)));
 
         // LAB-01 demo podaci (KT2): samo Development i samo kad je LabDemo:Enabled (launch profil), kao LAB-05 demo.
         if (environment.IsDevelopment() && configuration?.GetValue<bool>(LaboratoryDemoSeed.EnabledSetting) == true)
@@ -90,6 +99,9 @@ public static class LaboratoriesModule
 
         return services;
     }
+
+    private static ILaboratoryMetadataReader? ResolveSearchMetadata(IServiceProvider provider) =>
+        provider.GetService<ILaboratoryMetadataReader>() ?? provider.GetService<ILaboratoryMetadataStore>();
 
     // #185: radnje i politika za centralni ACC-05 middleware. Mora pre AddAccessControl()
     // (na grani ACC-05 se AddLaboratories poziva pre njega; main tu registraciju jos ne proverava).

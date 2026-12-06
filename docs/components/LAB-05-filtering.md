@@ -6,7 +6,11 @@
 
 ## Odgovornosti
 
-Proširen je postojeći LAB-05 tok iz [LAB-05-search.md](LAB-05-search.md). LAB-02 ostaje jedini vlasnik definicije i čuvanja težine, tipa i oznaka. LAB-05 koristi postojeće `LaboratoryDifficulty`, `LaboratoryType`, `LaboratoryMetadata` i samo operaciju čitanja `ILaboratoryMetadataStore.GetAsync`. Ne uvodi nove osobine, oznake, validaciju metapodataka, upis, migracije niti drugi izvor podataka.
+Proširen je postojeći LAB-05 tok iz [LAB-05-search.md](LAB-05-search.md). LAB-02 definiše i čuva težinu, tip i oznake. LAB-05 koristi postojeće `LaboratoryDifficulty`, `LaboratoryType` i `LaboratoryMetadata` i čita metapodatke preko `ILaboratoryMetadataReader.GetAsync`.
+
+`LabSearchFilterCatalog` na jednom mestu definiše parametar, pravilo podudaranja i izvor ponuđenih vrednosti za svaki filter, po uzoru na katalog politika IDN-05. `LaboratorySearchService` pretražuje i rangira rezultate, a `LaboratorySearchOptionsService` sastavlja opcije. Oba koriste `LaboratorySearchAccess`, koji primenjuje `laboratory.read` i zajedničku proveru `LaboratoryReadAccess`. [Katalog politika IDN-05](identity/IDN-05.md#component-architecture)
+
+Pretraga zavisi od `ILaboratoryListing`, a čitanje metapodataka od `ILaboratoryMetadataReader`. Postojeći `ILaboratoryRepository` i `ILaboratoryMetadataStore` nasleđuju te uže ugovore. DI registracija koristi postojeće adaptere; servisi pretrage ne zahtevaju metode za upis. `LabSearchFilters.Bind` prijavljuje neispravno vezivanje parametara kroz stanje objekta, a enum vrednosti proverava bez bacanja izuzetka.
 
 ## Ponašanje korisničkog interfejsa
 
@@ -43,6 +47,8 @@ Kanonski DFD pretrage sa kombinovanim filterima nalazi se u [LAB-05-search.md](L
 
 Težine i tipovi dolaze iz LAB-02 enum vrednosti. Kada skladište nije konfigurisano, odgovor ima prazne oznake i `metadataAvailable: false`, uz preskakanje čitanja laboratorija i metapodataka.
 
+Dijagram ispod zadržava prethodne oznake širih skladišnih ugovora. Aktuelni servisi koriste `ILaboratoryListing` i `ILaboratoryMetadataReader`, kako je opisano u odeljku „Odgovornosti“.
+
 ```mermaid
 flowchart TB
   C["Klijent pretrage · zahtev"]
@@ -76,9 +82,19 @@ I pretraga i učitavanje opcija prolaze postojeću serversku proveru pristupa i 
 
 ## Dostupnost metapodataka
 
-Postojeći PostgreSQL metadata store se registruje kada je podešen `ConnectionStrings:Authoring`. Bez tog izvora LAB-05 ne pravi zamensko skladište: opcije vraćaju `metadataAvailable: false`, interfejs onemogućava filtere po osobinama, a pretraga po nazivu ili bez filtera ostaje dostupna. Direktan zahtev sa filterima tada daje `503 FILTERS_UNAVAILABLE`. Greška čitanja postojećeg izvora ne sme da se pretvori u nefiltrirane ili delimične rezultate.
+Postojeći PostgreSQL metadata store se registruje kada je podešen `ConnectionStrings:Authoring`. Ako izvor metapodataka nedostaje, opcije vraćaju `metadataAvailable: false`, interfejs onemogućava filtere po osobinama, a pretraga po nazivu ili bez filtera ostaje dostupna. Direktan zahtev sa filterima tada daje `503 FILTERS_UNAVAILABLE`. Kada čitanje podešenog izvora ne uspe, servis vraća `Unavailable`, a HTTP sloj daje `500` sa `traceId`. Otkazivanje daje `Canceled` bez delimičnih rezultata i mapira se na `499`.
 
 ## Provera
+
+### SOLID i obrazac rezultata — evidencija dopunjena 6. decembra 2026.
+
+Poslednje završno pokretanje pre usklađivanja sa `origin/main` na `6430148e` imalo je **170 uspešnih LAB-05 testova**, bez neuspešnih. Prošlo je i **25 testova zajedničkog LAB rutiranja i pristupa**. Zajednički odabrani frontend skup za LAB-05 i PRG-04 imao je **88 uspešnih testova**; taj broj se ne odnosi samo na filtere. To su rezultati prethodne lokalne provere, a ne dokaz pokretanja celog rešenja posle povlačenja novog `main`.
+
+Provereni su neispravan tekst i `null` u `TryFold`, status `Unavailable` pri kvaru zavisnosti, bezbedni HTTP odgovori i `Canceled` bez delimičnih rezultata pri otkazivanju tokom čitanja metapodataka. Testovi koji su očekivali propagiranje izuzetka sada proveravaju status i prazne rezultate. Test adapteri namerno mogu da bace izuzetak da bi proverili ovu granicu.
+
+Ranije datirane provere u nastavku ostaju istorijska evidencija.
+
+Posle povlačenja `origin/main` na `6430148e`, uz sačuvane lokalne SOLID izmene, uspešno su ponovljeni API build (bez upozorenja i grešaka), produkcioni frontend build i svih **88 odabranih frontend testova** iz šest fajlova za LAB-05 i PRG-04. Backend testovi i PostgreSQL testovi u ovom koraku nisu ponovo pokretani. `git diff --check` prolazi, a svih deset Mermaid blokova u pet dokumenata LAB-05/PRG-04 ostalo je neizmenjeno u ovom ažuriranju tekstova.
 
 ### Usklađivanje sa aktuelnim `main` i LAB-02 (17. novembar 2026)
 

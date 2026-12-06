@@ -2,19 +2,25 @@ using Platform.Api.Modules.Laboratories.Domain;
 
 namespace Platform.Api.Modules.Laboratories.Application;
 
+public interface ILaboratoryListing
+{
+    Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default);
+}
+
+public interface ILaboratoryLookup
+{
+    Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+}
+
 // Skladiste laboratorija i njihovih revizija.
 // KT1: InMemoryLaboratoryRepository, KT2: PostgreSQL implementacija istog ugovora.
 // Provera prava se radi PRE poziva skladista (AccessCheckFilter / aplikacioni servis).
 // Greske se ne bacaju: svaka operacija vraca RepositoryResult sa statusom.
-public interface ILaboratoryRepository
+public interface ILaboratoryRepository : ILaboratoryListing, ILaboratoryLookup
 {
     // Cuva novu laboratoriju. Ne sme da pregazi postojecu sa istim ID-em.
     // Ok | DuplicateId | InvalidInput
     Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default);
-
-    Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
-
-    Task<IReadOnlyList<Laboratory>> ListAsync(CancellationToken cancellationToken = default);
 
     // Cuva izmenu postojece laboratorije (npr. posle Rename). ID se ne menja.
     // Ok | NotFound | InvalidInput

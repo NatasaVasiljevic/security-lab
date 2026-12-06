@@ -21,7 +21,9 @@ namespace Platform.Api.Modules.Assignments.Commands;
 /// </summary>
 public static class AssignmentCommandsModule
 {
-    public static IServiceCollection AddAssignmentCommands(this IServiceCollection services)
+    public static IServiceCollection AddAssignmentCommands(
+        this IServiceCollection services,
+        IHostEnvironment? environment = null)
     {
         services.AddAccessAction<AssignmentAttemptStartPolicy>(
             new ActionDefinition(AssignmentCommandActions.AttemptStart, ActionScope.Authenticated, null, false));
@@ -48,8 +50,22 @@ public static class AssignmentCommandsModule
         services.AddScoped<IAssignmentAuditWriter>(sp => sp.GetRequiredService<AssignmentAuditWriter>());
         services.AddScoped<IDeadlineExtensionAuditWriter>(sp => sp.GetRequiredService<AssignmentAuditWriter>());
 
+        // Member 4 (done by Team 16 with Team 15's consent): an active student of the course, from the central
+        // membership source (EnrollmentStartAttemptAuthorization, fail closed).
+        services.TryAddScoped<IStartAttemptAuthorization, EnrollmentStartAttemptAuthorization>();
+
+        // Member 1 (done by Team 16 with Team 15's consent): in-memory attempt store, Development only.
+        // Every other environment keeps UnavailableAttemptStore (503) until the database store exists.
+        if (environment?.IsDevelopment() == true)
+        {
+            services.TryAddSingleton<DevelopmentAttemptStore>();
+            services.TryAddSingleton<IAttemptStore>(sp => sp.GetRequiredService<DevelopmentAttemptStore>());
+
+            // Read-only: no individual deadlines, so the ASN-02 list does not fail; saving still answers 503.
+            services.TryAddSingleton<IDeadlineExtensionStore, DevelopmentDeadlineExtensionStore>();
+        }
+
         // Fail-closed defaults until members 1 and 4 register the real adapters (see FailClosedAssignmentPorts).
-        services.TryAddScoped<IStartAttemptAuthorization, DenyAllStartAttemptAuthorization>();
         services.TryAddScoped<IDeadlineExtensionAuthorization, DenyAllDeadlineExtensionAuthorization>();
         services.TryAddSingleton<IAttemptStore, UnavailableAttemptStore>();
         services.TryAddSingleton<IDeadlineExtensionStore, UnavailableDeadlineExtensionStore>();

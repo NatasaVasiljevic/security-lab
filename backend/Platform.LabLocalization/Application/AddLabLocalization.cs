@@ -8,11 +8,13 @@ using Platform.LabLocalization.Domain;
 /// are not changed. An existing translation is never overwritten.
 /// Only a draft accepts translations, so published text cannot change without a new reviewed revision.
 /// The default language is the revision's own text and is never stored as a translation.
+/// A stored translation is recorded in the audit log (a privileged change, specification 2.1).
 /// </summary>
 public sealed class AddLabLocalization(
     ILocalizationAccess access,
     ILabRevisionReader revisions,
-    ILabLocalizationRepository localizations)
+    ILabLocalizationRepository localizations,
+    ILocalizationAudit audit)
 {
     /// <summary>
     /// The language is required here: unlike a read, a missing value must not silently write the default language.
@@ -46,6 +48,10 @@ public sealed class AddLabLocalization(
         if (!created.IsSuccess)
             return created;
 
-        return await localizations.AddAsync(created.Value, ct);
+        var stored = await localizations.AddAsync(created.Value, ct);
+        if (stored.IsSuccess)
+            await audit.TranslationAddedAsync(labId, stored.Value);
+
+        return stored;
     }
 }

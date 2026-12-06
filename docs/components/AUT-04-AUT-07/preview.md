@@ -208,7 +208,7 @@ Uloga `Teacher` mora da ima MFA (`Identity:Mfa:RequiredForRoles`, US-19). Zato p
 
 Preduslov je da audit radi (`./scripts/audit/bootstrap-runtime.ps1`, vidi `docs/DEVELOPMENT.md`). Bez audita uspešna prijava vraća `503 login_unavailable`, a login stranica to prikazuje kao pogrešnu lozinku.
 
-1. Pokrenuti API i frontend, otvoriti <http://localhost:5173> (ne `127.0.0.1`, zbog kolačića) i prijaviti se kao `teacher@example.com`. Stranica javlja da je potrebno uključiti MFA.
+1. Pokrenuti API i frontend, otvoriti <http://localhost:5173> (preporučeno; ista adresa za prijavu i rad) i prijaviti se kao `teacher@example.com`. Stranica javlja da je potrebno uključiti MFA.
 2. U istom tabu otvoriti DevTools → Console i pokrenuti:
 
    ```js

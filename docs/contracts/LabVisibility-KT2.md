@@ -3,10 +3,10 @@
 | | |
 |-|-|
 | **Vlasnik** | Tim 6, `Platform.LabVisibility` (AUT-04, AUT-07) |
-| **Verzija** | 0.2 (deo 2 potvrdili AUT-01/AUT-06; za REV predlog dok ne potvrdi) |
+| **Verzija** | 0.3 (deo 2 potvrdili AUT-01/AUT-06; REV je u #418 opisao izvor stanja, čitač još ne postoji) |
 | **Zahtevi** | AUT-04, AUT-07, LAB-04, ACC-05, AUD-03 |
 
-Deo 2 su potvrdili AUT-01/AUT-06 (tabela „Potrošači i potvrda“). Dok REV ne potvrdi, `ILabPublicationSource` i polja `LabPublication` su za REV predlog.
+Deo 2 su potvrdili AUT-01/AUT-06 (tabela „Potrošači i potvrda“). REV je u #418 odgovorio odakle dolazi stanje (`Published` iz `revision.approve`, `Archived` iz LAB modula), ali gotov čitač ni događaj ne postoje, pa modul do tada koristi stub (`StubLabPublicationSource`).
 
 ## 1. Upis evaluator ključa
 
@@ -41,6 +41,8 @@ Zahtev (`application/json`):
 | `401` | zahtev bez identiteta | `{ "code": "unauthenticated" }` |
 | `404` | odbijeno ili nepostojeće (isto telo) | `{ "code": "lab_not_available" }` |
 | `409` | laboratorija je objavljena ili arhivirana | `{ "code": "lab.published" }` |
+| `413` | telo zahteva je veće od 4 MiB (provera pre deserializacije, B07) | bez tela; use case se ne poziva |
+| `503` | baza nije dostupna posle uspešne autorizacije (ADR-004); upis treba ponoviti (zamenjuje ceo ključ, pa je ponavljanje bezbedno) | `{ "code": "storage_unavailable" }` |
 
 Svaki odgovor nosi `Cache-Control: no-store`. Identitet dolazi iz sesije (`LabCaller`), nikad iz tela zahteva.
 
@@ -61,7 +63,7 @@ Kodovi za `400` (`SaveEvaluatorKeyErrors`):
 | `ISaveEvaluatorKey.ExecuteAsync(SaveEvaluatorKeyCommand, SubjectRef?, correlationId, ct)` | use case; implementira `SaveEvaluatorKey` (kartica 5), koristi ga kontroler (kartica 6) |
 | `SaveEvaluatorKeyCommand(LabId, Answers)` | `ToString()` ne ispisuje odgovore |
 | `EvaluatorKeyAnswerInput(TaskId, ExpectedAnswer)` | `ToString()` ne ispisuje odgovor |
-| `SaveEvaluatorKeyResult(Outcome, ErrorCode?)` | `Outcome`: `Saved` → 204, `Unauthenticated` → 401, `NotFound` → 404, `Published` → 409, `Invalid` → 400 |
+| `SaveEvaluatorKeyResult(Outcome, ErrorCode?)` | `Outcome`: `Saved` → 204, `Unauthenticated` → 401, `NotFound` → 404, `Published` → 409, `Invalid` → 400, `Unavailable` → 503 |
 
 Audit događaj (kartica 5): `lab.key.write`, `labId`, akter, ishod, `correlationId`. Bez sadržaja ključa (AUD-03).
 
@@ -126,5 +128,5 @@ Rezultat i audit nose samo ishod i kod razloga, nikad sadržaj ni odgovore. Kad 
 | Tim | Šta treba da potvrdi | Stanje |
 |-|-|-|
 | AUT-01/AUT-06 (`Platform.Authoring`) | ključ se ne čuva u nacrtu; ID nacrta = `labId` | potvrđeno (tim 11, komentar na PR #225): ključ se ne čuva u nacrtu, `labId` je stabilan; adapter do 30.11 |
-| REV | `ILabPublicationSource` ili događaj o objavi sa istim poljima | čeka odgovor |
+| REV | `ILabPublicationSource` ili događaj o objavi sa istim poljima | odgovoreno u #418 (izvor stanja opisan, čitač ne postoji); zajednički `LabId` dogovara se u #405; do tada stub |
 | Tim 6, frontend (Ferjuc) | JSON oblik `PUT /evaluator-key` | dogovoreno |

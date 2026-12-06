@@ -50,9 +50,9 @@ HTTP granica koristi `Prg04SessionIdentity`: zahteva aktivnu sesiju, neprazne ID
 korisnika i sesije i aktivan nalog. Bez toga vraća `401`. Razvojna zaglavlja
 `X-Test-User` i `X-Stub-User` ne zamenjuju sesiju.
 
-`CompetencyLinkService` pre čitanja ili izmene veza učitava postojeću laboratoriju
-preko `ILaboratoryRepository`. Kurs i autor dolaze iz sačuvane laboratorije.
-Laboratorija bez kursa se odbija. Čitanje koristi postojeću `LabOpenPolicy` za
+`CompetencyLinkService` pre čitanja ili izmene veza poziva `CompetencyLinkAccess`,
+koji učitava postojeću laboratoriju preko `ILaboratoryLookup`. Kurs i autor dolaze iz sačuvane laboratorije.
+Laboratorija bez kursa se odbija. Čitanje kroz `LaboratoryReadAccess` koristi postojeću `LabOpenPolicy` za
 članstvo i vlasništvo: nastavnik kursa koji je autor može da čita i nacrt.
 Za studenta kursa dodatno se proverava `ILabPublicContentReader`: javni sadržaj
 mora pripadati istoj laboratoriji i kursu i biti u stanju `Published`, a sama
@@ -88,9 +88,13 @@ kompetencije vraća `400`, a kompetencija van kataloga `404` i pri dodavanju i p
 uklanjanju. Nedostupno skladište vraća bezbedan `503` posle odgovarajuće provere
 pristupa; nema memorijskog zamenskog skladišta. Odgovori imaju `Cache-Control: no-store`.
 
+`CompetencyCatalogService` i `CompetencyLinkService` vraćaju `CompetencyOperationResult`. Nedostajuće skladište i njegovi prijavljeni neuspešni ishodi mapiraju se u odgovarajući poslovni status, a neočekivan kvar zavisnosti u `DependencyUnavailable`. HTTP sloj vraća `503` sa bezbednom porukom. `Canceled` za otkazan zahtev mapira se na `499`; prekid veze ne garantuje da će klijent taj odgovor primiti niti da već izvršen upis nije sačuvan.
+
 Nema direktnog stranog ključa ka tuđoj tabeli laboratorija, preslikavanja tuđih
 entiteta niti upisa u njihove tabele. Postojanje laboratorije, članstvo i identitet
 proveravaju se preko postojećih ugovora modula; PRG-04 poseduje samo svoje podatke.
+
+Dijagrami u ovom dokumentu zadržani su iz prethodne verzije. Provera pristupa prikazana unutar `CompetencyLinkService` sada je izdvojena u `CompetencyLinkAccess`, a aktuelni ugovor za čitanje laboratorije je `ILaboratoryLookup`.
 
 ```mermaid
 flowchart LR
@@ -177,11 +181,13 @@ Modul koristi EF Core 10 i PostgreSQL. `CompetenciesDbContext` poseduje samo:
 `Down` uklanja samo poslovne tabele PRG-04. Tuđe šeme i migracije se ne menjaju.
 Snapshot je generisan EF Core alatom i proverava se naspram aktuelnog modela.
 
-Registracija je eksplicitna: `services.AddCompetencyPersistence(connectionString)`.
+Registracija je eksplicitna. `services.TryAddCompetencyPersistence(connectionString)` vraća `false` kada je konekcioni string prazan.
 `Platform.Api` koristi najpre `ConnectionStrings:Competencies`, a zatim postojeći
 `ConnectionStrings:Laboratories` kao rezervu za isti PostgreSQL server. Bez obe
 konfiguracije nema zamenskog memorijskog skladišta i API vraća `503`. Web aplikacija
 ne pokreće migracije automatski.
+
+Povratna vrednost `true` potvrđuje registraciju servisa, bez provere dostupnosti baze. `TryAddPrg04RequestIdentity` vraća `false` ako zajednički provider identiteta još nije registrovan; `Program.cs` tada prijavljuje konfiguracionu grešku i završava pokretanje kodom `1`.
 
 Za primenu migracije na namenjenu lokalnu/test bazu (konekciju postaviti kroz
 okruženje, bez upisivanja lozinke u repozitorijum):
@@ -191,6 +197,8 @@ dotnet tool restore --tool-manifest dotnet-tools.json
 # Postaviti PRG04_MIGRATION_CONNECTION_STRING na ciljnu PostgreSQL bazu.
 dotnet ef database update --project backend/Platform.Competencies --startup-project backend/Platform.Competencies
 ```
+
+EF alat može da učita model i generiše SQL migracije bez veze sa bazom. Primena migracija zahteva izričito podešen `PRG04_MIGRATION_CONNECTION_STRING`.
 
 ## Provera i dokaz
 
@@ -245,7 +253,17 @@ Opcija `-UseExistingServer` koristi već postavljenu test konekciju.
 | Frontend HTTP ugovor, sesijski poziv, validacija odgovora i prekid zahteva | `frontend/src/api/competencies.test.ts` |
 | Zaštićena ruta, povratak na kompetencije posle prijave i uklanjanje prikaza posle odjave | `frontend/src/__tests__/CompetenciesRouting.test.tsx` |
 
-### Aktuelna provera — 18. novembar 2026.
+### SOLID i obrazac rezultata — evidencija dopunjena 6. decembra 2026.
+
+Poslednja završna provera pre povlačenja `origin/main` na `6430148e` imala je **97 uspešnih PRG-04 testova**, bez neuspešnih i preskočenih, uključujući **9 PostgreSQL integracionih testova** nad zasebnom privremenom instancom. Zajednički odabrani frontend skup za LAB-05 i PRG-04 imao je **88 uspešnih testova**. To je evidencija prethodnog lokalnog pokretanja, a ne potvrda celog rešenja posle povlačenja novog `main`.
+
+Provera uključuje bezbedan `503` pri `NullReferenceException` iz zavisnosti, unapred otkazan katalog bez pristupa skladištu, odbijanje prazne konfiguracije povratnom vrednošću i učitavanje EF modela bez konekcije. Prethodno frontend pokretanje sa većim paralelizmom imalo je timeout; završni skup prošao je sa jednim test radnikom.
+
+Raniji rezultati u nastavku ostaju istorijska evidencija svog obima i verzije koda.
+
+Posle povlačenja `origin/main` na `6430148e`, uz sačuvane lokalne izmene, ponovljeni API build prolazi bez upozorenja i grešaka. Prolaze i produkcioni frontend build i svih **88 odabranih frontend testova** za LAB-05 i PRG-04. Backend i PostgreSQL testovi u ovom koraku nisu ponovo pokretani. Provereni su `git diff --check` i nepromenjen sadržaj svih deset Mermaid blokova u pet dokumenata ovih tema.
+
+### Provera React ekrana — 18. novembar 2026.
 
 - Posle dopune GET ugovora i React ekrana,
   `test-competencies-postgres.ps1 -NoBuild`: **66 prošlo, 0 neuspešnih,

@@ -27,6 +27,9 @@ using Platform.Api.Modules.LabLocalization;
 using Platform.Api.Modules.Identity.Federation;
 using Platform.Access.Application.Options;
 using Platform.Access.Middleware;
+using Platform.Api.Modules.MyAssignments;
+using Platform.Api.Modules.AssignmentPrerequisites;
+
 using Platform.Access.Composition;
 using Platform.Access.Contracts;
 using Platform.Access.Domain.Constants;
@@ -60,6 +63,7 @@ using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.Api.Modules.Membership;
 using Platform.LabVisibility.Infrastructure.Policies;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Laboratories.Infrastructure.Persistence;
 using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
@@ -134,8 +138,7 @@ var competenciesConnectionString = builder.Configuration.GetConnectionString("Co
 if (string.IsNullOrWhiteSpace(competenciesConnectionString))
     competenciesConnectionString = builder.Configuration.GetConnectionString("Laboratories");
 
-if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
-    builder.Services.AddCompetencyPersistence(competenciesConnectionString);
+builder.Services.TryAddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
 builder.Services.AddScoped<Platform.Authoring.Application.ILaboratoryDirectory, Platform.Api.Modules.Authoring.LaboratoryDirectoryAdapter>();
@@ -167,9 +170,11 @@ builder.Services.AddRevisionReviews();
 builder.Services.AddAssignments(builder.Environment);
 // ASN-04 / ASN-06 (Team 15, member 5): start attempt and deadline extension commands, their audit adapter and
 // fail-closed defaults for ports owned by other members. After AddAssignments, before AddAccessControl().
+// ASN-04 / ASN-06 (Team 15, member 4): the real authorization adapters. They must be registered after
+// AddAssignments and before AddAssignmentCommands, so they win over the Development ports.
 builder.Services.AddAssignmentsAccess();
-// ASN-04 / ASN-06 (Team 15, member 5): 
-builder.Services.AddAssignmentCommands();
+// ASN-04 / ASN-06 (Team 15, member 5): commands, audit adapter and API.
+builder.Services.AddAssignmentCommands(builder.Environment);
 builder.Services.AddRevisionSecurityPersistence(builder.Configuration.GetConnectionString("Laboratories"));
 
 builder.Services
@@ -259,6 +264,12 @@ else
 }
 
 builder.Services.AddScoped<LabCaller>();
+
+// ASN-02: lista dodela studenta
+builder.Services.AddMyAssignments(builder.Environment, builder.Configuration);
+
+// ASN-07: nastavnik kursa postavlja preduslove (posle AddMyAssignments, pre AddAccessControl).
+builder.Services.AddAssignmentPrerequisiteManagement(builder.Environment);
 
 // Laboratories modul
 builder.Services.AddLaboratories(builder.Environment, builder.Configuration);
@@ -362,7 +373,11 @@ builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubject
 AuthoringAccessSubjectProvider.Register(builder.Services);
 if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
     return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
-builder.Services.AddPrg04RequestIdentity();
+if (!builder.Services.TryAddPrg04RequestIdentity())
+{
+    Console.Error.WriteLine("Register the platform subject provider before PRG-04 identity.");
+    return 1;
+}
 // ACC-08: decorate only after all identity provider decorators have selected the final subject.
 var subjectRegistration = builder.Services.AddSystemRoleSubjectProvider();
 if (subjectRegistration.Error is null &&
@@ -388,6 +403,9 @@ if ((await app.Services.ValidateTeam21SessionIdentityAsync()).Error is { } team2
     await app.DisposeAsync();
     return 1;
 }
+
+// ASN-07 (R-1, R-3): na rutama ASN-02/ASN-07 neuhvaćen izuzetak (baza, timeout) daje 503 bez detalja, i u Developmentu.
+app.UseUnhandledExceptionResponse();
 
 app.UseRouting();
 
@@ -437,6 +455,11 @@ app.MapAcc08DevelopmentEndpoints(app.Environment, app.Configuration);
 
 // ACC-02: upis studenta u kurs
 await app.MapMembershipAsync();
+// ASN-02: lista dodela prijavljenog studenta
+app.MapMyAssignmentsEndpoints();
+// ASN-07: preduslovi dodela kursa, samo za nastavnika tog kursa
+app.MapAssignmentPrerequisiteEndpoints();
+
 // AUD-06: GET /api/courses/{courseId}/audit-events (S-15 nad S-07); asistent samo uz delegaciju (ACC-07).
 app.MapCourseAuditEvents();
 // AUT-06: radnje i politike za sablone laboratorija, pa endpointi
@@ -455,9 +478,24 @@ if (app.Environment.IsDevelopment())
     membership.Set(demoCourse, Guid.Parse("44444444-4444-4444-4444-444444444444"), LabVisibilityCourseRole.Teacher);
     membership.Set(demoCourse, Guid.Parse("22222222-2222-2222-2222-222222222222"), LabVisibilityCourseRole.Student);
 
+    // ASN-02: razvojni upisi liste "Moji zadaci" i u centralnom citacu clanstava (provera upisa tima 13).
+    app.Services.SeedMyAssignmentsDevelopmentMemberships();
+    app.Services.SeedPrerequisiteManagementDevelopmentTeacher();
+
+    // ASN-07: migracija i razvojni preduslovi u PostgreSQL-u, samo uz AssignmentPrerequisites__UseDatabase=true.
+    await app.PrepareMyAssignmentsDevelopmentDatabaseAsync(app.Lifetime.ApplicationStopping);
+
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.
     await app.Services.SeedLabVisibilityDemoAsync();
-    await app.Services.SeedLaboratorySearchDemoAsync();
+    var searchDemo = await app.Services.SeedLaboratorySearchDemoAsync(app.Lifetime.ApplicationStopping);
+    if (searchDemo is not PersistenceResult<bool>.Success)
+    {
+        bool stopping = app.Lifetime.ApplicationStopping.IsCancellationRequested;
+        if (!stopping)
+            app.Logger.LogError("LAB-05 demo data could not be seeded.");
+        await app.DisposeAsync();
+        return stopping ? 0 : 1;
+    }
 
     // US-02 and US-09: keep local automatic setup by default and allow externally applied migrations.
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
@@ -467,6 +505,8 @@ if (app.Environment.IsDevelopment())
     if (builder.Configuration.GetValue("Revisions:Development:MigrateOnStartup", true))
         await app.Services.ApplyRevisionMigrationsAsync(startupCancellation);
     await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
+    // LAB-07: šema prevoda (lab_localization) uz ConnectionStrings:Laboratories; demo podaci: scripts/lab07/seed.ps1.
+    await app.MigrateLabLocalizationForDevelopmentAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,

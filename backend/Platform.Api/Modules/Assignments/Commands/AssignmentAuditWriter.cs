@@ -34,6 +34,7 @@ public static class AssignmentAuditReasonCodes
     public const string AttemptLimit = "attempt_limit";
     public const string NotAvailable = "not_available";
     public const string StorageUnavailable = "storage_unavailable";
+    public const string PrerequisiteNotMet = "prerequisite_not_met";
 }
 
 /// <summary>

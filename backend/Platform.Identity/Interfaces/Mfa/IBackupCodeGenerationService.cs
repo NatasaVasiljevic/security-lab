@@ -1,4 +1,6 @@
 using Platform.Identity.Models.Mfa;
+using Platform.Identity.Entities;
+using Platform.Identity.Models.Credentials;
 
 namespace Platform.Identity.Interfaces.Mfa;
 
@@ -17,4 +19,11 @@ public interface IBackupCodeGenerationService
     Task<BackupCodeGenerationResult> GenerateAsync(
         Guid userId,
         CancellationToken cancellationToken = default);
+
+    Task<BackupCodeGenerationResult> GenerateForVerifiedSessionAsync(
+    string rawToken,
+    Session session,
+    VerifiedCredentialStamp stamp,
+    string correlationId,
+    CancellationToken cancellationToken = default);
 }

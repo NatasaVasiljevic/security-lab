@@ -43,6 +43,8 @@ public static class IdentityAccessActions
     /// <c>MfaPending</c> session, which gives no Access subject. <c>MfaService</c> validates that session itself.
     /// </summary>
     public const string MfaVerify = "identity.mfa.verify";
+    public const string BackupCodeGenerate = "identity.mfa.backup.codes.generate";
+    public const string BackupCodeVerify = "identity.mfa.backup.codes.verify";
     public const string MfaEnrollRequired = "identity.mfa.enroll.required";
     public const string MfaEnrollRequiredConfirm = "identity.mfa.enroll.required.confirm";
 
@@ -74,6 +76,7 @@ public static class IdentityAccessActions
             MfaEnroll,
             MfaEnrollConfirm,
             PasswordChange,
+            BackupCodeGenerate,
         };
 
     /// <summary>Actions whose subject is the caller identified by the server-side session cookie.</summary>
@@ -82,6 +85,7 @@ public static class IdentityAccessActions
         {
             AccountStatusChange,
             AccountUnlock,
+            BackupCodeGenerate,
             CreateAccountPolicy.ActionId,
             MembershipActions.EnrollMember,
             // ACC-07: dodela, opoziv i pregled delegacija (Tim 3, review #441, tačka 1).
@@ -123,5 +127,6 @@ public static class IdentityAccessActions
             // AUD-06 (S-14): S-15 i SEC-04 limit čitaju pozivaoca iz iste sesije koju je Access potvrdio.
             Platform.Access.Domain.Constants.AccessActions.AuditEventsRead.Id,
             PasswordChange,
+            BackupCodeGenerate,
         };
 }

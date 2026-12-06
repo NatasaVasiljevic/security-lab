@@ -39,6 +39,7 @@ public static class AssignmentCommandErrorCodes
     public const string AccessDenied = "access_denied";
     public const string AttemptLimitReached = "attempt_limit_reached";
     public const string AssignmentUnavailable = "assignment_unavailable";
+    public const string PrerequisiteNotMet = "prerequisite_not_met";
     public const string InvalidStudent = "invalid_student";
     public const string InvalidDeadline = "invalid_deadline";
     public const string ExtensionRejected = "extension_rejected";

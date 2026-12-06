@@ -6,6 +6,81 @@
 
 The work is split between team members. Each section below describes one part.
 
+## Running and demo
+
+Run the commands from the repository root. The tests and the demo script need no database and no Docker. Stop a running API first, because it locks the DLLs that the build writes.
+
+| What | Command |
+| --- | --- |
+| Demo of the acceptance criterion in seven groups of tests, ends with `ASN-05 demo PASS` | `./scripts/asn05-demo.ps1` |
+| All tests in `Platform.Tests/Assignments` | `dotnet test backend/Platform.Tests --filter "FullyQualifiedName~Platform.Tests.Assignments"` |
+
+If Windows PowerShell blocks the script: `powershell -ExecutionPolicy Bypass -File scripts/asn05-demo.ps1`.
+
+In the running application there is no page for assignments, and the Development assignment store starts empty. After a login at `http://localhost:5173/login` (see the root `README.md`), `/api/assignments?courseId=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` answers `[]`; without a session it answers `401`. This shows that the route requires a session, not that another group is refused: that is shown by the tests.
+
+## Exceptions (#323)
+
+The team rule is the Result pattern: an expected failure is returned as a value. This is how the ASN-05 code stands against it.
+
+Returned as values: `AssignmentGroupPolicy` (decision with a reason code), `InMemoryGroupMembership.Add` and `Remove` (`GroupMembershipResult`), `AssignmentLookupService` (`null`) and `VisibleAssignmentsService` (a hidden assignment is left out).
+
+`catch` blocks that turn a failure of a dependency into a safe answer:
+
+| Place | Effect |
+| --- | --- |
+| `AssignmentLookupService`, `VisibleAssignmentsService`, `StartAttemptService.IsInAssignmentGroupAsync` | A failed enrollment or membership check denies access. Cancellation is not caught. |
+| `LoggingAssignmentVisibilityLog`, `AuditAssignmentVisibilityLog` | A failed log or audit write never changes what the student sees. The audit adapter passes cancellation on. |
+| `AssignmentsModule` (both routes) | An unavailable assignment store becomes `503`. |
+
+`throw` that only passes cancellation on, or reports a wiring error: `ThrowIfCancellationRequested()` in the in-memory stores and the log adapter, and the null-logger guard in the `LoggingAssignmentVisibilityLog` constructor.
+
+Known deviations from the rule, not changed before the deadline:
+
+| Place | What it throws | Handled by |
+| --- | --- | --- |
+| `StartAttemptService.StartAttemptAsync` | `KeyNotFoundException`, `UnauthorizedAccessException`, `InvalidOperationException` for missing, denied, unavailable and over the limit | `AssignmentAttemptsController` maps them; missing and denied get the same `403` |
+| `Assignment` constructor | `ArgumentException`, `ArgumentOutOfRangeException` for invalid values | No route creates assignments |
+| `UnavailableAssignmentRepository` | `AssignmentStorageUnavailableException` | The routes map it to `503` |
+| `InMemoryAssignmentRepository` | `InvalidOperationException` on a duplicate or missing ID, argument guards | Development and tests only |
+
+Changing these to results changes public contracts used by other components and their tests. The audit and deadline code under `Modules/Assignments/Commands` belongs to ASN-04 and ASN-06 and is not covered here.
+
+## Contribution
+
+Taken from the git history of `main`.
+
+| Student | PR | Change |
+| --- | --- | --- |
+| Igor Ivanović | #133 | Explicit assignment scope and group validation, with tests |
+| Igor Ivanović | #157 | Group check when starting an attempt |
+| Igor Ivanović | #121 | Documentation of scope and the start-attempt group check |
+| Đorđe Marković | #133 | `AssignmentGroupPolicy` |
+| Đorđe Marković | #157 | `IGroupMembership` and `InMemoryGroupMembership` |
+| Đorđe Marković | #268 | Removal of a membership, tests and documentation |
+| Đorđe Marković | #382 | Opening one assignment by ID (`AssignmentLookupService`), membership contract, tests and documentation |
+| Đorđe Marković | #478 | Documentation for opening by ID |
+| Đorđe Marković | #480 | Result pattern for membership changes |
+| Đorđe Marković | #491 | Outside Development, group membership comes from ACC-06 (`AssignmentGroupMembershipAdapter`, written by Team 21) |
+| Đorđe Marković | #537 | Demo script |
+| Andrija Gradištanac | #162 | List of visible assignments with the visibility log and tests |
+| Andrija Gradištanac | #407 | `GET /api/assignments` and the log adapter |
+| Andrija Gradištanac | #411 | `GET /api/assignments/{id}` and central audit of hidden assignments |
+
+## Use of AI tools (course rule 10.1)
+
+| Student | Statement |
+| --- | --- |
+| Đorđe Marković | I used Claude Code as help with writing code, tests, documentation and the demo script. I reviewed and tested the changes and I am responsible for explaining them. |
+| Igor Ivanović | To be filled in by the student. |
+| Andrija Gradištanac | To be filled in by the student. |
+
+## Start-attempt route (state on 6 December)
+
+`POST /api/assignments/{id}/attempts` was added by ASN-04 (#482) and calls `StartAttemptService`, so the group check applies to a direct start call. A student of another group and an unknown ID get the same `403`, and no attempt is created: `Start_GroupAssignment_AnotherGroupGetsSame403AsMissing_MemberStarts` in `AssignmentCommandsHttpTests`.
+
+In the running application nobody can start an attempt yet: the registered `IStartAttemptAuthorization` is `DenyAllStartAttemptAuthorization` and the registered `IAttemptStore` is `UnavailableAttemptStore`, until their owners provide real adapters. The test replaces both with fakes and uses the real group check.
+
 ## Igor Ivanović — assignment scope and group check when starting an attempt
 
 **Student:** Igor Ivanović / PR 70/2018
@@ -16,12 +91,12 @@ The work is split between team members. Each section below describes one part.
 - What this part does:
   - `Assignment.Scope` (`Course` / `Group`) and `Assignment.GroupId`. The domain rejects a `Group` assignment without a `GroupId` (null, empty or whitespace), a `Course` assignment with a `GroupId`, and `Unspecified` or unknown scope values.
   - `StartAttemptService.StartAttemptAsync`: a group check (`IsInAssignmentGroupAsync`) using `IGroupMembership` and `AssignmentGroupPolicy`, after the course check and before availability and the attempt limit.
-- What this part does NOT do: it does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership` (Đorđe), does not filter the list (Andrija), and does not register anything in DI or add an API route. `StartAttemptService` is not registered anywhere yet, so no running endpoint changes.
+- What this part does NOT do: it does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership` (Đorđe), does not filter the list (Andrija), and does not register anything in DI or add an API route (the route was added later by ASN-04, see "Start-attempt route").
 - Contracts with other modules:
-  - `IStartAttemptAuthorization`: `AccessStartAttemptAuthorization` adapter (#105) confirms an active student of the course.
+  - `IStartAttemptAuthorization`: must confirm an active student of the course. The running API registers `DenyAllStartAttemptAuthorization` until a real adapter exists.
   - `IGroupMembership` and `AssignmentGroupPolicy` (ASN-05, Đorđe): used as they are.
   - `IAssignmentRepository`, `IAttemptStore` (existing, Team 15): not changed.
-- Implementation status: implemented and covered by NUnit tests. DI registration and the API route are next steps.
+- Implementation status: implemented and covered by NUnit tests; registered and routed by ASN-04 (#482).
 
 ### Order of checks
 
@@ -37,7 +112,7 @@ The group check comes before availability, so a student of another group does no
 
 ```mermaid
 flowchart LR
-  API["Start attempt endpoint<br/>(next step)"]
+  API["Start attempt endpoint<br/>(ASN-04)"]
 
   subgraph Assignments["Platform.Assignments"]
     S["StartAttemptService<br/>StartAttemptAsync"]
@@ -50,7 +125,7 @@ flowchart LR
     AS[["IAttemptStore"]]
   end
 
-  ACC["AccessStartAttemptAuthorization<br/>(#105, active student of the course)"]
+  ACC["Authorization adapter<br/>(active student of the course,<br/>deny all until provided)"]
 
   API -->|"assignmentId, studentId, requestId"| S
   S --> REPO --> A
@@ -104,7 +179,7 @@ flowchart LR
   P5 -->|"attemptId / Maximum number of attempts reached"| ST
 ```
 
-Assumptions at the boundary: `studentId` must come from the server session, never from the request (the API route is a next step and must keep this). `CourseId` and `GroupId` always come from D1, never from the client; otherwise a student could send their own group and start another group's assignment (IDOR). D2 and D3 are fakes or in-memory implementations until the membership owners provide real adapters.
+Assumptions at the boundary: `studentId` must come from the server session, never from the request (`AssignmentAttemptsController` takes it from the session). `CourseId` and `GroupId` always come from D1, never from the client; otherwise a student could send their own group and start another group's assignment (IDOR). D2 and D3 are fakes or in-memory implementations until the membership owners provide real adapters.
 
 ### Security requirements
 
@@ -137,8 +212,9 @@ Control check: with the group check disabled, 5 of the new negative tests fail.
 
 ### Next steps
 
-- DI registration of `StartAttemptService` and an API route that takes `studentId` from the session, with HTTP negative tests for a student of another group.
-- Real `IGroupMembership` adapter (membership owners).
+- Done: DI registration, the route and the HTTP negative test for a student of another group.
+- Done: outside Development `IGroupMembership` is the ACC-06 adapter.
+- Real `IStartAttemptAuthorization` and `IAttemptStore` adapters (their owners).
 - Teacher access to a group assignment is not covered by the policy yet.
 - Record the denial reason in the server log / Audit module.
 
@@ -283,7 +359,7 @@ flowchart LR
 - Group membership is checked for the exact `(courseId, groupId, studentId)` tuple.
 - Enrollment and membership failures deny access. Unsupported scope values also deny access.
 - Removing a membership takes effect at the next check; no membership result is cached. `Remove` affects only the exact tuple, returns `membership_not_found` when there is nothing to remove, and returns a specific error code on invalid input, so a mistyped removal does not look successful.
-- The reason code is for server-side diagnostics only and the list leaves a hidden assignment out completely. Known gap: `StartAttemptService` still answers a missing assignment ID (`Assignment not found.`) differently from a denied one (`Access denied.`), so a direct start call can reveal that an assignment exists.
+- The reason code is for server-side diagnostics only and the list leaves a hidden assignment out completely. `StartAttemptService` still tells a missing assignment from a denied one inside the server, but the route answers both with the same `403`, so a direct start call does not reveal that an assignment exists.
 - The same rule is used for listing, for opening by ID and for starting an attempt, so a guessed assignment ID cannot bypass list filtering.
 - Residual risk: a hidden assignment needs more checks than a missing one, including an audit write, so the two `404` answers can differ in response time.
 - Known limitation: a denial from `GET /api/assignments/{id}` is audited under the list action `assignment.list.visible` (`AuditAssignmentVisibilityLog`), so the audit record does not distinguish a direct open from the list.
@@ -304,7 +380,7 @@ All 41 focused test cases pass.
 
 The HTTP behavior of opening by ID is covered by the `GetById_*` tests in `AssignmentsHttpTests`.
 
-`./scripts/asn05-demo.ps1`, run from the repository root with the API stopped, runs the ASN-05 tests (both the group check and the list) in six groups and ends with `ASN-05 demo PASS`. It runs automated tests only, not a live API flow, and needs no database or Docker.
+`./scripts/asn05-demo.ps1`, run from the repository root with the API stopped, runs the ASN-05 tests (list, open by ID and start) in seven groups and ends with `ASN-05 demo PASS`. It runs automated tests only, not a live API flow, and needs no database or Docker.
 
 ### Files
 
@@ -329,13 +405,13 @@ The HTTP behavior of opening by ID is covered by the `GetById_*` tests in `Assig
 - What this part does:
   - `VisibleAssignmentsService.GetVisibleForStudentAsync(studentId, courseIds)`: loads the assignments of the given courses, decides visibility for each one and returns only the allowed ones, in stored order.
   - `IAssignmentVisibilityLog` (contract): records the reason code of every hidden assignment on the server side.
-- What this part does NOT do: it does not check the start of an attempt (Igor, `StartAttemptService`), does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership`, does not change any existing contract or service of the Assignments module (Team 15), does not decide availability (archived or expired assignments, ASN-04), and does not add the start-attempt route (Igor's next step).
+- What this part does NOT do: it does not check the start of an attempt (Igor, `StartAttemptService`), does not change `AssignmentGroupPolicy`, `IGroupMembership` or `InMemoryGroupMembership`, does not change any existing contract or service of the Assignments module (Team 15), does not decide availability (archived or expired assignments, ASN-04), and does not add the start-attempt route (added later by ASN-04).
 - Contracts with other modules:
   - `IAssignmentRepository.GetForCoursesAsync` (existing, Team 15) — assignments of the given courses.
   - `ICourseEnrollmentCheck` (existing, Team 15) — active enrollment, asked once per course within one call.
   - `IGroupMembership` (existing, ASN-05) — asked only for a group assignment of an enrolled student, always with the group stored on the assignment.
   - `AssignmentGroupPolicy.DecideVisibility` (existing, ASN-05) — used as it is; `decision.Allowed` decides.
-  - `IAssignmentVisibilityLog` (new) — the adapter to the server log is a next step.
+  - `IAssignmentVisibilityLog` (new) — implemented by the server log and audit adapters.
 - Implementation status: service, contract, log adapter, DI registration and the API route `GET /api/assignments` are implemented. The service is covered by 12 NUnit tests with fakes, the adapter by 5, and the route by 17 HTTP tests through the real pipeline. Group membership and the assignment store are in memory only (see Known limitations).
 
 ### Order of checks
@@ -350,7 +426,7 @@ The HTTP behavior of opening by ID is covered by the `GetById_*` tests in `Assig
 
 ```mermaid
 flowchart LR
-  API["Assignment list endpoint<br/>(next step)"]
+  API["Assignment list endpoint<br/>GET /api/assignments"]
 
   subgraph Assignments["Platform.Assignments (Team 15 module)"]
     S["VisibleAssignmentsService<br/>GetVisibleForStudentAsync<br/>(new, Andrija)"]
@@ -362,7 +438,7 @@ flowchart LR
     A["Assignment<br/>CourseId, Scope, GroupId"]
   end
 
-  LOG[("Server log<br/>(adapter, next step)")]
+  LOG[("Server log and Audit")]
 
   API -->|"studentId, courseIds"| S
   S -->|"GetForCoursesAsync"| REPO --> A
@@ -412,7 +488,7 @@ flowchart LR
   P4 -->|"visible assignments only"| ST
 ```
 
-Assumptions at the boundary: `studentId` must come from the server session, never from the request body (the API route is a next step and must keep this). `courseIds` may come from the client and is not trusted (see Order of checks). `CourseId` and `GroupId` used in the checks always come from D1. D2 and D3 are fakes or in-memory implementations until the membership owners (ACC) provide real adapters.
+Assumptions at the boundary: `studentId` must come from the server session, never from the request body (the route takes it from the session). `courseIds` may come from the client and is not trusted (see Order of checks). `CourseId` and `GroupId` used in the checks always come from D1. D2 and D3 are fakes or in-memory implementations until the membership owners (ACC) provide real adapters.
 
 ### Security requirements
 
@@ -473,7 +549,7 @@ Added so the acceptance criterion also holds for a direct call: a student of ano
 - `AssignmentLookupService.GetVisibleByIdAsync` decides visibility with the same `AssignmentGroupPolicy`; the group always comes from the stored assignment.
 - A malformed ID, a missing assignment and a hidden one (another group, not enrolled, teacher, foreign course) all return the same `404 {"code":"not_found"}`; no session returns `401`; `no-store`; `GroupId` is never returned. The hidden reason goes to the server log and the Audit exactly as for the list.
 - Tests (`AssignmentsHttpTests`): `GetById_GroupMember_OpensOwnGroupAssignment`, `GetById_StudentOfAnotherGroup_GetsSameAnswerAsForMissingAssignment`, `GetById_HiddenAssignment_ReasonIsOnlyInServerLog`, `GetById_CourseAssignment_OpensForEnrolledStudent`, `GetById_NotEnrolledStudentOrTeacher_Gets404`, `GetById_AssignmentOfForeignCourse_Gets404`, `GetById_WithoutValidSession_Returns401`, `GetById_WithMalformedId_Gets404`.
-- The start-attempt route is not part of this change (Igor).
+- The start-attempt route is not part of this change (it was added by ASN-04).
 
 ### Known limitations
 

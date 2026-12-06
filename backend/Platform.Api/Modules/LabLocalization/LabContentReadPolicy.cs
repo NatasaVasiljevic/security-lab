@@ -2,7 +2,9 @@ using Platform.Access.Contracts;
 using Platform.Access.Domain.Enums;
 using Platform.Access.Domain.Models;
 using Platform.Api.Modules.Laboratories.Application;
+using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 using LabCourseRole = Platform.LabVisibility.Contracts.CourseRole;
 
 namespace Platform.Api.Modules.LabLocalization;
@@ -38,7 +40,25 @@ public sealed class LabContentReadPolicy(IServiceScopeFactory scopes) : IAccessP
             : await scope.ServiceProvider.GetRequiredService<ICourseMembership>()
                 .GetRoleAsync(laboratory.CourseId, userId, cancellationToken);
 
-        // LAB-03: isto kao do sada; objavljenost za ovaj sadrzaj odlucuje LAB-07.
-        return LabOpenPolicy.DecideOpen(laboratory.CourseId, role, laboratory.CreatedBy == userId, isPublished: true).Allowed;
+        var isPublished = await IsVisibleToStudentsAsync(laboratory, scope.ServiceProvider, cancellationToken);
+        return LabOpenPolicy.DecideOpen(laboratory.CourseId, role, laboratory.CreatedBy == userId, isPublished).Allowed;
+    }
+
+    // Isto pravilo kao LAB-03: student vidi samo laboratoriju koja nije arhivirana i ciji je javni sadrzaj
+    // potvrdjeno objavljen. Reader vraca null i za nepostojeci i za neispravan zapis; oba znace odbijanje.
+    private static async Task<bool> IsVisibleToStudentsAsync(
+        Laboratory laboratory, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (laboratory.Status == LabStatus.Archived)
+        {
+            return false;
+        }
+
+        var content = await services.GetRequiredService<ILabPublicContentReader>()
+            .GetAsync(laboratory.Id, cancellationToken);
+        return content is not null
+            && content.LabId == laboratory.Id
+            && content.CourseId == laboratory.CourseId
+            && content.State == LabVisibilityState.Published;
     }
 }

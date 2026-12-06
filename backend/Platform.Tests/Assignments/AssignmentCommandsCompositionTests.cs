@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Assignments.Commands;
@@ -13,9 +15,9 @@ using Platform.Assignments.Contracts;
 namespace Platform.Tests.Assignments;
 
 // Host composition of the assignment commands: the real Development host, nothing replaced.
-// The authorization ports are the real adapters of member 4 (AddAssignmentsAccess). They still fail closed for
-// invalid input (ACC-05). The stores of member 1 are not registered yet, so they stay unavailable and nothing is
-// kept in memory.
+// The authorization ports are the real adapters of member 4 (AddAssignmentsAccess), registered before
+// AddAssignmentCommands, so they win over the temporary Development ports. They still fail closed for
+// invalid input (ACC-05). In Development the stores are the in-memory ones added by Team 16.
 [TestFixture]
 public sealed class AssignmentCommandsCompositionTests
 {
@@ -28,7 +30,7 @@ public sealed class AssignmentCommandsCompositionTests
     public void TearDown() => _factory.Dispose();
 
     [Test]
-    public async Task AuthorizationPorts_AreTheRealAdapters_AndStoresAreUnavailable()
+    public async Task AuthorizationPorts_AreTheRealAdapters_InDevelopment()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -36,6 +38,7 @@ public sealed class AssignmentCommandsCompositionTests
         var start = services.GetRequiredService<IStartAttemptAuthorization>();
         var extend = services.GetRequiredService<IDeadlineExtensionAuthorization>();
 
+        // Not GUIDs and not a member of anything: refused (fail closed).
         var canStart = await start.CanStartAsync("student", Guid.NewGuid(), "course");
         var canExtend = await extend.CanExtendAsync("teacher", Guid.NewGuid(), "course");
 
@@ -45,9 +48,34 @@ public sealed class AssignmentCommandsCompositionTests
             Assert.That(extend, Is.TypeOf<AccessDeadlineExtensionAuthorization>());
             Assert.That(canStart, Is.False);
             Assert.That(canExtend, Is.False);
-            Assert.That(services.GetRequiredService<IAttemptStore>(), Is.TypeOf<UnavailableAttemptStore>());
-            Assert.That(services.GetRequiredService<IDeadlineExtensionStore>(), Is.TypeOf<UnavailableDeadlineExtensionStore>());
+            Assert.That(services.GetRequiredService<IAttemptStore>(), Is.TypeOf<DevelopmentAttemptStore>());
+            Assert.That(services.GetRequiredService<IDeadlineExtensionStore>(), Is.TypeOf<DevelopmentDeadlineExtensionStore>());
         });
+    }
+
+    // Development deadline store: reading gives "no extension" (the ASN-02 list works), saving still fails closed.
+    [Test]
+    public async Task DevelopmentDeadlineStore_ReadsNothing_AndRefusesToSave()
+    {
+        var store = new DevelopmentDeadlineExtensionStore();
+
+        Assert.That(await store.GetAsync(Guid.NewGuid(), "student"), Is.Null);
+        Assert.That(await store.SaveAsync(null!, null!), Is.EqualTo(DeadlineSaveOutcome.Failed));
+    }
+
+    // Outside Development nothing is kept in memory: both stores stay unavailable (API 503).
+    [Test]
+    public void Stores_OutsideDevelopment_AreUnavailable()
+    {
+        var services = new ServiceCollection();
+        services.AddAssignmentCommands(new ProductionEnvironment());
+
+        var store = services.Single(d => d.ServiceType == typeof(IAttemptStore));
+        var deadlines = services.Single(d => d.ServiceType == typeof(IDeadlineExtensionStore));
+
+        Assert.That(store.ImplementationType, Is.EqualTo(typeof(UnavailableAttemptStore)));
+        Assert.That(deadlines.ImplementationType, Is.EqualTo(typeof(UnavailableDeadlineExtensionStore)));
+        Assert.That(services.Any(d => d.ServiceType == typeof(DevelopmentAttemptStore)), Is.False);
     }
 
     [Test]
@@ -95,6 +123,14 @@ public sealed class AssignmentCommandsCompositionTests
     [TestCase(null, false)]
     public void TryParseDeadline_RequiresIsoWithZone(string? value, bool expected) =>
         Assert.That(AssignmentCommandInput.TryParseDeadline(value, out _), Is.EqualTo(expected));
+
+    private sealed class ProductionEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Production;
+        public string ApplicationName { get; set; } = "Platform.Api";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
 
     private sealed class HostFactory : WebApplicationFactory<Program>
     {

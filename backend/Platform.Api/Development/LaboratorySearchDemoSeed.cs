@@ -1,6 +1,7 @@
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
+using Platform.Laboratories.Infrastructure.Persistence;
 using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Persistence;
 
@@ -11,20 +12,26 @@ public static class LaboratorySearchDemoSeed
 {
     public const string EnabledSetting = "LabSearchDemo:Enabled";
 
-    public static async Task SeedLaboratorySearchDemoAsync(
+    public static async Task<PersistenceResult<bool>> SeedLaboratorySearchDemoAsync(
         this IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        var seed = await PersistenceOperation.RunAsync(() => SeedCoreAsync(services, cancellationToken), cancellationToken);
+        return cancellationToken.IsCancellationRequested ? new PersistenceResult<bool>.Canceled() : seed;
+    }
+
+    private static async Task<bool> SeedCoreAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         if (!services.GetRequiredService<IHostEnvironment>().IsDevelopment()
             || !services.GetRequiredService<IConfiguration>().GetValue<bool>(EnabledSetting))
         {
-            return;
+            return false;
         }
 
         using IServiceScope scope = services.CreateScope();
         ILaboratoryRepository repository = scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>();
         if (repository is not InMemoryLaboratoryRepository)
         {
-            return;
+            return false;
         }
 
         DateTimeOffset createdAt = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -38,13 +45,17 @@ public static class LaboratorySearchDemoSeed
                 LabVisibilityDemoSeed.DemoCourseId, "LAB-05: Pretraga i kontrola pristupa",
                 LabStatus.Draft, LabVisibilityDemoSeed.TeacherId, createdAt));
 
-        foreach (Laboratory draft in drafts.Where(result => result.IsSuccess).Select(result => result.Laboratory!))
+        foreach (Laboratory draft in drafts.Select(result => result.Laboratory).OfType<Laboratory>())
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return false;
+
             if (await repository.GetByIdAsync(draft.Id, cancellationToken) is null)
             {
                 await repository.AddAsync(draft, cancellationToken);
             }
         }
+
+        return true;
     }
 }

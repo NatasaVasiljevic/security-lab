@@ -95,7 +95,7 @@ flowchart LR
     SERVICE -->|"kontrolisani HTTP odgovor"| C
 ```
 
-LAB-01 je povezan sa servisom i skladistem, ali prelazak sa razvojnog identiteta na pravu sesiju ostaje Natasina integracija. Detalji celog toka, ruta i ogranicenja su u [zajednickom dokumentu](LAB-01-LAB-07.md).
+LAB-01 je povezan sa servisom, skladistem i pravom IDN sesijom (Natasina integracija, PR #468). Detalji celog toka, ruta i ogranicenja su u [zajednickom dokumentu](LAB-01-LAB-07.md).
 
 ## Granice prema kolegama
 
@@ -112,4 +112,4 @@ dotnet test backend/Laboratories.Tests/Laboratories.Tests.csproj --configuration
 
 `LaboratoryTests` proverava serverski ID i vreme, validaciju pri kreiranju/rekonstrukciji, granicnu duzinu i uspeh/neuspeh promene naslova uz ocuvanje ID-a, kursa, statusa, autora i vremena. Servisni testovi dopunjuju cuvanje i ishode audit-a. Rezultati lokalnih provera nisu GitHub CI status.
 
-Za demonstraciju pokazati uspeh `Create`, `Rename` sa istim trajnim podacima, pa odbijen prazan/predug naslov i nepromenjeno prethodno stanje. Za audit pokazati odvojeno test trusted konteksta i ishode bez naslova; kompletna demonstracija sa prijavom zavisi od LAB-01 IDN integracije.
+Za demonstraciju pokazati uspeh `Create`, `Rename` sa istim trajnim podacima, pa odbijen prazan/predug naslov i nepromenjeno prethodno stanje. Za audit pokazati odvojeno test trusted konteksta i ishode bez naslova; kompletna demonstracija sa prijavom je u README sekciji „LAB module – running and demo”.

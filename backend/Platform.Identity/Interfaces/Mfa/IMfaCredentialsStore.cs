@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Platform.Identity.Entities;
 using Platform.Identity.Enums;
+using Platform.Identity.Enums.Mfa;
 
 namespace Platform.Identity.Interfaces.Mfa;
 
@@ -97,6 +98,23 @@ public interface IMfaUnitOfWork : IAsyncDisposable
     /// expiring after <paramref name="lifetime"/>. The token from before the second factor is rejected afterwards.
     /// Returns null, and stores nothing, when the pending session was revoked or expired in the meantime.
     /// </summary>
+    /// <summary>
+    /// Locks the MFA credentials for backup code verification.
+    /// Refuses disabled MFA and accounts under MFA lockout.
+    /// </summary>
+    Task<MfaOutcome> LockBackupCodeVerificationAsync(
+        Guid userId,
+        DateTimeOffset now,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Clears failed MFA attempts after successful backup code
+    /// consumption without changing the last consumed TOTP step.
+    /// </summary>
+    Task<bool> TryResetBackupCodeAttemptsAsync(
+        Guid userId,
+        DateTimeOffset now,
+        CancellationToken ct);
     Task<(string RawToken, Session Session)?> TryReplaceWithActiveSessionAsync(
         Guid userId,
         Guid pendingSessionId,

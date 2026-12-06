@@ -112,9 +112,13 @@ zameniti njene obavezne imenovane slucajeve.
   status su Partial samo zbog dokumentovanih preostalih granica.
 - Provera svih deset obaveznih PostgreSQL fixture-a iz runner-a takodje
   prolazi nad sacuvanim CI rezultatima.
-- Ovo je lokalna provera popravke izvestaja, ne novi zeleni CI.
-  Kasniji backend koraci u navedenom run-u nisu izvrseni. Za potvrdu cele
-  pipeline potrebno je poslati ovu izmenu i sacekati novo CI izvrsavanje.
+- Ova lokalna provera je zatim potvrdjena u CI-ju:
+  [CI run 47419599976](https://github.com/owlCoder/security-lab/actions/runs/47419599976)
+  za head `83406ff55d03ac5b22fd04d2c2cc7afb498cdd68` (04.12.2026) zavrsen je
+  uspesno. Backend korak je izradio S-17 dokaze (T06, T07, T08 i T11 Partial
+  samo zbog dokumentovanih preostalih granica, ostale grupe Passed) i ispisao
+  `Audit PostgreSQL fixtures passed`. PR #221 je spojen u `main`
+  04.12.2026. kao `91cb7df3`.
 
 ## Result pattern i preostale granice
 

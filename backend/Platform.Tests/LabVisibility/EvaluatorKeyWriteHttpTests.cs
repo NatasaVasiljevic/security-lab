@@ -63,6 +63,7 @@ public sealed class EvaluatorKeyWriteHttpTests
     [TestCase(SaveEvaluatorKeyOutcome.Unauthenticated, 401, "unauthenticated")]
     [TestCase(SaveEvaluatorKeyOutcome.NotFound, 404, "lab_not_available")]
     [TestCase(SaveEvaluatorKeyOutcome.Published, 409, "lab.published")]
+    [TestCase(SaveEvaluatorKeyOutcome.Unavailable, 503, "storage_unavailable")]
     public async Task MapsOutcomeWithoutExposingAnswers(SaveEvaluatorKeyOutcome outcome, int expectedStatus, string? expectedCode)
     {
         fake.Result = new SaveEvaluatorKeyResult(outcome,
