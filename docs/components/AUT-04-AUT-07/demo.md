@@ -27,7 +27,7 @@ Potrebni su Docker Desktop, .NET 10 SDK, Node.js 22.12 ili noviji (README, „Re
    ```
 
    Očekivano: `LabVisibility reset PASS: 2 labs (4444... published, 5555... draft), 3 tasks, 3 key rows`.
-5. **Pokretanje:** API (`cd backend/Platform.Api`, `dotnet run --urls http://localhost:5080`) i frontend (`cd frontend`, `npm run dev`). Otvarati <http://localhost:5173>, ne `127.0.0.1`, zbog kolačića.
+5. **Pokretanje:** API (`cd backend/Platform.Api`, `dotnet run --urls http://localhost:5080`) i frontend (`cd frontend`, `npm run dev`). Preporučeno je otvarati <http://localhost:5173>; ako prijava ne pamti sesiju na drugoj adresi (npr. `127.0.0.1`), preći na `localhost`.
 6. **MFA za nastavnika:** pri prvoj prijavi kao `teacher@example.com` uključiti authenticator (README, korak 6; ako ekran za uključivanje nije ponuđen, postupak kroz konzolu je u [preview.md](preview.md#demo-sa-pravim-nalogom-teacherexamplecom)). Posle `docker compose down -v` MFA se uključuje ponovo.
 
 Lozinka oba demo naloga je `Seed__DevelopmentPassword` iz `.env`.
@@ -76,7 +76,7 @@ dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifie
 powershell -ExecutionPolicy Bypass -File scripts/test-labvisibility-postgres.ps1
 ```
 
-Očekivano: svi testovi prolaze (340 sa PostgreSQL-om). Za objašnjenje izdvojiti po jedan test po delu:
+Očekivano: svi testovi prolaze (349 sa PostgreSQL-om). Za objašnjenje izdvojiti po jedan test po delu:
 
 | Pretnja | Test | Ko objašnjava |
 |---|---|---|
@@ -94,6 +94,6 @@ Očekivano: svi testovi prolaze (340 sa PostgreSQL-om). Za objašnjenje izdvojit
 |---|---|
 | Prijava kaže „pogrešna lozinka“, a lozinka je tačna | audit uloga nije napravljena (`503 login_unavailable`); korak 3 pripreme |
 | Nastavnik ostaje na ekranu za kod | `MfaPending` sesija traje 5 minuta; ponoviti prijavu |
-| Kolačić se ne pamti | otvoreno je `127.0.0.1` umesto `localhost` |
+| Kolačić se ne pamti | adresa u browseru nije ista kao pri prijavi; otvoriti <http://localhost:5173> i prijaviti se ponovo |
 | Uneti ključ se ne vidi u bazi | nedostaje red `ConnectionStrings__LabVisibility` u `.env`, pa modul radi u memoriji; korak 1, pa restart API-ja |
 | Laboratorija `5555…` je već dobila ključ iz ranije probe | `scripts/labvisibility-reset.ps1` vraća početno stanje |

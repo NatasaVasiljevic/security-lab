@@ -192,11 +192,12 @@ public class LabVisibilityPostgresTests
     }
 
     [Test]
-    public async Task Store_FailedSave_RollsBackAndKeepsOldKey()
+    public async Task Store_FailedSave_ReturnsStorageUnavailable_RollsBackAndKeepsOldKey()
     {
         // NEGATIVNI TEST: brisanje starog ključa i upis novog su jedna transakcija.
         // Novi ključ pokazuje na zadatak koji ne postoji u bazi, pa upis pada na stranom ključu
-        // posle brisanja; stari ključ mora da ostane ceo.
+        // posle brisanja; stari ključ mora da ostane ceo. ADR-004: greška baze je rezultat
+        // storage.unavailable (API 503), a ne izuzetak koji bi došao do klijenta kao 500.
         var dbFactory = new PostgresDbFactory();
         var content = DraftLab();
         await SeedAsync(dbFactory, content, Answers());
@@ -206,8 +207,8 @@ public class LabVisibilityPostgresTests
             [PublicTask.Create("t3", 1, "Zadatak koji nije u bazi?", ["X"]).RequireSuccess()]).RequireSuccess();
         var badKey = EvaluatorKey.Create(notInDatabase, [TaskAnswerKey.Create("t3", "X").RequireSuccess()]).RequireSuccess();
 
-        Assert.ThrowsAsync<DbUpdateException>(async () =>
-            await new EfEvaluatorKeyStore(dbFactory).SaveAsync(badKey));
+        var saved = await new EfEvaluatorKeyStore(dbFactory).SaveAsync(badKey);
+        Assert.That(saved, Is.EqualTo(new LabVisibilityResult.Failure(LabVisibilityErrorCodes.StorageUnavailable)));
 
         var kept = await new EfEvaluatorKeyStore(dbFactory).GetAsync(content.LabId);
         Assert.That(kept, Is.Not.Null, "Rollback nije vratio obrisan ključ.");

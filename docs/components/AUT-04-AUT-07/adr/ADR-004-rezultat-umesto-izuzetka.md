@@ -13,7 +13,11 @@ Pojašnjenje asistenta, kako su ga primenili REV i AUT-01 (`docs/components/REV-
 1. Modul ima sopstveni tip `LabVisibilityResult<T>` / `LabVisibilityResult`: zatvoreni `Success` i `Failure(code)`, sa `Match`, `Bind`, `Map` i `Collect`, po uzoru na `AuthoringResult` (AUT-01/AUT-06). Konstruktor je privatan, pa drugi slučajevi ne postoje.
 2. Svi kodovi su konstante u `LabVisibilityErrorCodes`. Kod nikad ne sadrži tekst iz zahteva, odgovor ni poruku izuzetka. Postojeći HTTP kodovi (`key.*`) su iste vrednosti, pa se ugovor ne menja.
 3. Domen (`LabPublicContent.Create`, `EvaluatorKey.Create`) vraća rezultat. `IEvaluatorKeyStore.SaveAsync` vraća rezultat (`lab.state_changed` za T27).
-4. Granice modula: greška baze u skladištima, AUD-a u audit adapteru i ACC-02 u članstvu hvata se samo tu i postaje rezultat, `null` sa alarmom ili `None` (fail-closed). Otkazivanje pozivaoca se propagira (`throw;` u `AccCourseMembership`).
+4. Granice modula: tehnička greška zavisnosti hvata se samo tu i postaje rezultat. Otkazivanje pozivaoca se propagira (`throw;`).
+    - **Baza, čitanje** (`EfLabPublicContentReader.GetAsync`, `EfEvaluatorKeyStore.GetAsync`): nedostupna baza (`DbException`, `DbUpdateException`, `TimeoutException`) i oštećen red daju `null` sa alarmom bez sadržaja, pa korisnik dobija `404` kao za nepostojeću laboratoriju, a ocenjivanje nema ključ (fail-closed).
+    - **Baza, upis ključa** (`EfEvaluatorKeyStore.SaveAsync`): ista greška posle uspešne autorizacije daje `Failure(storage.unavailable)`. Greška pre potvrde transakcije je poništava i stari ključ ostaje; ako veza pukne tokom `CommitAsync`, ishod je nepoznat (baza je možda potvrdila upis), pa i audit Failure tada može da ne odgovara stvarnom stanju. Klijent u oba slučaja dobija `503` i ponavlja upis, što je bezbedno jer upis uvek zamenjuje ceo ključ. Use case vraća ishod `Unavailable`, API `503` sa `{ "code": "storage_unavailable" }` i `no-store`, bez poruke izuzetka, a audit dobija ishod Failure (`unavailable`).
+    - **Baza u politici:** greška baze u politici pristupa hvata odluka tima 3 (`DefaultDenyAccessDecision`) i daje odbijanje, pa `404`.
+    - **AUD** u audit adapteru → `audit.unavailable` + alarm; **ACC-02** u članstvu → `membership.unavailable` → `None` (fail-closed).
 5. Ugovori koje koriste drugi moduli ostaju isti (`ICourseMembership.GetRoleAsync`, `ILabPublicContentReader.GetAsync`, `ILabVisibilityAudit.WriteAsync`); jasan ishod daju dodatne metode (`GetMembershipAsync`, `RecordAsync`).
 6. Rezultat use case-a se u HTTP odgovor prevodi na jednom mestu (`LabVisibilityHttpMapper`); nepoznat kod se ne šalje klijentu.
 
@@ -25,10 +29,12 @@ Pojašnjenje asistenta, kako su ga primenili REV i AUT-01 (`docs/components/REV-
 
 ## Posledice
 
+- Skladišta bez HTTP rute (`EfLabPublicationStateStore`, `EfEvaluatorKeyCoverage`, koje koristi samo `ApplyLabPublication`) ne hvataju grešku baze; njihov poziv dolazi od budućeg adaptera objave (#418), koji je granica za taj tok.
+
 - U modulu nema `throw` osim propagacije otkazivanja; to se proverava pretragom koda.
 - Testovi drugih timova koji prave našu laboratoriju koriste test helper (`TestLabs`), jer `Create` vraća rezultat (#457).
 - Nema asinhronih pomoćnih metoda (`BindAsync`); skladišta koriste `Match`.
 
 ## Dokaz
 
-`LabVisibilityResultTests` (neuspeh se prenosi bez poziva sledećeg koraka, kodovi jedinstveni, `key.*` vrednosti nepromenjene), `LabVisibilityHttpMapperTests` (svaki ishod i skrivanje nepoznatog koda), `LabVisibilityDomainTests` (`CreateLab_*`, `CreateKey_*`), `SaveEvaluatorKeyStateRaceTests`, `LabVisibilityPersistenceTests` (`EfReader_InvalidContentInDatabase_ReturnsNullAndRaisesAlarm`), `LabVisibilityDurableAuditTests` (`RecordAsync_*`), `AccCourseMembershipTests` (`GetMembershipAsync_*`).
+`LabVisibilityResultTests` (neuspeh se prenosi bez poziva sledećeg koraka, kodovi jedinstveni, `key.*` vrednosti nepromenjene), `LabVisibilityHttpMapperTests` (svaki ishod i skrivanje nepoznatog koda), `LabVisibilityDomainTests` (`CreateLab_*`, `CreateKey_*`), `SaveEvaluatorKeyStateRaceTests`, `LabVisibilityPersistenceTests` (`EfReader_InvalidContentInDatabase_ReturnsNullAndRaisesAlarm`), `LabVisibilityStorageFailureTests` (nedostupna baza: čitanje `null`, upis `storage.unavailable`, API `503` sa auditom i nepromenjenim ključem), `LabVisibilityPostgresTests.Store_FailedSave_ReturnsStorageUnavailable_RollsBackAndKeepsOldKey`, `LabVisibilityDurableAuditTests` (`RecordAsync_*`), `AccCourseMembershipTests` (`GetMembershipAsync_*`).

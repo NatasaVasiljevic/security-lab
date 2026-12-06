@@ -148,11 +148,15 @@ public sealed class SaveEvaluatorKey(
 
         // T27: skladište ponovo proverava stanje pod lock-om. Ako je laboratorija objavljena između
         // provere iznad i upisa, ključ se ne menja i odgovor je isti kao za objavljenu (409).
+        // Nedostupna baza nije „objavljeno“: ishod je Unavailable (503); klijent ponavlja ceo upis.
         return saved.Match(
             () => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Saved),
-            code => code == LabVisibilityErrorCodes.LabNotFound
-                ? new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.NotFound)
-                : new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Published));
+            code => code switch
+            {
+                LabVisibilityErrorCodes.LabNotFound => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.NotFound),
+                LabVisibilityErrorCodes.StorageUnavailable => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Unavailable),
+                _ => new SaveEvaluatorKeyResult(SaveEvaluatorKeyOutcome.Published)
+            });
     }
 
     private static SaveEvaluatorKeyResult Invalid(string code) =>

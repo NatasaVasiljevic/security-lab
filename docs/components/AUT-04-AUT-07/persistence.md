@@ -223,7 +223,7 @@ Na KT1 su testovi ponašanja radili nad EF InMemory provider-om, koji ne pokazuj
 | `KeyStoreSql_DoesTouchEvaluatorKeyTable` | Kontrola: hvatanje radi, store čita tabelu ključa. | T4 |
 | `Database_AnswerColumnExistsOnlyInEvaluatorKeyTable` | U `information_schema` prave baze kolona sa „answer“ postoji samo u `lab_evaluator_key`. | T4 |
 | `Reader_ReadsLabFromPostgres_WithoutAnswer` | Reader čita iz baze, `text[]` opcije se vraćaju cele i u redu, JSON nema odgovor. | T3, T4 |
-| `Store_FailedSave_RollsBackAndKeepsOldKey` | **Negativni test.** Upis novog ključa pada na stranom ključu posle brisanja starog; transakcija se poništava i stari ključ ostaje ceo. | T30 |
+| `Store_FailedSave_ReturnsStorageUnavailable_RollsBackAndKeepsOldKey` | **Negativni test.** Upis novog ključa pada na stranom ključu posle brisanja starog; transakcija se poništava, stari ključ ostaje ceo, a skladište vraća `Failure(storage.unavailable)` umesto izuzetka (ADR-004). | T30 |
 | `Store_SaveThenGet_RoundTripsKey`, `Store_Save_ReplacesWholeKey` | Upis i zamena celog ključa. | T30 |
 | `Store_IncompleteKeyInDatabase_IsRejected` | Nepotpun ključ iz baze se ne vraća (`null`), uz alarm bez odgovora. | T30 |
 | `NewLab_KeyFails_NothingIsSaved` | **Negativni test.** Sadržaj i ključ nove laboratorije idu u isti `SaveChanges`; kad ključ padne na stranom ključu, ne ostaje ni sadržaj (nema laboratorije bez ključa). | T30 |
