@@ -24,53 +24,11 @@ flowchart LR
 
 ## Tok podataka (DFD)
 
-```mermaid
-flowchart LR
-    subgraph C["Klijent — nepouzdana strana"]
-        A["Autor"]
-        R["Pregledavač"]
-    end
-    subgraph S["Serverska granica poverenja"]
-        P1(["1. Učitaj identitet i proveri pristup"])
-        P2(["2. Učitaj listu ili detalj"])
-        P3(["3. Proveri stanje, verziju, hash i ključ"])
-        P4(["4. Ponovo validiraj snapshot i dodeli broj"])
-        P5(["5. Upiši ili vrati potvrđeni rezultat"])
-        P6(["6. Kreiraj nacrt i izračunaj hash"])
-        V["Adapter sadržaja i evaluator validator"]
-        X["Audit pristupnih odluka"]
-    end
-    subgraph DB["Granica skladišta — PostgreSQL"]
-        D1[("D1 Revizije i politike kursa")]
-        D2[("D2 Odluke i operacije, brojevi i snapshot-i")]
-        D3[("D3 Definicije revizija")]
-        D4[("D4 LAB skladište — laboratorija i stvarni kurs")]
-    end
-    A -->|"Predaja / pregled: ID, verzija, hash, ključ"| P1
-    A -->|"Kreiranje: laboratorija, kurs, definicija"| P1
-    R -->|"Lista / odluka: ID, verzija, hash, ključ, komentar"| P1
-    P1 -->|"Autorizovani identitet i opseg"| P2
-    P1 -->|"Autorizovana komanda"| P3
-    P1 -->|"Dozvola kursa i vlasništvo laboratorije"| P6
-    D4 -->|"Pouzdani CourseId i CreatedBy; nepoznata veza se odbija"| P6
-    P6 -->|"Nova revizija"| D1
-    P6 -->|"Definicija"| D3
-    P6 -->|"ID, verzija i hash"| A
-    P1 -.->|"Odluka pristupa i korelacija"| X
-    D1 -->|"Metapodaci i politika"| P2
-    D2 -->|"Istorija bez snapshot-a"| P2
-    D1 -->|"Stanje pod zaključavanjem"| P3
-    D2 -->|"Prethodna potvrda"| P3
-    P3 -->|"Novo odobrenje"| P4
-    P4 <-->|"ID / validirani bajtovi ili greške"| V
-    D3 -->|"Sačuvana definicija"| V
-    P3 -->|"Predaja, vraćanje ili ponavljanje"| P5
-    P4 -->|"Validirani snapshot i broj"| P5
-    P5 -->|"Status i verzija"| D1
-    P5 -->|"Odluka, potvrda, snapshot pri objavi"| D2
-    P2 -->|"Lista ili detalj"| C
-    P5 -->|"Rezultat ili šifra greške"| C
-```
+Glavni dokument je [DFD-MARKO.md](REV-05-use-cases/DFD-MARKO.md), sa objašnjenjem oznaka P1–P4 i D1–D5. P1 i D4 pripadaju Lukinom delu i prikazani su samo da bi tok bio potpun.
+
+![DFD: kreiranje nacrta, pregled i odluka, validacija i objava](REV-05-use-cases/diagrams/marko-dfd-overview.png)
+
+[Otvori SVG za uvećavanje i uređivanje](REV-05-use-cases/diagrams/marko-dfd-overview.svg).
 
 ## HTTP ugovor
 
