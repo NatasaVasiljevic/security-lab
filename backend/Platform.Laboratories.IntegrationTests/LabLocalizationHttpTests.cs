@@ -24,8 +24,12 @@ using Platform.Laboratories.Infrastructure.Composition;
 using Platform.Laboratories.Infrastructure.Persistence;
 using Platform.LaboratoryPersistence.Composition;
 using Platform.LaboratoryPersistence.Infrastructure.Persistence;
+using Platform.LabLocalization.Infrastructure.Persistence;
 using Platform.LabVisibility.Contracts;
+using Platform.LabVisibility.Domain;
 using Platform.LabVisibility.Infrastructure.Membership;
+using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Laboratories.Domain.Enums;
 using Testcontainers.PostgreSql;
 using Platform.Identity.Testing;
 using Platform.Identity.Services.Sessions;
@@ -46,12 +50,29 @@ public sealed class LabLocalizationHttpTests
     private WebApplicationFactory<Program> host = null!;
     private Guid teacher, otherTeacher, student, course, lab;
     private HttpClient teacherClient = null!, otherTeacherClient = null!, studentClient = null!, outsiderClient = null!;
+    private string studentToken = null!;
 
     [OneTimeSetUp]
     public async Task Start()
     {
         await database.StartAsync();
-        host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        host = CreateHost();
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<LaboratoryDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>().Database.MigrateAsync();
+        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(database.GetConnectionString());
+        // LAB-07: prevodi su u PostgreSQL-u, u sopstvenoj šemi lab_localization.
+        await PostgresLabLocalizationRepository.MigrateAsync(database.GetConnectionString());
+        await using var visibility = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<LabVisibilityDbContext>>().CreateDbContextAsync();
+        await visibility.Database.MigrateAsync();
+    }
+
+    // Production host nad izolovanom bazom. Drugi host nad istom bazom glumi restart API-ja.
+    private WebApplicationFactory<Program> CreateHost() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
@@ -59,7 +80,9 @@ public sealed class LabLocalizationHttpTests
                 {
                     ["ConnectionStrings:Identity"] = database.GetConnectionString(),
                     ["ConnectionStrings:Laboratories"] = database.GetConnectionString(),
-                    ["ConnectionStrings:Authoring"] = database.GetConnectionString()
+                    ["ConnectionStrings:Authoring"] = database.GetConnectionString(),
+                    // Pravi EF reader Tima 6: vidljivost se čita iz lab_visibility, kao u aplikaciji.
+                    ["ConnectionStrings:LabVisibility"] = database.GetConnectionString()
                 }));
             // Isti razlog kao u RevisionHttpWorkflowTests: minimalni host cita neke connection string-ove
             // pre odlozene test konfiguracije, pa se stvarni adapteri vezuju za izolovanu bazu.
@@ -80,13 +103,6 @@ public sealed class LabLocalizationHttpTests
                 services.AddSingleton<ICourseMembership>(sp => sp.GetRequiredService<InMemoryCourseMembership>());
             });
         });
-        using var scope = host.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<PlatformIdentityDbContext>().Database.MigrateAsync();
-        await scope.ServiceProvider.GetRequiredService<LaboratoryDbContext>().Database.MigrateAsync();
-        await scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>().Database.MigrateAsync();
-        await scope.ServiceProvider.GetRequiredService<RevisionSecurityDbContext>().Database.MigrateAsync();
-        await AuditPersistenceExtensions.MigrateAuditDatabaseAsync(database.GetConnectionString());
-    }
 
     [SetUp]
     public async Task Seed()
@@ -99,7 +115,8 @@ public sealed class LabLocalizationHttpTests
             identity.Accounts.Add(new UserAccount(user, $"{user:N}@example.test"));
         teacherClient = Client(AddSession(identity, teacher));
         otherTeacherClient = Client(AddSession(identity, otherTeacher));
-        studentClient = Client(AddSession(identity, student));
+        studentToken = AddSession(identity, student);
+        studentClient = Client(studentToken);
         outsiderClient = Client(AddSession(identity, outsider));
         await identity.SaveChangesAsync();
 
@@ -109,6 +126,7 @@ public sealed class LabLocalizationHttpTests
         membership.Set(course, student, CourseRole.Student);
 
         lab = await AddLaboratory();
+        await SetVisibility(nameof(LabVisibilityState.Published));
         var revisions = scope.ServiceProvider.GetRequiredService<LaboratoriesDbContext>();
         // Kurs dozvoljava da autor sam objavi; nezavisno odobrenje pokrivaju REV-05 testovi.
         revisions.CoursePublishPolicies.Add(((CoursePublishPolicy.CreationResult.Success)
@@ -286,6 +304,48 @@ public sealed class LabLocalizationHttpTests
         Assert.That((await ReadContent(teacherClient, "?lang=sr")).RevisionId, Is.EqualTo(revision));
     }
 
+    [Test]
+    public async Task ArchivedLaboratory_IsHiddenFromStudent_ButAuthorStillReadsIt()
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+        await ArchiveLaboratory();
+
+        await AssertHiddenFromStudent();
+        Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
+    }
+
+    [TestCase(nameof(LabVisibilityState.Draft))]
+    [TestCase(nameof(LabVisibilityState.Archived))]
+    public async Task WithdrawnPublicContent_IsHiddenFromStudent_ButAuthorStillReadsIt(string state)
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+        await SetVisibility(state);
+
+        await AssertHiddenFromStudent();
+        Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
+    }
+
+    // Reader vraća null i za nepostojeći i za neispravan zapis; stanje nije potvrđeno, pa student ne vidi
+    // sadržaj ni kada REV ima objavljenu reviziju.
+    [TestCase("Bogus")]
+    [TestCase(null)]
+    public async Task UnconfirmedVisibility_IsHiddenFromStudent_EvenWithPublishedRevision(string? storedState)
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+        await SetVisibility(storedState);
+
+        await AssertHiddenFromStudent();
+        Assert.That((await ReadContent(teacherClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
+    }
+
+    [Test]
+    public async Task PublishedPublicContent_KeepsContentVisibleToStudent()
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+
+        Assert.That((await ReadContent(studentClient, "?lang=en")).RevisionId, Is.EqualTo(revision));
+    }
+
     // ------------------------------------------------------------------ dodavanje prevoda
 
     [Test]
@@ -349,6 +409,47 @@ public sealed class LabLocalizationHttpTests
         Assert.That((await ReadContent(studentClient, "?lang=en")).Language, Is.EqualTo("sr"));
     }
 
+    // Objava i prevod istovremeno: druga konekcija drži isto zaključavanje kao REV objava (FOR UPDATE u
+    // ReviewService). Prevod je već prošao proveru nacrta van transakcije i mora da sačeka objavu.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task TranslationRacingPublication_NeverLandsOnAPublishedRevision(bool publicationCommits)
+    {
+        var (draft, _) = await CreateDraft();
+        await using var rev = new NpgsqlConnection(database.GetConnectionString());
+        await rev.OpenAsync();
+        await using var publication = await rev.BeginTransactionAsync();
+        await Sql(rev, publication, """SELECT 1 FROM laboratories."LabRevisions" WHERE "Id" = @id FOR UPDATE""", draft);
+
+        var pending = PostTranslation(teacherClient, lab, draft, "en", "Racing text");
+        await WaitUntilTranslationWaitsForLock();
+        Assert.That(pending.IsCompleted, Is.False, "Upis prevoda nije sačekao objavu.");
+
+        if (publicationCommits)
+        {
+            await Sql(rev, publication, $"""UPDATE laboratories."LabRevisions" SET "Status" = {(int)LabRevisionStatus.Published} WHERE "Id" = @id""", draft);
+            await publication.CommitAsync();
+        }
+        else
+        {
+            await publication.RollbackAsync();
+        }
+
+        using var response = await pending;
+        var stored = await StoredTranslations(draft);
+        if (publicationCommits)
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(await ErrorCode(response), Is.EqualTo("REVISION_NOT_DRAFT"));
+            Assert.That(stored, Is.Zero);
+        }
+        else
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), await response.Content.ReadAsStringAsync());
+            Assert.That(stored, Is.EqualTo(1));
+        }
+    }
+
     [Test]
     public async Task ExistingTranslation_IsNotOverwritten()
     {
@@ -393,7 +494,100 @@ public sealed class LabLocalizationHttpTests
         });
     }
 
+    // ------------------------------------------------------------------ trajnost i audit prevoda
+
+    [Test]
+    public async Task Translation_SurvivesApiRestart()
+    {
+        var revision = await PublishRevision("Analiza logova", english: "Log analysis");
+
+        // Novi API proces nad istom bazom: ništa iz memorije prvog hosta nije dostupno.
+        // Članstvo je u ovom testu memorijsko (u aplikaciji dolazi iz ACC-02), pa se zadaje i novom procesu.
+        await using var restarted = CreateHost();
+        restarted.Services.GetRequiredService<InMemoryCourseMembership>().Set(course, student, CourseRole.Student);
+        using var client = Client(restarted, studentToken);
+        using var response = await client.GetAsync(ContentUrl(lab) + "?lang=en");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        var content = (await response.Content.ReadFromJsonAsync<Content>())!;
+        Assert.That((content.RevisionId, content.Language, content.Title, content.EvaluatorVersion),
+            Is.EqualTo((revision, "en", "Log analysis", Evaluator)));
+    }
+
+    [Test]
+    public async Task Translation_IsStoredInPostgreSql()
+    {
+        var (draft, _) = await CreateDraft();
+        await AddTranslation(draft, "en", "Log analysis");
+
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var sql = new NpgsqlCommand(
+            "SELECT title FROM lab_localization.translations WHERE revision_id = @revision AND language = 'en'", connection);
+        sql.Parameters.AddWithValue("revision", draft);
+        Assert.That(await sql.ExecuteScalarAsync(), Is.EqualTo("Log analysis"));
+    }
+
+    [Test]
+    public async Task AddedTranslation_IsAuditedWithTrustedActorAndWithoutText()
+    {
+        var (draft, _) = await CreateDraft();
+
+        using var response = await PostTranslation(teacherClient, lab, draft, "en", "Secret title text");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+        var records = await TranslationRecords(correlation);
+        Assert.That(records, Has.Count.EqualTo(1));
+        var record = records.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(record.Actor, Is.EqualTo(teacher));
+            Assert.That(record.Course, Is.EqualTo(course));
+            Assert.That(record.Resource, Is.EqualTo(draft.ToString("D")));
+            Assert.That(record.Details, Does.Contain(lab.ToString("D")).And.Contain("\"en\""));
+            Assert.That(record.Details, Does.Not.Contain("Secret title text"));
+        });
+    }
+
+    [Test]
+    public async Task RefusedOrConflictingTranslation_IsNotAuditedAsSuccess()
+    {
+        var (draft, _) = await CreateDraft();
+        await AddTranslation(draft, "en", "Log analysis");
+
+        using var conflict = await PostTranslation(teacherClient, lab, draft, "en", "Second");
+        using var denied = await PostTranslation(studentClient, lab, draft, "en", "Student text");
+        using var invalid = await PostTranslation(teacherClient, lab, draft, "en", "");
+
+        foreach (var response in new[] { conflict, denied, invalid })
+        {
+            var correlation = response.Headers.GetValues("X-Correlation-ID").Single();
+            Assert.That(await TranslationRecords(correlation), Is.Empty, response.StatusCode.ToString());
+        }
+    }
+
     // ------------------------------------------------------------------ pomoćno
+
+    private sealed record TranslationRecord(Guid Actor, Guid? Course, string? Resource, string Details);
+
+    private async Task<List<TranslationRecord>> TranslationRecords(string correlation)
+    {
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var sql = new NpgsqlCommand("""
+            SELECT actor_id, course_id, resource_id, details::text
+            FROM audit.audit_events
+            WHERE event_type = 'laboratory.translation.added' AND outcome = 'Success' AND correlation_id = @correlation
+            """, connection);
+        sql.Parameters.AddWithValue("correlation", correlation);
+        await using var reader = await sql.ExecuteReaderAsync();
+        var records = new List<TranslationRecord>();
+        while (await reader.ReadAsync())
+            records.Add(new TranslationRecord(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3)));
+        return records;
+    }
 
     private const string Goal = "Pronađi neuspešne prijave";
     private const string Question = "Koji događaj nije uspeo?";
@@ -430,6 +624,83 @@ public sealed class LabLocalizationHttpTests
         var laboratory = Laboratory.Create(course, "Localized laboratory", teacher).Laboratory!;
         await scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>().AddAsync(laboratory);
         return laboratory.Id;
+    }
+
+    private static async Task Sql(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, Guid id)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("id", id);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<long> StoredTranslations(Guid revision)
+    {
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM lab_localization.translations WHERE revision_id = @id", connection);
+        command.Parameters.AddWithValue("id", revision);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    // Čeka dok upis prevoda ne stane na zaključavanju revizije (FOR SHARE), najviše 10 sekundi.
+    private async Task WaitUntilTranslationWaitsForLock()
+    {
+        await using var connection = new NpgsqlConnection(database.GetConnectionString());
+        await connection.OpenAsync();
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'",
+                connection);
+            if ((long)(await command.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("Upis prevoda nije stigao do zaključavanja revizije.");
+    }
+
+    // Student ne sme ni da sazna da laboratorija postoji: isti odgovor kao za nepostojeću.
+    private async Task AssertHiddenFromStudent()
+    {
+        using var nonexistent = await studentClient.GetAsync(ContentUrl(Guid.NewGuid()) + "?lang=en");
+        foreach (var query in new[] { "?lang=sr", "?lang=en" })
+        {
+            using var response = await studentClient.GetAsync(ContentUrl(lab) + query);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo(await nonexistent.Content.ReadAsStringAsync()));
+        }
+    }
+
+    private async Task ArchiveLaboratory()
+    {
+        using var scope = host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ILaboratoryRepository>();
+        var current = (await repository.GetByIdAsync(lab))!;
+        var archived = Laboratory.Rehydrate(current.Id, current.CourseId, current.Title, LabStatus.Archived,
+            current.CreatedBy, current.CreatedAt).Laboratory!;
+        Assert.That(await repository.UpdateAsync(archived), Is.EqualTo(RepositoryResult.Ok));
+    }
+
+    // Upisuje red u lab_visibility.lab_public_content; null briše red (laboratorija bez zapisa vidljivosti).
+    private async Task SetVisibility(string? state)
+    {
+        await using var db = await host.Services.GetRequiredService<IDbContextFactory<LabVisibilityDbContext>>()
+            .CreateDbContextAsync();
+        var row = await db.PublicContents.SingleOrDefaultAsync(value => value.LabId == lab);
+        if (state is null)
+        {
+            if (row is not null) db.PublicContents.Remove(row);
+        }
+        else if (row is null)
+        {
+            db.PublicContents.Add(new LabPublicContentRow
+                { LabId = lab, CourseId = course, AuthorId = teacher, State = state, Title = "Analiza logova", Goal = Goal });
+        }
+        else
+        {
+            row.State = state;
+        }
+        await db.SaveChangesAsync();
     }
 
     // Prevod se dodaje dok je revizija nacrt, pa se revizija objavljuje.
@@ -488,9 +759,11 @@ public sealed class LabLocalizationHttpTests
         return denials;
     }
 
-    private HttpClient Client(string token)
+    private HttpClient Client(string token) => Client(host, token);
+
+    private static HttpClient Client(WebApplicationFactory<Program> target, string token)
     {
-        var client = host.CreateCsrfClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var client = target.CreateCsrfClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie.Name}={token}");
         return client;
     }

@@ -20,6 +20,7 @@ public class AddLabLocalizationTests
 
     private FakeRevisionReader _revisions = null!;
     private InMemoryLabLocalizationRepository _localizations = null!;
+    private FakeLocalizationAudit _audit = null!;
     private AddLabLocalization _add = null!;
 
     [SetUp]
@@ -28,7 +29,8 @@ public class AddLabLocalizationTests
         _revisions = new FakeRevisionReader();
         _revisions.Add(LabId, Draft);
         _localizations = new InMemoryLabLocalizationRepository();
-        _add = new AddLabLocalization(new FakeLocalizationAccess(TeacherId), _revisions, _localizations);
+        _audit = new FakeLocalizationAudit();
+        _add = new AddLabLocalization(new FakeLocalizationAccess(TeacherId), _revisions, _localizations, _audit);
     }
 
     private Task<LocalizationResult<LabLocalization>> Add(Guid actorId, string? language = "en", string? title = "Access control", Guid? labId = null, Guid? revisionId = null) =>
@@ -40,6 +42,7 @@ public class AddLabLocalizationTests
     {
         Assert.That(await _localizations.GetAsync(RevisionId, LabLanguage.En), Is.Null);
         Assert.That(await _localizations.GetAsync(RevisionId, LabLanguage.Sr), Is.Null);
+        Assert.That(_audit.Recorded, Is.Empty, "nothing stored, so no success record");
     }
 
     [Test]
@@ -139,5 +142,28 @@ public class AddLabLocalizationTests
 
         Assert.That(await CodeOf(Add(TeacherId, "en", "Second")), Is.EqualTo(LocalizationErrorCodes.Conflict));
         Assert.That((await _localizations.GetAsync(RevisionId, LabLanguage.En))!.Title, Is.EqualTo("First"));
+    }
+
+    [Test]
+    public async Task Stored_translation_is_recorded_in_the_audit_log_once()
+    {
+        var added = await Add(TeacherId, "en", "Access control");
+
+        Assert.That(added.IsSuccess, Is.True);
+        Assert.That(_audit.Recorded, Has.Count.EqualTo(1));
+        var (labId, translation) = _audit.Recorded.Single();
+        Assert.That(labId, Is.EqualTo(LabId));
+        Assert.That((translation.RevisionId, translation.Language), Is.EqualTo((RevisionId, LabLanguage.En)));
+    }
+
+    [Test]
+    public async Task Conflicting_second_translation_is_not_recorded_as_a_success()
+    {
+        await Add(TeacherId, "en", "First");
+
+        await Add(TeacherId, "en", "Second");
+
+        Assert.That(_audit.Recorded, Has.Count.EqualTo(1));
+        Assert.That(_audit.Recorded.Single().Translation.Title, Is.EqualTo("First"));
     }
 }

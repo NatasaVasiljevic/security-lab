@@ -4,7 +4,10 @@ using System.Collections.Concurrent;
 using Platform.LabLocalization.Application;
 using Platform.LabLocalization.Domain;
 
-/// <summary>Keeps translations in memory until the module moves to PostgreSQL; they are lost on restart.</summary>
+/// <summary>
+/// Translations in memory, lost on restart: for unit tests and for Development/Testing without
+/// ConnectionStrings:Laboratories. The application otherwise uses PostgresLabLocalizationRepository.
+/// </summary>
 public sealed class InMemoryLabLocalizationRepository : ILabLocalizationRepository
 {
     private readonly ConcurrentDictionary<(Guid RevisionId, LabLanguage Language), LabLocalization> _store = new();

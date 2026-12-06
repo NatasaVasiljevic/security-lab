@@ -188,7 +188,16 @@ internal static class AuditDraftExamples
         foreach (string eventType in new[] { AuditEventTypes.LaboratoryCreated, AuditEventTypes.LaboratoryRenamed })
             yield return (new AuditEventDraft(eventType, AuditOutcome.Success, CourseId,
                 Details: Details(("laboratoryId", TargetAccountId.ToString()))), UserContext);
+        yield return (TranslationAdded(), UserContext);
     }
+
+    public static AuditEventDraft TranslationAdded() =>
+        new(
+            AuditEventTypes.LaboratoryTranslationAdded,
+            AuditOutcome.Success,
+            CourseId,
+            new AuditResourceRef(AuditResourceTypes.Revision, DelegationId.ToString("D")),
+            Details(("laboratoryId", TargetAccountId.ToString("D")), ("language", "en")));
 
     public static AuditEventDraft ResultsSensitiveAccessed() =>
         new(

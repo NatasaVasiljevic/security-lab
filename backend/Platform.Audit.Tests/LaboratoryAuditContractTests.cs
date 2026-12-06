@@ -56,6 +56,58 @@ public sealed class LaboratoryAuditContractTests
         Assert.That(new AuditDraftValidator().Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
     }
 
+    // LAB-07: uspesno dodat prevod. Odbijanje je access.denied, pa ovaj tip ima samo Success.
+    [Test]
+    public async Task TranslationAdded_IsStoredWithIdentifiersAndLanguageOnly()
+    {
+        var store = new Store();
+        var writer = new AuditWriter(new AuditDraftValidator(), new ContextProvider(), store,
+            new Clock(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero)));
+
+        var result = await writer.WriteAsync(TranslationAdded());
+
+        Assert.That(result.IsRecorded, Is.True);
+        AuditEvent record = store.Events.Single();
+        Assert.That(record.ActorId, Is.EqualTo(UserId));
+        Assert.That(record.EventType, Is.EqualTo(AuditEventTypes.LaboratoryTranslationAdded));
+        Assert.That(record.Details.Keys, Is.EquivalentTo(new[] { "laboratoryId", "language" }));
+    }
+
+    [Test]
+    public void TranslationAdded_RejectsDenialsAnonymousActorsAndOtherLanguages()
+    {
+        var validator = new AuditDraftValidator();
+        var valid = TranslationAdded();
+        Assert.Multiple(() =>
+        {
+            Assert.That(validator.Validate(valid, UserContext), Is.EqualTo(AuditRejectionCode.None));
+            Assert.That(validator.Validate(valid, AnonymousContext), Is.Not.EqualTo(AuditRejectionCode.None));
+            Assert.That(validator.Validate(valid with { Outcome = AuditOutcome.Denied }, UserContext),
+                Is.Not.EqualTo(AuditRejectionCode.None));
+            Assert.That(validator.Validate(valid with { CourseId = null }, UserContext),
+                Is.Not.EqualTo(AuditRejectionCode.None));
+            Assert.That(validator.Validate(valid with { Resource = null }, UserContext),
+                Is.Not.EqualTo(AuditRejectionCode.None));
+            Assert.That(validator.Validate(valid with
+            {
+                Details = Details(("laboratoryId", TargetAccountId.ToString("D")), ("language", "sr"))
+            }, UserContext), Is.Not.EqualTo(AuditRejectionCode.None));
+        });
+    }
+
+    [TestCase("title")]
+    [TestCase("description")]
+    [TestCase("instructions")]
+    [TestCase("actorId")]
+    public void TranslationAdded_RejectsTextAndForgedActor(string key)
+    {
+        var draft = TranslationAdded() with
+        {
+            Details = Details(("laboratoryId", TargetAccountId.ToString("D")), ("language", "en"), (key, "sensitive"))
+        };
+        Assert.That(new AuditDraftValidator().Validate(draft, UserContext), Is.EqualTo(AuditRejectionCode.UnknownDetailKey));
+    }
+
     private sealed class ContextProvider : IAuditContextProvider
     {
         public AuditContext GetCurrentContext() => UserContext;

@@ -464,6 +464,8 @@ if (app.Environment.IsDevelopment())
     if (builder.Configuration.GetValue("Revisions:Development:MigrateOnStartup", true))
         await app.Services.ApplyRevisionMigrationsAsync(startupCancellation);
     await app.Services.SeedCoursePublishPoliciesAsync(startupCancellation);
+    // LAB-07: šema prevoda (lab_localization) uz ConnectionStrings:Laboratories; demo podaci: scripts/lab07/seed.ps1.
+    await app.MigrateLabLocalizationForDevelopmentAsync(startupCancellation);
     if (migrateIdentity && await app.ApplyIdentityMigrationsAsync(startupCancellation))
     {
         // IDN-03: the Audit record of a status change is written in the identity transaction,

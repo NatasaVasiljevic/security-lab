@@ -12,4 +12,5 @@ public static class LocalizationErrorCodes
     public const string NotFound = "NOT_FOUND";
     public const string Conflict = "CONFLICT";
     public const string RevisionNotDraft = "REVISION_NOT_DRAFT";
+    public const string StorageUnavailable = "STORAGE_UNAVAILABLE";
 }
