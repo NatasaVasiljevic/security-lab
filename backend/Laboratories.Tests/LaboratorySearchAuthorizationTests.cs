@@ -5,13 +5,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.LabMetadata;
 using Platform.LaboratoryPersistence.Application;
 using Platform.LabVisibility.Contracts;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using static Laboratories.Tests.LabSearchTestContext;
 
 namespace Laboratories.Tests;
 
@@ -26,10 +26,10 @@ public sealed class LaboratorySearchAuthorizationTests
         var repository = new SearchRepository();
         var metadata = new MetadataStore();
         var access = new RevocableSearchAccess { SearchAllowed = false };
-        var service = CreateService(repository, metadata, access);
+        var (search, _) = CreateSearchServices(repository, metadata, access);
 
-        LabSearchResult result = await service.SearchAsync("lab", Teacher, CancellationToken.None,
-            new(LaboratoryDifficulty.Easy));
+        LabSearchResult result = await search.SearchAsync("lab", Teacher, CancellationToken.None,
+            Filters(LaboratoryDifficulty.Easy));
 
         Assert.Multiple(() =>
         {
@@ -47,16 +47,14 @@ public sealed class LaboratorySearchAuthorizationTests
         var repository = new SearchRepository();
         var metadata = new MetadataStore();
         var access = new RevocableSearchAccess { SearchAllowed = false };
-        var service = CreateService(repository, metadata, access);
+        var (_, options) = CreateSearchServices(repository, metadata, access);
 
-        LabSearchFilterOptions result = await service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
+        LabSearchFilterOptions result = await options.GetAsync(Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>
         {
             Assert.That(result.Status, Is.EqualTo(LabSearchStatus.Forbidden));
-            Assert.That(result.Difficulties, Is.Empty);
-            Assert.That(result.Types, Is.Empty);
-            Assert.That(result.Tags, Is.Empty);
+            Assert.That(result.Values, Is.Empty);
             Assert.That(result.MetadataAvailable, Is.False);
             Assert.That(repository.ListCalls, Is.Zero);
             Assert.That(metadata.ReadCalls, Is.Zero);
@@ -69,13 +67,13 @@ public sealed class LaboratorySearchAuthorizationTests
         var repository = new SearchRepository();
         var metadata = new MetadataStore();
         var access = new RevocableSearchAccess();
-        var service = CreateService(repository, metadata, access);
+        var (search, _) = CreateSearchServices(repository, metadata, access);
 
-        LabSearchResult before = await service.SearchAsync("lab", Teacher, CancellationToken.None,
-            new(LaboratoryDifficulty.Easy));
+        LabSearchResult before = await search.SearchAsync("lab", Teacher, CancellationToken.None,
+            Filters(LaboratoryDifficulty.Easy));
         access.SearchAllowed = false;
-        LabSearchResult after = await service.SearchAsync("lab", Teacher, CancellationToken.None,
-            new(LaboratoryDifficulty.Easy));
+        LabSearchResult after = await search.SearchAsync("lab", Teacher, CancellationToken.None,
+            Filters(LaboratoryDifficulty.Easy));
 
         Assert.Multiple(() =>
         {
@@ -95,20 +93,18 @@ public sealed class LaboratorySearchAuthorizationTests
         var repository = new SearchRepository();
         var metadata = new MetadataStore();
         var access = new RevocableSearchAccess();
-        var service = CreateService(repository, metadata, access);
+        var (_, options) = CreateSearchServices(repository, metadata, access);
 
-        LabSearchFilterOptions before = await service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
+        LabSearchFilterOptions before = await options.GetAsync(Teacher, CancellationToken.None);
         access.SearchAllowed = false;
-        LabSearchFilterOptions after = await service.GetFilterOptionsAsync(Teacher, CancellationToken.None);
+        LabSearchFilterOptions after = await options.GetAsync(Teacher, CancellationToken.None);
 
         Assert.Multiple(() =>
         {
             Assert.That(before.Status, Is.EqualTo(LabSearchStatus.Ok));
-            Assert.That(before.Tags, Is.EqualTo(new[] { MetadataStore.Tag }));
+            Assert.That(before.Values["tags"], Is.EqualTo(new[] { MetadataStore.Tag }));
             Assert.That(after.Status, Is.EqualTo(LabSearchStatus.Forbidden));
-            Assert.That(after.Difficulties, Is.Empty);
-            Assert.That(after.Types, Is.Empty);
-            Assert.That(after.Tags, Is.Empty);
+            Assert.That(after.Values, Is.Empty);
             Assert.That(after.MetadataAvailable, Is.False);
             Assert.That(repository.ListCalls, Is.EqualTo(1));
             Assert.That(metadata.ReadCalls, Is.EqualTo(1));
@@ -117,6 +113,7 @@ public sealed class LaboratorySearchAuthorizationTests
 
     [TestCase("/api/laboratories/search?q=lab", DenyReason.NotPermitted, HttpStatusCode.Forbidden)]
     [TestCase("/api/labs/search?q=lab", DenyReason.NotPermitted, HttpStatusCode.Forbidden)]
+    [TestCase("/api/labs/search?tag=%20", DenyReason.NotPermitted, HttpStatusCode.Forbidden)]
     [TestCase("/api/laboratories/search/filters", DenyReason.NotPermitted, HttpStatusCode.Forbidden)]
     [TestCase("/api/labs/search/filters", DenyReason.NotPermitted, HttpStatusCode.Forbidden)]
     [TestCase("/api/laboratories/search?q=lab", DenyReason.Unauthenticated, HttpStatusCode.Unauthorized)]
@@ -147,10 +144,9 @@ public sealed class LaboratorySearchAuthorizationTests
         });
     }
 
-    private static LaboratorySearchService CreateService(
+    private static (LaboratorySearchService Search, LaboratorySearchOptionsService Options) CreateSearchServices(
         SearchRepository repository, MetadataStore metadata, IAccessDecision access) =>
-        new(repository, LabSearchTestContext.CreateMembership(), access,
-            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader(), metadata);
+        CreateServices(repository, CreateMembership(), access, new InMemoryLabPublicContentReader(), metadata);
 
     private sealed class Caller : IIdentityContext
     {
@@ -180,7 +176,7 @@ public sealed class LaboratorySearchAuthorizationTests
                 : AccessResult.Allow();
     }
 
-    private sealed class SearchRepository : ILaboratoryRepository
+    private sealed class SearchRepository : ILaboratoryListing
     {
         public Laboratory Laboratory { get; } = Laboratory.Create(LabSearchTestContext.CourseId, "Lab restricted result", CallerId.From(Teacher)!.Value).Laboratory!;
         public int ListCalls { get; private set; }
@@ -191,14 +187,9 @@ public sealed class LaboratorySearchAuthorizationTests
             return Task.FromResult<IReadOnlyList<Laboratory>>([Laboratory]);
         }
 
-        public Task<RepositoryResult> AddAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Laboratory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<RepositoryResult> UpdateAsync(Laboratory laboratory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<RepositoryResult<LabRevision>> AddRevisionAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<RepositoryResult<IReadOnlyList<LabRevision>>> GetRevisionsAsync(Guid laboratoryId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class MetadataStore : ILaboratoryMetadataStore
+    private sealed class MetadataStore : ILaboratoryMetadataReader
     {
         public const string Tag = "restricted-tag";
         public int ReadCalls { get; private set; }
@@ -210,16 +201,6 @@ public sealed class LaboratorySearchAuthorizationTests
                 LaboratoryDifficulty.Easy, LaboratoryType.LogAnalysis, [Tag]).Value!);
         }
 
-        public Task<MetadataWriteResult> SaveAsync(
-            LaboratoryMetadata metadata,
-            CancellationToken ct = default)
-        {
-            Assert.Fail("Laboratory search must not save metadata.");
-
-            return Task.FromResult(
-                new MetadataWriteResult(
-                    MetadataWriteStatus.StorageUnavailable));
-        }
     }
 
     private sealed class SearchHostFactory(DenyReason reason) : WebApplicationFactory<Program>
@@ -235,11 +216,11 @@ public sealed class LaboratorySearchAuthorizationTests
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IAccessDecision>();
-                services.RemoveAll<ILaboratoryRepository>();
-                services.RemoveAll<ILaboratoryMetadataStore>();
+                services.RemoveAll<ILaboratoryListing>();
+                services.RemoveAll<ILaboratoryMetadataReader>();
                 services.AddSingleton<IAccessDecision>(Access);
-                services.AddSingleton<ILaboratoryRepository>(Repository);
-                services.AddSingleton<ILaboratoryMetadataStore>(Metadata);
+                services.AddSingleton<ILaboratoryListing>(Repository);
+                services.AddSingleton<ILaboratoryMetadataReader>(Metadata);
                 services.RemoveAll<ICourseMembership>();
                 services.AddSingleton<ICourseMembership>(LabSearchTestContext.CreateMembership());
             });

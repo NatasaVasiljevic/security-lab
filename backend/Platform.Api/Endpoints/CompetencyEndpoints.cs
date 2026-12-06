@@ -1,6 +1,7 @@
 using Platform.Access.Middleware;
 using Platform.Api.Modules.Competencies;
 using Platform.Competencies.Domain;
+using Platform.Laboratories.Infrastructure.Persistence;
 
 namespace Platform.Api.Endpoints;
 
@@ -30,24 +31,25 @@ public static class CompetencyEndpoints
     }
 
     public static async Task<IResult> ListCatalogAsync(
-        HttpContext http, Prg04SessionIdentity identity, CompetencyLinkService operations, CancellationToken ct)
+        HttpContext http, Prg04SessionIdentity identity, CompetencyCatalogService catalog, CancellationToken ct)
     {
-        if (await identity.ResolveAsync(http, ct) is null) return Unauthenticated();
-        var result = await operations.CatalogAsync(ct);
+        if (!(await identity.ResolveAsync(http, ct)).IsAuthenticated) return Unauthenticated();
+        var result = await catalog.ListAsync(ct);
         return result.Status == CompetencyOperationStatus.Ok
-            ? Results.Ok(new CompetencyCatalogResponse(ToResponses(result.Competencies!))) : Failure(result.Status);
+            ? Results.Ok(new CompetencyCatalogResponse(ToResponses(result.Competencies))) : Failure(result.Status, http);
     }
 
     public static async Task<IResult> ListLaboratoryCompetenciesAsync(
         Guid laboratoryId, HttpContext http, Prg04SessionIdentity identity,
         CompetencyLinkService operations, CancellationToken ct)
     {
-        if (await identity.ResolveAsync(http, ct) is not { } userId) return Unauthenticated();
-        var result = await operations.ReadAsync(userId, laboratoryId, ct);
+        var caller = await identity.ResolveAsync(http, ct);
+        if (!caller.IsAuthenticated) return Unauthenticated();
+        var result = await operations.ReadAsync(caller.UserId, laboratoryId, ct);
         return result.Status == CompetencyOperationStatus.Ok
-            ? Results.Ok(new LaboratoryCompetenciesResponse(laboratoryId, ToResponses(result.Competencies!),
-                result.LaboratoryTitle!, result.CanManage))
-            : Failure(result.Status);
+            ? Results.Ok(new LaboratoryCompetenciesResponse(laboratoryId, ToResponses(result.Competencies),
+                result.LaboratoryTitle, result.CanManage))
+            : Failure(result.Status, http);
     }
 
     public static Task<IResult> AddLaboratoryCompetencyAsync(
@@ -64,14 +66,15 @@ public static class CompetencyEndpoints
         Guid laboratoryId, Guid competencyId, HttpContext http, Prg04SessionIdentity identity,
         CompetencyLinkService operations, bool add, CancellationToken ct)
     {
-        if (await identity.ResolveAsync(http, ct) is not { } userId) return Unauthenticated();
-        var result = await operations.ChangeAsync(userId, laboratoryId, competencyId, add, ct);
+        var caller = await identity.ResolveAsync(http, ct);
+        if (!caller.IsAuthenticated) return Unauthenticated();
+        var result = await operations.ChangeAsync(caller.UserId, laboratoryId, competencyId, add, ct);
         return result.Status switch
         {
             CompetencyOperationStatus.Created => Results.Created(
                 $"/api/laboratories/{laboratoryId:D}/competencies/{competencyId:D}", value: null),
             CompetencyOperationStatus.NoContent => Results.NoContent(),
-            _ => Failure(result.Status)
+            _ => Failure(result.Status, http)
         };
     }
 
@@ -82,31 +85,37 @@ public static class CompetencyEndpoints
         .RequireAccess(CompetencyLinkActions.Entry)
         .AddEndpointFilter(async (invocation, next) =>
         {
-            invocation.HttpContext.Response.Headers.CacheControl = "no-store";
-            try
+            var http = invocation.HttpContext;
+            http.Response.Headers.CacheControl = "no-store";
+            var completed = await PersistenceOperation.RunAsync(() => next(invocation).AsTask(), http.RequestAborted);
+            return completed switch
             {
-                return await next(invocation);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                var http = invocation.HttpContext;
-                http.RequestServices.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger("Prg04.Competencies")
-                    .LogError(ex, "PRG-04 operation failed, traceId={TraceId}", http.TraceIdentifier);
-                return Results.Problem(statusCode: 503, title: "Competency operation unavailable");
-            }
+                PersistenceResult<object?>.Success { Value: { } response } => response,
+                PersistenceResult<object?>.Canceled when http.RequestAborted.IsCancellationRequested =>
+                    Results.StatusCode(StatusCodes.Status499ClientClosedRequest),
+                _ => Unavailable(http)
+            };
         });
 
     private static IResult Unauthenticated() => Error(401, "unauthenticated");
 
-    private static IResult Failure(CompetencyOperationStatus status) => status switch
+    private static IResult Failure(CompetencyOperationStatus status, HttpContext http) => status switch
     {
         CompetencyOperationStatus.InvalidLaboratoryId => Error(400, "invalid_laboratory_id"),
         CompetencyOperationStatus.InvalidCompetencyId => Error(400, "invalid_competency_id"),
         CompetencyOperationStatus.LaboratoryNotFound => Error(404, "laboratory_not_found"),
         CompetencyOperationStatus.CompetencyNotFound => Error(404, "competency_not_found"),
-        _ => Error(503, "competency_storage_unavailable")
+        CompetencyOperationStatus.StorageUnavailable => Error(503, "competency_storage_unavailable"),
+        CompetencyOperationStatus.Canceled => Results.StatusCode(StatusCodes.Status499ClientClosedRequest),
+        _ => Unavailable(http)
     };
+
+    private static IResult Unavailable(HttpContext http)
+    {
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Prg04.Competencies")
+            .LogError("PRG-04 operation failed, traceId={TraceId}", http.TraceIdentifier);
+        return Results.Problem(statusCode: 503, title: "Competency operation unavailable");
+    }
 
     private static IResult Error(int status, string error) =>
         Results.Json(new CompetencyErrorResponse(error), statusCode: status);

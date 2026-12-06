@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Api.Modules.Laboratories.Application;
 using Platform.Api.Modules.Laboratories.Domain;
 using Platform.Api.Modules.Laboratories.Infrastructure;
@@ -302,13 +301,14 @@ public sealed class LaboratorySearchServiceTests
         Laboratory failing = await AddAsync(Marko, "RBAC druga");
         LaboratorySearchService service = CreateService(new ReadCheckFailsFor(failing.Id));
 
-        Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.SearchAsync("rbac", Marko, CancellationToken.None));
+        LabSearchResult result = await service.SearchAsync("rbac", Marko, CancellationToken.None);
+        Assert.That(result.Status, Is.EqualTo(LabSearchStatus.Unavailable));
+        Assert.That(result.Items, Is.Empty);
     }
 
     private LaboratorySearchService CreateService(IAccessDecision decision) =>
-        new(_repository, LabSearchTestContext.CreateMembership(), decision,
-            NullLogger<LaboratorySearchService>.Instance, new InMemoryLabPublicContentReader());
+        LabSearchTestContext.CreateServices(_repository, LabSearchTestContext.CreateMembership(), decision,
+            new InMemoryLabPublicContentReader()).Search;
 
     private async Task<Laboratory> AddAsync(Caller owner, string title)
     {

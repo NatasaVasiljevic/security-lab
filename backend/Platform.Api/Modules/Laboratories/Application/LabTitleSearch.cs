@@ -24,13 +24,14 @@ public static class LabTitleSearch
             return false;
         }
 
-        key = Fold(trimmed);
-        return key.Length > 0;
+        return TryFold(trimmed, out key) && key.Length > 0;
     }
 
-    public static string Fold(string text)
+    public static bool TryFold(string? text, [NotNullWhen(true)] out string? key)
     {
-        ArgumentNullException.ThrowIfNull(text);
+        key = null;
+        if (text is null || !CanNormalize(text))
+            return false;
 
         string decomposed = text.Normalize(NormalizationForm.FormD);
         var builder = new StringBuilder(decomposed.Length);
@@ -58,6 +59,26 @@ public static class LabTitleSearch
             builder.Append(c is 'đ' or 'Đ' ? 'd' : char.ToLowerInvariant(c));
         }
 
-        return builder.ToString();
+        key = builder.ToString();
+        return true;
+    }
+
+    private static bool CanNormalize(string text)
+    {
+        for (int index = 0; index < text.Length; index++)
+        {
+            // Normalize rejects U+FFFE and unpaired surrogates.
+            if (text[index] == '\uFFFE')
+                return false;
+            if (!char.IsSurrogate(text[index]))
+                continue;
+
+            if (index + 1 == text.Length || !char.IsSurrogatePair(text[index], text[index + 1]))
+                return false;
+
+            index++;
+        }
+
+        return true;
     }
 }

@@ -32,13 +32,36 @@ public sealed class CompetencyModelTests
     [Test]
     public void RegistrationRequiresExplicitDatabaseAndUsesOneScopedStore()
     {
-        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddCompetencyPersistence(" "));
-        using var app = new ServiceCollection().AddCompetencyPersistence(
-            "Host=127.0.0.1;Database=design_only;Username=design").BuildServiceProvider(validateScopes: true);
+        var services = new ServiceCollection();
+        Assert.That(services.TryAddCompetencyPersistence(null), Is.False);
+        Assert.That(services.TryAddCompetencyPersistence(" "), Is.False);
+        Assert.That(services, Is.Empty);
+        Assert.That(services.TryAddCompetencyPersistence("Host=127.0.0.1;Database=design_only;Username=design"), Is.True);
+        using var app = services.BuildServiceProvider(validateScopes: true);
         using var firstScope = app.CreateScope();
         using var secondScope = app.CreateScope();
         var store = firstScope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>();
         Assert.That(firstScope.ServiceProvider.GetRequiredService<ICompetencyCatalog>(), Is.SameAs(store));
         Assert.That(secondScope.ServiceProvider.GetRequiredService<ILaboratoryCompetencyStore>(), Is.Not.SameAs(store));
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void DesignTimeFactory_MissingConnectionSupportsModelOnly()
+    {
+        const string setting = "PRG04_MIGRATION_CONNECTION_STRING";
+        string? previous = Environment.GetEnvironmentVariable(setting);
+        try
+        {
+            Environment.SetEnvironmentVariable(setting, null);
+            using var db = new CompetenciesDbContextFactory().CreateDbContext([]);
+
+            Assert.That(db.Database.GetConnectionString(), Is.Null.Or.Empty);
+            Assert.That(db.GetService<IMigrator>().GenerateScript(), Does.Contain("CREATE TABLE prg04.competencies"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(setting, previous);
+        }
     }
 }

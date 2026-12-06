@@ -70,12 +70,15 @@ public interface ILaboratoryStore
         CancellationToken ct = default);
 }
 
-public interface ILaboratoryMetadataStore
+public interface ILaboratoryMetadataReader
 {
     Task<LaboratoryMetadata?> GetAsync(
         Guid laboratoryId,
         CancellationToken ct = default);
+}
 
+public interface ILaboratoryMetadataStore : ILaboratoryMetadataReader
+{
     async Task<MetadataReadResult> ReadMetadataAsync(
         Guid laboratoryId,
         CancellationToken ct = default)

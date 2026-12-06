@@ -5,7 +5,7 @@ using Platform.Access.Domain.Models;
 namespace Platform.Api.Modules.Competencies;
 
 // Entry requires a confirmed session. Concrete laboratory read/edit permissions
-// remain in CompetencyLinkService, including its non-enumerating 404 responses.
+// are determined by CompetencyLinkAccess.
 public sealed class CompetencyEntryPolicy : IAccessPolicy
 {
     public string Id => CompetencyLinkActions.Entry;

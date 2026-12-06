@@ -55,8 +55,20 @@ public sealed class LabTitleSearchTests
     }
 
     [Test]
-    public void Fold_TreatsQueryAndTitleTheSameWay()
+    public void TryFold_TreatsQueryAndTitleTheSameWay()
     {
-        Assert.That(LabTitleSearch.Fold("Ključevi i šifre"), Is.EqualTo(LabTitleSearch.Fold("KLJUCEVI I SIFRE")));
+        Assert.That(LabTitleSearch.TryFold("Ključevi i šifre", out var title), Is.True);
+        Assert.That(LabTitleSearch.TryFold("KLJUCEVI I SIFRE", out var query), Is.True);
+        Assert.That(title, Is.EqualTo(query));
+    }
+
+    [Test]
+    public void TryFoldAndTryCreateKey_ReturnFailureForInvalidText()
+    {
+        foreach (string? text in new[] { null, new string((char)0xD800, 1), "\uFFFE" })
+        {
+            Assert.That(LabTitleSearch.TryFold(text, out _), Is.False);
+            Assert.That(LabTitleSearch.TryCreateKey(text, out _), Is.False);
+        }
     }
 }

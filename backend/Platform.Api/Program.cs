@@ -60,6 +60,7 @@ using Platform.LabVisibility.Infrastructure.Membership;
 using Platform.Api.Modules.Membership;
 using Platform.LabVisibility.Infrastructure.Policies;
 using Platform.LabVisibility.Infrastructure.Persistence;
+using Platform.Laboratories.Infrastructure.Persistence;
 using Platform.Prerequisites.Application;
 using Platform.Prerequisites.Contracts;
 using Platform.Prerequisites.Infrastructure;
@@ -133,8 +134,7 @@ var competenciesConnectionString = builder.Configuration.GetConnectionString("Co
 if (string.IsNullOrWhiteSpace(competenciesConnectionString))
     competenciesConnectionString = builder.Configuration.GetConnectionString("Laboratories");
 
-if (!string.IsNullOrWhiteSpace(competenciesConnectionString))
-    builder.Services.AddCompetencyPersistence(competenciesConnectionString);
+builder.Services.TryAddCompetencyPersistence(competenciesConnectionString);
 
 builder.Services.AddAuthoring();
 builder.Services.AddScoped<Platform.Authoring.Application.ILaboratoryDirectory, Platform.Api.Modules.Authoring.LaboratoryDirectoryAdapter>();
@@ -359,7 +359,11 @@ builder.Services.AddKeyedScoped<IRequestSubjectResolver, AuthoringSessionSubject
 AuthoringAccessSubjectProvider.Register(builder.Services);
 if ((administrationEnabled || attemptsEnabled) && !builder.Services.AddAdministrationRequestIdentity())
     return RejectCourseworkStartup("Register the shared subject provider before Coursework.");
-builder.Services.AddPrg04RequestIdentity();
+if (!builder.Services.TryAddPrg04RequestIdentity())
+{
+    Console.Error.WriteLine("Register the platform subject provider before PRG-04 identity.");
+    return 1;
+}
 // ACC-08: decorate only after all identity provider decorators have selected the final subject.
 var subjectRegistration = builder.Services.AddSystemRoleSubjectProvider();
 if (subjectRegistration.Error is null &&
@@ -454,7 +458,15 @@ if (app.Environment.IsDevelopment())
 
     // AUT-04: demo laboratorije 4444 (objavljena) i 5555 (nacrt); sa ConnectionStrings:LabVisibility idu u PostgreSQL.
     await app.Services.SeedLabVisibilityDemoAsync();
-    await app.Services.SeedLaboratorySearchDemoAsync();
+    var searchDemo = await app.Services.SeedLaboratorySearchDemoAsync(app.Lifetime.ApplicationStopping);
+    if (searchDemo is not PersistenceResult<bool>.Success)
+    {
+        bool stopping = app.Lifetime.ApplicationStopping.IsCancellationRequested;
+        if (!stopping)
+            app.Logger.LogError("LAB-05 demo data could not be seeded.");
+        await app.DisposeAsync();
+        return stopping ? 0 : 1;
+    }
 
     // US-02 and US-09: keep local automatic setup by default and allow externally applied migrations.
     var migrateIdentity = builder.Configuration.GetValue("Identity:Development:MigrateOnStartup", true);
