@@ -37,7 +37,8 @@ public enum SaveEvaluatorKeyOutcome
     // 400: ključ ne prolazi validaciju; telo nosi samo ErrorCode, nikad poslat odgovor.
     Invalid,
 
-    // 503: skladište trenutno nije dostupno (ADR-004); ključ nije promenjen, telo nosi samo kod.
+    // 503: skladište trenutno nije dostupno (ADR-004); telo nosi samo kod. Upis treba ponoviti:
+    // ako je pao pre potvrde transakcije, stari ključ je ostao; ako je pao tokom potvrde, ishod je nepoznat.
     Unavailable
 }
 

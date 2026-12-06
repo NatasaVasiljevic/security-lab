@@ -42,7 +42,7 @@ Zahtev (`application/json`):
 | `404` | odbijeno ili nepostojeće (isto telo) | `{ "code": "lab_not_available" }` |
 | `409` | laboratorija je objavljena ili arhivirana | `{ "code": "lab.published" }` |
 | `413` | telo zahteva je veće od 4 MiB (provera pre deserializacije, B07) | bez tela; use case se ne poziva |
-| `503` | baza nije dostupna posle uspešne autorizacije (ADR-004); ključ nije promenjen | `{ "code": "storage_unavailable" }` |
+| `503` | baza nije dostupna posle uspešne autorizacije (ADR-004); upis treba ponoviti (zamenjuje ceo ključ, pa je ponavljanje bezbedno) | `{ "code": "storage_unavailable" }` |
 
 Svaki odgovor nosi `Cache-Control: no-store`. Identitet dolazi iz sesije (`LabCaller`), nikad iz tela zahteva.
 

@@ -21,7 +21,9 @@ public sealed class EfEvaluatorKeyStore(
     private readonly ILogger log = logger ?? NullLogger<EfEvaluatorKeyStore>.Instance;
 
     // #323 / ADR-004: tehnička greška baze se hvata ovde, na granici modula. Čitanje tada vraća null
-    // (ocenjivanje nema ključ, fail closed), a upis Failure(storage.unavailable); ključ se ne menja.
+    // (ocenjivanje nema ključ, fail closed), a upis Failure(storage.unavailable). Greška pre potvrde transakcije
+    // ostavlja stari ključ; ako veza pukne tokom CommitAsync, ishod je nepoznat (baza je možda potvrdila upis).
+    // Ponovljen upis je tada bezbedan, jer uvek zamenjuje ceo ključ.
     // Otkazivanje pozivaoca se ne hvata (propagira se).
     private static bool IsStorageFailure(Exception ex, CancellationToken cancellationToken) =>
         ex is DbException or DbUpdateException or TimeoutException or InvalidOperationException { InnerException: DbException }
@@ -100,7 +102,8 @@ public sealed class EfEvaluatorKeyStore(
         }
         catch (Exception ex) when (IsStorageFailure(ex, cancellationToken))
         {
-            // Transakcija nije potvrđena, pa je na Dispose poništena: stari ključ ostaje.
+            // Pre potvrde: transakcija se na Dispose poništava i stari ključ ostaje.
+            // Tokom CommitAsync: ishod je nepoznat; pozivalac dobija 503 i ponavlja ceo upis.
             LogUnavailable(key.LabId, "write", ex);
             return new LabVisibilityResult.Failure(LabVisibilityErrorCodes.StorageUnavailable);
         }
