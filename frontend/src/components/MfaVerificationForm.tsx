@@ -1,7 +1,8 @@
 import { SubmitEvent, type ClipboardEvent as ReactClipboardEvent, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
+import BackupCodeVerificationForm from './mfa/BackupCodeVerificationForm'
 
-type Props = {
+export type MfaVerificationProps = {
   onSuccess: () => Promise<void>
   onAttempt: () => void
   onSessionExpired: () => void
@@ -33,7 +34,7 @@ async function getResponseCode(response: Response): Promise<string | null> {
   }
 }
 
-export default function MfaVerificationForm({
+function TotpVerificationForm({
   onSuccess,
   onAttempt,
   onSessionExpired,
@@ -41,7 +42,7 @@ export default function MfaVerificationForm({
   error,
   onErrorChange,
   verifying
-}: Props) {
+}: MfaVerificationProps) {
   const { request } = useAuth()
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
   const [clipboardInvalid, setClipboardInvalid] = useState(false)
@@ -53,6 +54,13 @@ export default function MfaVerificationForm({
   const code = digits.join('')
   const codeComplete = digits.every(digit => /^\d$/.test(digit))
   const disabled = loading || verifying
+
+  useEffect(() => {
+      return () => {
+          clipboardReadSequence.current += 1
+          inputRevision.current += 1
+      }
+  }, [])
 
   useEffect(() => {
     const requestError = [INVALID_CODE_ERROR, CSRF_ERROR, UNAVAILABLE_ERROR, REQUEST_ERROR].includes(error)
@@ -256,3 +264,33 @@ export default function MfaVerificationForm({
     </button>
   </form>
 }
+export default function MfaVerificationForm(
+    props: MfaVerificationProps,
+  ) {
+      const [useBackupCode, setUseBackupCode] = useState(false)
+
+      const switchMethod = () => {
+          if (props.verifying) return
+
+          props.onErrorChange('')
+          setUseBackupCode(previous => !previous)
+      }
+
+      return <>
+          {useBackupCode
+              ? <BackupCodeVerificationForm {...props} />
+              : <TotpVerificationForm {...props} />
+          }
+
+          <button
+              type="button"
+              className="secondary"
+              disabled={props.verifying}
+              onClick={switchMethod}
+          >
+              {useBackupCode
+                  ? 'Use authenticator code'
+                  : 'Use a backup code'}
+          </button>
+      </>
+  }
