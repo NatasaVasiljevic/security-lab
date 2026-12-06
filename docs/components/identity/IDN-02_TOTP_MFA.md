@@ -526,10 +526,13 @@ politikom. Limiter i politika pripadaju IDN-05 (`Platform.Api/Modules/Identity/R
 Postojeća politika `identity-login` nije zamena: delila bi brojač sa prijavom, a njen `429` upisuje
 `auth.login.throttled`.
 
-Administratorsko otključavanje (IDN-05, `POST /api/admin/accounts/{id}/unlock`) briše samo lockout lozinke
-(`lockout_end` i brojač u `identity.accounts`). `mfa_failed_attempts` i `mfa_locked_until` ostaju, pa nalog
-zaključan samo na MFA koraku dobija `409 account_not_locked` i čeka istek `Identity:Mfa:Lockout:LockoutMinutes`.
-Skidanje MFA lockout-a pri otključavanju i test u `AccountUnlockIntegrationTests` pripadaju IDN-05.
+Administratorsko otključavanje (IDN-05, `POST /api/admin/accounts/{id}/unlock`) briše aktivni lockout lozinke
+(`lockout_end` i brojač u `identity.accounts`), aktivni MFA lockout (`mfa_failed_attempts = 0`,
+`mfa_locked_until = NULL` u `identity.mfa_credentials`, #270) ili oba, u jednoj transakciji sa zapisom
+`account.unlocked` (`lockoutKind` je `password`, `mfa` ili `both`). `409 account_not_locked` dolazi samo kada
+nijedan lockout nije aktivan. MFA lockout je već opozvao pending sesiju, a otključavanje ne pravi sesije, pa se
+korisnik posle otključavanja ponovo prijavljuje lozinkom i unosi nov kod. Detalji su u
+[IDN-05-admin-unlock.md](IDN-05-admin-unlock.md).
 
 Step-up lozinkom pre enrollment-a je rešen u #252 (odeljak 3.1). Ostaje da gubitak authenticator-a nema izlaz
 dok ne postoje recovery kodovi (IDN-09). US-32 ne dodaje administratorski reset; on primenjuje MFA politiku na

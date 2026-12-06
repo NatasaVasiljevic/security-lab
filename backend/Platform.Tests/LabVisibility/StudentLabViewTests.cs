@@ -94,6 +94,7 @@ public sealed class StudentLabViewTests
         using var response = await SendAsync(PublishedLabId, StudentId);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
 
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
@@ -141,6 +142,7 @@ public sealed class StudentLabViewTests
         using var response = await SendAsync(MissingLabId, StudentId);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
     }
 
     [Test]

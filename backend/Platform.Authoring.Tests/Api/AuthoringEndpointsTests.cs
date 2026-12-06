@@ -1,3 +1,4 @@
+using Platform.Authoring.Tests.Fakes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Access.Composition;
@@ -37,14 +38,19 @@ public class AuthoringEndpointsTests
             _sp.GetRequiredService<TemplateCatalogService>(),
             CancellationToken.None);
 
-    private Task<IResult> Copy(SubjectRef? subject, Guid templateId) =>
-        AuthoringEndpoints.CopyTemplateAsync(
+    //DraftService is scoped (it uses the laboratory directory), so each call gets its own scope, like a request
+    private async Task<IResult> Copy(SubjectRef? subject, Guid templateId)
+    {
+        using var scope = _sp.CreateScope();
+        return await AuthoringEndpoints.CopyTemplateAsync(
             templateId,
             new DefaultHttpContext(),
             new FixedSubjectResolver(subject),
-            _sp.GetRequiredService<IAccessDecision>(),
-            _sp.GetRequiredService<DraftService>(),
-            CancellationToken.None);
+            scope.ServiceProvider.GetRequiredService<IAccessDecision>(),
+            scope.ServiceProvider.GetRequiredService<DraftService>(),
+            CancellationToken.None,
+            new CopyTemplateRequest(Guid.NewGuid()));
+    }
 
     private static int Status(IResult result) => ((IStatusCodeHttpResult)result).StatusCode ?? 200;
 
@@ -197,6 +203,7 @@ public class AuthoringEndpointsTests
         services.AddLogging();
         services.AddSingleton(TestHost.Config(TestHost.Author));
         services.AddAccessControl();
+        services.AddSingleton<ILaboratoryDirectory>(FakeLaboratoryDirectory.AllowAll());
         services.AddAuthoring();
         using var unregistered = services.BuildServiceProvider();
 
@@ -206,7 +213,8 @@ public class AuthoringEndpointsTests
             new FixedSubjectResolver(TestHost.Active(TestHost.Author)),
             unregistered.GetRequiredService<IAccessDecision>(),
             unregistered.GetRequiredService<DraftService>(),
-            CancellationToken.None);
+            CancellationToken.None,
+            new CopyTemplateRequest(Guid.NewGuid()));
 
         Assert.That(Status(result), Is.EqualTo(403));
         Assert.That(((InMemoryDraftStore)unregistered.GetRequiredService<IDraftRepository>()).Count, Is.EqualTo(0));

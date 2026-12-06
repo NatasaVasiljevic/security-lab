@@ -10,6 +10,8 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Persistence.Credentials;
 using Platform.Identity.Services.Credentials;
 using Platform.Identity.Tests.Helpers;
+using Microsoft.Extensions.Options;
+using Platform.Identity.Options.Sessions;
 
 namespace Platform.Identity.Tests.Integration.Persistence.Credentials;
 
@@ -36,7 +38,7 @@ public abstract class PasswordChangeIntegrationTestBase
     }
 
     protected static EfPasswordChangeStore CreateStore(
-        IServiceProvider services)
+    IServiceProvider services)
     {
         return new EfPasswordChangeStore(
             services.GetRequiredService<
@@ -46,7 +48,9 @@ public abstract class PasswordChangeIntegrationTestBase
             services.GetRequiredService<
                 IPasswordPolicy>(),
             services.GetRequiredService<
-                TimeProvider>());
+                TimeProvider>(),
+            services.GetRequiredService<
+                IOptions<SessionOptions>>());
     }
 
     protected static PasswordChangeService CreateService(
@@ -66,17 +70,43 @@ public abstract class PasswordChangeIntegrationTestBase
         string newPassword = NewPassword,
         CancellationToken cancellationToken = default)
     {
+        Guid sessionHandle = Guid.NewGuid();
+
+        if (await GetAsync<UserAccount>(userId) is UserAccount
+            { Status: AccountStatus.Active })
+        {
+            (string RawToken, Session Session) initiating =
+                await SessionTestData.CreateAsync(
+                    Factory,
+                    userId,
+                    AuthLevel.Active);
+
+            sessionHandle = initiating.Session.SessionHandle;
+        }
+
         await using AsyncServiceScope scope =
             Factory.Services.CreateAsyncScope();
 
         EfPasswordChangeStore store =
             CreateStore(scope.ServiceProvider);
 
-        return await store.TryChangeAsync(
+        return await store.TryChangeForSessionAsync(
             userId,
+            sessionHandle,
             currentPassword,
             newPassword,
             cancellationToken);
+    }
+
+    protected async Task<Guid> GetSessionHandleAsync(Guid sessionId)
+    {
+        if (await GetAsync<Session>(sessionId) is Session session)
+        {
+            return session.SessionHandle;
+        }
+
+        Assert.Fail("Expected initiating session was not found.");
+        return Guid.Empty;
     }
 
     protected async Task<Guid> IssueTokenAsync(

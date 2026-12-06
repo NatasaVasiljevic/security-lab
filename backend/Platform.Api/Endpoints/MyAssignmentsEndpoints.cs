@@ -95,69 +95,50 @@ public static class MyAssignmentsEndpoints
         var studentId = caller.UserId.Value.ToString();
         var logger = loggerFactory.CreateLogger("MyAssignments");
 
-        try
+        // Neočekivan izuzetak servisa ili čitača (baza, timeout) se ne hvata ovde: na ovoj ruti ga
+        // UseUnhandledExceptionResponse pretvara u isti 503 service_unavailable bez podataka i detalja.
+        var assignmentsResult = await service.GetForStudentAsync(studentId, cancellationToken);
+        if (!assignmentsResult.IsSuccess)
         {
-            var assignmentsResult = await service.GetForStudentAsync(studentId, cancellationToken);
-            if (!assignmentsResult.IsSuccess)
-            {
-                return Failure(assignmentsResult.Status, assignmentsResult.UnavailableContract, correlationId, logger);
-            }
-
-            var assignments = assignmentsResult.Value!;
-
-            // ASN-07: zaključanost računa server; klijent je samo prikazuje.
-            var locksResult = await locks.GetLockStatusesAsync(studentId, assignments, cancellationToken);
-            if (!locksResult.IsSuccess)
-            {
-                return Failure(locksResult.Status, locksResult.UnavailableContract, correlationId, logger);
-            }
-
-            var lockStatuses = locksResult.Value!;
-
-            // Samo kursevi iz već filtrirane liste; nazivi drugih kurseva se ne traže.
-            var names = await courseNames.GetNamesAsync(
-                assignments.Select(a => a.CourseId).Distinct(StringComparer.Ordinal).ToList(),
-                cancellationToken);
-
-            var titles = await labTitles.GetTitlesAsync(
-                assignments.Select(a => a.PublishedLabRevisionId).Distinct(StringComparer.Ordinal).ToList(),
-                cancellationToken);
-
-            return Results.Ok(new MyAssignmentsResponse(
-                assignments
-                    .Select(a => new MyAssignmentResponse(
-                        a.AssignmentId,
-                        a.CourseId,
-                        a.PublishedLabRevisionId,
-                        a.AvailableFromUtc,
-                        a.DueAtUtc,
-                        a.MaxAttempts,
-                        lockStatuses[a.AssignmentId].IsLocked,
-                        lockStatuses[a.AssignmentId].MissingAssignmentIds,
-                        MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked),
-                        names.GetValueOrDefault(a.CourseId),
-                        titles.GetValueOrDefault(a.PublishedLabRevisionId)))
-                    .ToList(),
-                correlationId));
+            return Failure(assignmentsResult.Status, assignmentsResult.UnavailableContract, correlationId, logger);
         }
-        catch (OperationCanceledException)
+
+        var assignments = assignmentsResult.Value!;
+
+        // ASN-07: zaključanost računa server; klijent je samo prikazuje.
+        var locksResult = await locks.GetLockStatusesAsync(studentId, assignments, cancellationToken);
+        if (!locksResult.IsSuccess)
         {
-            // Prekid zahteva nije kvar servisa i ne sme biti maskiran u 503.
-            throw;
+            return Failure(locksResult.Status, locksResult.UnavailableContract, correlationId, logger);
         }
-        catch (Exception exception)
-        {
-            // Fail-closed i za neočekivan izuzetak čitača: isti kontrolisani 503 kao za
-            // nepovezan servis, bez delimičnih podataka; detalj ostaje samo u logu.
-            logger.LogError(
-                exception,
-                "My assignments failed unexpectedly. CorrelationId {CorrelationId}",
-                correlationId);
 
-            return Results.Json(
-                new MyAssignmentsErrorResponse("service_unavailable", correlationId),
-                statusCode: StatusCodes.Status503ServiceUnavailable);
-        }
+        var lockStatuses = locksResult.Value!;
+
+        // Samo kursevi iz već filtrirane liste; nazivi drugih kurseva se ne traže.
+        var names = await courseNames.GetNamesAsync(
+            assignments.Select(a => a.CourseId).Distinct(StringComparer.Ordinal).ToList(),
+            cancellationToken);
+
+        var titles = await labTitles.GetTitlesAsync(
+            assignments.Select(a => a.PublishedLabRevisionId).Distinct(StringComparer.Ordinal).ToList(),
+            cancellationToken);
+
+        return Results.Ok(new MyAssignmentsResponse(
+            assignments
+                .Select(a => new MyAssignmentResponse(
+                    a.AssignmentId,
+                    a.CourseId,
+                    a.PublishedLabRevisionId,
+                    a.AvailableFromUtc,
+                    a.DueAtUtc,
+                    a.MaxAttempts,
+                    lockStatuses[a.AssignmentId].IsLocked,
+                    lockStatuses[a.AssignmentId].MissingAssignmentIds,
+                    MyAssignmentAvailability.From(a.Availability, lockStatuses[a.AssignmentId].IsLocked),
+                    names.GetValueOrDefault(a.CourseId),
+                    titles.GetValueOrDefault(a.PublishedLabRevisionId)))
+                .ToList(),
+            correlationId));
     }
 
     private static IResult Unauthenticated(string correlationId) =>

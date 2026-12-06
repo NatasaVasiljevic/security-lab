@@ -8,14 +8,14 @@
 
 ## Responsibilities and boundaries
 
-- Processes and user scenarios: student otvori „Moji zadaci“ i za svaku dodelu vidi da li je zaključana i koji zadatak prvo mora da uradi. Zaključanost računa server, a klijent je samo prikazuje. Ovo je obaveštenje za studenta, ne zaštita: pravu zabranu pokretanja zaključanog zadatka radi provera pri startu pokušaja (Kristina).
+- Processes and user scenarios: student otvori „Moji zadaci“ i za svaku dodelu vidi da li je zaključana i koji zadatak prvo mora da uradi. Zaključanost računa server, a klijent je samo prikazuje. Ovo je obaveštenje za studenta, ne zaštita: pravu zabranu pokretanja zaključanog zadatka radi provera pri startu pokušaja (`GuardedStartAttemptService`, `409 prerequisite_not_met`).
 - Contracts with other modules:
   - `AssignmentLockService` (nudimo): za listu dodela jednog studenta vraća `AssignmentLockStatus` (`IsLocked`, `MissingAssignmentIds`) po dodeli.
   - `GET /api/me/assignments` (proširujemo, Lazar): svaka dodela u odgovoru dobija polja `isLocked` i `missingAssignmentIds`, a `labTitle` daje naziv vežbe koju treba prvo uraditi (stranica: „Prvo uradite: naziv“).
   - `IMyAssignmentsService` (koristimo, Danica): lista dodela koje student sme da vidi.
   - `IAssignmentPrerequisiteStore` i `CompletionPolicy.FindMissing` (koristimo, Jovan): preduslovi dodele i pravilo šta znači „urađeno“. Isto pravilo koristi i provera pri startu, pa prikaz i zabrana uvek govore isto.
   - `IAttemptOutcomeReader` (koristimo, predlog za ATT/EVAL): pokušaji studenta sa stanjem i ishodom evaluacije.
-- Implementation status: servis, polja u odgovoru API-ja, razvojni podaci, fail-closed varijante za ostala okruženja i testovi su implementirani. Prikaz na stranici „Moji zadaci“ (kolona „Status“) i prava implementacija `IAttemptOutcomeReader` su planirani.
+- Implementation status: servis, polja u odgovoru API-ja, razvojni podaci, fail-closed varijante za ostala okruženja i testovi su implementirani. Stranica „Moji zadaci“ prikazuje zaključanost u koloni „Status“ („Zaključano“ i „Prvo uradite: …“). Prava implementacija `IAttemptOutcomeReader` je planirana (ATT/EVAL).
 
 ## Component architecture
 
@@ -38,16 +38,16 @@ flowchart LR
   end
 
   READER[["IAttemptOutcomeReader<br/>pokušaji, ATT/EVAL"]]
-  CHECK["Provera pri startu pokušaja<br/>(Kristina)"]
+  CHECK["Provera pri startu pokušaja<br/>GuardedStartAttemptService"]
 
-  UI -. kolona Status, planirano .-> API
+  UI -->|kolona Status| API
   API -->|1. lista dodela| LIST
   API -->|2. zaključanost za listu| LOCK
   LOCK -->|preduslovi| STORE
   LOCK -->|pokušaji studenta| READER
   LOCK -->|šta nedostaje| POL
   LOCK -->|rezultat po dodeli| STATUS
-  CHECK -. isto pravilo .-> POL
+  CHECK -->|isto pravilo| POL
 
   style MOD fill:#0f172a,stroke:#60a5fa,stroke-width:3px,color:#f8fafc
   style LOCK fill:#1e3a8a,stroke:#93c5fd,color:#ffffff

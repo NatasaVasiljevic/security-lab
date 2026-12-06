@@ -8,10 +8,10 @@ using Platform.Assignments.Domain.Enums;
 namespace Platform.AssignmentOverview.Tests;
 
 // ASN-07 TIM 16 (Dimitrije Pešić): nalaz P4 za prikaz „zaključano“ u ASN-02 listi.
-// Ugovor ASN-02 za nedostupnu zavisnost već postoji: OverviewResult.Unavailable(ugovor),
-// a GET /api/me/assignments ga pretvara u 503 service_unavailable bez liste i bez detalja greške.
-// Ovi testovi traže da i pad skladišta preduslova ili čitača ishoda ide tim putem,
-// umesto neuhvaćenog izuzetka (500), a da otkazivanje i dalje izlazi kao otkazivanje.
+// Servis ne hvata pad skladišta preduslova ni čitača ishoda (bez catch): greška izlazi netaknuta, bez
+// delimičnog rezultata i bez odluke "otključano". Na ruti GET /api/me/assignments je UseUnhandledExceptionResponse
+// pretvara u 503 service_unavailable bez liste i bez detalja (MyAssignmentsLockIntegrationHttpTests).
+// Otkazivanje i dalje izlazi kao otkazivanje.
 [TestFixture]
 public sealed class AssignmentLockServiceFailureTests
 {
@@ -38,42 +38,37 @@ public sealed class AssignmentLockServiceFailureTests
         await _store.AddAsync(created.Value!);
     }
 
-    // P4-T09: skladište preduslova pukne. Kontrolisano "nedostupno", bez statusa zaključanosti.
+    // P4-T09: skladište preduslova pukne. Greška izlazi (nikad "bez preduslova"), a ishodi se ne čitaju.
     [Test]
-    public async Task LockStatuses_WhenStoreThrows_ReturnsUnavailable()
+    public void LockStatuses_WhenStoreThrows_FailureEscapes_AndNoOutcomesAreRead()
     {
-        _store.ReadError = new InvalidOperationException("prerequisite store down");
+        var failure = new InvalidOperationException("prerequisite store down");
+        _store.ReadError = failure;
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var thrown = Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]));
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.IsSuccess, Is.False);
-            Assert.That(result.Status, Is.EqualTo(OverviewStatus.DependencyUnavailable));
-            Assert.That(result.UnavailableContract, Is.EqualTo(nameof(IAssignmentPrerequisiteStore)));
-            Assert.That(result.Value, Is.Null);
+            Assert.That(thrown, Is.SameAs(failure));
             Assert.That(_outcomes.Calls, Is.EqualTo(0));
         });
     }
 
-    // P4-T09b: čitač ishoda pukne. Kontrolisano "nedostupno"; nijedna dodela se ne prikazuje kao otključana.
+    // P4-T09b: čitač ishoda pukne. Greška izlazi; nema rezultata, pa nijedna dodela nije prikazana kao otključana.
     [Test]
-    public async Task LockStatuses_WhenOutcomeReaderThrows_ReturnsUnavailable()
+    public void LockStatuses_WhenOutcomeReaderThrows_FailureEscapes()
     {
-        _outcomes.Error = new TimeoutException("attempt outcomes unavailable");
+        var failure = new TimeoutException("attempt outcomes unavailable");
+        _outcomes.Error = failure;
 
-        var result = await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]);
+        var thrown = Assert.ThrowsAsync<TimeoutException>(
+            async () => await _service.GetLockStatusesAsync(Student, [View(Lab1), View(Lab2)]));
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(result.IsSuccess, Is.False);
-            Assert.That(result.Status, Is.EqualTo(OverviewStatus.DependencyUnavailable));
-            Assert.That(result.UnavailableContract, Is.EqualTo(nameof(IAttemptOutcomeReader)));
-            Assert.That(result.Value, Is.Null);
-        });
+        Assert.That(thrown, Is.SameAs(failure));
     }
 
-    // P4-T09c: otkazivanje se ne pretvara u "nedostupno".
+    // P4-T09c: otkazivanje izlazi kao otkazivanje.
     [Test]
     public void LockStatuses_WhenCancelled_PropagatesCancellation()
     {

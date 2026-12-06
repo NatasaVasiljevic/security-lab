@@ -19,7 +19,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
     : PasswordChangeIntegrationTestBase
 {
     [Test]
-    public async Task TryChangeAsync_PreviouslyUsedResetToken_ShouldPreserveHistory()
+    public async Task TryChangeForSessionAsync_PreviouslyUsedResetToken_ShouldPreserveHistory()
     {
         // Arrange
         UserAccount account =
@@ -115,7 +115,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_PreviouslyRevokedSession_ShouldPreserveRevocationTimestamp()
+    public async Task TryChangeForSessionAsync_PreviouslyRevokedSession_ShouldPreserveRevocationTimestamp()
     {
         // Arrange
         UserAccount account =
@@ -202,7 +202,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
     }
 
     [Test]
-    public async Task TryChangeAsync_ExistingLockout_ShouldPreserveLockoutState()
+    public async Task TryChangeForSessionAsync_ExistingLockout_ShouldPreserveLockoutState()
     {
         // Arrange
         UserAccount account =
@@ -274,7 +274,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public async Task ChangePasswordAsync_DatabaseWriteFailure_ShouldRollbackAllChanges(
+    public async Task ChangePasswordForSessionAsync_DatabaseWriteFailure_ShouldRollbackAllChanges(
         bool failSessionUpdate)
     {
         // Arrange
@@ -339,8 +339,9 @@ public sealed class PasswordChangeSecurityIntegrationTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(activeSessionId),
                 CurrentPassword,
                 NewPassword);
 
@@ -382,7 +383,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_CancelledDuringSessionRevocation_ShouldRollbackAllChanges()
+    public async Task ChangePasswordForSessionAsync_CancelledDuringSessionRevocation_ShouldRollbackAllChanges()
     {
         // Arrange
         UserAccount account =
@@ -450,8 +451,9 @@ public sealed class PasswordChangeSecurityIntegrationTests
             Is.InstanceOf<OperationCanceledException>(),
             async () =>
             {
-                await service.ChangePasswordAsync(
+                await service.ChangePasswordForSessionAsync(
                     account.Id,
+                    await GetSessionHandleAsync(activeSessionId),
                     CurrentPassword,
                     NewPassword,
                     cancellation.Token);
@@ -485,7 +487,7 @@ public sealed class PasswordChangeSecurityIntegrationTests
     }
 
     [Test]
-    public async Task ChangePasswordAsync_PasswordUpdateAffectsZeroRows_ShouldRejectWithoutChangingState()
+    public async Task ChangePasswordForSessionAsync_PasswordUpdateAffectsZeroRows_ShouldRejectWithoutChangingState()
     {
         // Arrange
         UserAccount account =
@@ -546,8 +548,9 @@ public sealed class PasswordChangeSecurityIntegrationTests
 
         // Act
         PasswordChangeResult result =
-            await service.ChangePasswordAsync(
+            await service.ChangePasswordForSessionAsync(
                 account.Id,
+                await GetSessionHandleAsync(sessionId),
                 CurrentPassword,
                 NewPassword);
 

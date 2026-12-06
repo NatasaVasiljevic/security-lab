@@ -85,11 +85,11 @@ public sealed class MyAssignmentsDeadlineStoreUnavailableHttpTests
             throw new InvalidOperationException("Assignment port 'IDeadlineExtensionStore' is not available.");
         }
 
-        public ValueTask SaveAsync(
+        public ValueTask<DeadlineSaveOutcome> SaveAsync(
             StudentDeadlineOverride deadlineOverride,
             DeadlineExtensionAuditEntry auditEntry,
             CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Assignment port 'IDeadlineExtensionStore' is not available.");
+            ValueTask.FromResult(DeadlineSaveOutcome.Failed);
     }
 
     private sealed class FixedSession(string token, Guid userId) : ISessionManager

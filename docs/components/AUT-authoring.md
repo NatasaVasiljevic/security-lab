@@ -2,7 +2,7 @@
 
 **Team:** 11
 
-**Student:** SopalovicDjordje (student ID: PR 70/2023)
+**Student:** SopalovicDjordje (student ID: PR 70/2023), Sara3483 (student ID: PR92/2022)
 
 **Specification requirements:** AUT-01 (create and edit drafts), AUT-06 (templates for quick task creation)
 
@@ -16,11 +16,12 @@
   - `IAccessDecision`, `IActionCatalog`, `IAccessPolicyRegistry` (Platform.Access): every endpoint asks the platform for a decision first. The actions `authoring.template.list`, `authoring.template.copy`, `authoring.draft.create`, `authoring.draft.read`, `authoring.draft.list` and `authoring.draft.edit` are registered at start-up with one policy; anything unregistered is denied by default.
   - `IRequestSubjectResolver` (Platform.Identity): who the caller is. The owner of a new draft always comes from here, never from the request.
   - `IAuthorDirectory` (this module's port): "may this account author?". Temporary configuration-backed implementation until the ACC modules publish course roles.
-  - Attempts never reference a draft; they are bound to an immutable published revision (REV-03), so draft edits cannot change a started attempt.
+  - REV-05 confirms that editing the working definition does not overwrite an approved publication snapshot (`StoredPublicationTests`). ATT still needs to confirm that started attempts remain bound to immutable revisions.
   - Publication (REV-01/REV-02) will read draft content through this module. Not implemented here.
 - **Implementation status:**
   - Implemented and tested: `LabContent`, `LabDraft`, `LabTemplate`, `DraftService`, `TemplateCatalogService`, built-in templates, optimistic concurrency, Access policy and registration, the template endpoints (list, copy) and the draft endpoints (create, list, read, edit with an owner check), a stable `LabId` for every draft, PostgreSQL draft repository with migrations (in-memory store remains the fallback when no connection string is configured), and error handling with the Result pattern instead of exceptions.
-  - Open (agreements with other teams): whether `LabId` is the laboratory id used by LAB, REV and LabVisibility, and confirmation from REV that editing a draft never touches revisions or attempts.
+  - Shared laboratory identity: LAB’s `Laboratory.Id` is the platform-wide laboratory ID. Authoring requires an existing Laboratory.Id when creating a draft or copying a template. LAB reports that LabVisibility uses the same ID; REV stores the laboratory ID in `ReviewDefinitions.LaboratoryId` and `ReviewOperations.LaboratoryId`.
+  - Still open: direct confirmation from the LabVisibility owners, if not yet recorded; ATT confirmation that started attempts remain bound to immutable revisions; and frontend support for sending `labId`.
   - Planned, not implemented: audit events, course-role backed author check, course binding (LAB-03), structured steps (AUT-02), parameter validation (AUT-03).
 
 ## Endpoints
@@ -28,8 +29,8 @@
 | Method and path | Success | Errors |
 | --- | --- | --- |
 | `GET /api/authoring/templates` | `200` `{ templates: [{ id, name, title, goal, type }], correlationId }` | `401 unauthenticated`, `403 forbidden` |
-| `POST /api/authoring/templates/{templateId}/drafts` (no body) | `201` draft | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `409 conflict`, `400 invalid_request` |
-| `POST /api/authoring/drafts` | `201` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `409 conflict` |
+| `POST /api/authoring/templates/{templateId}/drafts` body `{ labId }` | `201` draft | `401 unauthenticated`, `403 forbidden`, `404 template_not_found`, `404 laboratory_not_found`, `409 conflict`, `400 invalid_request` |
+| `POST /api/authoring/drafts` body `{ labId, title, goal, type }` | `201` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 laboratory_not_found`, `409 conflict` |
 | `GET /api/authoring/drafts` | `200` `{ drafts: [draft], correlationId }`, only the caller's drafts | `401 unauthenticated`, `403 forbidden` |
 | `GET /api/authoring/drafts/{draftId}` | `200` draft | `401 unauthenticated`, `403 forbidden`, `404 draft_not_found` |
 | `PUT /api/authoring/drafts/{draftId}` | `200` draft | `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 draft_not_found`, `409 conflict`, `409 draft_not_editable` |
@@ -86,14 +87,14 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
 
 - **Where:** table `authoring_drafts.drafts` (id, lab id, owner, source template, status, title, goal, lab type, version). The schema is separate from `authoring`, which belongs to Platform.LaboratoryPersistence together with its own `__EFMigrationsHistory` table. Templates are built in and are not stored.
 - **Identifiers:**
-  - `Id` is the id of the draft (the working copy). `LabId` is the stable identity of the laboratory the draft is the working copy of. It is created once, with the draft or with the template copy, never changes through edits or status changes, is unique (unique index) and is never overwritten by a save.
-  - Revisions, publication and visibility should refer to the laboratory by `LabId`, not by the draft `Id`. Agreement with LAB, REV and LabVisibility on whether `LabId` is the same value as their laboratory id is open (see Dependencies).
+  - `Id` is the draft ID. LabId is the existing LAB `Laboratory.Id`: LAB creates the laboratory first, and Authoring stores that ID when creating a draft or copying a template. It is unique and remains unchanged when the draft is edited.
+  - Revisions, publication and visibility should refer to the laboratory by `LabId`, not by the draft `Id`. REV uses the laboratory ID in `ReviewDefinitions.LaboratoryId` and `ReviewOperations.LaboratoryId`. LAB reports that LabVisibility uses the same ID. See issue 405 for the cross-module decision and confirmations.
   - Today no revision or attempt points to a draft (attempts are bound to a published revision, REV-03), so editing or saving a draft cannot change a revision or an attempt. To be confirmed with the REV team.
 - **Repository operations (agreed with the API part):** `AddAsync` (create, also for a template copy), `GetAsync` (details), `ListByOwnerAsync` (the caller's own drafts, ordered by id so the order is the same on every call) and `SaveAsync` (edit with version check). The owner filter is always the authenticated caller; the service additionally hides other authors' drafts behind `NOT_FOUND`.
 - **Concurrency:** a save is one conditional `UPDATE ... WHERE id AND version = previous`. A stale or simultaneous second edit changes no row and gives `CONFLICT`; a missing draft gives `NOT_FOUND`. A duplicate id gives `CONFLICT` and never overwrites: the insert is `INSERT ... ON CONFLICT DO NOTHING`, and zero rows inserted means the id (or lab id) already exists, so no exception is thrown or caught.
 - **Errors without exceptions (Result pattern):** the module does not use `Exception` for expected failures. Every operation that can fail returns `AuthoringResult<T>` (or the value-less `AuthoringResult`) with `Success` or `Failure(code)`: `LabContent.Create`, `LabDraft.Create/Rehydrate/Edit`, `LabTemplate.Create/CreateDraft`, the `IDraftRepository` operations, `DraftService` and `TemplateCatalogService`. The codes in `AuthoringErrorCodes` and the HTTP statuses and error bodies of the API did not change; `AuthoringEndpoints` maps a failure code to a status in one place (`MapError`). A stored row that is not a valid draft comes back as a failure (and `500 internal_error` on the draft routes), not as a thrown exception. Not covered by this rule: exceptions thrown by the framework itself (for example a lost database connection) and the start-up configuration checks, which stop the application before it serves requests.
 - **Integrity:** rows are rebuilt through the domain factories, so a corrupted row cannot produce an invalid draft. The row holds no credentials, tokens or student answers.
-- **Existing data:** migration `AddDraftLabId` adds `LabId` as nullable, gives every existing draft its own `gen_random_uuid()` (PostgreSQL 13 or newer), then makes the column required and unique. Titles, content, owners and versions are unchanged. `MigrationUpgradeTests` proves it in a throw-away database: three drafts stored with the first migration only come out with their data and three different lab ids.
+- **Existing data:** migration `AddDraftLabId` adds `LabId` as nullable, gives every existing draft its own `gen_random_uuid()` (PostgreSQL 13 or newer), then makes the column required and unique. Titles, content, owners and versions are unchanged. This migration predates the shared-ID decision. Its generated IDs do not correspond to LAB laboratories; pre-integration drafts are treated as development data and are not migrated, as described under “Old drafts” below. `MigrationUpgradeTests` proves it in a throw-away database: three drafts stored with the first migration only come out with their data and three different lab ids.
 - **Running the database (development):**
   ```powershell
   docker run -d --name authoring-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=securitylab -p 5433:5432 postgres:17
@@ -115,7 +116,7 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
   - Inside the use cases, every action (list and copy templates, create, list, read and edit a draft) is allowed only for authors. Reading and editing also check ownership in `DraftService`: for an author, a draft that belongs to someone else and a draft that does not exist give the same `404 draft_not_found`, so ids cannot be probed. An account that is not an author is stopped earlier by the access check (`403`).
 - **Input validation and sensitive data:**
   - `LabContent` is immutable and always valid: title 1–120 characters without control characters, goal up to 2000 characters, defined lab type. Setters are private, so `with` expressions cannot bypass validation.
-  - The copy endpoint takes no request body, so the owner, ID and content cannot be forged by the client.
+  - The template-copy endpoint accepts only `labId`. The server assigns the new draft ID and owner, copies the content from the template, and checks through `ILaboratoryDirectory` that the caller may author for the existing laboratory before storing the draft.
   - Drafts and templates hold no secrets. Evaluator keys and correct answers are not part of this component (AUT-04 is separate).
 - **Negative scenarios (all covered by tests):**
   - No session, student, blocked or archived account, or a non-GUID subject lists or copies a template: denied, nothing stored.
@@ -130,6 +131,7 @@ Trust boundary: everything left of the API is untrusted. The caller identity is 
 | --- | --- | --- |
 | AUT-01 | An unpublished draft can be changed without affecting existing attempts | `LabDraftTests`, `LabIdTests`, `DraftServiceTests`, `AuthoringHttpTests` (HTTP, owner check, stale version, non-editable draft), `PostgresDraftRepositoryTests` (storage) |
 | AUT-06 | A copy of a template has a new ID and does not modify the source template | `LabTemplateTests`, `DraftServiceTests`, `AuthoringEndpointsTests` (HTTP boundary) |
+- The AUT-01 tests cover draft isolation, editing, ownership and persistence. Confirmation from ATT is still required before claiming that started attempts remain bound to immutable revisions
 
 ## How to try it (development)
 
@@ -143,7 +145,8 @@ dotnet run --urls http://localhost:5080
 ```powershell
 curl.exe -i http://localhost:5080/api/authoring/templates
 $t = "a1000000-0000-4000-8000-000000000001"
-curl.exe -i -X POST "http://localhost:5080/api/authoring/templates/$t/drafts"
+# labId must be the id of a laboratory you created in LAB (POST /api/laboratories)
+curl.exe -i -X POST "http://localhost:5080/api/authoring/templates/$t/drafts" -H "Content-Type: application/json" -d "{\"labId\":\"<laboratory id>\"}"
 ```
 Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-222222222222"` (a student) to see `403`, or with `Remove-Item Env:Identity__DevSubjectId` to see `401`.
 
@@ -165,7 +168,7 @@ Stop the API (`Ctrl+C`) and restart it with `"22222222-2222-2222-2222-2222222222
   - Audit: no authoring events yet.
   - AUT-01 backend: done (draft create, list, read and edit endpoints with the owner check).
   - Revisions (REV): consumer of draft content.
-- **Next steps:** agree the laboratory identifier (`LabId`) with LAB, REV and LabVisibility (`LabId` is already returned by every draft endpoint); audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
+- **Next steps:** confirm the `LabId` = `Laboratory.Id` agreement with REV and LabVisibility (the Authoring side is done, see "LabId = Laboratory.Id"); audit events; course-role author check; AUT-02/AUT-03 content (steps, parameters); hand-off of draft content to REV-01/REV-02.
 
 ## AUT-01 HTTP API update — 2026-11-29
 
@@ -185,6 +188,7 @@ Create request:
 
 ```json
 {
+  "labId": "<existing LAB `laboratoryId`>",
   "title": "Access control laboratory",
   "goal": "Practice ownership checks",
   "type": "AccessControl"
@@ -228,6 +232,9 @@ status and version cannot be assigned through these request models.
 | `404 draft_not_found` | Missing draft or a draft owned by another author |
 | `409 conflict` | Version or repository conflict |
 | `409 draft_not_editable` | Draft is not in the Draft state |
+- A missing or empty `labId` returns 400 `invalid_request`
+- An unknown laboratory or one the caller may not author for returns 404 `laboratory_not_found`
+- A laboratory that already has a draft returns 409 `conflict`
 
 Authoring endpoint errors use `{ error, correlationId }`.
 Central authorization and other middleware may use their own error format.
@@ -263,4 +270,19 @@ Run the backend solution tests:
 dotnet test backend/SecurityLab.slnx --configuration Release
 ```
 
-Record the final test results after running these commands.
+Result on 2026-12-04 (after the LabId = Laboratory.Id change, PostgreSQL running): `Platform.Authoring.Tests` total 169, failed 0, succeeded 169, skipped 0.
+
+## LabId = Laboratory.Id (KT2)
+
+The `labId` of a draft is the `Id` of the laboratory in LAB. The laboratory is created first in LAB; the draft is then created in Authoring *for that laboratory*. Revisions, publication and visibility refer to the laboratory by this id.
+
+- **Request:** `labId` is required in `POST /api/authoring/drafts` and in the body of `POST /api/authoring/templates/{templateId}/drafts`. A missing or empty `labId` is `400 invalid_request`. This is a breaking change for clients: the template copy used to have no body.
+- **Check through a port:** `DraftService` asks `ILaboratoryDirectory.CanAuthorAsync(actorId, labId)` before it stores anything. Authoring does not read LAB's tables or types. Authorization is still decided first.
+- **Adapter:** `Platform.Api/Modules/Authoring/LaboratoryDirectoryAdapter` implements the port over `ILaboratoryRepository` and `ICourseMembership`. It reuses LAB's `LabRenamePolicy`: the caller must be a teacher of the laboratory's course and its creator. The course always comes from the stored laboratory, never from the request.
+- **Errors:** an unknown laboratory and a laboratory the caller may not use both give `404 laboratory_not_found` (nothing reveals which laboratories exist). A laboratory that already has a draft gives `409 conflict`: the lab id is unique (unique index in PostgreSQL, same rule in the in-memory stores).
+- **Lifetime:** the adapter may be scoped (PostgreSQL repository), so `DraftService` is now always scoped; Program.cs registers the adapter next to `AddAuthoring()`.
+- **Old drafts:** drafts created before this change have random lab ids that match no laboratory. They are treated as development data and are not migrated. To clean a development database: `DELETE FROM authoring_drafts.drafts;`
+- **Still open:** REV confirms that editing a draft never touches revisions or attempts; the frontend sends `labId` (`createDraftFromTemplate` and the create form).
+
+Result on 2026-12-05:
+- Latest run on 2026-12-05 with PostgreSQL configured: Platform.Authoring.Tests total 169, failed 0, succeeded 169, skipped 0

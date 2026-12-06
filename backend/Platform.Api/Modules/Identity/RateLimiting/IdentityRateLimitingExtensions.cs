@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Services.Audit;
@@ -24,25 +23,7 @@ public static class IdentityRateLimitingExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<IdentityRateLimitOptions>, IdentityRateLimitOptionsValidator>();
 
-        // X-Forwarded-For se prihvata ISKLJUČIVO od eksplicitno navedenih proxy-ja.
-        // Bez toga bi napadač slao lažnu adresu u svakom zahtevu i zaobišao limiter.
-        services.AddOptions<ForwardedHeadersOptions>()
-            .Configure<IOptions<IdentityRateLimitOptions>>((forwarded, rateLimit) =>
-            {
-                forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-                forwarded.ForwardLimit = 1; // uzima se samo adresa koju je dopisao naš proxy
-                forwarded.KnownProxies.Clear();
-                forwarded.KnownIPNetworks.Clear(); // podrazumevano veruje loopback-u; ovde ništa nije implicitno
-                foreach (var proxy in rateLimit.Value.KnownProxies)
-                    if (IPAddress.TryParse(proxy, out var address)) forwarded.KnownProxies.Add(address);
-                foreach (var network in rateLimit.Value.KnownNetworks)
-                    if (System.Net.IPNetwork.TryParse(network, out var parsed)) forwarded.KnownIPNetworks.Add(parsed);
-
-                // Pažnja: kada su obe liste prazne, ForwardedHeadersMiddleware NE proverava izvor
-                // i prihvata header od bilo koga. Zato bez podešenog proxy-ja potpuno isključujemo obradu.
-                if (forwarded.KnownProxies.Count == 0 && forwarded.KnownIPNetworks.Count == 0)
-                    forwarded.ForwardedHeaders = ForwardedHeaders.None;
-            });
+        services.AddSingleton<PasswordChangeAccountRateLimiter>();
 
         services.AddRateLimiter(limiter =>
         {
@@ -55,10 +36,12 @@ public static class IdentityRateLimitingExtensions
         return services;
     }
 
-    /// <summary>Mora se pozvati pre autentifikacije i mapiranja endpointa.</summary>
+    /// <summary>
+    /// Mora se pozvati pre autentifikacije i mapiranja endpointa. Ključ brojača je IP adresa konekcije;
+    /// headeri kao <c>X-Forwarded-For</c> se ne čitaju, pa ih klijent ne može iskoristiti za nove pokušaje.
+    /// </summary>
     public static WebApplication UseIdentityRateLimiting(this WebApplication app)
     {
-        app.UseForwardedHeaders(); // prvo: RemoteIpAddress postaje stvarna adresa klijenta
         app.UseRouting();          // limiter mora da vidi endpoint da bi znao koja politika važi
         app.UseRateLimiter();
         return app;

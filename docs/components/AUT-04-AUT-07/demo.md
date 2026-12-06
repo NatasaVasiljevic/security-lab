@@ -6,7 +6,7 @@ Demo pokazuje ceo tok nad PostgreSQL-om, kroz pravu prijavu: student vidi objavl
 
 Potrebni su Docker Desktop, .NET 10 SDK, Node 20 i authenticator aplikacija na telefonu.
 
-1. **`.env`:** kopirati `.env.example` u `.env` i zameniti svaki `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` svojom vrednošću (README, korak 4). Na kraj fajla dodati red da modul koristi PostgreSQL umesto memorije:
+1. **`.env`:** kopirati `.env.example` u `.env` i zameniti svaki `CHANGE_ME_FOR_LOCAL_DEVELOPMENT` svojom vrednošću (README, korak 4). Red koji uključuje PostgreSQL za ovaj modul već je u `.env.example`; ako je `.env` napravljen ranije, dodati ga ručno:
 
    ```
    ConnectionStrings__LabVisibility=Host=127.0.0.1;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
@@ -76,7 +76,7 @@ dotnet test backend/Platform.Tests/Platform.Tests.csproj --filter "FullyQualifie
 powershell -ExecutionPolicy Bypass -File scripts/test-labvisibility-postgres.ps1
 ```
 
-Očekivano: svi testovi prolaze (314 sa PostgreSQL-om). Za objašnjenje izdvojiti po jedan test po delu:
+Očekivano: svi testovi prolaze (340 sa PostgreSQL-om). Za objašnjenje izdvojiti po jedan test po delu:
 
 | Pretnja | Test | Ko objašnjava |
 |---|---|---|

@@ -179,7 +179,9 @@ public class AuthoringAccessTests
     {
         using var provider = TestHost.Build(TestHost.Author);
 
-        Assert.That(provider.GetRequiredService<DraftService>(), Is.Not.Null);
+        //DraftService is scoped: it resolves inside a scope and never from the root provider
+        using var scope = provider.CreateScope();
+        Assert.That(scope.ServiceProvider.GetRequiredService<DraftService>(), Is.Not.Null);
         Assert.That(provider.GetRequiredService<TemplateCatalogService>(), Is.Not.Null);
     }
 

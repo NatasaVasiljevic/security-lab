@@ -137,9 +137,9 @@ flowchart LR
 
   Uloga se čita pri svakom zahtevu iz ACC-02, pa uklonjen ili suspendovan član gubi pristup već na sledećem zahtevu.
 - **Isti odgovor za zabranjeno i nepostojeće:** `404` sa istim telom, i na API-ju i na ekranu.
-- **Validacija ulaza:** ključ mora da pokrije tačno zadatke laboratorije. Odbijaju se nepoznat zadatak, duplikat, zadatak bez odgovora, prazan i predugačak odgovor. Greška nosi samo kod iz `LabVisibilityErrorCodes`; nepoznat kod se ne šalje klijentu, nikad ni poslat odgovor.
-- **Osetljivi podaci (SEC-02, AUD-03):** odgovori ne idu u `ToString`, log, poruku greške ni audit. Audit nosi samo radnju iz liste, ID laboratorije, kurs, aktera i fiksni kod. Odgovori pregleda i upisa ključa imaju `Cache-Control: no-store`. Forma na frontendu ključ samo šalje (`PUT`), nikad ga ne čita, i prazni polja posle slanja.
-- **Integritet:** posle objave se ključ ne menja (`409`). Upis ključa u istoj transakciji zaključava red stanja laboratorije (`SELECT … FOR UPDATE`) i proverava da je i dalje nacrt, pa istovremena objava ne može da promeni ključ posle objave (T27). Brisanje starog i upis novog ključa su u jednoj transakciji, a promena stanja objave je uslovna.
+- **Validacija ulaza:** ključ mora da pokrije tačno zadatke laboratorije. Odbijaju se nepoznat zadatak, duplikat, zadatak bez odgovora, prazan i predugačak odgovor. Telo upisa je ograničeno na 4 MiB pre deserializacije (`413`, use case se ne poziva); to sa rezervom prima ključ od 128 zadataka sa najdužim odgovorima na ćirilici. Forma za `413` prikazuje fiksnu poruku i zadržava unos. Greška nosi samo kod iz `LabVisibilityErrorCodes`; nepoznat kod se ne šalje klijentu, nikad ni poslat odgovor.
+- **Osetljivi podaci (SEC-02, AUD-03):** odgovori ne idu u `ToString`, log, poruku greške ni audit. Audit nosi samo radnju iz liste, ID laboratorije, kurs, aktera i fiksni kod. Odgovori studentskog prikaza, pregleda i upisa ključa imaju `Cache-Control: no-store`. Domenski tip ključa i red baze izostavljaju odgovore iz JSON serijalizacije. Forma na frontendu ključ samo šalje (`PUT`), nikad ga ne čita, i prazni polja posle slanja.
+- **Integritet:** posle objave se ključ ne menja (`409`). Upis ključa u istoj transakciji zaključava red stanja laboratorije (`SELECT … FOR UPDATE`) i proverava da je i dalje nacrt, pa istovremena objava ne može da promeni ključ posle objave (T27). Brisanje starog i upis novog ključa su u jednoj transakciji, a promena stanja objave je uslovna. Objava broji samo zadatke sa upotrebljivim odgovorom u bazi, a stanje iz baze se prihvata samo kao tačan naziv (`Draft`, `Published`, `Archived`).
 - **Ispad suseda:** nedostupan ACC-02 daje odbijanje (`membership.unavailable`, uloga `None`). Ispad ili zastoj AUD-a ne menja odluku; posle 1 s diže se alarm bez sadržaja. Oštećen red u bazi daje `null` (laboratorija nedostupna, ključ ne postoji) i alarm samo sa ID-jem i kodom.
 - **Bez izuzetaka (#323):** očekivane greške su `LabVisibilityResult` sa kodom. Izuzetak zavisnosti (baza, AUD, ACC-02) hvata se samo na granici modula i postaje rezultat; otkazivanje pozivaoca se propagira.
 - **Korelacija (OPS-08):** svaki zapis nosi correlation ID iz zahteva.
@@ -183,7 +183,7 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 - **Audit i upis ključa nisu atomski:** ključ se sačuva i kada audit nije dostupan; gubitak zapisa otkriva alarm (ADR-002, T9). Prvi upis posle pokretanja, dok se veza ka bazi audita tek otvara, može da pređe rok od 1 s i završi kao alarm.
 - **InMemory skladište nema T27 zaključavanje:** služi za testove i lokalni rad bez baze. Dokaz zaključavanja je PostgreSQL test (`LabVisibilityPostgresConcurrencyTests`).
 - **`IEvaluatorKeyStore` ima i čitanje i upis:** čitač koristi samo čitanje, a upis samo upis. Podela na dva interfejsa bi bila čistija (ISP), ali bi pred rok dirala mnogo testova bez promene ponašanja.
-- **Zavisnost od konkretnih klasa:** demo seed bira put po tipu skladišta (`InMemoryEvaluatorKeyStore`), a kontroleri studentskog prikaza i pregleda primaju konkretne use case klase (`GetStudentLabView`, `PreviewStudentView`), dok upis ključa ide preko `ISaveEvaluatorKey`. Ponašanje je ispravno; planirana popravka je interfejs za seed i interfejsi za ta dva use case-a.
+- **Nalazi bezbednosnog pregleda koje nismo ispravili** (B01, B02, B04, E01, F01, E02, F04, `CHECK` u bazi): obrazloženje i popravka za svaki su u [modelu pretnji](AUT-04-AUT-07/threat-model.md#preostali-rizici-koje-prihvatamo).
 
 ## Dokaz rada
 
@@ -191,14 +191,14 @@ Do tada `ApplyLabPublication` postoji i testiran je (`ApplyLabPublicationTests`,
 
 | Student | Deo | PR-ovi | Dokument |
 |---|---|---|---|
-| Kovačević | kostur i ugovori modula, pristup ključu, KT2 ugovori, trajni audit, model pretnji, članstvo nad ACC-02, test najmanjih privilegija evaluatora, tip rezultata (#323), audit i članstvo bez izuzetaka, koordinacija sa REV i Access timom (#307, #418), završna dokumentacija | #44, #75, #127, #225, #226, #246, #318, #355, #417, #464 | [evaluator-key-access.md](AUT-04-AUT-07/evaluator-key-access.md), [threat-model.md](AUT-04-AUT-07/threat-model.md) |
-| Gajić | domen i `StudentViewProjector`, upis ključa (use case i politika), domen bez izuzetaka | #60, #235, #457 | [domain-split.md](AUT-04-AUT-07/domain-split.md), [evaluator-key-write.md](AUT-04-AUT-07/evaluator-key-write.md) |
-| Antonić | EF Core, migracija, odvojene tabele, testovi nad PostgreSQL-om, reset skripta, demo nastavnik, T27 zaključavanje, skladišta bez izuzetaka | #102, #245, #428, #443, #486 | [persistence.md](AUT-04-AUT-07/persistence.md) |
-| Stojanović | API za studentski prikaz, HTTP upis ključa, mapiranje rezultata u HTTP | #153, #346, #487 | [student-view-api.md](AUT-04-AUT-07/student-view-api.md) |
-| Cvetojević | pregled pre objave, objava i arhiviranje, stroga ACC-05 zaštita ruta (`LabVisibilityEntryPolicy`), objava bez izuzetaka | #125, #193, #274, #473 | [preview.md](AUT-04-AUT-07/preview.md) |
-| Ferjuc | ekrani za prikaz i pregled, forma za ključ | #164, #358, #470 | [frontend.md](AUT-04-AUT-07/frontend.md) |
+| Kovačević | kostur i ugovori modula, pristup ključu, KT2 ugovori, trajni audit, model pretnji, članstvo nad ACC-02, test najmanjih privilegija evaluatora, tip rezultata (#323), audit i članstvo bez izuzetaka, SOLID (DIP) za use case-ove i demo seed, koordinacija sa REV i Access timom (#307, #418), završna dokumentacija i demo uputstvo | #44, #75, #127, #225, #226, #246, #318, #355, #417, #464, #521, #552 | [evaluator-key-access.md](AUT-04-AUT-07/evaluator-key-access.md), [threat-model.md](AUT-04-AUT-07/threat-model.md) |
+| Gajić | domen i `StudentViewProjector`, upis ključa (use case i politika), domen bez izuzetaka, ključ izostavljen iz JSON-a (B09) | #60, #235, #457, #563 | [domain-split.md](AUT-04-AUT-07/domain-split.md), [evaluator-key-write.md](AUT-04-AUT-07/evaluator-key-write.md) |
+| Antonić | EF Core, migracija, odvojene tabele, testovi nad PostgreSQL-om, reset skripta, demo nastavnik, T27 zaključavanje, skladišta bez izuzetaka, samo tačni nazivi stanja (B08) | #102, #245, #428, #443, #486, #554 | [persistence.md](AUT-04-AUT-07/persistence.md) |
+| Stojanović | API za studentski prikaz, HTTP upis ključa, mapiranje rezultata u HTTP, `no-store` za studentski prikaz (B05), ograničenje veličine upisa (B07) | #153, #346, #487, #567, #569 | [student-view-api.md](AUT-04-AUT-07/student-view-api.md) |
+| Cvetojević | pregled pre objave, objava i arhiviranje, stroga ACC-05 zaštita ruta (`LabVisibilityEntryPolicy`), objava bez izuzetaka, objava samo sa upotrebljivim odgovorima (B03) | #125, #193, #274, #473, #555 | [preview.md](AUT-04-AUT-07/preview.md) |
+| Ferjuc | ekrani za prikaz i pregled, forma za ključ, samo javna polja na klijentu (F02), bezbedni ID-jevi zadataka u formi (F03) | #164, #358, #470, #556, #562 | [frontend.md](AUT-04-AUT-07/frontend.md) |
 
-Postupak rada i tehničke review-e svako opisuje u svom dokumentu.
+Postupak rada i tehničke review-e svako opisuje u svom dokumentu. Upotreba alata veštačke inteligencije (pravila polaganja, 10.1): [ai-usage.md](AUT-04-AUT-07/ai-usage.md).
 
 ### Pokretanje
 

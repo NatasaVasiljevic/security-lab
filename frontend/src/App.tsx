@@ -195,10 +195,15 @@ function RevisionsSection() {
   const open = (id: string) =>
     navigate(`/revisions/${encodeURIComponent(id)}`, { state: { from: `/access-demo?tab=${tab}` } })
 
-  return <>
-    <nav className="tabs" aria-label="Revizije">
-      <button className={tab === 'pending' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'pending' })}>Na čekanju</button>
-      <button className={tab === 'mine' ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'mine' })}>Moje revizije</button>
+  return <div className="rev-page">
+    <header className="rev-hero">
+      <p className="rev-eyebrow">REV-05 · Pregled izmena</p>
+      <h2 className="rev-hero-title">Izmene laboratorijskih vežbi</h2>
+      <p className="rev-hero-text">Pregledajte predate izmene i odobrite ih ili vratite autoru sa obrazloženjem.</p>
+    </header>
+    <nav className="rev-tabs" aria-label="Revizije">
+      <button type="button" className={tab === 'pending' ? 'rev-tab is-active' : 'rev-tab'} aria-pressed={tab === 'pending'} onClick={() => setParams({ tab: 'pending' })}>Na čekanju</button>
+      <button type="button" className={tab === 'mine' ? 'rev-tab is-active' : 'rev-tab'} aria-pressed={tab === 'mine'} onClick={() => setParams({ tab: 'mine' })}>Moje revizije</button>
     </nav>
 
     {tab === 'pending'
@@ -218,7 +223,7 @@ function RevisionsSection() {
             load={getMyRevisions}
             onOpen={open}
           />}
-  </>
+  </div>
 }
 
 // REV-05: stranica jedne revizije. "Nazad" vodi na listu sa koje je otvorena (samo lokalne putanje).
@@ -229,7 +234,9 @@ function RevisionRoute() {
   const from: unknown = location.state?.from
   const back = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/access-demo'
 
-  return <RevisionDetailPage key={revisionId} revisionId={revisionId} onBack={() => navigate(back)} />
+    return <div className="rev-page">
+    <RevisionDetailPage key={revisionId} revisionId={revisionId} onBack={() => navigate(back)} />
+  </div>
 }
 
 export default function App() {
