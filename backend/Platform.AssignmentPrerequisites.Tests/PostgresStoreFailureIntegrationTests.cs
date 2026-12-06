@@ -145,7 +145,7 @@ public sealed class PostgresStoreFailureIntegrationTests
     }
 
     // Nedostupna baza: čitanje preduslova mora da pukne. Prazna lista bi gate i prikaz pretvorila u "otključano".
-    // Greška nije OperationCanceledException, pa je AssignmentLockService (P4) mapira u "nedostupno" (503).
+    // Greška izlazi iz AssignmentLockService (P4), pa ruta liste odgovara 503 bez detalja.
     [Test]
     public async Task Read_WhenDatabaseUnreachable_ThrowsInsteadOfReturningNoPrerequisites()
     {

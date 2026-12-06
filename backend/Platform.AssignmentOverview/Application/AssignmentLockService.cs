@@ -40,18 +40,10 @@ public sealed class AssignmentLockService : IAssignmentLockService
 
         foreach (StudentAssignmentView assignment in assignments)
         {
-            IReadOnlyList<AssignmentPrerequisite> prerequisites;
-            try
-            {
-                prerequisites = await _prerequisites.GetForAssignmentAsync(assignment.AssignmentId, cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                // P4 (Dimitrije): pad skladišta je "nedostupno" (503 kao ostatak ASN-02), ne neuhvaćen izuzetak.
-                // Bez statusa zaključanosti; otkazivanje izlazi netaknuto.
-                return OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>.Unavailable(
-                    nameof(IAssignmentPrerequisiteStore));
-            }
+            // P4: pad skladišta se ne hvata i ne pretvara u "bez preduslova"; na ruti liste daje 503 bez detalja
+            // (UseUnhandledExceptionResponse), bez statusa zaključanosti. Otkazivanje izlazi netaknuto.
+            IReadOnlyList<AssignmentPrerequisite> prerequisites =
+                await _prerequisites.GetForAssignmentAsync(assignment.AssignmentId, cancellationToken);
 
             // Odbrana u dubinu: uzimamo samo veze koje stvarno pripadaju ovoj dodeli.
             List<AssignmentPrerequisite> own = prerequisites
@@ -67,19 +59,10 @@ public sealed class AssignmentLockService : IAssignmentLockService
         }
 
         // 4. Pokušaji ovog studenta, samo za dodele koje su nekome preduslov.
-        IReadOnlyList<AttemptOutcomeSnapshot> attempts;
-        try
-        {
-            attempts = requiredAssignmentIds.Count == 0
-                ? Array.Empty<AttemptOutcomeSnapshot>()
-                : await _attempts.GetForStudentAsync(studentId, requiredAssignmentIds, cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // P4 (Dimitrije): bez ishoda nema odluke "otključano"; cela lista je "nedostupno".
-            return OverviewResult<IReadOnlyDictionary<Guid, AssignmentLockStatus>>.Unavailable(
-                nameof(IAttemptOutcomeReader));
-        }
+        // P4: bez ishoda nema odluke "otključano"; pad čitača daje 503 za celu listu, kao pad skladišta.
+        IReadOnlyList<AttemptOutcomeSnapshot> attempts = requiredAssignmentIds.Count == 0
+            ? Array.Empty<AttemptOutcomeSnapshot>()
+            : await _attempts.GetForStudentAsync(studentId, requiredAssignmentIds, cancellationToken);
 
         // 5. Za svaku dodelu: šta još fali (Jovanovo pravilo „urađeno“).
         var result = new Dictionary<Guid, AssignmentLockStatus>();
