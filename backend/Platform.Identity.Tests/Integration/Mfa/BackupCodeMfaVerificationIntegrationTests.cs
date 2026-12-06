@@ -16,6 +16,10 @@ using Platform.Identity.Persistence;
 using Platform.Identity.Tests.Helpers;
 using Microsoft.Extensions.Options;
 using Platform.Identity.Options.Mfa;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Audit.Application;
+using Platform.Audit.Composition;
 
 namespace Platform.Identity.Tests.Integration.Mfa;
 
@@ -99,6 +103,17 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
                 data.UserId,
                 "auth.mfa.verified"),
             Has.Count.EqualTo(1));
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRedeemed),
+            Has.Count.EqualTo(1));
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRejected),
+            Is.Empty);
     }
 
     [Test]
@@ -127,8 +142,15 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
                 data.UserId,
                 AuthLevel.MfaPending);
 
+        using WebApplicationFactory<Program> host =
+            HostWithRealTrustedAudit();
+
+        await using AsyncServiceScope scope =
+            host.Services.CreateAsyncScope();
+
         IBackupCodeMfaVerificationService secondService =
-            GetService<IBackupCodeMfaVerificationService>();
+            scope.ServiceProvider
+                .GetRequiredService<IBackupCodeMfaVerificationService>();
 
         // Act
         (MfaOutcome outcome, IssuedSession? issued) =
@@ -145,6 +167,18 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
         await AssertPendingSessionAsync(secondSession.Id);
         await AssertCodeStateAsync(data, true);
         await AssertTotpStateAsync(data.UserId, 1);
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRedeemed),
+            Has.Count.EqualTo(1));
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRejected),
+            Has.Count.EqualTo(1));
     }
 
     [Test]
@@ -251,8 +285,15 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
         IMfaService totpService =
             GetService<IMfaService>();
 
+        using WebApplicationFactory<Program> host =
+            HostWithRealTrustedAudit();
+
+        await using AsyncServiceScope scope =
+            host.Services.CreateAsyncScope();
+
         IBackupCodeMfaVerificationService backupService =
-            GetService<IBackupCodeMfaVerificationService>();
+            scope.ServiceProvider
+                .GetRequiredService<IBackupCodeMfaVerificationService>();
 
         // Act
         (MfaOutcome totpOutcome, IssuedSession? totpSession) =
@@ -278,14 +319,32 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
 
         await AssertTotpStateAsync(data.UserId, 2);
         await AssertCodeStateAsync(data, false);
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRejected),
+            Has.Count.EqualTo(1));
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRedeemed),
+            Is.Empty);
     }
 
-    [Test]
-    public async Task VerifyAsync_UnavailableAudit_ShouldRollbackCodeAndSession()
+    [TestCase(AuditEventTypes.AuthMfaVerified)]
+    [TestCase(AuditEventTypes.AuthMfaBackupCodeRedeemed)]
+    public async Task VerifyAsync_UnavailableAudit_ShouldRollbackCodeAndSession(
+        string failingEventType)
     {
         // Arrange
         VerificationData data =
             await CreateVerificationDataAsync();
+
+        ITransactionalAuditWriter realWriter =
+            new PostgresTransactionalAuditWriter(
+                TimeProvider.System);
 
         Mock<ITransactionalAuditWriter> audit =
             new(MockBehavior.Strict);
@@ -295,7 +354,19 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
                 It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AuditWriteResult.Unavailable());
+            .Returns((
+                AuditEventDraft draft,
+                AuditContext context,
+                DbTransaction transaction,
+                CancellationToken cancellationToken) =>
+                draft.EventType == failingEventType
+                    ? ValueTask.FromResult(
+                        AuditWriteResult.Unavailable())
+                    : realWriter.WriteAsync(
+                        draft,
+                        context,
+                        transaction,
+                        cancellationToken));
 
         using WebApplicationFactory<Program> failing =
             HostWithTransactionalAudit(audit.Object);
@@ -341,12 +412,21 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
                 "auth.mfa.verified"),
             Is.Empty);
 
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRedeemed),
+            Is.Empty);
+
         audit.Verify(writer => writer.WriteAsync(
                 It.IsAny<AuditEventDraft>(),
                 It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(),
                 It.IsAny<CancellationToken>()),
-            Times.Once);
+            Times.Exactly(
+                failingEventType == AuditEventTypes.AuthMfaVerified
+                    ? 1
+                    : 2));
 
         IBackupCodeMfaVerificationService retryService =
             GetService<IBackupCodeMfaVerificationService>();
@@ -363,7 +443,8 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
 
         await AssertCodeStateAsync(data, true);
     }
-        [TestCase(true)]
+
+    [TestCase(true)]
     [TestCase(false)]
     public async Task VerifyAsync_ConcurrentRequests_ShouldIssueExactlyOneActiveSession(
         bool useSameSession)
@@ -626,7 +707,7 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
             scope.ServiceProvider
                 .GetRequiredService<IBackupCodeMfaVerificationService>();
 
-                // Act
+        // Act
         bool cancelled = false;
 
         try
@@ -675,6 +756,201 @@ public sealed class BackupCodeMfaVerificationIntegrationTests
                 It.IsAny<AuditEventDraft>(),
                 It.IsAny<AuditContext>(),
                 It.IsAny<DbTransaction>(),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private static WebApplicationFactory<Program> HostWithRealTrustedAudit()
+    {
+        return Factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ITrustedAuditWriter>();
+
+                services.AddScoped<ITrustedAuditWriter>(
+                    provider =>
+                        provider.GetRequiredService<AuditWriter>());
+            }));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task VerifyAsync_AuditRecord_ShouldNotExposeSecrets(
+        bool validCode)
+    {
+        // Arrange
+        VerificationData data =
+            await CreateVerificationDataAsync();
+
+        using WebApplicationFactory<Program> host =
+            HostWithRealTrustedAudit();
+
+        await using AsyncServiceScope scope =
+            host.Services.CreateAsyncScope();
+
+        IBackupCodeMfaVerificationService service =
+            scope.ServiceProvider
+                .GetRequiredService<IBackupCodeMfaVerificationService>();
+
+        IBackupCodeGenerator generator =
+            scope.ServiceProvider
+                .GetRequiredService<IBackupCodeGenerator>();
+
+        string submittedCode =
+            validCode ? BackupCode : WrongBackupCode;
+
+        bool computed = generator.TryComputeHash(
+            submittedCode,
+            out string codeHash);
+
+        Assert.That(computed, Is.True);
+
+        string correlationId =
+            Guid.NewGuid().ToString("D");
+
+        // Act
+        var result = await service.VerifyAsync(
+            data.RawToken,
+            submittedCode,
+            correlationId,
+            CancellationToken.None);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(
+                validCode
+                    ? MfaOutcome.Success
+                    : MfaOutcome.InvalidCode));
+
+        string eventType =
+            validCode
+                ? AuditEventTypes.AuthMfaBackupCodeRedeemed
+                : AuditEventTypes.AuthMfaBackupCodeRejected;
+
+        List<AuditTestData.Row> rows =
+            await AuditTestData.RowsAsync(
+                correlationId,
+                eventType);
+
+        Assert.That(rows, Has.Count.EqualTo(1));
+
+        AuditTestData.Row row = rows[0];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                row.ActorId,
+                Is.EqualTo(data.UserId));
+
+            Assert.That(
+                row.CorrelationId,
+                Is.EqualTo(correlationId));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(BackupCode));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(WrongBackupCode));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(codeHash));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(data.CodeHash));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(data.RawToken));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(Password));
+
+            Assert.That(
+                row.Raw,
+                Does.Not.Contain(Secret));
+        });
+    }
+    [Test]
+    public async Task VerifyAsync_RejectedAuditUnavailable_ShouldPreserveFailedAttempt()
+    {
+        // Arrange
+        VerificationData data =
+            await CreateVerificationDataAsync();
+
+        Mock<ITrustedAuditWriter> audit =
+            new(MockBehavior.Strict);
+
+        audit.Setup(writer => writer.WriteAsync(
+                It.IsAny<AuditEventDraft>(),
+                It.IsAny<AuditContext>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((
+                AuditEventDraft draft,
+                AuditContext context,
+                CancellationToken cancellationToken) =>
+                ValueTask.FromResult(
+                    draft.EventType ==
+                        AuditEventTypes.AuthMfaBackupCodeRejected
+                        ? AuditWriteResult.Unavailable()
+                        : AuditWriteResult.Recorded(Guid.NewGuid())));
+
+        using WebApplicationFactory<Program> host =
+            Factory.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<ITrustedAuditWriter>();
+
+                    services.AddSingleton<ITrustedAuditWriter>(
+                        audit.Object);
+                }));
+
+        await using AsyncServiceScope scope =
+            host.Services.CreateAsyncScope();
+
+        IBackupCodeMfaVerificationService service =
+            scope.ServiceProvider
+                .GetRequiredService<IBackupCodeMfaVerificationService>();
+
+        string correlationId =
+            Guid.NewGuid().ToString("D");
+
+        // Act
+        var result = await service.VerifyAsync(
+            data.RawToken,
+            WrongBackupCode,
+            correlationId,
+            CancellationToken.None);
+
+        // Assert
+        Assert.That(
+            result.Outcome,
+            Is.EqualTo(MfaOutcome.InvalidCode));
+
+        Assert.That(result.Session, Is.Null);
+
+        await AssertCodeStateAsync(data, false);
+        await AssertPendingSessionAsync(data.SessionId);
+        await AssertTotpStateAsync(data.UserId, 1);
+
+        Assert.That(
+            await AuditTestData.RowsAsync(
+                data.UserId,
+                AuditEventTypes.AuthMfaBackupCodeRedeemed),
+            Is.Empty);
+
+        audit.Verify(writer => writer.WriteAsync(
+                It.Is<AuditEventDraft>(draft =>
+                    draft.EventType ==
+                        AuditEventTypes.AuthMfaBackupCodeRejected &&
+                    draft.Outcome == AuditOutcome.Denied),
+                It.Is<AuditContext>(context =>
+                    context.CorrelationId == correlationId),
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }

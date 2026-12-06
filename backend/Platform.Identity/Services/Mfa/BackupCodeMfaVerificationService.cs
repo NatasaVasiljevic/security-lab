@@ -102,6 +102,14 @@ public sealed class BackupCodeMfaVerificationService(
                     CancellationToken.None);
             }
 
+            if (result.Outcome == MfaOutcome.InvalidCode)
+            {
+                await audit.BackupCodeRejectedAsync(
+                    pendingSession.UserId,
+                    correlationId,
+                    CancellationToken.None);
+            }
+
             return (result.Outcome, result.Session);
         }
         catch (Exception exception) when (
@@ -243,6 +251,25 @@ public sealed class BackupCodeMfaVerificationService(
         {
             logger.LogError(
                 "MFA backup code verification was rolled back because the audit record could not be stored.");
+
+            return (
+                MfaOutcome.Unavailable,
+                default,
+                false);
+        }
+        ct.ThrowIfCancellationRequested();
+
+        AuditWriteResult redeemed =
+            await audit.BackupCodeRedeemedAsync(
+                userId,
+                correlationId,
+                work.Transaction,
+                ct);
+
+        if (!redeemed.IsRecorded)
+        {
+            logger.LogError(
+                "MFA backup code verification was rolled back because the backup code audit record could not be stored.");
 
             return (
                 MfaOutcome.Unavailable,

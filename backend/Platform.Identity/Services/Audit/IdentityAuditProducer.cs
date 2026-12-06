@@ -215,6 +215,32 @@ public sealed class IdentityAuditProducer(
             UserContext(userId, correlationId),
             cancellationToken);
 
+    public ValueTask<AuditWriteResult> BackupCodeRedeemedAsync(
+    Guid userId,
+    string correlationId,
+    DbTransaction transaction,
+    CancellationToken cancellationToken = default) =>
+    WriteAsync(
+        new AuditEventDraft(
+            AuditEventTypes.AuthMfaBackupCodeRedeemed,
+            AuditOutcome.Success,
+            Resource: Account(userId)),
+        UserContext(userId, correlationId),
+        transaction,
+        cancellationToken);
+
+    public ValueTask<AuditWriteResult> BackupCodeRejectedAsync(
+        Guid userId,
+        string correlationId,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(
+            new AuditEventDraft(
+                AuditEventTypes.AuthMfaBackupCodeRejected,
+                AuditOutcome.Denied,
+                Resource: Account(userId)),
+            UserContext(userId, correlationId),
+            cancellationToken);
+
     public ValueTask<AuditWriteResult> SessionRevokedAsync(
         Guid userId,
         Guid revokedHandle,
