@@ -16,6 +16,12 @@ public static class MyAssignmentsModule
     public const string UsePrerequisiteDatabaseKey = "AssignmentPrerequisites:UseDatabase";
 
     /// <summary>
+    /// ASN-02: kada je true, kursevi studenta u Developmentu dolaze od modula kurseva (ACC-01) i centralnih
+    /// članstava (ACC-02) umesto iz razvojnih podataka. Modul kurseva traži PostgreSQL, pa je podrazumevano false.
+    /// </summary>
+    public const string UseCourseMembershipKey = "MyAssignments:UseCourseMembership";
+
+    /// <summary>
     /// ASN-02/ASN-07: lista dodela i zaključanost. Development koristi privremene podatke; ostala okruženja
     /// dobijaju servise koji vraćaju ishod "nedostupno" dok se ne povežu pravi moduli drugih timova.
     /// </summary>
@@ -29,7 +35,14 @@ public static class MyAssignmentsModule
             services.AddScoped<IMyAssignmentsService, MyAssignmentsService>();
             services.AddScoped<IAssignmentLockService, AssignmentLockService>();
 
-            services.AddSingleton<IStudentCourseReader, DevelopmentStudentCourseReader>();
+            if (configuration?.GetValue<bool>(UseCourseMembershipKey) == true)
+            {
+                services.AddScoped<IStudentCourseReader, MembershipStudentCourseReader>();
+            }
+            else
+            {
+                services.AddSingleton<IStudentCourseReader, DevelopmentStudentCourseReader>();
+            }
             services.AddSingleton<IAssignmentRepository, DevelopmentAssignmentRepository>();
 
             // ASN-07: PostgreSQL skladište preduslova (AssignmentPrerequisites__UseDatabase=true), inače memorija.
