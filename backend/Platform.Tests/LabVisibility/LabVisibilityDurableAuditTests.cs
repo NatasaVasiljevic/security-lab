@@ -189,6 +189,7 @@ public class LabVisibilityDurableAuditTests
     [TestCase("Saved", null)]
     [TestCase("Published", null)]
     [TestCase("Invalid", null)]
+    [TestCase("Unavailable", null)]
     [TestCase("Deny", "33333333-3333-3333-3333-333333333333")]
     [TestCase("Allow", EvaluatorPrincipal.Id)]
     public void Mapping_MatchesAuditCatalog(string outcome, string? actorId)
@@ -232,6 +233,7 @@ public class LabVisibilityDurableAuditTests
     [TestCase("NotFound", AuditOutcome.Failure, "not_found")]
     [TestCase("not_found", AuditOutcome.Failure, "not_found")]
     [TestCase("Invalid", AuditOutcome.Failure, "invalid")]
+    [TestCase("Unavailable", AuditOutcome.Failure, "unavailable")]
     public void KnownOutcome_MapsToFixedReasonCode(string outcome, AuditOutcome expected, string? reasonCode)
     {
         var draft = LabVisibilityAuditDrafts.Of(

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,10 +16,32 @@ public sealed class EfLabPublicContentReader(
     ILogger<EfLabPublicContentReader>? logger = null) : ILabPublicContentReader
 {
     public static readonly EventId StoredContentInvalid = new(6211, "LabVisibilityStoredContentInvalid");
+    public static readonly EventId ContentStoreUnavailable = new(6214, "LabVisibilityContentStoreUnavailable");
 
     private readonly ILogger log = logger ?? NullLogger<EfLabPublicContentReader>.Instance;
 
+    // #323 / ADR-004: nedostupna baza nije izuzetak za pozivaoca. Reader vraća null, pa use case odgovara
+    // isto kao za nepostojeću laboratoriju (404, fail closed), a alarm nosi samo ID laboratorije i tip greške.
     public async ValueTask<LabPublicContent?> GetAsync(Guid labId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await ReadAsync(labId, cancellationToken);
+        }
+        catch (Exception ex) when ((ex is DbException or DbUpdateException or TimeoutException
+                                    or InvalidOperationException { InnerException: DbException })
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            log.LogError(
+                ContentStoreUnavailable,
+                "LabVisibility: lab content store unavailable. Lab: {LabId}, ErrorType: {ErrorType}",
+                labId,
+                ex.GetType().Name);
+            return null;
+        }
+    }
+
+    private async ValueTask<LabPublicContent?> ReadAsync(Guid labId, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
 

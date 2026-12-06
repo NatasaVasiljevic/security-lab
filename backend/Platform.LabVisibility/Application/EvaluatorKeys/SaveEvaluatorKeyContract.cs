@@ -35,7 +35,10 @@ public enum SaveEvaluatorKeyOutcome
     Published,
 
     // 400: ključ ne prolazi validaciju; telo nosi samo ErrorCode, nikad poslat odgovor.
-    Invalid
+    Invalid,
+
+    // 503: skladište trenutno nije dostupno (ADR-004); ključ nije promenjen, telo nosi samo kod.
+    Unavailable
 }
 
 // Kodovi greške za Invalid. Klijent dobija samo kod, nikad tekst odgovora.

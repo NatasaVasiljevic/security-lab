@@ -40,4 +40,6 @@ public static class LabVisibilityErrorCodes
     public const string MembershipUnavailable = "membership.unavailable";
     public const string AuditUnavailable = "audit.unavailable";
     public const string UnknownAuditAction = "audit.unknown_action";
+    // Baza nije dostupna (veza, timeout, greška upisa). Ključ nije promenjen; HTTP 503 bez detalja.
+    public const string StorageUnavailable = "storage.unavailable";
 }

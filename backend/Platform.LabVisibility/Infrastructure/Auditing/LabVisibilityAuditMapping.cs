@@ -32,6 +32,8 @@ public static partial class LabVisibilityAuditMapping
             ["published"] = (AuditOutcome.Denied, ReasonCodes.LabPublished),
             ["not_found"] = (AuditOutcome.Failure, ReasonCodes.NotFound),
             ["invalid"] = (AuditOutcome.Failure, ReasonCodes.Invalid),
+            // ADR-004: upis nije izvršen jer baza nije dostupna.
+            ["unavailable"] = (AuditOutcome.Failure, ReasonCodes.Unavailable),
 
             // AUT-07-2: odbijena promena stanja objave (ApplyLabPublication). Denied, jer je pokušaj odbijen pravilom.
             ["key_incomplete"] = (AuditOutcome.Denied, ReasonCodes.KeyIncomplete),
@@ -46,6 +48,7 @@ public static partial class LabVisibilityAuditMapping
         public const string LabPublished = "lab_published";
         public const string NotFound = "not_found";
         public const string Invalid = "invalid";
+        public const string Unavailable = "unavailable";
         public const string KeyIncomplete = "key_incomplete";
         public const string InvalidTransition = "invalid_transition";
         public const string StateChanged = "state_changed";
