@@ -12,7 +12,7 @@
 - Contracts with other modules:
   - `IAssignmentPrerequisiteStore` (nudimo): čitanje i upis tabele preduslova. `AddAsync` u jednom koraku proverava duplikat i ciklus i upisuje vezu. Implementacije: `PostgresAssignmentPrerequisiteStore` (EF Core, PostgreSQL) i `InMemoryAssignmentPrerequisiteStore` (testovi i Development podaci).
   - `AssignmentPrerequisiteCatalog` (nudimo): upis uz proveru pravila (`AddPrerequisiteRequest` → `AddPrerequisiteOutcome`), čitanje i brisanje veze.
-  - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Već ih koristi prikaz „zaključano“ (Tamara, `AssignmentLockService`); provera pri startu pokušaja (Kristina) koristiće isto pravilo.
+  - `CompletionPolicy` (nudimo): `CountsAsDone`, `IsSatisfied` i `FindMissing`. Već ih koristi prikaz „zaključano“ (Tamara, `AssignmentLockService`); isto pravilo koristi i provera pri startu pokušaja (`GuardedStartAttemptService`, #571).
   - `IAssignmentRepository` (koristimo): postojanje i kurs zadatka, modul `Platform.Assignments` (tim 15).
   - `IAttemptOutcomeReader` i `AttemptOutcomeSnapshot` (tražimo, predlog): stanje pokušaja i ishod evaluacije od modula za pokušaje (ATT) i evaluaciju (EVAL).
 - Implementation status: modul `Platform.AssignmentPrerequisites` sa domenskim modelom, pravilima, odlukom „urađeno“, oba skladišta, `DbContext`, migracijom i registracijom za DI je implementiran. Za KT2 modul ne koristi izuzetke za tok programa (result pattern, kao ASN-02), a provera ciklusa i upis su jedan atomski korak. Test projekat `Platform.AssignmentPrerequisites.Tests` ima jedinične testove, testove EF modela i integracione testove nad PostgreSQL-om. PostgreSQL skladište je povezano u `Platform.Api` (Development, uz `AssignmentPrerequisites__UseDatabase=true`: migracija i razvojni preduslovi pri pokretanju). Endpoint za nastavnika postoji ([API nastavnika](ASN-07-teacher-prerequisites-api.md)): samo nastavnik kursa, preduslov sa istog kursa, bez samoreference. Prava implementacija `IAttemptOutcomeReader` ne postoji jer ATT-06 i EVAL-04 nisu dodeljeni nijednom timu; koristi se zamenska komponenta koja poštuje ugovor.
@@ -122,7 +122,7 @@ flowchart LR
   READER[["IAttemptOutcomeReader<br/>predlog za ATT/EVAL"]]
   ATT["Pokušaji i evaluacija<br/>ATT-06, EVAL-04"]
   TEACH["API za nastavnika<br/>/api/courses/{id}/assignment-prerequisites"]
-  CHECK["Provera pri startu pokušaja<br/>(Kristina)"]
+  CHECK["Provera pri startu pokušaja<br/>GuardedStartAttemptService"]
   LOCK["Prikaz „zaključano“<br/>AssignmentLockService (Tamara)"]
 
   CAT --> GRAPH
@@ -132,9 +132,9 @@ flowchart LR
   STORE -.-> MEM
   PG --> DB
   TEACH -->|dodaj ili ukloni vezu| CAT
-  CHECK -. preduslovi zadatka .-> STORE
-  CHECK -. FindMissing .-> POL
-  CHECK -. pokušaji studenta .-> READER
+  CHECK -->|preduslovi zadatka| STORE
+  CHECK -->|FindMissing| POL
+  CHECK -->|pokušaji studenta| READER
   READER -. implementacija .-> ATT
   LOCK -->|preduslovi dodela| STORE
   LOCK -->|FindMissing| POL
@@ -148,7 +148,7 @@ flowchart LR
   style MEM fill:#1e3a8a,stroke:#93c5fd,color:#ffffff
 ```
 
-Blok sa plavim okvirom je moj deo. Pune strelice postoje u kodu, isprekidane su planirane veze sa delovima kolega i drugih timova. Prikaz „zaključano“ već koristi skladište i `CompletionPolicy`; u Developmentu `IAttemptOutcomeReader` daje privremene podatke, a van Developmenta API vraća 503 dok ATT ne ponudi pravi čitač. Kutije sa duplim ivicama su ugovori (interfejsi) na granici modula. `CompletionPolicy` ne zavisi ni od baze ni od drugih modula, pa je isto pravilo iskoristivo u proveri pri startu i u prikazu „zaključano“.
+Blok sa plavim okvirom je moj deo. Pune strelice postoje u kodu, isprekidane su planirane veze sa delovima kolega i drugih timova. API nastavnika, prikaz „zaključano“ i provera pri startu koriste skladište i `CompletionPolicy`; u Developmentu `IAttemptOutcomeReader` daje privremene podatke, a van Developmenta API vraća 503 dok ATT ne ponudi pravi čitač. Kutije sa duplim ivicama su ugovori (interfejsi) na granici modula. `CompletionPolicy` ne zavisi ni od baze ni od drugih modula, pa je isto pravilo iskoristivo u proveri pri startu i u prikazu „zaključano“.
 
 ## Data flow diagram
 
@@ -164,7 +164,7 @@ flowchart LR
   subgraph SERVER["Granica poverenja: server"]
     P1["P1 Upis preduslova<br/>AssignmentPrerequisiteCatalog"]
     P2["P2 Da li je urađeno<br/>CompletionPolicy"]
-    P3["P3 Start pokušaja<br/>(Kristina, tim 15)"]
+    P3["P3 Start pokušaja<br/>GuardedStartAttemptService"]
     P4["P4 Moji zadaci, „zaključano“<br/>(Tamara)"]
   end
 
@@ -174,16 +174,16 @@ flowchart LR
     D3[("D3 Pokušaji i rezultati<br/>ATT/EVAL")]
   end
 
-  T -. X zahteva Y, planirano .-> P1
+  T -->|X zahteva Y, API nastavnika| P1
   P1 -->|kurs zadataka X i Y| D2
   P1 -->|čita veze kursa, upisuje novu| D1
-  P1 -. dodato ili razlog odbijanja .-> T
-  S -. započni X, planirano .-> P3
-  P3 -. preduslovi zadatka X .-> D1
+  P1 -->|dodato ili razlog odbijanja| T
+  S -->|započni X, ID iz sesije| P3
+  P3 -->|preduslovi zadatka X| D1
   P3 -. pokušaji studenta iz sesije .-> D3
-  P3 -. preduslovi i pokušaji .-> P2
-  P2 -. lista Y koji nedostaju ili otključano .-> P3
-  P3 -. start ili 403 zaključano .-> S
+  P3 -->|preduslovi i pokušaji| P2
+  P2 -->|lista Y koji nedostaju ili otključano| P3
+  P3 -->|start ili 409 prerequisite_not_met| S
   S -->|lista zadataka, ID iz sesije| P4
   P4 -->|preduslovi vidljivih dodela| D1
   P4 -->|preduslovi i pokušaji| P2
@@ -191,11 +191,11 @@ flowchart LR
   P4 -->|isLocked, samo vidljivi Y| S
 ```
 
-Pune strelice postoje u kodu, isprekidane su planirane. Sve što dolazi od klijenta je nepouzdano. ID studenta se uzima iz sesije, a ID kursa se proverava prema dodelama na serveru, ne prema onome što klijent pošalje. Odluka „urađeno“ donosi se samo na serveru (ASN-07: „uslov se proverava na serveru, ne samo u interfejsu“). Baza je posebna granica: pravila iz domena ponavlja kroz ključ i CHECK ograničenja, pa ni upis mimo aplikacije ne može da napravi samoreferencu ili nepoznat zahtev.
+Pune strelice postoje u kodu, isprekidane su planirane (ATT/EVAL još ne postoji; u Developmentu ishode daje privremeni `IAttemptOutcomeReader`). Sve što dolazi od klijenta je nepouzdano. ID studenta se uzima iz sesije, a ID kursa se proverava prema dodelama na serveru, ne prema onome što klijent pošalje. Odluka „urađeno“ donosi se samo na serveru (ASN-07: „uslov se proverava na serveru, ne samo u interfejsu“). Baza je posebna granica: pravila iz domena ponavlja kroz ključ i CHECK ograničenja, pa ni upis mimo aplikacije ne može da napravi samoreferencu ili nepoznat zahtev.
 
 ## Security requirements
 
-- Server-side access checks: odluka „urađeno“ se donosi samo na serveru (`CompletionPolicy`). Upis veze proverava da oba zadatka postoje i pripadaju istom kursu. Ko sme da menja preduslove (samo nastavnik kursa) proveravaće se preko modula Access pre poziva `AssignmentPrerequisiteCatalog`; to je sledeći korak.
+- Server-side access checks: odluka „urađeno“ se donosi samo na serveru (`CompletionPolicy`). Upis veze proverava da oba zadatka postoje i pripadaju istom kursu. Preduslove menja samo aktivan nastavnik kursa iz rute: modul Access (`assignment.prerequisite.manage`) to proverava pre poziva `AssignmentPrerequisiteCatalog` ([API nastavnika](ASN-07-teacher-prerequisites-api.md)).
 - Input validation and sensitive data: prazni ID-jevi, samoreferenca, nepoznat zahtev, ID kursa ili korisnika van `^[A-Za-z0-9_-]{1,64}$` se odbijaju u domenu (`AssignmentPrerequisite.Create` vraća razlog), a ključna pravila ponovo u bazi. Tabela ne čuva odgovore, bodove ni lične podatke, samo ID-jeve, ko je postavio uslov i kada. `AttemptOutcomeSnapshot` nosi samo statuse i ishod, bez odgovora studenta i skrivenih rešenja (EVAL-03).
 - Negative scenarios:
 

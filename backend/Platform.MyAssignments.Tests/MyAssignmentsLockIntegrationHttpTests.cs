@@ -111,7 +111,7 @@ public sealed class MyAssignmentsLockIntegrationHttpTests
     }
 
     // P4 na HTTP nivou: baza preduslova nije dostupna. Kontrolisan 503 bez liste, bez detalja greške i bez ID-jeva;
-    // u logu je ugovor i isti correlationId kao u odgovoru.
+    // u logu je ruta i isti correlationId kao u odgovoru.
     [Test]
     public async Task PrerequisiteDatabaseUnreachable_Returns503_WithoutDataOrErrorDetails()
     {
@@ -123,9 +123,9 @@ public sealed class MyAssignmentsLockIntegrationHttpTests
 
         var correlationId = await AssertServiceUnavailableAsync(response);
         Assert.That(
-            logs.Messages.Any(m => m.Contains(nameof(IAssignmentPrerequisiteStore)) && m.Contains(correlationId)),
+            logs.Messages.Any(m => m.Contains("/api/me/assignments") && m.Contains(correlationId)),
             Is.True,
-            "log sadrži ugovor i correlationId");
+            "log sadrži rutu i correlationId");
     }
 
     // P4 na HTTP nivou: baza preduslova radi, ali izvor ishoda (ATT/EVAL) pukne. Nijedna dodela se ne prikazuje
@@ -147,9 +147,9 @@ public sealed class MyAssignmentsLockIntegrationHttpTests
 
         var correlationId = await AssertServiceUnavailableAsync(response);
         Assert.That(
-            logs.Messages.Any(m => m.Contains(nameof(IAttemptOutcomeReader)) && m.Contains(correlationId)),
+            logs.Messages.Any(m => m.Contains(nameof(TimeoutException)) && m.Contains(correlationId)),
             Is.True,
-            "log sadrži ugovor i correlationId");
+            "log sadrži tip greške i correlationId");
     }
 
     // Redosled: bez sesije je 401 i pre nego što se dođe do baze preduslova (i kad je baza nedostupna).
@@ -167,7 +167,7 @@ public sealed class MyAssignmentsLockIntegrationHttpTests
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(body, Does.Not.Contain("assignments\""));
-            Assert.That(logs.Messages, Has.None.Contains(nameof(IAssignmentPrerequisiteStore)));
+            Assert.That(logs.Messages, Has.None.Contains("Dependency failure"));
         });
     }
 
