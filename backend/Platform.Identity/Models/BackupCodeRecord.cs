@@ -1,3 +1,5 @@
+using Platform.Identity.Helpers.Mfa;
+
 namespace Platform.Identity.Models;
 
 public sealed class BackupCodeRecord
@@ -27,7 +29,7 @@ public sealed class BackupCodeRecord
         record = new BackupCodeRecord();
 
         if (userId == Guid.Empty ||
-            !IsValidCodeHash(codeHash) ||
+            !BackupCodeHashValidator.IsValid(codeHash) ||
             createdAt == default)
         {
             return false;
@@ -45,8 +47,11 @@ public sealed class BackupCodeRecord
     {
         return Id != Guid.Empty &&
                UserId != Guid.Empty &&
-               IsValidCodeHash(CodeHash) &&
-               CreatedAt != default;
+               BackupCodeHashValidator.IsValid(CodeHash) &&
+               CreatedAt != default &&
+               (IsUsed
+                   ? UsedAt != default && UsedAt >= CreatedAt
+                   : UsedAt == default);
     }
 
     public bool CanBeUsed(DateTimeOffset now)
@@ -68,23 +73,4 @@ public sealed class BackupCodeRecord
 
         return true;
     }
-    private static bool IsValidCodeHash(string codeHash)
-    {
-        if (string.IsNullOrWhiteSpace(codeHash) ||
-            codeHash.Length != 64)
-        {
-            return false;
-        }
-
-        foreach (char character in codeHash)
-        {
-            if (!char.IsAsciiHexDigit(character))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
 }
